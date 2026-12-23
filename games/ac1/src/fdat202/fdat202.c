@@ -1473,6 +1473,9 @@ s32 func_8004EFB8(Sub8007618C *arg0, Sub8004DE88 *arg1) {
     arg1->unk0 = func_8004EF74(&arg0->unk20, arg1->unk0, arg0->unk3);
     arg1->unk2 = func_8004EF74(&arg0->unk28, arg1->unk2, arg0->unk3);
     arg1->unk4 = func_8004EF74(&arg0->unk30, arg1->unk4, arg0->unk3);
+#ifdef AC_NATIVE
+    return 0;
+#endif
 }
 
 s32 func_8004F024(Sub8007618C *arg0, Sub8004DE88 *arg1) {
@@ -2569,9 +2572,15 @@ void func_80051F28(s32 *a) {
     s32 x;
     s32 y;
 
+#ifdef AC_NATIVE
+    if (a == NULL || *a == 0) {
+        return;
+    }
+#else
     if (*a == 0) {
         return;
     }
+#endif
     p = &D_80040FCE;
     if (*p == 0) {
         return;
@@ -16057,7 +16066,11 @@ s32 func_80075EB4(Actor *a) {
         Actor *t = a->aimLink;
 
         if (t == NULL || t->rec == NULL) {
+#ifdef AC_NATIVE
+            return 0;
+#else
             return;
+#endif
         }
         r = -ratan2(t->unk8.vx + a->aimPos.vx - a->unk8.vx, t->unk8.vz + a->aimPos.vz - a->unk8.vz);
         switch (a->aim) {
@@ -18368,12 +18381,21 @@ void func_8007C02C(Actor *a, WeaponSpec *w, WeaponRow *t) {
             return;
         }
         gPlayer.unk22 = w->unk22 - total;
+#ifdef AC_NATIVE
+        key[0] = gPlayer.unk80 != NULL ? (s32)gPlayer.unk80->target : 0;
+        key[1] = (s32)gPlayer.unk24;
+        p = func_80015440(gPlayer.marks, 8, 0x30, func_8007449C, key);
+        if (gPlayer.unk80 == NULL || gPlayer.unk80->target != p->target) {
+            gPlayer.unk24 = NULL;
+        }
+#else
         key[0] = (s32)gPlayer.unk80->target;
         key[1] = (s32)gPlayer.unk24;
         p = func_80015440(gPlayer.marks, 8, 0x30, func_8007449C, key);
         if (gPlayer.unk80->target != p->target) {
             gPlayer.unk24 = NULL;
         }
+#endif
         gPlayer.unk80 = p;
         if (p->target != NULL && (p->pos.pad & 2) && p->unk26 < 6) {
             turn = (w->unk20 * 3) >> 4;
@@ -21696,7 +21718,11 @@ move:
                 func_800841F8(o, k, &old, o, &v);
             }
             if ((*tick & 7) == 0) {
+#ifdef AC_NATIVE
+                func_80089F7C(o->target, 1, o->h.unk8);
+#else
                 func_80089F7C(o->target, 1, o->h.unk8 | 0x80000000);
+#endif
             }
         } else {
             o->blink = 0;
@@ -22031,7 +22057,7 @@ Sub80085580 *func_8008589C(s32 arg0, Obj80085580 *arg1, s32 arg2, s32 arg3, s32 
     if (obj == &D_8008EC88) {
         return (Sub80085580 *)obj;
     }
-    func_80085764(obj, arg0, (s32)arg1, arg5);
+    func_80085764(obj, arg0, (uptr)arg1, arg5);
     obj->unk10 = 2;
     obj->unkB8 = arg2;
     obj->unkBA = arg3;
@@ -22041,7 +22067,7 @@ Sub80085580 *func_8008589C(s32 arg0, Obj80085580 *arg1, s32 arg2, s32 arg3, s32 
 }
 
 /* Spawns a kind-6 effect (no tick); D_8008EC88 if the pool is full. */
-Obj80085394 *func_80085948(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, CVECTOR *arg6) {
+Obj80085394 *func_80085948(s32 arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, CVECTOR *arg6) {
     Obj80085394 *obj = func_80089ECC(0);
 
     if (obj == &D_8008EC88) {
@@ -22093,7 +22119,11 @@ s32 func_80085AFC(void *o, SVECTOR *dir, SVECTOR *a, s32 b, s32 c, SVECTOR *out)
     len = SquareRoot0(dir->vx * dir->vx + dir->vy * dir->vy + dir->vz * dir->vz);
     if (len == 0) {
         ((EffHead *)o)->life = 0;
+#ifdef AC_NATIVE
+        return 0;
+#else
         return;
+#endif
     }
     n = c / len + 1;
     seg[0] = ((EffHead *)o)->pos.vx;
@@ -22379,7 +22409,7 @@ Obj80086854 *func_80086854(s32 arg0, Obj800895B0 *arg1, s32 *arg2) {
         func_8004CE44(e->unk0, (Sub8004DE88 *)arg1, e->unk4, e->unk6);
     }
     kind = &D_80090164[*arg2 & 7];
-    func_80085764((Obj80085394 *)obj, arg0, (s32)arg1, -1);
+    func_80085764((Obj80085394 *)obj, arg0, (uptr)arg1, -1);
     obj->unk10 = 2;
     obj->unkB8 = kind->unk0;
     obj->unk18 = *arg2 & 7;
@@ -23086,7 +23116,11 @@ move:
    falls off the end otherwise, as func_8008915C does). */
 Obj80085394 *func_800889B4(s32 arg0, Sub8004DE88 *arg1, SVECTOR *dir, Vec3s *pos, s32 range, s32 kind) {
     VolleyKind *k = &D_8008FC48[kind];
+#ifdef AC_NATIVE
+    Obj80085394 *obj = NULL;
+#else
     Obj80085394 *obj;
+#endif
     SVECTOR v;
     s32 i;
 
@@ -23124,6 +23158,9 @@ Obj80085394 *func_800889B4(s32 arg0, Sub8004DE88 *arg1, SVECTOR *dir, Vec3s *pos
         }
     }
     func_8004CE44(k->snd, arg1, 100, 0);
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 /* The missile's tick (func_8008915C), as func_80088664 ticks a volley's shot: kinds below 6
@@ -23268,6 +23305,9 @@ Obj80085394 *func_8008915C(s32 arg0, Sub8004DE88 *arg1, SVECTOR *dir, Vec3s *pos
     ((EObj80088C80 *)obj)->unk38 = func_80085AFC(obj, &((EObj80088C80 *)obj)->vel, &v, 0, range,
                                                  (SVECTOR *)&((EObj80088C80 *)obj)->unk28);
     func_8004CE44(k->snd, arg1, 100, 0);
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 /* The puff's tick (func_80089484): it lives unk24.pad ticks, drifts by unk24 (rising at random),
@@ -23298,7 +23338,7 @@ Obj80085394 *func_80089484(Obj800895B0 *arg0, s16 *arg1, s32 arg2, s32 arg3, s32
     if (obj == &D_8008EC88) {
         return obj;
     }
-    func_80085764(obj, 0, (s32)arg0, -1);
+    func_80085764(obj, 0, (uptr)arg0, -1);
     obj->unk10 = 6;
     ((EObj80085948 *)obj)->unkBE = arg3 * 3;
     ((EObj80085948 *)obj)->unkBC = arg4;
@@ -23310,6 +23350,9 @@ Obj80085394 *func_80089484(Obj800895B0 *arg0, s16 *arg1, s32 arg2, s32 arg3, s32
     ((EObj80085948 *)obj)->unk1C = arg3;
     ((EObj80085948 *)obj)->unk1E = arg5;
     obj->unk14 = func_8008938C;
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 void func_800895B0(Obj800895B0 *arg0) {
@@ -23383,7 +23426,7 @@ void func_80089758(Obj800895B0 *arg0) {
 
 /* Spawns a flying effect (ticked by func_80089758; it may take a stealable slot); one in 16 is
    large (rand() >> 10 is 30 or 31) and also sounds. */
-Obj80085394 *func_800898A4(Vec3s *p, s32 *a, s32 *b, s32 pos, SVECTOR *v, SVECTOR *w, s32 life) {
+Obj80085394 *func_800898A4(Vec3s *p, s32 *a, s32 *b, uptr pos, SVECTOR *v, SVECTOR *w, s32 life) {
     Obj80085394 *obj = func_80089ECC(1);
     s32 big;
 
