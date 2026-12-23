@@ -7075,7 +7075,9 @@ void func_8005D66C(s8 flag, u16 tmd, SVECTOR *pos, SVECTOR *rot, uptr a4, s32 a5
     }
     if (a4 != 0) {
         PGXP_SET_ZSCALE_SHIFT(D_80194734);
+        PGXP_SET_NO_ZBUF(1);
         func_80057640(a4, t, d);
+        PGXP_SET_NO_ZBUF(0);
         PGXP_SET_ZSCALE(1.0f);
     }
 }

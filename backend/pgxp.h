@@ -13,6 +13,8 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
 void Pgxp_RegisterOT(const void *ot, int n);
 /* Sets the view-space depth scale divisor (e.g. 2^shift) applied by Pgxp_Record. */
 void Pgxp_SetZScale(float scale);
+/* When non-zero, packets tagged via Pgxp_TagPacket skip depth test and write (e.g. floor shadows). */
+void Pgxp_SetNoZbuf(int on);
 /* Tags a linked GPU packet with the active GTE projection batch and OT slot. */
 void Pgxp_TagPacket(const void *ot, const void *p);
 /* The precise positions for the n (3 or 4) packet vertices of one polygon (drawing offset not

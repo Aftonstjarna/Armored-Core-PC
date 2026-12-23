@@ -100,6 +100,7 @@ typedef struct {
     uintptr_t pkt;
     uint32_t batch, gen;
     uint32_t ot_idx, ot_len;
+    uint8_t no_zbuf;
 } PktEntry;
 
 typedef struct {
@@ -114,6 +115,7 @@ static int num_ot_ranges;
 static uint32_t gen = 1;
 static uint32_t last_rec_batch;
 static float cur_z_scale = 1.0f;
+static int cur_no_zbuf;
 
 /* PR.34: the frame being recorded, the frame drawn last and the one before it */
 static int sources;
@@ -141,6 +143,10 @@ static uint32_t pkt_slot(uintptr_t pkt) {
 
 void Pgxp_SetZScale(float scale) {
     cur_z_scale = scale > 0.0f ? scale : 1.0f;
+}
+
+void Pgxp_SetNoZbuf(int on) {
+    cur_no_zbuf = on != 0;
 }
 
 static int find_ot_slot(const void *ot, uint32_t *out_idx, uint32_t *out_len) {
@@ -390,12 +396,14 @@ void Pgxp_TagPacket(const void *ot, const void *p) {
             e->batch = last_rec_batch;
             e->ot_idx = ot_idx;
             e->ot_len = ot_len;
+            e->no_zbuf = (uint8_t)cur_no_zbuf;
             return;
         }
     }
 }
 
-static int find_pkt_info(uintptr_t pkt, uint32_t *out_batch, uint32_t *out_ot_idx, uint32_t *out_ot_len) {
+static int find_pkt_info(uintptr_t pkt, uint32_t *out_batch, uint32_t *out_ot_idx, uint32_t *out_ot_len,
+                         int *out_no_zbuf) {
     uint32_t k = pkt_slot(pkt);
     int i;
 
@@ -408,6 +416,7 @@ static int find_pkt_info(uintptr_t pkt, uint32_t *out_batch, uint32_t *out_ot_id
             *out_batch = e->batch;
             *out_ot_idx = e->ot_idx;
             *out_ot_len = e->ot_len;
+            *out_no_zbuf = e->no_zbuf;
             return 1;
         }
     }
@@ -459,15 +468,15 @@ int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx,
     int i, j, mask = 0, nref = 0, multi = -1;
     uint32_t batch = 0, ot_idx = 0, ot_len = 0;
     float zref = 0;
-    int skip_z = 0;
+    int skip_z = 0, pkt_no_zbuf = 0;
 
     if (no_zbuf != NULL) {
         *no_zbuf = 0;
     }
-    if (pkt == 0 || !find_pkt_info(pkt, &batch, &ot_idx, &ot_len)) {
+    if (pkt == 0 || !find_pkt_info(pkt, &batch, &ot_idx, &ot_len, &pkt_no_zbuf)) {
         return 0;
     }
-    if (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10)) {
+    if (pkt_no_zbuf || (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10))) {
         skip_z = 1;
     }
     if (no_zbuf != NULL) {
@@ -646,6 +655,7 @@ void Pgxp_EndFrame(void) {
     last_rec_batch = 0;
     num_ot_ranges = 0;
     cur_z_scale = 1.0f;
+    cur_no_zbuf = 0;
     if (++gen == 0) {
         memset(tab, 0, sizeof(tab));
         memset(pkt_tab, 0, sizeof(pkt_tab));
