@@ -57,6 +57,14 @@ static int g_tex_w, g_tex_h;
 static uint32_t *g_frame_buf;
 static size_t g_frame_cap;
 
+static SDL_GPUDevice *g_gpu_dev;
+static void *g_gpu_pic;
+static int g_gpu_pic_w, g_gpu_pic_h;
+static SDL_Texture *g_gpu_wrap;
+static SDL_Texture *g_ovl_tex;
+static uint32_t g_ovl_buf[640 * 480];
+static int g_renderer_cli; /* 0 = auto/config, 1 = force soft, 2 = force gpu */
+
 static int ensure_frame_buf(size_t words) {
     uint32_t *next;
     if (words <= g_frame_cap && g_frame_buf) {
@@ -298,14 +306,37 @@ void Host_Quit(const char *why) {
     Host_MusicShutdown();
     Host_AudioClose();
     Host_PakClose();
+    if (g_gpu_wrap) {
+        SDL_DestroyTexture(g_gpu_wrap);
+        g_gpu_wrap = NULL;
+    }
+    if (g_ovl_tex) {
+        SDL_DestroyTexture(g_ovl_tex);
+        g_ovl_tex = NULL;
+    }
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
+        g_texture = NULL;
+    }
+    if (g_gpu_pic) {
+        PsxHw_Release(g_gpu_pic);
+        g_gpu_pic = NULL;
+    }
+    if (g_gpu_dev) {
+        PsxHd_SetGpu(0);
+        PsxHw_Shutdown();
     }
     if (g_renderer) {
         SDL_DestroyRenderer(g_renderer);
+        g_renderer = NULL;
+    }
+    if (g_gpu_dev) {
+        SDL_DestroyGPUDevice(g_gpu_dev);
+        g_gpu_dev = NULL;
     }
     if (g_window) {
         SDL_DestroyWindow(g_window);
+        g_window = NULL;
     }
     free(g_frame_buf);
     g_frame_buf = NULL;
@@ -381,19 +412,143 @@ static void pump_events(void) {
     }
 }
 
+static void compute_dst_rect(int w, int h, int is_wide, SDL_FRect *dst) {
+    int rw = 0, rh = 0;
+    float target_ar = is_wide ? (16.0f / 9.0f) : (4.0f / 3.0f);
+
+    SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+    if (rw > 0 && rh > 0) {
+        float win_ar = (float)rw / (float)rh;
+        if (win_ar > target_ar) {
+            dst->h = (float)rh;
+            dst->w = dst->h * target_ar;
+            dst->x = ((float)rw - dst->w) * 0.5f;
+            dst->y = 0.0f;
+        } else {
+            dst->w = (float)rw;
+            dst->h = dst->w / target_ar;
+            dst->x = 0.0f;
+            dst->y = ((float)rh - dst->h) * 0.5f;
+        }
+    } else {
+        dst->x = 0.0f;
+        dst->y = 0.0f;
+        dst->w = (float)w;
+        dst->h = (float)h;
+    }
+}
+
+static void draw_scanlines(const SDL_FRect *dst, int scanlines) {
+    static const Uint8 k_alpha[4] = { 0, 40, 80, 120 };
+    int sl;
+    float step, y;
+
+    if (scanlines <= 0) {
+        return;
+    }
+    sl = scanlines < 3 ? scanlines : 3;
+    step = dst->h / 240.0f;
+    if (step < 2.0f) {
+        step = 2.0f;
+    }
+    SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, k_alpha[sl]);
+    for (y = dst->y + 1.0f; y < dst->y + dst->h; y += step) {
+        SDL_FRect line = { dst->x, y, dst->w, 1.0f };
+        SDL_RenderFillRect(g_renderer, &line);
+    }
+    SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
+}
+
 static void present_frame(void) {
     AcConfig *c = Host_Config();
-    int w = 0, h = 0, ok = 0, is_wide = 0;
-    if (g_no_window || !g_renderer) {
+    int w = 0, h = 0, ok = 0, ok_hd = 0, is_wide = 0;
+
+    if (g_no_window) {
+        if (PsxHd_Gpu()) {
+            void *tex = NULL;
+            int tw = 0, th = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+            PsxGpu_DisplayTexture(&tex, &tw, &th, &sx, &sy, &sw, &sh);
+        }
+        return;
+    }
+    if (!g_renderer) {
         return;
     }
     if (c->lock_30fps && !c->smooth_60fps && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
         return;
     }
+    if (PsxHd_Gpu()) {
+        void *tex = NULL;
+        int tw = 0, th = 0, sx = 0, sy = 0, sw = 0, sh = 0;
+        if (PsxGpu_DisplayTexture(&tex, &tw, &th, &sx, &sy, &sw, &sh) && tex && sw > 0 && sh > 0) {
+            if (!g_gpu_pic || !g_gpu_wrap || g_gpu_pic_w != sw || g_gpu_pic_h != sh) {
+                SDL_PropertiesID props;
+                if (g_gpu_wrap) {
+                    SDL_DestroyTexture(g_gpu_wrap);
+                    g_gpu_wrap = NULL;
+                }
+                if (g_gpu_pic) {
+                    PsxHw_Release(g_gpu_pic);
+                    g_gpu_pic = NULL;
+                }
+                g_gpu_pic = PsxHw_Create(sw, sh);
+                g_gpu_pic_w = sw;
+                g_gpu_pic_h = sh;
+                if (g_gpu_pic) {
+                    props = SDL_CreateProperties();
+                    SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, g_gpu_pic);
+                    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);
+                    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_TARGET);
+                    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, sw);
+                    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, sh);
+                    g_gpu_wrap = SDL_CreateTextureWithProperties(g_renderer, props);
+                    SDL_DestroyProperties(props);
+                    if (g_gpu_wrap) {
+                        SDL_SetTextureBlendMode(g_gpu_wrap, SDL_BLENDMODE_NONE);
+                        SDL_SetTextureScaleMode(g_gpu_wrap, SDL_SCALEMODE_LINEAR);
+                    }
+                }
+            }
+            if (g_gpu_pic && g_gpu_wrap) {
+                SDL_FRect dst;
+                if (PsxHd_SharpenActive()) {
+                    PsxHw_Sharpen(tex, sx, sy, sw, sh, g_gpu_pic, PsxHd_SharpenActive());
+                } else {
+                    PsxHw_Copy(tex, sx, sy, sw, sh, g_gpu_pic);
+                }
+                is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
+                compute_dst_rect(sw, sh, is_wide, &dst);
+                SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
+                SDL_RenderClear(g_renderer);
+                SDL_RenderTexture(g_renderer, g_gpu_wrap, NULL, &dst);
+                draw_scanlines(&dst, c->scanlines);
+                if (Host_OverlayIsVisible()) {
+                    if (!g_ovl_tex) {
+                        g_ovl_tex = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                                      SDL_TEXTUREACCESS_STREAMING, 640, 480);
+                        if (g_ovl_tex) {
+                            SDL_SetTextureBlendMode(g_ovl_tex, SDL_BLENDMODE_BLEND);
+                            SDL_SetTextureScaleMode(g_ovl_tex, SDL_SCALEMODE_NEAREST);
+                        }
+                    }
+                    if (g_ovl_tex) {
+                        memset(g_ovl_buf, 0, sizeof(g_ovl_buf));
+                        Host_OverlayRenderArgb(g_ovl_buf, 640, 480);
+                        SDL_UpdateTexture(g_ovl_tex, NULL, g_ovl_buf, 640 * 4);
+                        SDL_RenderTexture(g_renderer, g_ovl_tex, NULL, &dst);
+                    }
+                }
+                SDL_RenderPresent(g_renderer);
+                return;
+            }
+        }
+    }
     if (PsxHd_On() && PsxGpu_ReadDisplayHd(NULL, &w, &h) && w > 0 && h > 0) {
         if (ensure_frame_buf((size_t)w * (size_t)h) &&
             PsxGpu_ReadDisplayHd(g_frame_buf, &w, &h) && w > 0 && h > 0) {
             ok = 1;
+            ok_hd = 1;
             is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
         }
     }
@@ -405,8 +560,6 @@ static void present_frame(void) {
         }
     }
     if (ok) {
-        int rw = 0, rh = 0;
-        float target_ar = is_wide ? (16.0f / 9.0f) : (4.0f / 3.0f);
         SDL_FRect dst;
 
         if (!g_texture || g_tex_w != w || g_tex_h != h) {
@@ -418,48 +571,15 @@ static void present_frame(void) {
             g_tex_w = w;
             g_tex_h = h;
         }
-        SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
-        if (rw > 0 && rh > 0) {
-            float win_ar = (float)rw / (float)rh;
-            if (win_ar > target_ar) {
-                dst.h = (float)rh;
-                dst.w = dst.h * target_ar;
-                dst.x = ((float)rw - dst.w) * 0.5f;
-                dst.y = 0.0f;
-            } else {
-                dst.w = (float)rw;
-                dst.h = dst.w / target_ar;
-                dst.x = 0.0f;
-                dst.y = ((float)rh - dst.h) * 0.5f;
-            }
-        } else {
-            dst.x = 0.0f;
-            dst.y = 0.0f;
-            dst.w = (float)w;
-            dst.h = (float)h;
-        }
+        compute_dst_rect(w, h, is_wide, &dst);
         if (g_texture) {
+            SDL_SetTextureScaleMode(g_texture, (ok_hd || h > 256) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
             Host_OverlayComposite(g_frame_buf, w, h);
             SDL_UpdateTexture(g_texture, NULL, g_frame_buf, w * 4);
             SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
             SDL_RenderClear(g_renderer);
             SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
-            if (c->scanlines > 0) {
-                static const Uint8 k_alpha[4] = { 0, 40, 80, 120 };
-                int sl = c->scanlines < 3 ? c->scanlines : 3;
-                float step = dst.h / 240.0f;
-                float y;
-                if (step < 2.0f) {
-                    step = 2.0f;
-                }
-                SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, k_alpha[sl]);
-                for (y = dst.y + 1.0f; y < dst.y + dst.h; y += step) {
-                    SDL_FRect line = { dst.x, y, dst.w, 1.0f };
-                    SDL_RenderFillRect(g_renderer, &line);
-                }
-                SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
-            }
+            draw_scanlines(&dst, c->scanlines);
             SDL_RenderPresent(g_renderer);
         }
     } else {
@@ -630,6 +750,13 @@ int main(int argc, char **argv) {
             force_portable = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
+        } else if (strcmp(argv[i], "--renderer") == 0 && i + 1 < argc) {
+            const char *r = argv[++i];
+            if (strcmp(r, "gpu") == 0) {
+                g_renderer_cli = 2;
+            } else if (strcmp(r, "soft") == 0) {
+                g_renderer_cli = 1;
+            }
         }
     }
     snprintf(portable_marker, sizeof(portable_marker), "%sportable.txt", exe_dir);
@@ -671,6 +798,18 @@ int main(int argc, char **argv) {
             cfg->custom_cutscenes = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
+        } else if (strcmp(argv[i], "--renderer") == 0 && i + 1 < argc) {
+            const char *r = argv[++i];
+            if (strcmp(r, "gpu") == 0) {
+                g_renderer_cli = 2;
+                cfg->gpu_renderer = 1;
+            } else if (strcmp(r, "soft") == 0) {
+                g_renderer_cli = 1;
+                cfg->gpu_renderer = 0;
+            } else {
+                fprintf(stderr, "[host] invalid --renderer value (expected gpu or soft): %s\n", r);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--movies") == 0) {
             g_force_movies = 1;
         } else if (strcmp(argv[i], "--skip-startup-movies") == 0) {
@@ -752,7 +891,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
@@ -782,11 +921,21 @@ int main(int argc, char **argv) {
     }
 
     if (g_no_window) {
-        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, g_renderer_cli == 2 ? "offscreen" : "dummy");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
             return 1;
+        }
+        if (g_renderer_cli == 2) {
+            g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+            if (g_gpu_dev && !PsxHw_Init(g_gpu_dev)) {
+                SDL_DestroyGPUDevice(g_gpu_dev);
+                g_gpu_dev = NULL;
+            }
+            if (!g_gpu_dev) {
+                printf("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
+            }
         }
     } else {
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
@@ -799,7 +948,30 @@ int main(int argc, char **argv) {
     if (!g_no_window) {
         g_window = SDL_CreateWindow("Armored Core PC", 960, 720, SDL_WINDOW_RESIZABLE);
         if (g_window) {
-            g_renderer = SDL_CreateRenderer(g_window, NULL);
+            if (g_renderer_cli != 1) {
+                g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+                if (!g_gpu_dev) {
+                    printf("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
+                } else if (!PsxHw_Init(g_gpu_dev)) {
+                    SDL_DestroyGPUDevice(g_gpu_dev);
+                    g_gpu_dev = NULL;
+                } else {
+                    g_renderer = SDL_CreateGPURenderer(g_gpu_dev, g_window);
+                    if (!g_renderer) {
+                        printf("[host] SDL_CreateGPURenderer failed (%s), falling back to software\n", SDL_GetError());
+                        PsxHw_Shutdown();
+                        SDL_DestroyGPUDevice(g_gpu_dev);
+                        g_gpu_dev = NULL;
+                    }
+                }
+            }
+            if (!g_renderer) {
+                g_renderer = SDL_CreateRenderer(g_window, NULL);
+            }
+            printf("[host] renderer: %s (gpu=%s)\n",
+                   g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none",
+                   g_gpu_dev && SDL_GetGPUDeviceDriver(g_gpu_dev) ? SDL_GetGPUDeviceDriver(g_gpu_dev) : "software");
+            fflush(stdout);
         }
     }
 

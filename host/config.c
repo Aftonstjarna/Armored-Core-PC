@@ -20,6 +20,7 @@ static int g_needs_write;
 
 enum {
     CFG_KEY_PORTABLE = 0,
+    CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_WIDE,
     CFG_KEY_PGXP,
@@ -82,6 +83,7 @@ void Host_ConfigDefaults(AcConfig *c) {
         return;
     }
     memset(c, 0, sizeof(*c));
+    c->gpu_renderer = 1;
     c->scale = 1;
     c->wide = 0;
     c->pgxp = 1;
@@ -169,6 +171,9 @@ int Host_ConfigLoad(void) {
 
         if (strcmp(key, "portable") == 0) {
             seen |= 1ULL << CFG_KEY_PORTABLE;
+        } else if (strcmp(key, "gpu_renderer") == 0) {
+            c->gpu_renderer = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_GPU_RENDERER;
         } else if (strcmp(key, "scale") == 0) {
             c->scale = clamp_int(atoi(val), 1, 8);
             seen |= 1ULL << CFG_KEY_SCALE;
@@ -300,6 +305,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
 
     fprintf(fp, "\n[Display]\n");
+    fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");
+    fprintf(fp, "gpu_renderer=%d\n", c->gpu_renderer ? 1 : 0);
     fprintf(fp, "# Resolution scale (1, 2, 3, 4, 6, 8)\n");
     fprintf(fp, "scale=%d\n", clamp_int(c->scale, 1, 8));
     fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9\n");
@@ -376,6 +383,7 @@ int Host_ConfigSave(void) {
 
 void Host_ConfigApply(void) {
     AcConfig *c = Host_Config();
+    PsxHd_SetGpu(c->gpu_renderer);
     PsxHd_SetScale(c->scale);
     PsxHd_SetWide(c->wide);
     PsxHd_SetPgxp(c->pgxp);

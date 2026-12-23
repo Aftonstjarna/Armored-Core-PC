@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
 #include "host/config.h"
 #include "host/host.h"
@@ -137,7 +138,7 @@ static int g_toast_timer;
 static int tab_row_count(int tab) {
     switch (tab) {
     case 0: return 4;  /* Resume, Portable Mode, Save Settings, Quit Game */
-    case 1: return 14; /* Resolution..Skip Startup FMVs, Skip Startup All, Skip All FMVs, Custom Cutscenes, Chase Camera */
+    case 1: return 15; /* Renderer, Resolution..Skip Startup FMVs, Skip Startup All, Skip All FMVs, Custom Cutscenes, Chase Camera */
     case 2: return 4;  /* Deadzone, Curve, Preset Analog, Preset Original */
     case 3: return 7;  /* Local IP, TCP Port, Host IP, Host, Join, Disconnect, Status */
     case 4: return 6;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop, Music Folder */
@@ -183,6 +184,10 @@ void Host_OverlayToggle(void) {
 
 int Host_OverlayIsOpen(void) {
     return g_open;
+}
+
+int Host_OverlayIsVisible(void) {
+    return g_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]));
 }
 
 int Host_OverlayIsEditing(void) {
@@ -269,24 +274,25 @@ static void adjust_row(int delta) {
     }
     if (g_tab == 1) {
         switch (g_row) {
-        case 0: adjust_scale(delta); return;
-        case 1: c->wide = !c->wide; break;
-        case 2: c->pgxp = !c->pgxp; break;
-        case 3:
+        case 0: c->gpu_renderer = !c->gpu_renderer; break;
+        case 1: adjust_scale(delta); return;
+        case 2: c->wide = !c->wide; break;
+        case 3: c->pgxp = !c->pgxp; break;
+        case 4:
             c->sharpen += delta * 10;
             if (c->sharpen < 0) c->sharpen = 0;
             if (c->sharpen > 100) c->sharpen = 100;
             break;
-        case 4: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 5: c->smooth_60fps = !c->smooth_60fps; break;
-        case 6: c->lock_30fps = !c->lock_30fps; break;
-        case 7: c->fullscreen = !c->fullscreen; break;
-        case 8: c->vsync = !c->vsync; break;
-        case 9: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
-        case 10: c->skip_startup_all = !c->skip_startup_all; break;
-        case 11: c->skip_fmvs = !c->skip_fmvs; break;
-        case 12: c->custom_cutscenes = !c->custom_cutscenes; break;
-        case 13: c->camera_step = (c->camera_step + delta + 5) % 5; break;
+        case 5: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case 6: c->smooth_60fps = !c->smooth_60fps; break;
+        case 7: c->lock_30fps = !c->lock_30fps; break;
+        case 8: c->fullscreen = !c->fullscreen; break;
+        case 9: c->vsync = !c->vsync; break;
+        case 10: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
+        case 11: c->skip_startup_all = !c->skip_startup_all; break;
+        case 12: c->skip_fmvs = !c->skip_fmvs; break;
+        case 13: c->custom_cutscenes = !c->custom_cutscenes; break;
+        case 14: c->camera_step = (c->camera_step + delta + 5) % 5; break;
         default: return;
         }
         g_dirty = 1;
@@ -535,10 +541,32 @@ static uint32_t blend_px(uint32_t dst, uint32_t src, int alpha256) {
     return (r << 16) | (g << 8) | b;
 }
 
-static void fill_rect(uint32_t *px, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int alpha256) {
+static uint32_t blend_px_argb(uint32_t dst, uint32_t src_rgb, int alpha256) {
+    uint32_t sa = alpha256 >= 256 ? 255u : (alpha256 < 0 ? 0u : (uint32_t)alpha256);
+    uint32_t da = (dst >> 24) & 0xFFu;
+    uint32_t da_scaled = (da * (255u - sa)) / 255u;
+    uint32_t oa = sa + da_scaled;
+    uint32_t dr, dg, db, sr, sg, sb, r, g, b;
+    if (oa == 0u) {
+        return 0u;
+    }
+    dr = (dst >> 16) & 0xFFu;
+    dg = (dst >> 8) & 0xFFu;
+    db = dst & 0xFFu;
+    sr = (src_rgb >> 16) & 0xFFu;
+    sg = (src_rgb >> 8) & 0xFFu;
+    sb = src_rgb & 0xFFu;
+    r = (sr * sa + dr * da_scaled) / oa;
+    g = (sg * sa + dg * da_scaled) / oa;
+    b = (sb * sa + db * da_scaled) / oa;
+    return (oa << 24) | (r << 16) | (g << 8) | b;
+}
+
+static void fill_rect(uint32_t *px, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int alpha256, int argb) {
     int x1 = x0 + rw;
     int y1 = y0 + rh;
     int x, y;
+    uint32_t opaque = argb ? (0xFF000000u | (col & 0xFFFFFFu)) : col;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > w) x1 = w;
@@ -546,22 +574,25 @@ static void fill_rect(uint32_t *px, int w, int h, int x0, int y0, int rw, int rh
     for (y = y0; y < y1; y++) {
         uint32_t *row = px + (size_t)y * (size_t)w;
         if (alpha256 >= 256) {
-            for (x = x0; x < x1; x++) row[x] = col;
+            for (x = x0; x < x1; x++) row[x] = opaque;
+        } else if (argb) {
+            for (x = x0; x < x1; x++) row[x] = blend_px_argb(row[x], col, alpha256);
         } else {
             for (x = x0; x < x1; x++) row[x] = blend_px(row[x], col, alpha256);
         }
     }
 }
 
-static void stroke_rect(uint32_t *px, int w, int h, int x0, int y0, int rw, int rh, int thick, uint32_t col) {
-    fill_rect(px, w, h, x0, y0, rw, thick, col, 256);
-    fill_rect(px, w, h, x0, y0 + rh - thick, rw, thick, col, 256);
-    fill_rect(px, w, h, x0, y0, thick, rh, col, 256);
-    fill_rect(px, w, h, x0 + rw - thick, y0, thick, rh, col, 256);
+static void stroke_rect(uint32_t *px, int w, int h, int x0, int y0, int rw, int rh, int thick, uint32_t col, int argb) {
+    fill_rect(px, w, h, x0, y0, rw, thick, col, 256, argb);
+    fill_rect(px, w, h, x0, y0 + rh - thick, rw, thick, col, 256, argb);
+    fill_rect(px, w, h, x0, y0, thick, rh, col, 256, argb);
+    fill_rect(px, w, h, x0 + rw - thick, y0, thick, rh, col, 256, argb);
 }
 
-static void draw_char(uint32_t *px, int w, int h, int x, int y, int s, char ch, uint32_t col) {
+static void draw_char(uint32_t *px, int w, int h, int x, int y, int s, char ch, uint32_t col, int argb) {
     int idx, ry, rx, sy, sx;
+    uint32_t out_col = argb ? (0xFF000000u | (col & 0xFFFFFFu)) : col;
     if (ch < 0x20 || ch > 0x7E) {
         ch = '?';
     }
@@ -577,18 +608,18 @@ static void draw_char(uint32_t *px, int w, int h, int x, int y, int s, char ch, 
                 for (sx = 0; sx < s; sx++) {
                     int pxx = x + rx * s + sx;
                     if (pxx < 0 || pxx >= w) continue;
-                    px[(size_t)py * (size_t)w + (size_t)pxx] = col;
+                    px[(size_t)py * (size_t)w + (size_t)pxx] = out_col;
                 }
             }
         }
     }
 }
 
-static void draw_text(uint32_t *px, int w, int h, int x, int y, int s, const char *txt, uint32_t col, int max_chars) {
+static void draw_text(uint32_t *px, int w, int h, int x, int y, int s, const char *txt, uint32_t col, int max_chars, int argb) {
     int i;
     if (!txt) return;
     for (i = 0; txt[i] != '\0' && (max_chars <= 0 || i < max_chars); i++) {
-        draw_char(px, w, h, x + i * 8 * s, y, s, txt[i], col);
+        draw_char(px, w, h, x + i * 8 * s, y, s, txt[i], col, argb);
     }
 }
 
@@ -605,20 +636,24 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
         break;
     case 1:
         switch (row) {
-        case 0: snprintf(label, lsz, "Resolution"); snprintf(val, vsz, "%dx", c->scale); break;
-        case 1: snprintf(label, lsz, "Aspect Ratio"); snprintf(val, vsz, c->wide ? "16:9" : "4:3"); break;
-        case 2: snprintf(label, lsz, "PGXP Geometry"); snprintf(val, vsz, c->pgxp ? "On" : "Off"); break;
-        case 3: snprintf(label, lsz, "Sharpening"); snprintf(val, vsz, "%d%%", c->sharpen); break;
-        case 4: snprintf(label, lsz, "Scanlines"); snprintf(val, vsz, "%s", k_scanline_names[c->scanlines & 3]); break;
-        case 5: snprintf(label, lsz, "60 FPS Smooth"); snprintf(val, vsz, c->smooth_60fps ? "On" : "Off"); break;
-        case 6: snprintf(label, lsz, "Lock 30 FPS"); snprintf(val, vsz, c->lock_30fps ? "On" : "Off"); break;
-        case 7: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
-        case 8: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
-        case 9: snprintf(label, lsz, "Skip Startup FMVs"); snprintf(val, vsz, c->skip_startup_fmvs ? "On" : "Off"); break;
-        case 10: snprintf(label, lsz, "Skip Startup All"); snprintf(val, vsz, c->skip_startup_all ? "On" : "Off"); break;
-        case 11: snprintf(label, lsz, "Skip All FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
-        case 12: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
-        case 13: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
+        case 0:
+            snprintf(label, lsz, "Renderer");
+            snprintf(val, vsz, "%s", PsxHd_Gpu() ? "Vulkan" : (c->gpu_renderer ? "Soft (N/A)" : "Software"));
+            break;
+        case 1: snprintf(label, lsz, "Resolution"); snprintf(val, vsz, "%dx", c->scale); break;
+        case 2: snprintf(label, lsz, "Aspect Ratio"); snprintf(val, vsz, c->wide ? "16:9" : "4:3"); break;
+        case 3: snprintf(label, lsz, "PGXP Geometry"); snprintf(val, vsz, c->pgxp ? "On" : "Off"); break;
+        case 4: snprintf(label, lsz, "Sharpening"); snprintf(val, vsz, "%d%%", c->sharpen); break;
+        case 5: snprintf(label, lsz, "Scanlines"); snprintf(val, vsz, "%s", k_scanline_names[c->scanlines & 3]); break;
+        case 6: snprintf(label, lsz, "60 FPS Smooth"); snprintf(val, vsz, c->smooth_60fps ? "On" : "Off"); break;
+        case 7: snprintf(label, lsz, "Lock 30 FPS"); snprintf(val, vsz, c->lock_30fps ? "On" : "Off"); break;
+        case 8: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
+        case 9: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
+        case 10: snprintf(label, lsz, "Skip Startup FMVs"); snprintf(val, vsz, c->skip_startup_fmvs ? "On" : "Off"); break;
+        case 11: snprintf(label, lsz, "Skip Startup All"); snprintf(val, vsz, c->skip_startup_all ? "On" : "Off"); break;
+        case 12: snprintf(label, lsz, "Skip All FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
+        case 13: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
+        case 14: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
         }
         break;
     case 2:
@@ -717,7 +752,7 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
     }
 }
 
-void Host_OverlayComposite(uint32_t *px, int w, int h) {
+static void render_overlay(uint32_t *px, int w, int h, int argb) {
     int s;
     const uint32_t col_bg = 0x0B0E14u;
     const uint32_t col_panel = 0x141923u;
@@ -744,9 +779,9 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
         px0 = (w - pw) / 2;
         py0 = (h - ph) / 2;
 
-        fill_rect(px, w, h, 0, 0, w, h, col_bg, 200);
-        fill_rect(px, w, h, px0, py0, pw, ph, col_panel, 245);
-        stroke_rect(px, w, h, px0, py0, pw, ph, s, col_border);
+        fill_rect(px, w, h, 0, 0, w, h, col_bg, 200, argb);
+        fill_rect(px, w, h, px0, py0, pw, ph, col_panel, 245, argb);
+        stroke_rect(px, w, h, px0, py0, pw, ph, s, col_border, argb);
 
         /* Tab bar */
         tab_w = pw / OVL_TAB_COUNT;
@@ -757,22 +792,22 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
             int lbl_px = (int)strlen(k_tab_short[i]) * 8 * s;
             int lx = tx + (tw - lbl_px) / 2;
             if (active) {
-                fill_rect(px, w, h, tx, py0, tw, 18 * s, col_amber, 256);
+                fill_rect(px, w, h, tx, py0, tw, 18 * s, col_amber, 256, argb);
             }
-            draw_text(px, w, h, lx, py0 + 5 * s, s, k_tab_short[i], active ? col_bg : col_muted, 0);
+            draw_text(px, w, h, lx, py0 + 5 * s, s, k_tab_short[i], active ? col_bg : col_muted, 0, argb);
         }
-        fill_rect(px, w, h, px0, py0 + 18 * s, pw, s, col_border, 256);
+        fill_rect(px, w, h, px0, py0 + 18 * s, pw, s, col_border, 256, argb);
 
         /* Tab heading */
         if (g_tab == 6 && Host_AchCount() > 0) {
             char heading[64];
             snprintf(heading, sizeof(heading), "Achievements  %d/%d (%d%%)",
                      Host_AchUnlockedCount(), Host_AchCount(), Host_AchPercent());
-            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, heading, col_amber, 36);
+            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, heading, col_amber, 36, argb);
         } else {
-            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0);
+            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0, argb);
         }
-        fill_rect(px, w, h, px0 + 10 * s, py0 + 36 * s, pw - 20 * s, s, col_border, 160);
+        fill_rect(px, w, h, px0 + 10 * s, py0 + 36 * s, pw - 20 * s, s, col_border, 160, argb);
 
         /* Scrollable rows */
         list_y = py0 + 42 * s;
@@ -791,16 +826,16 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
 
             get_row_text(g_tab, r, lbl, sizeof(lbl), val, sizeof(val));
             if (sel) {
-                fill_rect(px, w, h, px0 + 6 * s, ry, pw - 12 * s, row_h - s, col_amber, 220);
+                fill_rect(px, w, h, px0 + 6 * s, ry, pw - 12 * s, row_h - s, col_amber, 220, argb);
             }
-            draw_text(px, w, h, px0 + 10 * s, ry + 2 * s, s, lbl, sel ? col_bg : col_text, 20);
+            draw_text(px, w, h, px0 + 10 * s, ry + 2 * s, s, lbl, sel ? col_bg : col_text, 20, argb);
             if (val[0]) {
                 int vlen = (int)strlen(val);
                 int max_v = (pw / (8 * s)) - (int)strlen(lbl) - 4;
                 if (max_v < 8) max_v = 8;
                 if (vlen > max_v) vlen = max_v;
                 draw_text(px, w, h, px0 + pw - 10 * s - vlen * 8 * s, ry + 2 * s, s,
-                          val, sel ? col_bg : col_muted, max_v);
+                          val, sel ? col_bg : col_muted, max_v, argb);
             }
         }
 
@@ -810,16 +845,16 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
             int unlocked = 0;
             Host_AchInfo(g_row, &t, &d, &unlocked);
             if (d && d[0]) {
-                fill_rect(px, w, h, px0 + 6 * s, py0 + ph - 30 * s, pw - 12 * s, s, col_border, 140);
-                draw_text(px, w, h, px0 + 10 * s, py0 + ph - 26 * s, s, d, col_text, 36);
+                fill_rect(px, w, h, px0 + 6 * s, py0 + ph - 30 * s, pw - 12 * s, s, col_border, 140, argb);
+                draw_text(px, w, h, px0 + 10 * s, py0 + ph - 26 * s, s, d, col_text, 36, argb);
             }
         }
 
         /* Footer */
-        fill_rect(px, w, h, px0, py0 + ph - 16 * s, pw, s, col_border, 256);
+        fill_rect(px, w, h, px0, py0 + ph - 16 * s, pw, s, col_border, 256, argb);
         draw_text(px, w, h, px0 + 10 * s, py0 + ph - 12 * s, s,
                   g_edit_mode ? "Type/UpDn Enter:OK Esc:Cancel" : "L1/R1:Tab Enter:Set Esc:Close",
-                  col_muted, 36);
+                  col_muted, 36, argb);
     }
 
     if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
@@ -831,9 +866,17 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
             tw = w - 16 * s;
             tx = 8 * s;
         }
-        fill_rect(px, w, h, tx, ty, tw, th, col_panel, 235);
-        stroke_rect(px, w, h, tx, ty, tw, th, s, col_amber);
-        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, col_amber, 22);
-        draw_text(px, w, h, tx + 6 * s, ty + 15 * s, s, g_toast_desc, col_text, 22);
+        fill_rect(px, w, h, tx, ty, tw, th, col_panel, 235, argb);
+        stroke_rect(px, w, h, tx, ty, tw, th, s, col_amber, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, col_amber, 22, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 15 * s, s, g_toast_desc, col_text, 22, argb);
     }
+}
+
+void Host_OverlayComposite(uint32_t *px, int w, int h) {
+    render_overlay(px, w, h, 0);
+}
+
+void Host_OverlayRenderArgb(uint32_t *px, int w, int h) {
+    render_overlay(px, w, h, 1);
 }

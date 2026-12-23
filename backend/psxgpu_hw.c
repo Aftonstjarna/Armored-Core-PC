@@ -404,11 +404,11 @@ static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int 
         }
         emit(x, c->s, 0, &sc, v, n);
         for (i = 0; i < n; i++) {
-            v[i].par[2] ^= F_PASS(1) ^ F_PASS(2);
+            v[i].par[2] = (v[i].par[2] ^ (F_PASS(1) ^ F_PASS(2))) | F_ABR(c->abr & 3);
         }
     } else {
         for (i = 0; i < n; i++) {
-            v[i].par[2] |= F_PASS(2);
+            v[i].par[2] |= F_PASS(2) | F_ABR(c->abr & 3);
         }
     }
     emit(x, c->s, 1 + c->abr, &sc, v, n);
