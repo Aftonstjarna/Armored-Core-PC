@@ -6,9 +6,10 @@
 #include "host/host.h"
 #include "psyq/libapi.h"
 #include "psyq/libpress.h"
+#include "psyq/ps1mem.h"
 #include "psyq/psyq_log.h"
 
-#define MAX_EVENTS 16
+#define MAX_EVENTS 64
 
 typedef struct {
     int used;
@@ -165,7 +166,7 @@ long StopCARD(void) { return 1; }
 void _bu_init(void) {}
 long _card_clear(long chan) {
     (void)chan;
-    DeliverEvent(0xF0000011ul, 0x100);
+    DeliverEvent(0xF0000011ul, 4);
     return 1;
 }
 
@@ -181,23 +182,21 @@ void *DMACallback(int dma, void (*func)(void)) {
     return NULL;
 }
 
-/* Low-window bump/free allocator (2 MB inside image BSS, below 2 GB) so 32-bit pointers stay valid. */
-#define AC_HEAP_SIZE (2 * 1024 * 1024)
+/* Low-window bump/free allocator (2 MB in Ps1_Heap, sharing Ps1_Ram's 16 MB OT link window). */
 typedef struct HeapHdr {
     size_t size;
     int used;
     struct HeapHdr *next;
 } HeapHdr;
 
-static unsigned char g_heap[AC_HEAP_SIZE] __attribute__((aligned(16)));
 static HeapHdr *g_heap_head;
 
 static void heap_init(void) {
     if (g_heap_head) {
         return;
     }
-    g_heap_head = (HeapHdr *)g_heap;
-    g_heap_head->size = AC_HEAP_SIZE - sizeof(HeapHdr);
+    g_heap_head = (HeapHdr *)Ps1_Heap;
+    g_heap_head->size = PS1_HEAP_SIZE - sizeof(HeapHdr);
     g_heap_head->used = 0;
     g_heap_head->next = NULL;
 }
