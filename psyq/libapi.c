@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "host/host.h"
+#include "host/sio_lan.h"
 #include "psyq/libapi.h"
 #include "psyq/libpress.h"
 #include "psyq/ps1mem.h"
@@ -78,6 +79,7 @@ int DisableEvent(int event) {
 
 int TestEvent(int event) {
     int i = event - 1;
+    Host_SioPoll(0);
     if (i < 0 || i >= MAX_EVENTS || !g_events[i].used) {
         return 0;
     }

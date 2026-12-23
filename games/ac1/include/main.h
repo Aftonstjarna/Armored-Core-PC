@@ -20,6 +20,7 @@ void Ac1_RelocateFdat202(void);
 void Ac1_RelocateFdat000(void);
 void Ac1_RelocateFdat140(void);
 void Ac1_RelocateMission(u8 mission_id);
+void Ac1_RelocateLinkStage(u8 stage_id);
 s32 func_8004C340(void);
 s32 Ac1_RunModeOverlay(s32 mode);
 struct Obj80039D18;
@@ -198,7 +199,11 @@ s32 GetRCnt(s32 arg0);
 #endif
 u32 *func_80016190(s32 arg0);
 void func_80016328(Obj8001654C *arg0, u32 *arg1, s32 arg2);
+#ifdef AC_NATIVE
+s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2);
+#else
 s32 func_800309A8(u32 arg0, u32 arg1, u32 arg2); /* fork: returns the queried value; unsigned arguments */
+#endif
 s32 func_80016A3C(Obj80016A3C *arg0);
 extern Obj80016A3C D_8004A268[];
 #ifndef AC_NATIVE

@@ -30,6 +30,14 @@ EXTRA_SYMS = {
     "f204_gCdSyncCb": 0x800893D0 & 0x1FFFFF,
     "f204_gMsnNodes": 0x801A4C68 & 0x1FFFFF,
     "f204_gMsnActors": 0x801AB748 & 0x1FFFFF,
+    # Named overlay symbols from decomp configs/USA/c_syms.fdat203.txt.
+    "f203_gRenderGlobal": 0x8019D960 & 0x1FFFFF,
+    "f203_gHeapTop": 0x8019B488 & 0x1FFFFF,
+    "f203_gMission": 0x8019B480 & 0x1FFFFF,
+    "f203_gCdSyncCb": 0x800895CC & 0x1FFFFF,
+    "f203_gLinkWord8C": 0x8004A28C & 0x1FFFFF,
+    "f203_gLinkWord98": 0x8004A298 & 0x1FFFFF,
+    "f203_gLinkWord9C": 0x8004A29C & 0x1FFFFF,
 }
 
 

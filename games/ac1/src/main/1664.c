@@ -1,5 +1,6 @@
 #include "common.h"
 #include "main.h"
+#include "host/sio_lan.h"
 #include "psyq_gte_types.h"
 #include "gte.h"
 
@@ -2088,6 +2089,14 @@ void func_80016220(void) {
 s32 func_80016278(s32 arg0) {
     volatile s32 *counter;
 
+#ifdef AC_NATIVE
+    {
+        int ticks = Host_SioSpinTick();
+        if (ticks > 0) {
+            D_80049F94 += ticks;
+        }
+    }
+#endif
     counter = &D_80049F94;
     return *counter - arg0;
 }
@@ -2102,6 +2111,9 @@ s32 func_8001628C(void) {
 s32 func_800162A0(s32 arg0) {
     s32 diff;
 
+#ifdef AC_NATIVE
+    Host_SioPoll(1);
+#endif
     diff = GetRCnt(0xF2000001) - arg0;
     if (diff < 0) {
         diff += 0x10000;
@@ -3533,9 +3545,11 @@ INCLUDE_ASM("asm/USA/main/nonmatchings/1664", get_tmd_addr);
 INCLUDE_ASM("asm/USA/main/nonmatchings/1664", unpack_packet);
 
 void func_80030368(void) {
+#ifndef AC_NATIVE
     EnterCriticalSection();
     AddDrv(&D_80039C0C);
     ExitCriticalSection();
+#endif
 }
 
 void func_800303A0(void) {
@@ -3708,6 +3722,11 @@ INCLUDE_RODATA("asm/USA/main/nonmatchings/1664", D_80011E14);
    its divisions carry the assembler's checks (UNIT_EXPAND_DIV in build_ac.py). In the DTR/RTS case retail keeps the
    shadow's address in a register to a store at the join: the code-less boundary `(u8)v & 0x100` resets both the
    pointer and b's copy, so CSE forgets them at the join; the copy then outranks b and the pointer in global alloc. */
+#ifdef AC_NATIVE
+s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2) {
+    return Host_SioControl(arg0, arg1, arg2);
+}
+#else
 s32 func_800309A8(u32 arg0, u32 arg1, u32 arg2) {
     s32 r;
     s32 v;
@@ -3865,6 +3884,7 @@ s32 func_800309A8(u32 arg0, u32 arg1, u32 arg2) {
     }
     return r;
 }
+#endif
 
 /* The link driver's interrupt test (the first function of its node in D_80039BDC): returns 0 unless the serial
    interrupt (0x100) is both raised and enabled in the interrupt status and mask words at D_80039BEC. With it, and a

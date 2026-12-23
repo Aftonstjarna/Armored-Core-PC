@@ -10,6 +10,7 @@
 #include "host/card.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/sio_lan.h"
 #include "psyq/ps1mem.h"
 #include "psyq/psyq_vblank.h"
 
@@ -46,6 +47,7 @@ void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     fflush(stdout);
     Host_InputShutdown();
+    Host_SioShutdown();
     Host_AudioClose();
     Host_PakClose();
     if (g_texture) {
@@ -141,6 +143,7 @@ void Host_VBlank(void) {
         }
     }
     g_vblank_count++;
+    Host_SioPoll(0);
     Psyq_VBlank();
     Host_AudioFeed();
     pump_events();
@@ -273,6 +276,18 @@ int main(int argc, char **argv) {
             g_fast = 1;
         } else if (strcmp(argv[i], "--split-pads") == 0) {
             split_pads = 1;
+        } else if (strcmp(argv[i], "--lan-host") == 0) {
+            int port = HOST_SIO_DEFAULT_PORT;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                port = atoi(argv[++i]);
+            }
+            if (Host_SioConfigureHost(port) != 0) {
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--lan-join") == 0 && i + 1 < argc) {
+            if (Host_SioConfigureJoin(argv[++i]) != 0) {
+                return 1;
+            }
         } else if (strcmp(argv[i], "--vblanks") == 0 && i + 1 < argc) {
             g_max_vblanks = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--shot-dir") == 0 && i + 1 < argc) {
@@ -280,7 +295,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

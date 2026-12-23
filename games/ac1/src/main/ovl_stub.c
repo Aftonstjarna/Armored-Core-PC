@@ -5,6 +5,7 @@
 #include "common.h"
 #include "host/card.h"
 #include "host/host.h"
+#include "host/sio_lan.h"
 #include "main.h"
 #include "psyq/libapi.h"
 
@@ -30,8 +31,11 @@ char *func_8002A470(char *dst, char *src) {
     return strcpy(dst, src);
 }
 
-/* Virtual memory-card / SIO open(): bu00:/bu10: go to host/card.c, others return -1. */
+/* Virtual memory-card / SIO open(): sio: goes to host/sio_lan.c, bu00:/bu10: go to host/card.c. */
 int psyq_open(const char *path, int flags) {
+    if (path && strncmp(path, "sio:", 4) == 0) {
+        return Host_SioOpen(path, flags);
+    }
     return Host_CardOpen(path, flags);
 }
 
@@ -58,14 +62,24 @@ s32 func_80029AD0(s32 ev) {
 }
 
 s32 func_80029B70(s32 fd, u8 *buf, s32 len) {
+    if (Host_SioIsFd(fd)) {
+        return Host_SioRead(fd, buf, len);
+    }
     return Host_CardRead(fd, buf, len);
 }
 
 s32 func_80029B80(s32 fd, const u8 *buf, s32 len) {
+    if (Host_SioIsFd(fd)) {
+        return Host_SioWrite(fd, buf, len);
+    }
     return Host_CardWrite(fd, buf, len);
 }
 
 void func_80029B90(s32 fd) {
+    if (Host_SioIsFd(fd)) {
+        Host_SioClose(fd);
+        return;
+    }
     Host_CardClose(fd);
 }
 
@@ -141,6 +155,15 @@ void Ac1_RelocateFdat094(void);
 void Ac1_RelocateFdat096(void);
 void Ac1_RelocateFdat098(void);
 void Ac1_RelocateFdat120(void);
+
+/* Forward declarations for compiled Link VS (LAN) overlays. */
+void Ac1_RelocateFdat203(void);
+void Ac1_RelocateFdat180(void);
+void Ac1_RelocateFdat182(void);
+void Ac1_RelocateFdat184(void);
+void Ac1_RelocateFdat186(void);
+void Ac1_RelocateFdat188(void);
+s32 f203_func_8004BF94(void);
 
 /* Forward declarations for compiled VS overlays. */
 void Ac1_RelocateFdat204(void);
@@ -225,6 +248,31 @@ void Ac1_RelocateMission(u8 mission_id) {
     } else {
         printf("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
         fflush(stdout);
+    }
+}
+
+/* Link VS arena overlay relocations (FDAT_180..FDAT_188). */
+void Ac1_RelocateLinkStage(u8 stage_id) {
+    switch (stage_id) {
+    case 0x5A:
+        Ac1_RelocateFdat180();
+        break;
+    case 0x5B:
+        Ac1_RelocateFdat182();
+        break;
+    case 0x5C:
+        Ac1_RelocateFdat184();
+        break;
+    case 0x5D:
+        Ac1_RelocateFdat186();
+        break;
+    case 0x5E:
+        Ac1_RelocateFdat188();
+        break;
+    default:
+        printf("[ac1] WARNING: link VS stage overlay 0x%02X not yet compiled\n", (unsigned)stage_id);
+        fflush(stdout);
+        break;
     }
 }
 
@@ -479,7 +527,7 @@ void Ac1_SwapKeymaps(void) {
     s_keymap_init[1] = tmp;
 }
 
-/* Mode overlays: FDAT_202 (mode 0) runs missions; FDAT_204 (mode 2) runs split-screen 2P VS. */
+/* Mode overlays: FDAT_202 (mode 0) missions; FDAT_203 (mode 1) LAN link VS; FDAT_204 (mode 2) split-screen VS. */
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
     if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
@@ -487,6 +535,12 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         fflush(stdout);
         Ac1_RelocateFdat202();
         return func_8004C340();
+    }
+    if (mode == 1 && mission_id >= 0x5A && mission_id <= 0x5E) {
+        printf("[ac1] launching FDAT_203 (link VS stage 0x%02X)\n", (unsigned)mission_id);
+        fflush(stdout);
+        Ac1_RelocateFdat203();
+        return f203_func_8004BF94();
     }
     if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
         printf("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X)\n", (unsigned)mission_id);

@@ -1,0 +1,823 @@
+#include "host/sio_lan.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "psyq/libapi.h"
+
+extern void psyq_srand(unsigned int seed);
+
+#define SIO_MSG_CTRL      0x01u
+#define SIO_MSG_DATA      0x02u
+#define SIO_MSG_RX_GRANT  0x03u
+#define SIO_MSG_RX_CANCEL 0x04u
+
+#define SIO_FD_WRITE      0x4001
+#define SIO_FD_READ_ASYNC 0x4002
+#define SIO_FD_READ_SYNC  0x4003
+
+#define SIO_RING_SIZE 4096u
+#define SIO_EV_CLASS  0xF000000Bul
+#define SIO_EV_RXDONE 0x400
+#define SIO_EV_ERROR  0x8000
+#define SIO_EV_ABORT  0x100
+
+#define SIO_CLOCK_BASE 0x1FA400u
+
+typedef enum {
+    SIO_MODE_OFF = 0,
+    SIO_MODE_HOST,
+    SIO_MODE_JOIN,
+} SioMode;
+
+typedef int32_t (*SioPollCb)(int32_t dir, int32_t count);
+
+static SioMode g_mode = SIO_MODE_OFF;
+static int g_port = HOST_SIO_DEFAULT_PORT;
+static char g_join_host[256];
+static int g_listen_fd = -1;
+static int g_peer_fd = -1;
+static int g_connecting = 0;
+static int g_connected = 0;
+static uint64_t g_last_connect_try_ms = 0;
+static uint64_t g_last_tick_ms = 0;
+
+/* Local/peer serial control state (RTS/DTR/CTS/mode/baud). */
+static uint8_t g_local_dtr = 0;
+static uint8_t g_local_rts = 0;
+static uint8_t g_peer_rts = 0;
+static uint8_t g_peer_rts_latched = 0;
+static int g_peer_rx_credits = 0;
+static uint16_t g_sio_mode = 0xCEu;
+static uint32_t g_sio_baud = SIO_CLOCK_BASE / 0xD8u;
+static uint8_t g_sio_charlen = 8u;
+static SioPollCb g_poll_cb = NULL;
+static int g_trace = -1;
+
+static int trace_on(void) {
+    if (g_trace < 0) {
+        const char *e = getenv("AC_SIO_TRACE");
+        g_trace = (e && e[0] && e[0] != '0') ? 1 : 0;
+    }
+    return g_trace;
+}
+
+/* Framed TCP receive decoder state. */
+static uint8_t g_hdr_buf[2];
+static int g_hdr_pos = 0;
+static uint8_t g_frame_type = 0;
+static int g_frame_len = 0;
+static int g_frame_pos = 0;
+static uint8_t g_frame_buf[256];
+
+/* Incoming serial byte ring buffer. */
+static uint8_t g_rx_ring[SIO_RING_SIZE];
+static size_t g_rx_head = 0;
+static size_t g_rx_tail = 0;
+static size_t g_rx_count = 0;
+
+/* Pending non-blocking "sio:" read state. */
+static uint8_t *g_rx_pending_buf = NULL;
+static int g_rx_pending_len = 0;
+
+static uint64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000ull);
+}
+
+static void set_nonblock(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+}
+
+static void set_nodelay(int fd) {
+    int one = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+}
+
+static void ring_reset(void) {
+    g_rx_head = 0;
+    g_rx_tail = 0;
+    g_rx_count = 0;
+}
+
+static void ring_push(const uint8_t *src, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (g_rx_count >= SIO_RING_SIZE) {
+            /* Drop oldest byte if peer floods faster than game reads. */
+            g_rx_tail = (g_rx_tail + 1u) % SIO_RING_SIZE;
+            g_rx_count--;
+        }
+        g_rx_ring[g_rx_head] = src[i];
+        g_rx_head = (g_rx_head + 1u) % SIO_RING_SIZE;
+        g_rx_count++;
+    }
+}
+
+static int ring_pop(uint8_t *dst, int n) {
+    int i;
+    if (n <= 0 || g_rx_count < (size_t)n) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        dst[i] = g_rx_ring[g_rx_tail];
+        g_rx_tail = (g_rx_tail + 1u) % SIO_RING_SIZE;
+        g_rx_count--;
+    }
+    return n;
+}
+
+static void frame_decoder_reset(void) {
+    g_hdr_pos = 0;
+    g_frame_type = 0;
+    g_frame_len = 0;
+    g_frame_pos = 0;
+}
+
+static void disconnect_peer(const char *reason) {
+    int had_rx = (g_rx_pending_buf != NULL);
+    if (g_peer_fd >= 0) {
+        close(g_peer_fd);
+        g_peer_fd = -1;
+    }
+    if (g_connected) {
+        printf("[sio-lan] peer disconnected (%s)\n", reason ? reason : "closed");
+        fflush(stdout);
+    }
+    g_connecting = 0;
+    g_connected = 0;
+    g_peer_rts = 0;
+    g_peer_rts_latched = 0;
+    g_peer_rx_credits = 0;
+    g_rx_pending_buf = NULL;
+    g_rx_pending_len = 0;
+    ring_reset();
+    frame_decoder_reset();
+    if (had_rx) {
+        DeliverEvent(SIO_EV_CLASS, SIO_EV_ERROR);
+    }
+}
+
+static int send_raw_all(const uint8_t *buf, int len) {
+    int sent = 0;
+    int poll_count = 0;
+
+    while (sent < len) {
+        ssize_t n;
+        if (!g_connected || g_peer_fd < 0) {
+            return -1;
+        }
+        n = send(g_peer_fd, buf + sent, (size_t)(len - sent), MSG_NOSIGNAL);
+        if (n > 0) {
+            sent += (int)n;
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            if (g_poll_cb && g_poll_cb(2, poll_count++) == 0) {
+                DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
+                return -1;
+            }
+            struct pollfd pfd;
+            pfd.fd = g_peer_fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            (void)poll(&pfd, 1, 1);
+            continue;
+        }
+        disconnect_peer("send error");
+        return -1;
+    }
+    return sent;
+}
+
+static void send_ctrl_rts(uint8_t rts, uint8_t manual) {
+    uint8_t pkt[3];
+    if (!g_connected || g_peer_fd < 0) {
+        return;
+    }
+    pkt[0] = SIO_MSG_CTRL;
+    pkt[1] = 1u;
+    pkt[2] = (rts ? 1u : 0u) | ((rts && manual) ? 2u : 0u);
+    if (trace_on()) {
+        fprintf(stderr, "[sio-trace] TX CTRL rts=%u manual=%u\n",
+                (unsigned)(rts ? 1u : 0u), (unsigned)((rts && manual) ? 1u : 0u));
+    }
+    (void)send_raw_all(pkt, 3);
+}
+
+static void send_rx_grant(uint16_t len) {
+    uint8_t pkt[4];
+    if (!g_connected || g_peer_fd < 0 || len == 0) {
+        return;
+    }
+    pkt[0] = SIO_MSG_RX_GRANT;
+    pkt[1] = 2u;
+    pkt[2] = (uint8_t)(len & 0xFFu);
+    pkt[3] = (uint8_t)((len >> 8) & 0xFFu);
+    if (trace_on()) {
+        fprintf(stderr, "[sio-trace] TX RX_GRANT len=%u\n", (unsigned)len);
+    }
+    (void)send_raw_all(pkt, 4);
+}
+
+static void send_rx_cancel(void) {
+    uint8_t pkt[3];
+    if (!g_connected || g_peer_fd < 0) {
+        return;
+    }
+    pkt[0] = SIO_MSG_RX_CANCEL;
+    pkt[1] = 1u;
+    pkt[2] = 0u;
+    if (trace_on()) {
+        fprintf(stderr, "[sio-trace] TX RX_CANCEL\n");
+    }
+    (void)send_raw_all(pkt, 3);
+}
+
+static void try_complete_async_rx(void) {
+    if (g_rx_pending_buf != NULL && g_rx_pending_len > 0 &&
+        g_rx_count >= (size_t)g_rx_pending_len) {
+        uint8_t *dst = g_rx_pending_buf;
+        int n = g_rx_pending_len;
+        g_rx_pending_buf = NULL;
+        g_rx_pending_len = 0;
+        (void)ring_pop(dst, n);
+        if (g_local_rts != 0) {
+            g_local_rts = 0;
+            send_ctrl_rts(0, 0);
+        }
+        DeliverEvent(SIO_EV_CLASS, SIO_EV_RXDONE);
+    }
+}
+
+static void set_local_rts(uint8_t rts, uint8_t manual) {
+    uint8_t v = rts ? 1u : 0u;
+    if (g_local_rts != v || (v && manual)) {
+        g_local_rts = v;
+        send_ctrl_rts(v, manual);
+    }
+}
+
+static void start_join_connect(void) {
+    struct addrinfo hints, *res = NULL, *it;
+    char port_str[16];
+    int fd = -1;
+    int rc;
+
+    if (g_peer_fd >= 0) {
+        return;
+    }
+    g_last_connect_try_ms = now_ms();
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    snprintf(port_str, sizeof(port_str), "%d", g_port);
+
+    if (getaddrinfo(g_join_host, port_str, &hints, &res) != 0 || !res) {
+        return;
+    }
+    for (it = res; it != NULL; it = it->ai_next) {
+        fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+        if (fd < 0) {
+            continue;
+        }
+        set_nonblock(fd);
+        set_nodelay(fd);
+        rc = connect(fd, it->ai_addr, it->ai_addrlen);
+        if (rc == 0) {
+            g_peer_fd = fd;
+            g_connecting = 0;
+            g_connected = 1;
+            g_peer_rts = 0;
+            g_peer_rts_latched = 0;
+            g_peer_rx_credits = 0;
+            ring_reset();
+            frame_decoder_reset();
+            printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
+            fflush(stdout);
+            if (g_local_rts) {
+                send_ctrl_rts(g_local_rts, 0);
+            }
+            if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
+                send_rx_grant((uint16_t)g_rx_pending_len);
+            }
+            freeaddrinfo(res);
+            return;
+        }
+        if (errno == EINPROGRESS) {
+            g_peer_fd = fd;
+            g_connecting = 1;
+            g_connected = 0;
+            freeaddrinfo(res);
+            return;
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+}
+
+int Host_SioConfigureHost(int port) {
+    struct sockaddr_in addr;
+    int fd;
+    int one = 1;
+
+    Host_SioShutdown();
+    g_port = (port > 0 && port <= 65535) ? port : HOST_SIO_DEFAULT_PORT;
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        fprintf(stderr, "[sio-lan] failed to create listening socket: %s\n", strerror(errno));
+        return -1;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    set_nonblock(fd);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons((uint16_t)g_port);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        fprintf(stderr, "[sio-lan] bind port %d failed: %s\n", g_port, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (listen(fd, 1) != 0) {
+        fprintf(stderr, "[sio-lan] listen failed: %s\n", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    g_listen_fd = fd;
+    g_mode = SIO_MODE_HOST;
+    psyq_srand((unsigned int)time(NULL) ^ ((unsigned int)getpid() << 4) ^ 0x13579BDFu);
+    printf("[sio-lan] hosting on TCP port %d (waiting for peer)\n", g_port);
+    fflush(stdout);
+    return 0;
+}
+
+int Host_SioConfigureJoin(const char *host_port) {
+    const char *colon;
+
+    Host_SioShutdown();
+    if (!host_port || !host_port[0]) {
+        return -1;
+    }
+    colon = strrchr(host_port, ':');
+    if (colon && colon != host_port) {
+        size_t hlen = (size_t)(colon - host_port);
+        int parsed = atoi(colon + 1);
+        if (hlen >= sizeof(g_join_host)) {
+            hlen = sizeof(g_join_host) - 1u;
+        }
+        memcpy(g_join_host, host_port, hlen);
+        g_join_host[hlen] = '\0';
+        g_port = (parsed > 0 && parsed <= 65535) ? parsed : HOST_SIO_DEFAULT_PORT;
+    } else {
+        snprintf(g_join_host, sizeof(g_join_host), "%s", host_port);
+        g_port = HOST_SIO_DEFAULT_PORT;
+    }
+    g_mode = SIO_MODE_JOIN;
+    psyq_srand((unsigned int)time(NULL) ^ ((unsigned int)getpid() << 4) ^ 0x2468ACE1u);
+    printf("[sio-lan] joining %s:%d\n", g_join_host, g_port);
+    fflush(stdout);
+    start_join_connect();
+    return 0;
+}
+
+int Host_SioIsEnabled(void) {
+    return g_mode != SIO_MODE_OFF;
+}
+
+int Host_SioIsConnected(void) {
+    return g_connected;
+}
+
+static void drain_peer_rx(void) {
+    uint8_t tmp[512];
+    ssize_t n;
+    ssize_t i;
+
+    while (g_connected && g_peer_fd >= 0) {
+        n = recv(g_peer_fd, tmp, sizeof(tmp), MSG_DONTWAIT);
+        if (n == 0) {
+            disconnect_peer("EOF");
+            return;
+        }
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                break;
+            }
+            disconnect_peer("recv error");
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            uint8_t b = tmp[i];
+            if (g_hdr_pos < 2) {
+                g_hdr_buf[g_hdr_pos++] = b;
+                if (g_hdr_pos == 2) {
+                    g_frame_type = g_hdr_buf[0];
+                    g_frame_len = g_hdr_buf[1];
+                    g_frame_pos = 0;
+                    if (g_frame_len == 0) {
+                        g_hdr_pos = 0;
+                    }
+                }
+                continue;
+            }
+            g_frame_buf[g_frame_pos++] = b;
+            if (g_frame_pos >= g_frame_len) {
+                if (g_frame_type == SIO_MSG_CTRL && g_frame_len >= 1) {
+                    uint8_t flags = g_frame_buf[0];
+                    uint8_t v = (flags & 1u) ? 1u : 0u;
+                    if (trace_on()) {
+                        fprintf(stderr, "[sio-trace] RX CTRL rts=%u manual=%u\n",
+                                (unsigned)v, (unsigned)((flags & 2u) ? 1u : 0u));
+                    }
+                    g_peer_rts = v;
+                    if ((flags & 3u) == 3u) {
+                        g_peer_rts_latched = 1u;
+                    }
+                } else if (g_frame_type == SIO_MSG_DATA) {
+                    if (trace_on()) {
+                        fprintf(stderr, "[sio-trace] RX DATA len=%d [0]=%02X [1]=%02X [7]=%02X\n",
+                                g_frame_len, g_frame_buf[0], g_frame_buf[1],
+                                g_frame_len > 7 ? g_frame_buf[7] : 0);
+                    }
+                    ring_push(g_frame_buf, g_frame_len);
+                } else if (g_frame_type == SIO_MSG_RX_GRANT && g_frame_len >= 2) {
+                    uint16_t grant = (uint16_t)g_frame_buf[0] | ((uint16_t)g_frame_buf[1] << 8);
+                    g_peer_rx_credits += (int)grant;
+                    if (trace_on()) {
+                        fprintf(stderr, "[sio-trace] RX RX_GRANT len=%u credits=%d\n",
+                                (unsigned)grant, g_peer_rx_credits);
+                    }
+                } else if (g_frame_type == SIO_MSG_RX_CANCEL) {
+                    g_peer_rx_credits = 0;
+                    if (trace_on()) {
+                        fprintf(stderr, "[sio-trace] RX RX_CANCEL\n");
+                    }
+                }
+                g_hdr_pos = 0;
+                g_frame_type = 0;
+                g_frame_len = 0;
+                g_frame_pos = 0;
+                try_complete_async_rx();
+            }
+        }
+    }
+    try_complete_async_rx();
+}
+
+void Host_SioPoll(int wait_ms) {
+    if (g_mode == SIO_MODE_OFF) {
+        return;
+    }
+
+    if (wait_ms > 0) {
+        struct pollfd pfd;
+        if (g_peer_fd >= 0) {
+            pfd.fd = g_peer_fd;
+            pfd.events = g_connecting ? POLLOUT : POLLIN;
+            pfd.revents = 0;
+            (void)poll(&pfd, 1, wait_ms);
+        } else if (g_listen_fd >= 0) {
+            pfd.fd = g_listen_fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            (void)poll(&pfd, 1, wait_ms);
+        }
+    }
+
+    if (g_mode == SIO_MODE_HOST && g_peer_fd < 0 && g_listen_fd >= 0) {
+        struct sockaddr_in peer_addr;
+        socklen_t plen = sizeof(peer_addr);
+        int cfd = accept(g_listen_fd, (struct sockaddr *)&peer_addr, &plen);
+        if (cfd >= 0) {
+            set_nonblock(cfd);
+            set_nodelay(cfd);
+            g_peer_fd = cfd;
+            g_connected = 1;
+            g_connecting = 0;
+            g_peer_rts = 0;
+            g_peer_rts_latched = 0;
+            g_peer_rx_credits = 0;
+            ring_reset();
+            frame_decoder_reset();
+            printf("[sio-lan] peer connected from %s:%d\n",
+                   inet_ntoa(peer_addr.sin_addr), (int)ntohs(peer_addr.sin_port));
+            fflush(stdout);
+            if (g_local_rts) {
+                send_ctrl_rts(g_local_rts, 0);
+            }
+            if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
+                send_rx_grant((uint16_t)g_rx_pending_len);
+            }
+        }
+    } else if (g_mode == SIO_MODE_JOIN && g_peer_fd < 0) {
+        if (now_ms() - g_last_connect_try_ms >= 200ull) {
+            start_join_connect();
+        }
+    } else if (g_connecting && g_peer_fd >= 0) {
+        struct pollfd pfd;
+        pfd.fd = g_peer_fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 0) > 0) {
+            int err = 0;
+            socklen_t elen = sizeof(err);
+            if (getsockopt(g_peer_fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0) {
+                g_connecting = 0;
+                g_connected = 1;
+                g_peer_rts = 0;
+                g_peer_rts_latched = 0;
+                g_peer_rx_credits = 0;
+                ring_reset();
+                frame_decoder_reset();
+                printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
+                fflush(stdout);
+                if (g_local_rts) {
+                    send_ctrl_rts(g_local_rts, 0);
+                }
+                if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
+                    send_rx_grant((uint16_t)g_rx_pending_len);
+                }
+            } else {
+                close(g_peer_fd);
+                g_peer_fd = -1;
+                g_connecting = 0;
+            }
+        }
+    }
+
+    if (g_connected) {
+        drain_peer_rx();
+    }
+}
+
+int Host_SioSpinTick(void) {
+    uint64_t t;
+    if (g_mode == SIO_MODE_OFF) {
+        return 0;
+    }
+    Host_SioPoll(1);
+    t = now_ms();
+    if (g_last_tick_ms == 0) {
+        g_last_tick_ms = t;
+        return 0;
+    }
+    if (t - g_last_tick_ms >= 16ull) {
+        uint64_t steps = (t - g_last_tick_ms) / 16ull;
+        g_last_tick_ms += steps * 16ull;
+        return (int)steps;
+    }
+    return 0;
+}
+
+void Host_SioShutdown(void) {
+    disconnect_peer("shutdown");
+    if (g_listen_fd >= 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+    }
+    g_mode = SIO_MODE_OFF;
+    g_local_dtr = 0;
+    g_local_rts = 0;
+    g_peer_rx_credits = 0;
+    g_poll_cb = NULL;
+    g_last_tick_ms = 0;
+}
+
+int Host_SioIsFd(int fd) {
+    return (fd >= SIO_FD_WRITE && fd <= SIO_FD_READ_SYNC);
+}
+
+int Host_SioOpen(const char *path, int flags) {
+    (void)path;
+    if ((flags & 3) == 2) {
+        return SIO_FD_WRITE;
+    }
+    if (flags & 0x8000) {
+        return SIO_FD_READ_ASYNC;
+    }
+    return SIO_FD_READ_SYNC;
+}
+
+int Host_SioRead(int fd, void *buf, int len) {
+    int poll_count = 0;
+    if (!buf || len <= 0) {
+        return 0;
+    }
+    if (fd == SIO_FD_READ_ASYNC) {
+        if (g_rx_pending_buf != NULL) {
+            return -1;
+        }
+        g_rx_pending_buf = (uint8_t *)buf;
+        g_rx_pending_len = len;
+        set_local_rts(1, 0);
+        send_rx_grant((uint16_t)len);
+        Host_SioPoll(0);
+        return 0;
+    }
+    if (fd == SIO_FD_READ_SYNC) {
+        set_local_rts(1, 0);
+        send_rx_grant((uint16_t)len);
+        while (g_rx_count < (size_t)len) {
+            if (!g_connected) {
+                set_local_rts(0, 0);
+                DeliverEvent(SIO_EV_CLASS, SIO_EV_ERROR);
+                return -1;
+            }
+            if (g_poll_cb && g_poll_cb(1, poll_count++) == 0) {
+                set_local_rts(0, 0);
+                DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
+                return 0;
+            }
+            Host_SioPoll(1);
+        }
+        (void)ring_pop((uint8_t *)buf, len);
+        set_local_rts(0, 0);
+        return len;
+    }
+    return -1;
+}
+
+int Host_SioWrite(int fd, const void *buf, int len) {
+    const uint8_t *src = (const uint8_t *)buf;
+    int off = 0;
+
+    if (fd != SIO_FD_WRITE || !buf || len <= 0) {
+        return -1;
+    }
+    Host_SioPoll(0);
+    if (!g_connected) {
+        DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
+        return -1;
+    }
+    while (off < len) {
+        uint8_t pkt[257];
+        int chunk = len - off;
+        int poll_count = 0;
+        if (chunk > 255) {
+            chunk = 255;
+        }
+        while (g_peer_rx_credits < chunk) {
+            if (!g_connected) {
+                DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
+                return (off > 0) ? off : -1;
+            }
+            if (g_poll_cb && g_poll_cb(2, poll_count++) == 0) {
+                DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
+                return (off > 0) ? off : -1;
+            }
+            Host_SioPoll(1);
+        }
+        g_peer_rx_credits -= chunk;
+        pkt[0] = SIO_MSG_DATA;
+        pkt[1] = (uint8_t)chunk;
+        memcpy(pkt + 2, src + off, (size_t)chunk);
+        if (trace_on()) {
+            fprintf(stderr, "[sio-trace] TX DATA len=%d [0]=%02X [1]=%02X [7]=%02X\n",
+                    chunk, pkt[2], chunk > 1 ? pkt[3] : 0, chunk > 7 ? pkt[9] : 0);
+        }
+        if (send_raw_all(pkt, chunk + 2) < 0) {
+            return (off > 0) ? off : -1;
+        }
+        off += chunk;
+    }
+    Host_SioPoll(0);
+    return off;
+}
+
+void Host_SioClose(int fd) {
+    (void)fd;
+}
+
+int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
+    Host_SioPoll(0);
+
+    switch (cmd) {
+    case 0:
+        switch (sub) {
+        case 0: {
+            int32_t st = 0;
+            if (!g_connected) {
+                st |= 0x80; /* DSR high = no link cable attached */
+            } else {
+                st |= 0x05; /* TXRDY | TXEMPTY */
+                if (g_peer_rts) {
+                    st |= 0x100; /* CTS */
+                }
+                if (g_rx_count > 0) {
+                    st |= 0x02; /* RXRDY */
+                }
+            }
+            return st;
+        }
+        case 1:
+            return (g_local_dtr ? 1 : 0) | (g_local_rts ? 2 : 0);
+        case 2:
+            return (int32_t)g_sio_mode;
+        case 3:
+            return (int32_t)g_sio_baud;
+        case 4:
+            return 1;
+        case 5:
+            return (arg == 0) ? 0 : g_rx_pending_len;
+        case 6:
+            return (arg == 0) ? 0 : (g_rx_pending_buf != NULL);
+        default:
+            return 0;
+        }
+    case 1:
+        switch (sub) {
+        case 1:
+            g_local_dtr = (arg & 1u) != 0;
+            set_local_rts((arg & 2u) != 0, 1);
+            return 0;
+        case 2:
+            g_sio_mode = (uint16_t)arg;
+            return 0;
+        case 3:
+            if (arg == 0 || (SIO_CLOCK_BASE % (uint32_t)arg) != 0) {
+                return -1;
+            }
+            g_sio_baud = (uint32_t)arg;
+            return 0;
+        case 4:
+            if (arg >= 5 && arg <= 8) {
+                g_sio_charlen = (uint8_t)arg;
+            }
+            (void)g_sio_charlen;
+            return 0;
+        default:
+            return 0;
+        }
+    case 2:
+        switch (sub) {
+        case 0:
+            set_local_rts(0, 0);
+            if (g_rx_pending_buf != NULL) {
+                send_rx_cancel();
+            }
+            g_rx_pending_buf = NULL;
+            g_rx_pending_len = 0;
+            g_peer_rts_latched = 0;
+            ring_reset();
+            return 0;
+        case 1:
+        case 2:
+            return 0;
+        case 3:
+            if (g_rx_pending_buf != NULL) {
+                send_rx_cancel();
+            }
+            g_rx_pending_buf = NULL;
+            g_rx_pending_len = 0;
+            set_local_rts(0, 0);
+            return 0;
+        default:
+            return 0;
+        }
+    case 3:
+        switch (sub) {
+        case 0:
+            set_local_rts(arg != 0, 1);
+            return 0;
+        case 1:
+            if (g_connected && !g_peer_rts && !g_peer_rts_latched) {
+                Host_SioPoll(1);
+            }
+            if (g_connected && (g_peer_rts || g_peer_rts_latched)) {
+                g_peer_rts_latched = 0;
+                return 1;
+            }
+            return 0;
+        default:
+            return 0;
+        }
+    case 4:
+        if (sub == 0) {
+            int32_t prev = (int32_t)(uintptr_t)g_poll_cb;
+            g_poll_cb = (SioPollCb)arg;
+            return prev;
+        }
+        return 0;
+    case 5:
+        return 0;
+    default:
+        return 0;
+    }
+}

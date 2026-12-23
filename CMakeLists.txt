@@ -112,6 +112,7 @@ add_library(ac_host STATIC
     host/host.c
     host/input.c
     host/shot.c
+    host/sio_lan.c
 )
 target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(ac_host PUBLIC ${AC_INCLUDES})
@@ -131,6 +132,10 @@ set(AC1_RENAMED_MISSION_OVERLAYS
     fdat092 fdat094 fdat096 fdat098 fdat120 fdat140
 )
 
+set(AC1_LINK_STAGE_OVERLAYS
+    fdat180 fdat182 fdat184 fdat186
+)
+
 set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/engine.h
@@ -138,6 +143,7 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/include/mission.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat201.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat203.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat000.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat160.h
@@ -147,6 +153,7 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat201/fdat201.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat202/fdat202.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat203/fdat203.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat204/fdat204.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat000/fdat000.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat160/fdat160.c
@@ -154,6 +161,17 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat164/fdat164.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat166/fdat166.c
 )
+set(AC1_LINK_STAGE_SRCS)
+foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
+    list(APPEND AC1_SYM_INPUTS
+        ${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}.h
+        ${CMAKE_SOURCE_DIR}/games/ac1/src/${OVL}/${OVL}.c
+    )
+    list(APPEND AC1_LINK_STAGE_SRCS
+        games/ac1/src/${OVL}/${OVL}.c
+        games/ac1/src/${OVL}/${OVL}_relocs.c
+    )
+endforeach()
 set(AC1_MISSION_SRCS)
 foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
     list(APPEND AC1_SYM_INPUTS
@@ -186,11 +204,16 @@ add_executable(ac1
     games/ac1/src/fdat201/fdat201_relocs.c
     games/ac1/src/fdat202/fdat202.c
     games/ac1/src/fdat202/fdat202_relocs.c
+    games/ac1/src/fdat203/fdat203.c
+    games/ac1/src/fdat203/fdat203_relocs.c
     games/ac1/src/fdat204/fdat204.c
     games/ac1/src/fdat204/fdat204_relocs.c
     games/ac1/src/fdat000/fdat000.c
     games/ac1/src/fdat000/fdat000_relocs.c
     ${AC1_MISSION_SRCS}
+    ${AC1_LINK_STAGE_SRCS}
+    games/ac1/src/fdat188/fdat188.c
+    games/ac1/src/fdat188/fdat188_relocs.c
     games/ac1/src/fdat160/fdat160.c
     games/ac1/src/fdat160/fdat160_relocs.c
     games/ac1/src/fdat162/fdat162.c
@@ -212,6 +235,18 @@ foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
         games/ac1/src/${OVL}/${OVL}.c
         games/ac1/src/${OVL}/${OVL}_relocs.c
         PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h"
+    )
+endforeach()
+set_source_files_properties(
+    games/ac1/src/fdat203/fdat203.c
+    games/ac1/src/fdat203/fdat203_relocs.c
+    PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat203_rename.h"
+)
+foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
+    set_source_files_properties(
+        games/ac1/src/${OVL}/${OVL}.c
+        games/ac1/src/${OVL}/${OVL}_relocs.c
+        PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat203_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h"
     )
 endforeach()
 set_source_files_properties(
