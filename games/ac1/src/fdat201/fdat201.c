@@ -9271,6 +9271,11 @@ s32 func_80066F90(slot, part)
     } while (++sums < 3);
     goto fail2;
 ok:
+#ifdef AC_NATIVE
+    if (D_80039C5E == 0) {
+        Host_AchSaveToSlot((int)slot, c[0]);
+    }
+#endif
     func_80051078((u32 *)buf2);
     func_80051078((u32 *)buf);
     return 1;
@@ -9377,6 +9382,12 @@ ok:
     func_8009646C();
     func_80096178();
     D_80039CB0 = 1;
+#ifdef AC_NATIVE
+    if (D_80039C5E == 0) {
+        Host_AchBindSlot((int)slot, c[0]);
+        ac1_eval_nest_achievements(1);
+    }
+#endif
     func_80051078((u32 *)buf);
     return 1;
 }
@@ -28478,6 +28489,7 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
     Obj800A2D0C *task;
 
 #ifdef AC_NATIVE
+    Host_AchClearSlot();
     if (arg0 == 0 && Host_SkipStartupAll()) {
         arg0 = 1;
     }
@@ -29036,6 +29048,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
         ac1_newgame_preset_refresh_desc(m[0x22]);
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
+        Host_AchStartNewGame();
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         if (m[0x22] == 0) {
             D_80048630 = k_ac1_analog_preset;

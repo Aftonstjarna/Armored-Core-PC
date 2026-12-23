@@ -801,8 +801,8 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
         /* Tab heading */
         if (g_tab == 6 && Host_AchCount() > 0) {
             char heading[64];
-            snprintf(heading, sizeof(heading), "Achievements  %d/%d (%d%%)",
-                     Host_AchUnlockedCount(), Host_AchCount(), Host_AchPercent());
+            snprintf(heading, sizeof(heading), "Achievements [%s] %d/%d (%d%%)",
+                     Host_AchSlotLabel(), Host_AchUnlockedCount(), Host_AchCount(), Host_AchPercent());
             draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, heading, col_amber, 36, argb);
         } else {
             draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0, argb);

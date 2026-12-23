@@ -42,21 +42,43 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
 };
 
-static uint8_t g_unlocked[AC_ACH_COUNT];
+#define AC_ACH_VS_IDX 24
 
-static void ach_path(char *out, size_t out_sz) {
-    const char *dir = Host_DataDir();
-    snprintf(out, out_sz, "%sachievements.txt", dir ? dir : "");
+enum {
+    ACH_SLOT_NONE = 0,
+    ACH_SLOT_UNSAVED = 1,
+    ACH_SLOT_BOUND = 2,
+};
+
+static uint8_t g_unlocked[AC_ACH_COUNT];
+static int g_slot_mode = ACH_SLOT_NONE;
+static int g_slot_port = 0;
+static char g_slot_letter = '\0';
+static char g_slot_label[16] = "None";
+
+static void ach_dir(char *out, size_t out_sz) {
+    const char *dir = Host_CardGetDir();
+    snprintf(out, out_sz, "%sachievements/", dir ? dir : "");
+    SDL_CreateDirectory(out);
 }
 
-void Host_AchLoad(void) {
-    char path[1200];
+static void ach_slot_path(int slot, char letter, char *out, size_t out_sz) {
+    char dir[1100];
+    ach_dir(dir, sizeof(dir));
+    snprintf(out, out_sz, "%sslot%d_BASCUS-94182%c.txt", dir, slot, letter);
+}
+
+static void ach_global_path(char *out, size_t out_sz) {
+    char dir[1100];
+    ach_dir(dir, sizeof(dir));
+    snprintf(out, out_sz, "%sglobal.txt", dir);
+}
+
+static void load_ach_file(const char *path, int vs_only) {
     char line[128];
     FILE *fp;
     int i;
 
-    memset(g_unlocked, 0, sizeof(g_unlocked));
-    ach_path(path, sizeof(path));
     fp = fopen(path, "r");
     if (!fp) {
         return;
@@ -78,6 +100,12 @@ void Host_AchLoad(void) {
         if (eq[1] != '1') {
             continue;
         }
+        if (vs_only) {
+            if (strcmp(line, k_ach[AC_ACH_VS_IDX].id) == 0) {
+                g_unlocked[AC_ACH_VS_IDX] = 1;
+            }
+            continue;
+        }
         for (i = 0; i < AC_ACH_COUNT; i++) {
             if (strcmp(line, k_ach[i].id) == 0) {
                 g_unlocked[i] = 1;
@@ -88,23 +116,104 @@ void Host_AchLoad(void) {
     fclose(fp);
 }
 
-void Host_AchSave(void) {
-    char path[1200];
+static void save_ach_file(const char *path, int vs_only) {
     FILE *fp;
     int i;
 
-    ach_path(path, sizeof(path));
     fp = fopen(path, "w");
     if (!fp) {
         return;
     }
     fprintf(fp, "# Armored Core PC offline achievements\n");
-    for (i = 0; i < AC_ACH_COUNT; i++) {
-        if (g_unlocked[i]) {
-            fprintf(fp, "%s=1\n", k_ach[i].id);
+    if (vs_only) {
+        if (g_unlocked[AC_ACH_VS_IDX]) {
+            fprintf(fp, "%s=1\n", k_ach[AC_ACH_VS_IDX].id);
+        }
+    } else {
+        for (i = 0; i < AC_ACH_COUNT; i++) {
+            if (g_unlocked[i]) {
+                fprintf(fp, "%s=1\n", k_ach[i].id);
+            }
         }
     }
     fclose(fp);
+}
+
+static void merge_global_vs(void) {
+    char path[1200];
+    ach_global_path(path, sizeof(path));
+    load_ach_file(path, 1);
+}
+
+static int valid_slot_id(int slot, char letter) {
+    return (slot == 0 || slot == 1) && (letter >= 'A' && letter <= 'O');
+}
+
+void Host_AchClearSlot(void) {
+    memset(g_unlocked, 0, sizeof(g_unlocked));
+    g_slot_mode = ACH_SLOT_NONE;
+    g_slot_port = 0;
+    g_slot_letter = '\0';
+    snprintf(g_slot_label, sizeof(g_slot_label), "None");
+    merge_global_vs();
+}
+
+void Host_AchStartNewGame(void) {
+    memset(g_unlocked, 0, sizeof(g_unlocked));
+    g_slot_mode = ACH_SLOT_UNSAVED;
+    g_slot_port = 0;
+    g_slot_letter = '\0';
+    snprintf(g_slot_label, sizeof(g_slot_label), "New");
+    merge_global_vs();
+}
+
+void Host_AchBindSlot(int slot, char letter) {
+    char path[1200];
+    if (!valid_slot_id(slot, letter)) {
+        return;
+    }
+    memset(g_unlocked, 0, sizeof(g_unlocked));
+    g_slot_mode = ACH_SLOT_BOUND;
+    g_slot_port = slot;
+    g_slot_letter = letter;
+    snprintf(g_slot_label, sizeof(g_slot_label), "S%d-%c", slot + 1, letter);
+    ach_slot_path(slot, letter, path, sizeof(path));
+    load_ach_file(path, 0);
+    merge_global_vs();
+    printf("[ach] active slot: %s (%d/%d, %d%%)\n",
+           g_slot_label, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+    fflush(stdout);
+}
+
+void Host_AchSaveToSlot(int slot, char letter) {
+    if (!valid_slot_id(slot, letter)) {
+        return;
+    }
+    g_slot_mode = ACH_SLOT_BOUND;
+    g_slot_port = slot;
+    g_slot_letter = letter;
+    snprintf(g_slot_label, sizeof(g_slot_label), "S%d-%c", slot + 1, letter);
+    Host_AchSave();
+    printf("[ach] saved slot: %s (%d/%d, %d%%)\n",
+           g_slot_label, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+    fflush(stdout);
+}
+
+const char *Host_AchSlotLabel(void) {
+    return g_slot_label[0] ? g_slot_label : "None";
+}
+
+void Host_AchLoad(void) {
+    Host_AchClearSlot();
+}
+
+void Host_AchSave(void) {
+    char path[1200];
+    if (g_slot_mode != ACH_SLOT_BOUND || !valid_slot_id(g_slot_port, g_slot_letter)) {
+        return;
+    }
+    ach_slot_path(g_slot_port, g_slot_letter, path, sizeof(path));
+    save_ach_file(path, 0);
 }
 
 int Host_AchCount(void) {
@@ -156,48 +265,80 @@ int Host_IsObtainablePart(int idx) {
     }
 }
 
-void Host_AchUnlock(int idx) {
+static int ach_try_unlock_quiet(int idx) {
     if (idx < 0 || idx >= AC_ACH_COUNT || g_unlocked[idx]) {
-        return;
+        return 0;
     }
     if (Host_CheatsUsedSession()) {
-        return;
+        return 0;
     }
     g_unlocked[idx] = 1;
-    Host_AchSave();
-    Host_OverlayToast(k_ach[idx].title, k_ach[idx].desc);
-    Host_AudioPlayChime();
     printf("[ach] unlocked: %s (%d/%d, %d%%)\n",
            k_ach[idx].title, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
     fflush(stdout);
+    return 1;
+}
+
+void Host_AchUnlock(int idx) {
+    if (!ach_try_unlock_quiet(idx)) {
+        return;
+    }
+    Host_AchSave();
+    Host_OverlayToast(k_ach[idx].title, k_ach[idx].desc);
+    Host_AudioPlayChime();
 }
 
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
                        int rivals_defeated, int hidden_parts, int parts_owned,
                        int all_missions, int final_cleared, int human_plus,
                        int in_nest) {
-    if (in_nest)               Host_AchUnlock(0);
-    if (wins >= 1)             Host_AchUnlock(1);
-    if (wins >= 5)             Host_AchUnlock(2);
-    if (wins >= 10)            Host_AchUnlock(3);
-    if (wins >= 25)            Host_AchUnlock(4);
-    if (all_missions)          Host_AchUnlock(5);
-    if (rank > 0 && rank <= 10) Host_AchUnlock(6);
-    if (rank > 0 && rank <= 5)  Host_AchUnlock(7);
-    if (rank == 1)             Host_AchUnlock(8);
-    if (rivals_defeated >= 1)  Host_AchUnlock(9);
-    if (rivals_defeated >= 15) Host_AchUnlock(10);
-    if (hidden_parts >= 1)     Host_AchUnlock(11);
-    if (hidden_parts >= 5)     Host_AchUnlock(12);
-    if (hidden_parts >= 11)    Host_AchUnlock(13);
-    if (parts_owned >= 25)     Host_AchUnlock(14);
-    if (parts_owned >= 75)     Host_AchUnlock(15);
-    if (parts_owned >= AC_OBTAINABLE_PARTS) Host_AchUnlock(16);
-    if (credits >= 100000)     Host_AchUnlock(17);
-    if (credits >= 500000)     Host_AchUnlock(18);
-    if (credits <= -50000)     Host_AchUnlock(19);
-    if (human_plus)            Host_AchUnlock(20);
-    if (final_cleared)         Host_AchUnlock(23);
+    int count = 0;
+    int last_idx = -1;
+
+#define CHECK_ACH(cond, idx) do { \
+    if ((cond) && ach_try_unlock_quiet(idx)) { \
+        count++; \
+        last_idx = (idx); \
+    } \
+} while (0)
+
+    CHECK_ACH(in_nest, 0);
+    CHECK_ACH(wins >= 1, 1);
+    CHECK_ACH(wins >= 5, 2);
+    CHECK_ACH(wins >= 10, 3);
+    CHECK_ACH(wins >= 25, 4);
+    CHECK_ACH(all_missions, 5);
+    CHECK_ACH(rank > 0 && rank <= 10, 6);
+    CHECK_ACH(rank > 0 && rank <= 5, 7);
+    CHECK_ACH(rank == 1, 8);
+    CHECK_ACH(rivals_defeated >= 1, 9);
+    CHECK_ACH(rivals_defeated >= 15, 10);
+    CHECK_ACH(hidden_parts >= 1, 11);
+    CHECK_ACH(hidden_parts >= 5, 12);
+    CHECK_ACH(hidden_parts >= 11, 13);
+    CHECK_ACH(parts_owned >= 25, 14);
+    CHECK_ACH(parts_owned >= 75, 15);
+    CHECK_ACH(parts_owned >= AC_OBTAINABLE_PARTS, 16);
+    CHECK_ACH(credits >= 100000, 17);
+    CHECK_ACH(credits >= 500000, 18);
+    CHECK_ACH(credits <= -50000, 19);
+    CHECK_ACH(human_plus, 20);
+    CHECK_ACH(final_cleared, 23);
+
+#undef CHECK_ACH
+
+    if (count > 0) {
+        Host_AchSave();
+        Host_AudioPlayChime();
+        if (count == 1) {
+            Host_OverlayToast(k_ach[last_idx].title, k_ach[last_idx].desc);
+        } else {
+            char desc[96];
+            snprintf(desc, sizeof(desc), "%d unlocked (%d/%d, %d%%)",
+                     count, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+            Host_OverlayToast("Achievements Synced", desc);
+        }
+    }
 }
 
 void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent) {
@@ -214,5 +355,16 @@ void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent) {
 }
 
 void Host_AchOnVsStart(void) {
-    Host_AchUnlock(24);
+    char path[1200];
+    int newly = ach_try_unlock_quiet(AC_ACH_VS_IDX);
+    if (!newly) {
+        return;
+    }
+    ach_global_path(path, sizeof(path));
+    save_ach_file(path, 1);
+    if (g_slot_mode == ACH_SLOT_BOUND) {
+        Host_AchSave();
+    }
+    Host_OverlayToast(k_ach[AC_ACH_VS_IDX].title, k_ach[AC_ACH_VS_IDX].desc);
+    Host_AudioPlayChime();
 }

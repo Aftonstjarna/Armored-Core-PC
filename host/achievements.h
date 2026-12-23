@@ -9,6 +9,11 @@
 
 void Host_AchLoad(void);
 void Host_AchSave(void);
+void Host_AchClearSlot(void);
+void Host_AchStartNewGame(void);
+void Host_AchBindSlot(int slot, char letter);
+void Host_AchSaveToSlot(int slot, char letter);
+const char *Host_AchSlotLabel(void);
 int Host_AchCount(void);
 int Host_AchUnlockedCount(void);
 int Host_AchPercent(void);
