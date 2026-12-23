@@ -5658,9 +5658,12 @@ Obj8004DEB0 *func_8005D39C(s32 arg0) {
     obj->unk6C = 0;
     obj->unk5 = 0;
     func_800514AC(arg0 & 0xFFFF);
+#ifndef AC_NATIVE
+    /* func_800514AC already sets these before queuing the CD reads; native libcd completes them synchronously. */
     D_801BC473 = 1;
     D_801BC472 = 1;
     D_801BC471 = 1;
+#endif
     D_801BC474 = 1;
     return obj;
 }
