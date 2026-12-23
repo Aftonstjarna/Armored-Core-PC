@@ -17,6 +17,7 @@ static void ac1_eval_nest_achievements(int in_nest) {
         0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
     };
     int hidden = 0, parts = 0, i, final_cleared;
+    uint64_t cleared_mask = 0;
     if (D_80039C5E != 0) {
         return;
     }
@@ -30,10 +31,15 @@ static void ac1_eval_nest_achievements(int in_nest) {
             parts++;
         }
     }
+    for (i = 1; i < 0x33; i++) {
+        if (i != 0x10 && i != 0x1D && i != 0x27 && (D_801F3788[i] & 2)) {
+            cleared_mask |= (1ULL << (unsigned)i);
+        }
+    }
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
                       hidden, parts, func_800867C4(), final_cleared,
-                      (int)D_80039D20, in_nest);
+                      (int)D_80039D20, in_nest, cleared_mask);
 }
 #endif
 
@@ -20327,6 +20333,9 @@ void func_80086838(void) {
             } else {
                 D_801F3750_m.flags[D_801F3750_m.id] |= 2;
             }
+#ifdef AC_NATIVE
+            Host_AchOnCampaignMissionClear((int)D_801F3750_m.id, (int)D_80039D20);
+#endif
             if (++D_801F3750_m.wins >= 1000) {
                 D_801F3750_m.wins = 999;
             }
@@ -20935,6 +20944,9 @@ void func_80088664(Obj8004DEB0 *arg0) {
 void func_80088730(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8008AF0C) == &D_801BC4F8) {
         func_8009C964(0);
+#ifdef AC_NATIVE
+        Host_AchOnMissionStart((int)D_80039D20, Host_AchHumanPlusDisabled());
+#endif
         func_8005E92C();
         arg0->unk1 = 1;
     }
@@ -27177,6 +27189,9 @@ s32 func_8009C5C0(arg0)
     }
     if (D_80039CA4 <= -50000) {
         func_8009C6DC();
+#ifdef AC_NATIVE
+        Host_AchOnHumanPlusReset();
+#endif
         D_80039CA4 = 0;
         D_80049E70 = 0;
         func_800B1F20();
@@ -28752,6 +28767,19 @@ void func_8009C964(s32 arg0) {
         ac->x9 = 0xB;
         ac->xA = 0xB;
     }
+#ifdef AC_NATIVE
+    {
+        int hp_off = (arg0 == 0 && D_80039C5E == 0 && Host_AchHumanPlusDisabled());
+        if (D_80039D20 != 0 && !hp_off) {
+            if (ac->x1C == 0) {
+                ac->x1C = 0x1400;
+            }
+            ac->x23 = 1;
+            ac->x25 = 3;
+        }
+        ac->x3 = hp_off ? 0 : D_80039D20;
+    }
+#else
     if (D_80039D20 != 0) {
         if (ac->x1C == 0) {
             ac->x1C = 0x1400;
@@ -28760,6 +28788,7 @@ void func_8009C964(s32 arg0) {
         ac->x25 = 3;
     }
     ac->x3 = D_80039D20;
+#endif
 }
 
 void func_800A2D04(void) {
@@ -33039,7 +33068,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
 #define AC1_OPT_GFX_COUNT 10
-#define AC1_OPT_GAME_COUNT 14
+#define AC1_OPT_GAME_COUNT 15
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
 static u8 s_opt_sel;
@@ -33119,6 +33148,7 @@ static const char *ac1_opt_row_label(int row) {
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
         "PORTABLE MODE",
+        "HUMAN PLUS FX",
         "PRESET ANALOG",
         "PRESET ORIGINAL",
     };
@@ -33154,11 +33184,15 @@ static const char *ac1_opt_row_desc(int row) {
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
         "Store data next to binary.>",
+        "Human Plus perks for this save.>",
         "Apply twin-stick analog preset.>",
         "Apply original PS1 preset.>",
     };
     if (s_opt_page_kind == 0) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
+    }
+    if (row == 12 && !Host_AchHasActiveSave()) {
+        return "Load or start a save first.>";
     }
     return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
 }
@@ -33239,7 +33273,14 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
             return;
         case 12:
+            if (!Host_AchHasActiveSave()) {
+                ac1_opt_copy_str(out, out_sz, "NO SAVE");
+            } else {
+                ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
+            }
+            return;
         case 13:
+        case 14:
             ac1_opt_copy_str(out, out_sz, "APPLY");
             return;
         }
@@ -33346,12 +33387,16 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         s_opt_dirty = 0;
         return 1;
     case 12:
+        if (!Host_AchHasActiveSave()) return 0;
+        Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
+        return 1;
+    case 13:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(1);
         s_title_opts_touched = 1;
         ac1_opt_set_desc("Analog preset applied.>");
         return 2;
-    case 13:
+    case 14:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(0);
         s_title_opts_touched = 1;

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "host/achievements.h"
@@ -40,11 +41,13 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "blade_master",     "Blade Master",       "Clear a mission using 0 ammo" },
     { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
+    { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
     { "core_pride",       "Core Pride",         "Unlock all other achievements" },
 };
 
 #define AC_ACH_VS_IDX 24
-#define AC_ACH_ALL_IDX 25
+#define AC_ACH_STRUGGLER_IDX 25
+#define AC_ACH_ALL_IDX 26
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -53,6 +56,12 @@ enum {
 };
 
 static uint8_t g_unlocked[AC_ACH_COUNT];
+static uint8_t g_opt_disable_hp;
+static uint64_t g_struggler_mask;
+static uint8_t g_struggler_tainted;
+static uint64_t g_saved_struggler_mask;
+static uint8_t g_saved_struggler_tainted;
+static uint8_t g_mission_hp_clean;
 static int g_slot_mode = ACH_SLOT_NONE;
 static int g_slot_port = 0;
 static char g_slot_letter = '\0';
@@ -99,6 +108,22 @@ static void load_ach_file(const char *path, int vs_only) {
             continue;
         }
         *eq = '\0';
+        if (!vs_only) {
+            if (strcmp(line, "opt_disable_hp") == 0) {
+                g_opt_disable_hp = (eq[1] == '1') ? 1 : 0;
+                continue;
+            }
+            if (strcmp(line, "struggler_mask") == 0) {
+                g_struggler_mask = (uint64_t)strtoull(eq + 1, NULL, 16);
+                g_saved_struggler_mask = g_struggler_mask;
+                continue;
+            }
+            if (strcmp(line, "struggler_tainted") == 0) {
+                g_struggler_tainted = (eq[1] == '1') ? 1 : 0;
+                g_saved_struggler_tainted = g_struggler_tainted;
+                continue;
+            }
+        }
         if (eq[1] != '1') {
             continue;
         }
@@ -137,6 +162,15 @@ static void save_ach_file(const char *path, int vs_only) {
                 fprintf(fp, "%s=1\n", k_ach[i].id);
             }
         }
+        if (g_opt_disable_hp) {
+            fprintf(fp, "opt_disable_hp=1\n");
+        }
+        if (g_saved_struggler_mask) {
+            fprintf(fp, "struggler_mask=%llx\n", (unsigned long long)g_saved_struggler_mask);
+        }
+        if (g_saved_struggler_tainted) {
+            fprintf(fp, "struggler_tainted=1\n");
+        }
     }
     fclose(fp);
 }
@@ -151,8 +185,22 @@ static int valid_slot_id(int slot, char letter) {
     return (slot == 0 || slot == 1) && (letter >= 'A' && letter <= 'O');
 }
 
+static void clear_per_save_state(void) {
+    g_opt_disable_hp = 0;
+    g_struggler_mask = 0;
+    g_struggler_tainted = 0;
+    g_saved_struggler_mask = 0;
+    g_saved_struggler_tainted = 0;
+    g_mission_hp_clean = 0;
+}
+
+static int is_campaign_mission_id(int id) {
+    return id >= 1 && id < 0x33 && id != 0x10 && id != 0x1D && id != 0x27;
+}
+
 void Host_AchClearSlot(void) {
     memset(g_unlocked, 0, sizeof(g_unlocked));
+    clear_per_save_state();
     g_slot_mode = ACH_SLOT_NONE;
     g_slot_port = 0;
     g_slot_letter = '\0';
@@ -162,6 +210,7 @@ void Host_AchClearSlot(void) {
 
 void Host_AchStartNewGame(void) {
     memset(g_unlocked, 0, sizeof(g_unlocked));
+    clear_per_save_state();
     g_slot_mode = ACH_SLOT_UNSAVED;
     g_slot_port = 0;
     g_slot_letter = '\0';
@@ -175,6 +224,7 @@ void Host_AchBindSlot(int slot, char letter) {
         return;
     }
     memset(g_unlocked, 0, sizeof(g_unlocked));
+    clear_per_save_state();
     g_slot_mode = ACH_SLOT_BOUND;
     g_slot_port = slot;
     g_slot_letter = letter;
@@ -194,11 +244,58 @@ void Host_AchSaveToSlot(int slot, char letter) {
     g_slot_mode = ACH_SLOT_BOUND;
     g_slot_port = slot;
     g_slot_letter = letter;
+    g_saved_struggler_mask = g_struggler_mask;
+    g_saved_struggler_tainted = g_struggler_tainted;
     snprintf(g_slot_label, sizeof(g_slot_label), "S%d-%c", slot + 1, letter);
     Host_AchSave();
     printf("[ach] saved slot: %s (%d/%d, %d%%)\n",
            g_slot_label, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
     fflush(stdout);
+}
+
+int Host_AchHasActiveSave(void) {
+    return g_slot_mode != ACH_SLOT_NONE;
+}
+
+int Host_AchHumanPlusDisabled(void) {
+    return (g_slot_mode != ACH_SLOT_NONE && g_opt_disable_hp) ? 1 : 0;
+}
+
+void Host_AchSetHumanPlusDisabled(int disabled) {
+    if (g_slot_mode == ACH_SLOT_NONE) {
+        return;
+    }
+    g_opt_disable_hp = disabled ? 1 : 0;
+    if (g_slot_mode == ACH_SLOT_BOUND) {
+        Host_AchSave();
+    }
+}
+
+void Host_AchOnHumanPlusReset(void) {
+    g_struggler_mask = 0;
+    g_struggler_tainted = 0;
+    g_mission_hp_clean = 0;
+}
+
+void Host_AchOnMissionStart(int human_plus, int hp_disabled) {
+    g_mission_hp_clean = (human_plus >= 1 && hp_disabled) ? 1 : 0;
+}
+
+void Host_AchOnCampaignMissionClear(int mission_id, int human_plus) {
+    if (!is_campaign_mission_id(mission_id)) {
+        g_mission_hp_clean = 0;
+        return;
+    }
+    if (g_mission_hp_clean && human_plus >= 1 && !Host_CheatsUsedSession()) {
+        if (mission_id == 0x30 || mission_id == 0x31) {
+            g_struggler_mask |= (1ULL << 0x30) | (1ULL << 0x31);
+        } else {
+            g_struggler_mask |= (1ULL << (unsigned)mission_id);
+        }
+    } else {
+        g_struggler_tainted = 1;
+    }
+    g_mission_hp_clean = 0;
 }
 
 const char *Host_AchSlotLabel(void) {
@@ -307,9 +404,14 @@ void Host_AchUnlock(int idx) {
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
                        int rivals_defeated, int hidden_parts, int parts_owned,
                        int all_missions, int final_cleared, int human_plus,
-                       int in_nest) {
+                       int in_nest, uint64_t cleared_mask) {
     int count = 0;
     int last_idx = -1;
+
+    if ((cleared_mask & ~g_struggler_mask) != 0) {
+        g_struggler_tainted = 1;
+    }
+    g_struggler_mask &= cleared_mask;
 
 #define CHECK_ACH(cond, idx) do { \
     if ((cond) && ach_try_unlock_quiet(idx)) { \
@@ -340,6 +442,9 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(credits <= -50000, 19);
     CHECK_ACH(human_plus >= 6, 20);
     CHECK_ACH(final_cleared, 23);
+    CHECK_ACH(!g_struggler_tainted && human_plus >= 1 && all_missions &&
+              cleared_mask != 0 && cleared_mask == g_struggler_mask,
+              AC_ACH_STRUGGLER_IDX);
     CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
 
 #undef CHECK_ACH
