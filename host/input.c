@@ -53,17 +53,18 @@ static JoystickSlot g_joysticks[AC_MAX_CONTROLLERS];
 static int g_joystick_count;
 static int g_split_pads;
 static unsigned short g_pad_buttons[2];
+static unsigned int g_pad_rstick[2];
 
 typedef struct {
     unsigned long long start_vb;
     unsigned long long end_vb;
-    unsigned short mask;
+    unsigned int mask;
 } ScriptedPress;
 
 static ScriptedPress g_presses[AC_MAX_PRESSES];
 static int g_press_count;
 
-static unsigned short parse_button_name(const char *name) {
+static unsigned int parse_button_name(const char *name) {
     if (strcasecmp(name, "Start") == 0)    return PS1_BTN_START;
     if (strcasecmp(name, "Select") == 0)   return PS1_BTN_SELECT;
     if (strcasecmp(name, "Cross") == 0)    return PS1_BTN_CROSS;
@@ -80,13 +81,17 @@ static unsigned short parse_button_name(const char *name) {
     if (strcasecmp(name, "R2") == 0)       return PS1_BTN_R2;
     if (strcasecmp(name, "L3") == 0)       return PS1_BTN_L3;
     if (strcasecmp(name, "R3") == 0)       return PS1_BTN_R3;
+    if (strcasecmp(name, "RUp") == 0)      return AC_KEY_RS_UP;
+    if (strcasecmp(name, "RDown") == 0)    return AC_KEY_RS_DOWN;
+    if (strcasecmp(name, "RLeft") == 0)    return AC_KEY_RS_LEFT;
+    if (strcasecmp(name, "RRight") == 0)   return AC_KEY_RS_RIGHT;
     return 0;
 }
 
 int Host_InputAddPress(const char *spec) {
     char btn[32];
     unsigned long long vb = 0, len = 0;
-    unsigned short mask;
+    unsigned int mask;
 
     if (!spec || g_press_count >= AC_MAX_PRESSES) {
         return -1;
@@ -110,10 +115,21 @@ static unsigned short poll_scripted(unsigned long long vb) {
     int i;
     for (i = 0; i < g_press_count; i++) {
         if (vb >= g_presses[i].start_vb && vb < g_presses[i].end_vb) {
-            btns |= g_presses[i].mask;
+            btns |= (unsigned short)(g_presses[i].mask & 0xFFFFu);
         }
     }
     return btns;
+}
+
+static unsigned int poll_scripted_rstick(unsigned long long vb) {
+    unsigned int rs = 0;
+    int i;
+    for (i = 0; i < g_press_count; i++) {
+        if (vb >= g_presses[i].start_vb && vb < g_presses[i].end_vb) {
+            rs |= (g_presses[i].mask & AC_KEY_RS_MASK);
+        }
+    }
+    return rs;
 }
 
 static int find_gamepad_index(SDL_JoystickID id) {
@@ -237,6 +253,8 @@ void Host_InputInit(int split_pads) {
     g_split_pads = split_pads ? 1 : 0;
     g_pad_buttons[0] = 0;
     g_pad_buttons[1] = 0;
+    g_pad_rstick[0] = 0;
+    g_pad_rstick[1] = 0;
 
     ids = SDL_GetJoysticks(&count);
     if (ids) {
@@ -256,6 +274,8 @@ void Host_InputShutdown(void) {
     }
     g_pad_buttons[0] = 0;
     g_pad_buttons[1] = 0;
+    g_pad_rstick[0] = 0;
+    g_pad_rstick[1] = 0;
 }
 
 void Host_InputHandleEvent(const SDL_Event *ev) {
@@ -301,6 +321,43 @@ static unsigned short poll_keyboard(void) {
     if (keys[SDL_SCANCODE_1] || keys[SDL_SCANCODE_TAB])    btns |= PS1_BTN_L2;
     if (keys[SDL_SCANCODE_3] || keys[SDL_SCANCODE_LSHIFT]) btns |= PS1_BTN_R2;
     return btns;
+}
+
+static unsigned int poll_keyboard_rstick(void) {
+    unsigned int rs = 0;
+    const bool *keys = SDL_GetKeyboardState(NULL);
+    if (!keys) {
+        return 0;
+    }
+    if (keys[SDL_SCANCODE_I]) rs |= AC_KEY_RS_UP;
+    if (keys[SDL_SCANCODE_K]) rs |= AC_KEY_RS_DOWN;
+    if (keys[SDL_SCANCODE_J]) rs |= AC_KEY_RS_LEFT;
+    if (keys[SDL_SCANCODE_L]) rs |= AC_KEY_RS_RIGHT;
+    return rs;
+}
+
+static unsigned int poll_gamepad_rstick(SDL_Gamepad *pad) {
+    unsigned int rs = 0;
+    Sint16 rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
+    Sint16 ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+    if (ry < -AC_STICK_DEADZONE) rs |= AC_KEY_RS_UP;
+    if (ry >  AC_STICK_DEADZONE) rs |= AC_KEY_RS_DOWN;
+    if (rx < -AC_STICK_DEADZONE) rs |= AC_KEY_RS_LEFT;
+    if (rx >  AC_STICK_DEADZONE) rs |= AC_KEY_RS_RIGHT;
+    return rs;
+}
+
+static unsigned int poll_joystick_rstick(SDL_Joystick *joy) {
+    unsigned int rs = 0;
+    if (SDL_GetNumJoystickAxes(joy) >= 4) {
+        Sint16 rx = SDL_GetJoystickAxis(joy, 2);
+        Sint16 ry = SDL_GetJoystickAxis(joy, 3);
+        if (ry < -AC_STICK_DEADZONE) rs |= AC_KEY_RS_UP;
+        if (ry >  AC_STICK_DEADZONE) rs |= AC_KEY_RS_DOWN;
+        if (rx < -AC_STICK_DEADZONE) rs |= AC_KEY_RS_LEFT;
+        if (rx >  AC_STICK_DEADZONE) rs |= AC_KEY_RS_RIGHT;
+    }
+    return rs;
 }
 
 static unsigned short poll_gamepad(SDL_Gamepad *pad) {
@@ -376,12 +433,17 @@ static unsigned short poll_joystick(SDL_Joystick *joy) {
 void Host_InputPoll(int no_window) {
     unsigned short p0 = 0;
     unsigned short p1 = 0;
+    unsigned int rs0 = 0;
+    unsigned int rs1 = 0;
     int slot_idx = 0;
     int i;
 
     if (no_window) {
-        g_pad_buttons[0] = poll_scripted(Host_VBlankCount());
+        unsigned long long vb = Host_VBlankCount();
+        g_pad_buttons[0] = poll_scripted(vb);
         g_pad_buttons[1] = 0;
+        g_pad_rstick[0] = poll_scripted_rstick(vb);
+        g_pad_rstick[1] = 0;
         return;
     }
 
@@ -399,28 +461,38 @@ void Host_InputPoll(int no_window) {
 
     p0 |= poll_keyboard();
     p0 |= poll_scripted(Host_VBlankCount());
+    rs0 |= poll_keyboard_rstick();
+    rs0 |= poll_scripted_rstick(Host_VBlankCount());
 
     for (i = 0; i < g_gamepad_count; i++) {
         unsigned short b = poll_gamepad(g_gamepads[i].pad);
+        unsigned int rs = poll_gamepad_rstick(g_gamepads[i].pad);
         if (!g_split_pads || slot_idx == 0) {
             p0 |= b;
+            rs0 |= rs;
         } else if (slot_idx == 1) {
             p1 |= b;
+            rs1 |= rs;
         }
         slot_idx++;
     }
     for (i = 0; i < g_joystick_count; i++) {
         unsigned short b = poll_joystick(g_joysticks[i].joy);
+        unsigned int rs = poll_joystick_rstick(g_joysticks[i].joy);
         if (!g_split_pads || slot_idx == 0) {
             p0 |= b;
+            rs0 |= rs;
         } else if (slot_idx == 1) {
             p1 |= b;
+            rs1 |= rs;
         }
         slot_idx++;
     }
 
     g_pad_buttons[0] = p0;
     g_pad_buttons[1] = p1;
+    g_pad_rstick[0] = rs0;
+    g_pad_rstick[1] = rs1;
 }
 
 int Host_PadConnected(int port) {
@@ -436,6 +508,13 @@ int Host_PadConnected(int port) {
 unsigned short Host_PadButtons(int port) {
     if (port == 0 || port == 1) {
         return g_pad_buttons[port];
+    }
+    return 0;
+}
+
+unsigned int Host_PadRightStick(int port) {
+    if (port == 0 || port == 1) {
+        return g_pad_rstick[port];
     }
     return 0;
 }

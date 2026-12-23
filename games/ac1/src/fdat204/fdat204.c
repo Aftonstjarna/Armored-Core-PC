@@ -16147,8 +16147,13 @@ void func_80077C30(void) {
     D_80040FA0[0].unkC = D_80040FA0[0].unk8;
     D_80040FA0[1].unkC = D_80040FA0[1].unk8;
     if (!(D_801AB684 & 0x400)) {
+#ifdef AC_NATIVE
+        D_80040FA0[0].unk8 = Ac1_TranslatePad(0, (u16)v);
+        D_80040FA0[1].unk8 = Ac1_TranslatePad(1, (u16)((u32)v >> 16));
+#else
         D_80040FA0[0].unk8 = v;
         D_80040FA0[1].unk8 = v >> 16;
+#endif
     } else {
         D_80040FA0[1].unk8 = 0;
         D_80040FA0[0].unk8 = 0;

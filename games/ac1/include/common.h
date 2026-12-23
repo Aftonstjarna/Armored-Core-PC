@@ -61,4 +61,10 @@ typedef u32 uptr;
 #define P32_SET(x) (x)
 #endif
 
+#ifdef AC_NATIVE
+void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]);
+u16 Ac1_TranslatePad(int player, u16 raw_btns);
+void Ac1_SwapKeymaps(void);
+#endif
+
 #endif /* COMMON_H */

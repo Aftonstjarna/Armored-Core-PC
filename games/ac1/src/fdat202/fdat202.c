@@ -17392,7 +17392,11 @@ void func_80079524(void) {
     gPlayer.unk0 = func_80016A84(1);
     gPlayer.unkC = gPlayer.unk8;
     if (!(D_8019F524 & 0x400) && gPlayer.unk272 != 0) {
+#ifdef AC_NATIVE
+        gPlayer.unk8 = Ac1_TranslatePad(0, (u16)gPlayer.unk0);
+#else
         gPlayer.unk8 = gPlayer.unk0;
+#endif
     } else {
         gPlayer.unk8 = 0;
     }

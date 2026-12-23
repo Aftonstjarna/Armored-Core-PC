@@ -4,6 +4,7 @@
 
 #include "common.h"
 #include "host/card.h"
+#include "host/host.h"
 #include "main.h"
 #include "psyq/libapi.h"
 
@@ -133,6 +134,93 @@ void Ac1_RelocateVsStage(u8 stage_id) {
         fflush(stdout);
         break;
     }
+}
+
+/* Virtual carrier translation so Right Stick bindings work without altering retail action bit tests. */
+static u32 s_keymap_src[2][12];
+static u16 s_keymap_carrier[2][12];
+static u8 s_keymap_has_rs[2];
+
+void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
+    static const u8 k_cfg_for_slot[12] = { 0, 1, 2, 3, 10, 9, 11, 8, 4, 6, 5, 7 };
+    static const u16 k_pool[14] = {
+        0x0200u, 0x0400u, 0x0001u, 0x0002u, 0x0004u, 0x0008u, 0x0010u,
+        0x0020u, 0x0040u, 0x0080u, 0x1000u, 0x2000u, 0x4000u, 0x8000u,
+    };
+    u16 used = 0;
+    u8 has_rs = 0;
+    int i;
+
+    if (player != 0 && player != 1) {
+        return;
+    }
+    for (i = 0; i < 12; i++) {
+        s_keymap_src[player][i] = src[i];
+        s_keymap_carrier[player][i] = 0;
+        if (src[i] & 0xFFFFu) {
+            u16 bit = (u16)(src[i] & 0xFFFFu);
+            s_keymap_carrier[player][i] = bit;
+            used |= bit;
+        }
+    }
+    for (i = 0; i < 12; i++) {
+        if (src[i] & AC_KEY_RS_MASK) {
+            int k;
+            has_rs = 1;
+            for (k = 0; k < 14; k++) {
+                if (!(used & k_pool[k])) {
+                    s_keymap_carrier[player][i] = k_pool[k];
+                    used |= k_pool[k];
+                    break;
+                }
+            }
+        }
+    }
+    for (i = 0; i < 12; i++) {
+        dst[i] = s_keymap_carrier[player][k_cfg_for_slot[i]];
+    }
+    s_keymap_has_rs[player] = has_rs;
+}
+
+u16 Ac1_TranslatePad(int player, u16 raw_btns) {
+    u32 rs;
+    u16 out;
+    int i;
+
+    if ((player != 0 && player != 1) || !s_keymap_has_rs[player]) {
+        return raw_btns;
+    }
+    if (raw_btns & 0x0800u) {
+        return raw_btns;
+    }
+    rs = Host_PadRightStick(player);
+    out = (u16)(raw_btns & 0x0900u);
+    for (i = 0; i < 12; i++) {
+        u32 bind = s_keymap_src[player][i];
+        if ((bind & 0xFFFFu) && (raw_btns & (u16)bind)) {
+            out |= s_keymap_carrier[player][i];
+        } else if ((bind & AC_KEY_RS_MASK) && (rs & bind)) {
+            out |= s_keymap_carrier[player][i];
+        }
+    }
+    return out;
+}
+
+void Ac1_SwapKeymaps(void) {
+    int i;
+    u8 tmp_rs;
+
+    for (i = 0; i < 12; i++) {
+        u32 ts = s_keymap_src[0][i];
+        u16 tc = s_keymap_carrier[0][i];
+        s_keymap_src[0][i] = s_keymap_src[1][i];
+        s_keymap_src[1][i] = ts;
+        s_keymap_carrier[0][i] = s_keymap_carrier[1][i];
+        s_keymap_carrier[1][i] = tc;
+    }
+    tmp_rs = s_keymap_has_rs[0];
+    s_keymap_has_rs[0] = s_keymap_has_rs[1];
+    s_keymap_has_rs[1] = tmp_rs;
 }
 
 /* Mode overlays: FDAT_202 (mode 0) runs missions; FDAT_204 (mode 2) runs split-screen 2P VS. */

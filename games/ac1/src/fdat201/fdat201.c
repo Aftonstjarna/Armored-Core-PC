@@ -30851,6 +30851,9 @@ void func_800A9AFC(ObjA9AFC *arg0) {
         case 0:
             D_80048630 = D_80048538_2[0];
             func_800AE838();
+#ifdef AC_NATIVE
+            Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
+#else
             D_800415CC_a[0] = D_80048538_2[1].w[0];
             D_800415CC_a[3] = D_80048538_2[1].w[3];
             D_800415CC_a[2] = D_80048538_2[1].w[2];
@@ -30863,6 +30866,7 @@ void func_800A9AFC(ObjA9AFC *arg0) {
             D_800415CC_a[9] = D_80048538_2[1].w[6];
             D_800415CC_a[10] = D_80048538_2[1].w[5];
             D_800415CC_a[11] = D_80048538_2[1].w[7];
+#endif
             arg0->unk74 = func_800AA520;
             break;
         case 1:
@@ -32103,6 +32107,9 @@ void func_800AE128(Obj8005DCDC *arg0) {
    temporary is the first set's value. */
 void func_800AE184(void) {
     u16 t;
+#ifdef AC_NATIVE
+    Ac1_SwapKeymaps();
+#endif
 
     t = D_80041230_0;
     D_80041230_0 = D_800415CC;
@@ -32282,6 +32289,9 @@ void func_800AE7A4(void) {
 /* Applies the settings: the twelve button mappings, the music and effect volumes (doubled) and the vibration flag, then sets the master and the playing sequence's volume. */
 void func_800AE838(void) {
     D_80041BB8 = D_80048661 << 1;
+#ifdef AC_NATIVE
+    Ac1_ApplyKeymap(0, (const u32 *)D_80048630.w, (u16 *)D_80041230);
+#else
     D_80041230[0] = D_80048630.w[0];
     D_80041230[3] = D_80048630.w[3];
     D_80041230[2] = D_80048630.w[2];
@@ -32294,6 +32304,7 @@ void func_800AE838(void) {
     D_80041230[9] = D_80048630.w[6];
     D_80041230[10] = D_80048630.w[5];
     D_80041230[11] = D_80048630.w[7];
+#endif
     D_80041BBA = D_80048662 * 2;
     D_80039D10 = D_80048660;
     SsSetMVol(D_80048661 * 2, D_80048661 * 2);
@@ -32925,12 +32936,160 @@ Obj800B04BC *func_800B04BC(Obj8004DEB0 *arg0, void (*arg1)()) {
 /* The key-config page, once its box is up: each action's button (D_80048630's twelve words) as its icon
  * (D_800BDE18) beside the action's name, DEFAULT and EXIT, actions sharing a button in colour 0xD; then the cursor
  * (func_800B1980) and on to func_800B0CF0. */
+#ifdef AC_NATIVE
+static u32 s_rstick_prev = 0;
+
+static const SprDesc201 s_rstick_desc[4] = {
+    { { 0x80, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Up */
+    { { 0x90, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Down */
+    { { 0xA0, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Left */
+    { { 0xB0, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Right */
+};
+
+static void ac1_upload_rstick_icons(void) {
+    /* Programmatic 16x16 4bpp button icons matching MENU_TIM.T @ 0x2C9C0 (tpage 0x4A, clut 0x3817). */
+    static const char *const k_glyphs[4][16] = {
+        { /* R Up */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68111888881888AF",
+            "68188188811188AF",
+            "68188188111118AF",
+            "68111888881888AF",
+            "68181888881888AF",
+            "68188188881888AF",
+            "68188188881888AF",
+            "68188188881888AF",
+            "68188188881888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* R Down */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68111888881888AF",
+            "68188188881888AF",
+            "68188188881888AF",
+            "68111888881888AF",
+            "68181888881888AF",
+            "68188188881888AF",
+            "68188188111118AF",
+            "68188188811188AF",
+            "68188188881888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* R Left */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68111888888888AF",
+            "68188188881888AF",
+            "68188188811888AF",
+            "68111888111118AF",
+            "68181888111118AF",
+            "68188188811888AF",
+            "68188188881888AF",
+            "68188188888888AF",
+            "68188188888888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* R Right */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68111888888888AF",
+            "68188188881888AF",
+            "68188188881188AF",
+            "68111888111118AF",
+            "68181888111118AF",
+            "68188188881188AF",
+            "68188188881888AF",
+            "68188188888888AF",
+            "68188188888888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+    };
+    u16 buf[16 * 16];
+    RECT rect = { 672, 0x80, 16, 16 };
+    int g, y, x;
+
+    for (y = 0; y < 16; y++) {
+        for (g = 0; g < 4; g++) {
+            const char *row = k_glyphs[g][y];
+            for (x = 0; x < 4; x++) {
+                u16 w = 0;
+                int n;
+                for (n = 0; n < 4; n++) {
+                    char c = row[x * 4 + n];
+                    u16 nib = (u16)(c >= 'A' ? (c - 'A' + 10) : (c - '0'));
+                    w |= (u16)(nib << (n * 4));
+                }
+                buf[y * 16 + g * 4 + x] = w;
+            }
+        }
+    }
+    LoadImage(&rect, (u32 *)buf);
+    DrawSync(0);
+}
+
+static SprDesc201 *ac1_key_desc(u32 code) {
+    switch (code) {
+    case 0x1000: return &D_800BDE18[0];
+    case 0x4000: return &D_800BDE18[1];
+    case 0x8000: return &D_800BDE18[2];
+    case 0x2000: return &D_800BDE18[3];
+    case 0x4:    return &D_800BDE18[4];
+    case 0x8:    return &D_800BDE18[5];
+    case 0x1:    return &D_800BDE18[6];
+    case 0x2:    return &D_800BDE18[7];
+    case 0x20:   return &D_800BDE18[8];
+    case 0x40:   return &D_800BDE18[9];
+    case 0x10:   return &D_800BDE18[10];
+    case 0x80:   return &D_800BDE18[11];
+    case AC_KEY_RS_UP:    return (SprDesc201 *)&s_rstick_desc[0];
+    case AC_KEY_RS_DOWN:  return (SprDesc201 *)&s_rstick_desc[1];
+    case AC_KEY_RS_LEFT:  return (SprDesc201 *)&s_rstick_desc[2];
+    case AC_KEY_RS_RIGHT: return (SprDesc201 *)&s_rstick_desc[3];
+    default:     return &D_800BDE18[0];
+    }
+}
+#endif
+
 void func_800B0598(Obj8004DEB0 *arg0) {
     u8 key[12];
     s16 i;
     s16 j;
 
     if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        ac1_upload_rstick_icons();
+        D_8017F4D8[0] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[0]), 0x7E, 0x10, 8);
+        D_8017F4D8[1] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[1]), 0x7E, 0x20, 8);
+        D_8017F4D8[2] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[2]), 0x7E, 0x30, 8);
+        D_8017F4D8[3] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[3]), 0x7E, 0x40, 8);
+        D_8017F4D8[4] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[4]), 0x7E, 0x50, 8);
+        D_8017F4D8[5] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[5]), 0x7E, 0x60, 8);
+        D_8017F4D8[6] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[6]), 0x7E, 0x70, 8);
+        D_8017F4D8[7] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[7]), 0x7E, 0x80, 8);
+        D_8017F4D8[8] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[8]), 0x110, 0x10, 8);
+        D_8017F4D8[9] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[9]), 0x110, 0x20, 8);
+        D_8017F4D8[10] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[10]), 0x110, 0x30, 8);
+        D_8017F4D8[11] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[11]), 0x110, 0x40, 8);
+        (void)key;
+#else
         for (i = 0; i < 12; i++) {
             switch ((u32)D_80048630.w[i]) {
             case 0x1000:
@@ -32983,6 +33142,7 @@ void func_800B0598(Obj8004DEB0 *arg0) {
         D_8017F4D8[9] = (DrawEnv201 *)func_8005D754(3, (u8 *)&D_800BDE18[key[9]], 0x110, 0x20, 8);
         D_8017F4D8[10] = (DrawEnv201 *)func_8005D754(3, (u8 *)&D_800BDE18[key[10]], 0x110, 0x30, 8);
         D_8017F4D8[11] = (DrawEnv201 *)func_8005D754(3, (u8 *)&D_800BDE18[key[11]], 0x110, 0x40, 8);
+#endif
         D_8017F508[0] = (DrawEnv201 *)func_8005D80C(3, "GO FORWARD", 0x10, 0x8, 0x10, 8);
         D_8017F508[1] = (DrawEnv201 *)func_8005D80C(3, "GO BACK", 0x10, 0x8, 0x20, 8);
         D_8017F508[2] = (DrawEnv201 *)func_8005D80C(3, "TURN LEFT", 0x10, 0x8, 0x30, 8);
@@ -33170,6 +33330,9 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
         } else {
             D_8017F4D8[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
             D_8017F508[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
+#ifdef AC_NATIVE
+            s_rstick_prev = Host_PadRightStick(*(u8 *)&D_801A2570 ? 1 : 0);
+#endif
             arg0->unk74 = func_800B146C;
         }
     } else if (D_801A2550_pad.press & 0x20) {
@@ -33238,7 +33401,28 @@ void func_800B146C(Obj8004DEB0 *arg0) {
         D_80048630.w[idx] = 0x80;
         D_8017F4D8[idx]->desc = &D_800BDE18[11];
     } else {
+#ifdef AC_NATIVE
+        u32 rs_now = Host_PadRightStick(*(u8 *)&D_801A2570 ? 1 : 0);
+        u32 rs_press = rs_now & ~s_rstick_prev;
+        s_rstick_prev = rs_now;
+        if (rs_press & AC_KEY_RS_UP) {
+            D_80048630.w[idx] = AC_KEY_RS_UP;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[0];
+        } else if (rs_press & AC_KEY_RS_DOWN) {
+            D_80048630.w[idx] = AC_KEY_RS_DOWN;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[1];
+        } else if (rs_press & AC_KEY_RS_LEFT) {
+            D_80048630.w[idx] = AC_KEY_RS_LEFT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[2];
+        } else if (rs_press & AC_KEY_RS_RIGHT) {
+            D_80048630.w[idx] = AC_KEY_RS_RIGHT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[3];
+        } else {
+            return;
+        }
+#else
         return;
+#endif
     }
     SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
     D_801A2550_pad.rep = D_801A2550_pad.rep | D_801A2568 | 0xF000;
