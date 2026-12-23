@@ -34,6 +34,7 @@ typedef struct {
     int music_volume;  /* 0..100 (default 100) */
     int music_shuffle; /* 0/1 (default 0) */
     int music_loop;    /* 0/1 (default 1) */
+    char music_dir[512]; /* empty = default <save_dir>/music/ */
 
     /* Single-player cheats (disabled in VS/LAN) */
     int cheats_enabled;

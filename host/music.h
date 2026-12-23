@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 void Host_MusicSetDir(const char *dir);
+void Host_MusicRefresh(void);
 void Host_MusicInit(void);
 void Host_MusicShutdown(void);
 void Host_MusicOnXaStart(int bank, int chan);

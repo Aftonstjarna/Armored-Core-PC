@@ -408,7 +408,8 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
         } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
-            Host_MusicSetDir(argv[++i]);
+            snprintf(cfg->music_dir, sizeof(cfg->music_dir), "%s", argv[++i]);
+            cfg->custom_music = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
@@ -488,7 +489,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--music-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

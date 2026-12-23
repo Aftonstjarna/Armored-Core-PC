@@ -57,6 +57,7 @@ static int d_pos;           /* position while no stream runs */
 static u_char d_last;       /* last command (CdLastCom) */
 static u_char d_result[8];  /* result of the last command (CdSync) */
 static int xs_on;           /* a timed stream runs (XA ReadS or a movie) */
+static int xs_is_bgm;       /* the active XA stream is BGM00.XA or BGM01.XA */
 static int xs_lba0;         /* its first sector */
 static int xs_next;         /* next sector to look at for audio */
 static int xs_audio;        /* audio sectors sent to the decoder */
@@ -152,7 +153,7 @@ static void xa_advance(void) {
         if ((d_mode & 0x08) && (body[0] != d_file || body[1] != d_chan)) {
             continue;
         }
-        if (!Host_MusicIsActive()) {
+        if (!xs_is_bgm || !Host_MusicIsActive()) {
             XaDec_Sector(body);
         }
         xs_audio++;
@@ -171,22 +172,28 @@ static void xs_start(int lba, int movie) {
     xs_t0 = Host_VBlankCount();
     XaDec_Reset();
     if (!movie) {
-        static int s_bgm0_lba = -1;
-        static int s_bgm1_lba = -1;
-        int bank = 0;
-        CdlFILE f;
-        if (s_bgm0_lba < 0 && CdSearchFile(&f, "\\GG\\BGM\\BGM00.XA;1")) {
-            s_bgm0_lba = CdPosToInt(&f.pos);
+        static int s_bgm_ids_init;
+        static int s_bgm0_id = -1;
+        static int s_bgm1_id = -1;
+        if (!s_bgm_ids_init) {
+            CdlFILE f;
+            int fsecs;
+            s_bgm_ids_init = 1;
+            if (CdSearchFile(&f, "\\GG\\BGM\\BGM00.XA;1")) {
+                s_bgm0_id = Host_PakFileAt(CdPosToInt(&f.pos), &fsecs);
+            }
+            if (CdSearchFile(&f, "\\GG\\BGM\\BGM01.XA;1")) {
+                s_bgm1_id = Host_PakFileAt(CdPosToInt(&f.pos), &fsecs);
+            }
         }
-        if (s_bgm1_lba < 0 && CdSearchFile(&f, "\\GG\\BGM\\BGM01.XA;1")) {
-            s_bgm1_lba = CdPosToInt(&f.pos);
+        xs_is_bgm = (id >= 0 && (id == s_bgm0_id || id == s_bgm1_id));
+        if (xs_is_bgm) {
+            Host_MusicOnXaStart(id == s_bgm1_id ? 1 : 0, d_chan);
         }
-        if (s_bgm1_lba >= 0 && lba >= s_bgm1_lba && (s_bgm0_lba < s_bgm1_lba || lba < s_bgm0_lba)) {
-            bank = 1;
-        }
-        Host_MusicOnXaStart(bank, d_chan);
         printf("[xa] file 0x%03X lba %d, channel %d (filter %s, mode 0x%02X): playing\n", id, lba, d_chan,
                (d_mode & 0x08) ? "on" : "off", d_mode);
+    } else {
+        xs_is_bgm = 0;
     }
     xa_advance();
 }
@@ -197,9 +204,10 @@ static void xs_stop(const char *why) {
     }
     d_pos = xs_pos();
     xs_on = 0;
-    if (!xs_movie) {
+    if (xs_is_bgm) {
         Host_MusicOnXaStop();
     }
+    xs_is_bgm = 0;
     printf("[xa] %s stream stopped (%s) at lba %d: %d sectors, %d audio, %llu VBlanks, %d underruns\n",
            xs_movie ? "movie" : "XA", why, d_pos, d_pos - xs_lba0, xs_audio, Host_VBlankCount() - xs_t0,
            XaDec_Underruns());

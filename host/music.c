@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,74 @@
 
 static char g_music_dir[1024];
 static int g_dir_ready;
+static int g_custom_dir;
+
+/* Audio-verified mapping from AC1 XA slots to official OST track titles. */
+static const char *const k_slot_titles[MUSIC_SLOT_NEST + 1] = {
+    "Circulation",         /* 0: BGM00_00 */
+    "Dotted Line",         /* 1: BGM00_01 */
+    "Junk Mail",           /* 2: BGM00_02 */
+    "Integrity",           /* 3: BGM00_03 */
+    "Fall Pipe",           /* 4: BGM00_04 */
+    "High Fever",          /* 5: BGM00_05 */
+    "A Pacifist",          /* 6: BGM00_06 */
+    "Hoggishness",         /* 7: BGM00_07 */
+    "Complete Physical",   /* 8: BGM01_00 */
+    "Insurance Money",     /* 9: BGM01_01 */
+    "Mai Tai",             /* 10: BGM01_02 */
+    "Mercury",             /* 11: BGM01_03 */
+    NULL,                  /* 12: BGM01_04 (short jingle, keep retail XA) */
+    "Circulation",         /* 13: BGM01_05 */
+    "Air",                 /* 14: BGM01_06 */
+    NULL,                  /* 15: BGM01_07 (short jingle, keep retail XA) */
+    "Shape Memory Alloys", /* 16: BGM02_00 (Nest / Garage) */
+};
+
+static int contains_ci(const char *haystack, const char *needle) {
+    size_t nlen;
+    const char *p;
+    if (!haystack || !needle || !needle[0]) {
+        return 0;
+    }
+    nlen = strlen(needle);
+    for (p = haystack; *p != '\0'; p++) {
+        size_t i;
+        for (i = 0; i < nlen; i++) {
+            if (p[i] == '\0' || tolower((unsigned char)p[i]) != tolower((unsigned char)needle[i])) {
+                break;
+            }
+        }
+        if (i == nlen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int contains_ci_word(const char *haystack, const char *needle) {
+    size_t nlen;
+    const char *p;
+    if (!haystack || !needle || !needle[0]) {
+        return 0;
+    }
+    nlen = strlen(needle);
+    for (p = haystack; *p != '\0'; p++) {
+        size_t i;
+        for (i = 0; i < nlen; i++) {
+            if (p[i] == '\0' || tolower((unsigned char)p[i]) != tolower((unsigned char)needle[i])) {
+                break;
+            }
+        }
+        if (i == nlen) {
+            int left_ok = (p == haystack) || !isalpha((unsigned char)p[-1]);
+            int right_ok = (p[nlen] == '\0') || !isalpha((unsigned char)p[nlen]);
+            if (left_ok && right_ok) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 
 static int g_active_slot = -1;
 static int g_active;
@@ -235,6 +304,59 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
             return 1;
         }
     }
+    /* 3. OST title match inside <music_dir> (read-only external OST folders). */
+    if (slot >= 0 && slot <= MUSIC_SLOT_NEST && k_slot_titles[slot] != NULL) {
+        const char *title = k_slot_titles[slot];
+        char std_pool[MUSIC_MAX_POOL][1200];
+        char alb_pool[MUSIC_MAX_POOL][1200];
+        int std_count = 0;
+        int alb_count = 0;
+
+        d = opendir(g_music_dir);
+        if (d) {
+            struct dirent *ent;
+            while ((ent = readdir(d)) != NULL) {
+                if (ent->d_name[0] == '.' || !is_supported_ext(ent->d_name)) {
+                    continue;
+                }
+                if (!contains_ci_word(ent->d_name, title)) {
+                    continue;
+                }
+                if (contains_ci(ent->d_name, "Album Version")) {
+                    if (alb_count < MUSIC_MAX_POOL) {
+                        snprintf(alb_pool[alb_count], sizeof(alb_pool[alb_count]), "%s%s", g_music_dir, ent->d_name);
+                        alb_count++;
+                    }
+                } else {
+                    if (std_count < MUSIC_MAX_POOL) {
+                        snprintf(std_pool[std_count], sizeof(std_pool[std_count]), "%s%s", g_music_dir, ent->d_name);
+                        std_count++;
+                    }
+                }
+            }
+            closedir(d);
+        }
+        if (std_count > 0 || alb_count > 0) {
+            char (*pool)[1200] = (std_count > 0) ? std_pool : alb_pool;
+            int count = (std_count > 0) ? std_count : alb_count;
+            int pick = 0;
+            if (count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
+                pick = rand() % count;
+                if (avoid_last && strcmp(pool[pick], g_last_path) == 0) {
+                    pick = (pick + 1) % count;
+                }
+            } else if (count > 1) {
+                int j;
+                for (j = 1; j < count; j++) {
+                    if (strcmp(pool[j], pool[pick]) < 0) {
+                        pick = j;
+                    }
+                }
+            }
+            snprintf(out, out_sz, "%s", pool[pick]);
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -272,6 +394,8 @@ static int start_slot_track(int slot, int avoid_last) {
 void Host_MusicSetDir(const char *dir) {
     size_t n;
     if (!dir || !dir[0]) {
+        g_custom_dir = 0;
+        g_dir_ready = 0;
         return;
     }
     n = strlen(dir);
@@ -283,13 +407,24 @@ void Host_MusicSetDir(const char *dir) {
         g_music_dir[n++] = '/';
     }
     g_music_dir[n] = '\0';
+    g_custom_dir = 1;
     g_dir_ready = 1;
+}
+
+void Host_MusicRefresh(void) {
+    if (!Host_Config()->custom_music) {
+        clear_track();
+        return;
+    }
+    if (g_active_slot >= 0 && !g_active) {
+        start_slot_track(g_active_slot, 0);
+    }
 }
 
 void Host_MusicInit(void) {
     ensure_dir_path();
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
-    if (Host_Config()->custom_music) {
+    if (Host_Config()->custom_music && !g_custom_dir) {
         char tracks_path[1200];
         FILE *fp;
         int s;

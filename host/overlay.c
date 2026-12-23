@@ -139,7 +139,7 @@ static int tab_row_count(int tab) {
     case 1: return 11; /* Resolution..Chase Camera */
     case 2: return 4;  /* Deadzone, Curve, Preset Analog, Preset Original */
     case 3: return 7;  /* Local IP, TCP Port, Host IP, Host, Join, Disconnect, Status */
-    case 4: return 5;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop */
+    case 4: return 6;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop, Music Folder */
     case 5: return Host_SioIsEnabled() ? 1 : 9;
     case 6: {
         int n = Host_AchCount();
@@ -639,6 +639,24 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
         case 2: snprintf(label, lsz, "Music Volume"); snprintf(val, vsz, "%d%%", c->music_volume); break;
         case 3: snprintf(label, lsz, "Shuffle"); snprintf(val, vsz, c->music_shuffle ? "On" : "Off"); break;
         case 4: snprintf(label, lsz, "Loop"); snprintf(val, vsz, c->music_loop ? "On" : "Off"); break;
+        case 5: {
+            snprintf(label, lsz, "Music Folder");
+            if (!c->music_dir[0]) {
+                snprintf(val, vsz, "Default");
+            } else {
+                const char *end = c->music_dir + strlen(c->music_dir);
+                const char *p;
+                while (end > c->music_dir && (end[-1] == '/' || end[-1] == '\\')) {
+                    end--;
+                }
+                p = end;
+                while (p > c->music_dir && p[-1] != '/' && p[-1] != '\\') {
+                    p--;
+                }
+                snprintf(val, vsz, "%.*s", (int)(end - p), p);
+            }
+            break;
+        }
         }
         break;
     case 5:

@@ -9,6 +9,7 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/music.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
 
@@ -124,6 +125,9 @@ int Host_ConfigLoad(void) {
         else if (strcmp(key, "music_volume") == 0)  c->music_volume = clamp_int(atoi(val), 0, 100);
         else if (strcmp(key, "music_shuffle") == 0) c->music_shuffle = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "music_loop") == 0)    c->music_loop = clamp_int(atoi(val), 0, 1);
+        else if (strcmp(key, "music_dir") == 0) {
+            snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
+        }
         else if (strcmp(key, "cheats_enabled") == 0) c->cheats_enabled = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "cheat_flags") == 0)   c->cheat_flags = (unsigned int)strtoul(val, NULL, 0);
         else if (strcmp(key, "lan_port") == 0) {
@@ -169,6 +173,7 @@ int Host_ConfigSave(void) {
     fprintf(fp, "music_volume=%d\n", clamp_int(c->music_volume, 0, 100));
     fprintf(fp, "music_shuffle=%d\n", c->music_shuffle ? 1 : 0);
     fprintf(fp, "music_loop=%d\n", c->music_loop ? 1 : 0);
+    fprintf(fp, "music_dir=%s\n", c->music_dir);
     fprintf(fp, "cheats_enabled=%d\n", c->cheats_enabled ? 1 : 0);
     fprintf(fp, "cheat_flags=0x%X\n", c->cheat_flags);
     fprintf(fp, "lan_port=%d\n", (c->lan_port > 0 && c->lan_port <= 65535) ? c->lan_port : HOST_SIO_DEFAULT_PORT);
@@ -187,5 +192,7 @@ void Host_ConfigApply(void) {
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
     Host_AudioSetMasterVolume(c->master_volume);
+    Host_MusicSetDir(c->music_dir);
+    Host_MusicRefresh();
     Host_ApplyWindowConfig();
 }
