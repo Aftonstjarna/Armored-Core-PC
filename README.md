@@ -44,6 +44,14 @@ later.
   - Verified in headless mode that AC1 progresses past "Now Loading" through the Agetec logo,
     skips the opening movies cleanly in headless mode, and renders the blinking **"Armored Core —
     Push Start Button"** title screen. Interactive windowed testing is pending.
+- **Static SDL3 & multi-controller input (pending human testing):**
+  - Updated `CMakeLists.txt` to link SDL3 statically by default (no runtime `libSDL3.so`
+    dependency), automatically building SDL3 3.4.0 via `FetchContent` if not preinstalled (or when
+    `-DAC_FETCH_SDL3=ON` is passed).
+  - Added `host/input.{h,c}` with hotplug + detach pruning, deduplicated `SDL_Gamepad` and raw
+    `SDL_Joystick` tracking, left-stick D-pad fallback, and full PS1 button mapping (including
+    L1/R1/L2/R2 and L3/R3). By default all connected controllers and the keyboard feed Player 1;
+    pass `--split-pads` for 2P VS mode.
 - **Next:** Compile and link `FDAT_202..204` and mission overlays, then wire full SPU/VAB audio and
   modern input/rendering features.
 
@@ -62,8 +70,10 @@ check a disc without extracting.
 
 ## Building on Linux (Advanced Install)
 
-Prerequisites: CMake 3.20+, Ninja, Clang (x86_64, for `-fms-extensions` / `__ptr32`), `lld`, and
-SDL3 development headers/libraries.
+Prerequisites: CMake 3.20+, Ninja, Clang (x86_64, for `-fms-extensions` / `__ptr32`), and `lld`.
+SDL3 is linked statically into the binary; if no SDL3 package is found, CMake fetches and builds
+SDL3 3.4.0 automatically (or pass `-DAC_FETCH_SDL3=ON` to force building it from source, or
+`-DAC_SDL3_SHARED=ON` to prefer a shared system SDL3 package).
 
 ```bash
 cmake -S . -B build/linux64 -G Ninja
@@ -72,6 +82,11 @@ cmake --build build/linux64
 ./build/linux64/disc_fs_test --assets assets/ac1
 ./build/linux64/ac1 --assets assets/ac1
 ```
+
+Keyboard defaults: Arrow keys = D-pad, `Z` = Cross, `X` = Circle, `A` = Square, `S` = Triangle,
+`Q`/`E` = L1/R1, `1`/`Tab` = L2, `3`/`Left Shift` = R2, `Enter` = Start, `Space`/`Backspace` =
+Select, `Esc` = quit. Connected gamepads work simultaneously with the keyboard for Player 1; pass
+`--split-pads` to assign the second controller to Player 2.
 
 Pass `--no-window --fast --vblanks 600 --shot-dir /tmp/ac1_shots --shot-at 30 --shot-at 350` to run
 a headless boot test through the Agetec logo to the title screen and capture display/VRAM PNGs. If

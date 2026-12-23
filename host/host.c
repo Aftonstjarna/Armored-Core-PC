@@ -7,6 +7,7 @@
 
 #include "backend/psxgpu.h"
 #include "host/host.h"
+#include "host/input.h"
 #include "psyq/ps1mem.h"
 #include "psyq/psyq_vblank.h"
 
@@ -35,11 +36,11 @@ static SDL_Renderer *g_renderer;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
 static uint32_t g_frame_buf[640 * 480];
-static unsigned short g_pad0_buttons;
 
 void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     fflush(stdout);
+    Host_InputShutdown();
     Host_PakClose();
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
@@ -71,14 +72,6 @@ int Host_MoviesOn(void) {
     return g_no_window ? 0 : 1;
 }
 
-int Host_PadConnected(int port) {
-    return port == 0 ? 1 : 0;
-}
-
-unsigned short Host_PadButtons(int port) {
-    return port == 0 ? g_pad0_buttons : 0;
-}
-
 int Host_CardLoad(int port, unsigned char *buf, int size) {
     (void)port; (void)buf; (void)size;
     return 0;
@@ -91,10 +84,9 @@ int Host_CardStore(int port, const unsigned char *buf, int size) {
 
 static void pump_events(void) {
     SDL_Event ev;
-    unsigned short btns = 0;
-    const bool *keys;
 
     while (SDL_PollEvent(&ev)) {
+        Host_InputHandleEvent(&ev);
         if (ev.type == SDL_EVENT_QUIT) {
             Host_Quit("window closed");
         }
@@ -102,23 +94,7 @@ static void pump_events(void) {
             Host_Quit("escape pressed");
         }
     }
-    if (!g_no_window) {
-        keys = SDL_GetKeyboardState(NULL);
-        if (keys) {
-            /* PS1 digital pad bit order (active high here; libapi/libpad invert). */
-            if (keys[SDL_SCANCODE_RETURN]) btns |= (1u << 3);  /* Start */
-            if (keys[SDL_SCANCODE_SPACE])  btns |= (1u << 0);  /* Select */
-            if (keys[SDL_SCANCODE_UP])     btns |= (1u << 4);
-            if (keys[SDL_SCANCODE_RIGHT])  btns |= (1u << 5);
-            if (keys[SDL_SCANCODE_DOWN])   btns |= (1u << 6);
-            if (keys[SDL_SCANCODE_LEFT])   btns |= (1u << 7);
-            if (keys[SDL_SCANCODE_Z])      btns |= (1u << 14); /* Cross */
-            if (keys[SDL_SCANCODE_X])      btns |= (1u << 13); /* Circle */
-            if (keys[SDL_SCANCODE_A])      btns |= (1u << 15); /* Square */
-            if (keys[SDL_SCANCODE_S])      btns |= (1u << 12); /* Triangle */
-        }
-        g_pad0_buttons = btns;
-    }
+    Host_InputPoll(g_no_window);
 }
 
 static void present_frame(void) {
@@ -257,6 +233,7 @@ static int load_boot_exe(const char *assets_dir) {
 
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
+    int split_pads = 0;
     int i, nfiles;
 
     for (i = 1; i < argc; i++) {
@@ -266,6 +243,8 @@ int main(int argc, char **argv) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--fast") == 0) {
             g_fast = 1;
+        } else if (strcmp(argv[i], "--split-pads") == 0) {
+            split_pads = 1;
         } else if (strcmp(argv[i], "--vblanks") == 0 && i + 1 < argc) {
             g_max_vblanks = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--shot-dir") == 0 && i + 1 < argc) {
@@ -273,7 +252,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--no-window] [--fast] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--no-window] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
@@ -296,10 +275,16 @@ int main(int argc, char **argv) {
     if (g_no_window) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
-    }
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
+            return 1;
+        }
+    } else {
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
+            fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
+            return 1;
+        }
+        Host_InputInit(split_pads);
     }
     if (!g_no_window) {
         g_window = SDL_CreateWindow("Armored Core PC", 960, 720, SDL_WINDOW_RESIZABLE);

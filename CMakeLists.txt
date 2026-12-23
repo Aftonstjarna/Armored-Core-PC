@@ -20,12 +20,39 @@ else()
     set(AC_LOW_LINK_FLAGS -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
 endif()
 
-# SDL3 (supports either shared or static packaged SDL3Config.cmake).
-find_package(SDL3 3.2 REQUIRED CONFIG)
-if(TARGET SDL3::SDL3-shared)
+# SDL3: prefer static linking so binaries carry SDL3 inside with no libSDL3.so dependency.
+# If SDL3 isn't preinstalled (or -DAC_FETCH_SDL3=ON is passed), build official SDL3 statically
+# via FetchContent. Pass -DAC_SDL3_SHARED=ON to prefer a shared system package instead.
+option(AC_FETCH_SDL3 "Build static SDL3 from source via FetchContent" OFF)
+option(AC_SDL3_SHARED "Prefer shared SDL3 over static SDL3 when using a preinstalled package" OFF)
+
+if(NOT AC_FETCH_SDL3)
+    find_package(SDL3 3.2 QUIET CONFIG)
+endif()
+
+if(AC_FETCH_SDL3 OR NOT SDL3_FOUND)
+    include(FetchContent)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG release-3.4.0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3)
+endif()
+
+if(AC_SDL3_SHARED AND TARGET SDL3::SDL3-shared)
     set(AC_SDL3_TARGET SDL3::SDL3-shared)
 elseif(TARGET SDL3::SDL3-static)
     set(AC_SDL3_TARGET SDL3::SDL3-static)
+elseif(TARGET SDL3::SDL3-shared)
+    set(AC_SDL3_TARGET SDL3::SDL3-shared)
 else()
     set(AC_SDL3_TARGET SDL3::SDL3)
 endif()
@@ -81,6 +108,7 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 # SDL3 + headless host runtime.
 add_library(ac_host STATIC
     host/host.c
+    host/input.c
     host/shot.c
 )
 target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
