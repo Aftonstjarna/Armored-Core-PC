@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "common.h"
+#include "host/achievements.h"
 #include "host/card.h"
 #include "host/host.h"
 #include "host/sio_lan.h"
@@ -598,12 +599,14 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         return func_8004C340();
     }
     if (mode == 1 && mission_id >= 0x5A && mission_id <= 0x5E) {
+        Host_AchOnVsStart();
         printf("[ac1] launching FDAT_203 (link VS stage 0x%02X)\n", (unsigned)mission_id);
         fflush(stdout);
         Ac1_RelocateFdat203();
         return f203_func_8004BF94();
     }
     if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
+        Host_AchOnVsStart();
         printf("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X)\n", (unsigned)mission_id);
         fflush(stdout);
         Ac1_RelocateFdat204();

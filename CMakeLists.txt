@@ -107,11 +107,14 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 
 # SDL3 + headless host runtime.
 add_library(ac_host STATIC
+    host/achievements.c
     host/audio.c
     host/card.c
+    host/cheats.c
     host/config.c
     host/host.c
     host/input.c
+    host/music.c
     host/overlay.c
     host/shot.c
     host/sio_lan.c

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "host/achievements.h"
 #include "host/config.h"
 #include "host/host.h"
 #include "host/overlay.h"
@@ -9,19 +10,6 @@
 
 #define OVL_TAB_COUNT 7
 #define OVL_TOAST_VBLANKS 240
-
-/* Weak default achievement hooks so Phase B links standalone until Phase C adds achievements.c. */
-__attribute__((weak)) int Host_AchCount(void) {
-    return 0;
-}
-
-__attribute__((weak)) int Host_AchInfo(int idx, const char **title, const char **desc, int *unlocked) {
-    (void)idx;
-    (void)title;
-    (void)desc;
-    (void)unlocked;
-    return 0;
-}
 
 /* Crisp 8x8 ASCII bitmap font (0x20..0x7E), MSB = leftmost pixel. */
 static const uint8_t k_font8x8[95][8] = {
@@ -734,13 +722,20 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
         fill_rect(px, w, h, px0, py0 + 18 * s, pw, s, col_border, 256);
 
         /* Tab heading */
-        draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0);
+        if (g_tab == 6 && Host_AchCount() > 0) {
+            char heading[64];
+            snprintf(heading, sizeof(heading), "Achievements  %d/%d (%d%%)",
+                     Host_AchUnlockedCount(), Host_AchCount(), Host_AchPercent());
+            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, heading, col_amber, 36);
+        } else {
+            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0);
+        }
         fill_rect(px, w, h, px0 + 10 * s, py0 + 36 * s, pw - 20 * s, s, col_border, 160);
 
         /* Scrollable rows */
         list_y = py0 + 42 * s;
         row_h = 13 * s;
-        vis_rows = (ph - 62 * s) / row_h;
+        vis_rows = (ph - (g_tab == 6 ? 76 : 62) * s) / row_h;
         if (vis_rows < 1) vis_rows = 1;
         count = tab_row_count(g_tab);
         if (g_row < g_scroll) g_scroll = g_row;
@@ -764,6 +759,17 @@ void Host_OverlayComposite(uint32_t *px, int w, int h) {
                 if (vlen > max_v) vlen = max_v;
                 draw_text(px, w, h, px0 + pw - 10 * s - vlen * 8 * s, ry + 2 * s, s,
                           val, sel ? col_bg : col_muted, max_v);
+            }
+        }
+
+        /* Achievement description line */
+        if (g_tab == 6 && Host_AchCount() > 0) {
+            const char *t = NULL, *d = NULL;
+            int unlocked = 0;
+            Host_AchInfo(g_row, &t, &d, &unlocked);
+            if (d && d[0]) {
+                fill_rect(px, w, h, px0 + 6 * s, py0 + ph - 30 * s, pw - 12 * s, s, col_border, 140);
+                draw_text(px, w, h, px0 + 10 * s, py0 + ph - 26 * s, s, d, col_text, 36);
             }
         }
 

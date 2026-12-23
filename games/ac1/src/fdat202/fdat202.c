@@ -5,7 +5,10 @@
 #include "render.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include "host/achievements.h"
+#include "host/cheats.h"
 #include "host/host.h"
+#include "psyq/ps1mem.h"
 #endif
 
 #ifdef AC_NATIVE
@@ -195,7 +198,23 @@ s32 func_8004C340(void) {
         D_80048610 = 0;
     }
     func_80012298();
+#ifdef AC_NATIVE
+    {
+        s32 init_ammo = 0;
+        s32 slot;
+        for (slot = 0; slot < 3; slot++) {
+            u32 a = 0x4128Au + 60u * (u32)slot;
+            u16 cap = (u16)Ps1_Ram[a - 2u] | ((u16)Ps1_Ram[a - 1u] << 8);
+            u16 cur = (u16)Ps1_Ram[a] | ((u16)Ps1_Ram[a + 1u] << 8);
+            if (cap > 0 && cap <= 2000u && cur <= cap) {
+                init_ammo += cur;
+            }
+        }
+#endif
     while (1) {
+#ifdef AC_NATIVE
+        Host_CheatsTickMission();
+#endif
         *(u16 *)gPlayer.unk10 &= 0xFFF8;
         func_8008AB68();
         func_80073104();
@@ -268,6 +287,25 @@ s32 func_8004C340(void) {
             ret = 1;
         }
     }
+#ifdef AC_NATIVE
+        if (ret == 1) {
+            s32 end_ammo = 0;
+            s32 slot;
+            for (slot = 0; slot < 3; slot++) {
+                u32 a = 0x4128Au + 60u * (u32)slot;
+                u16 cap = (u16)Ps1_Ram[a - 2u] | ((u16)Ps1_Ram[a - 1u] << 8);
+                u16 cur = (u16)Ps1_Ram[a] | ((u16)Ps1_Ram[a + 1u] << 8);
+                if (cap > 0 && cap <= 2000u && cur <= cap) {
+                    end_ammo += cur;
+                }
+            }
+            Host_AchOnMissionWin((int)Ps1_Ram[0x411F8u],
+                                 ((Actor *)D_801A26B8)->hp,
+                                 ((Actor *)D_801A26B8)->unk162,
+                                 (init_ammo > end_ammo) ? (init_ammo - end_ammo) : 0);
+        }
+    }
+#endif
     return ret;
 }
 

@@ -1,10 +1,12 @@
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "backend/psxspu.h"
 #include "host/audio.h"
+#include "host/music.h"
 
 #define AUDIO_RATE  44100
 #define FRAME_BYTES 4 /* s16 stereo */
@@ -16,11 +18,17 @@ static FILE *g_wav;
 static uint32_t g_wav_bytes;
 static int g_wav_checked;
 static int g_master_vol = 100;
+static int g_chime_pos = -1;
+static const int k_chime_len = (AUDIO_RATE * 24) / 100; /* 240 ms */
 
 void Host_AudioSetMasterVolume(int pct) {
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     g_master_vol = pct;
+}
+
+void Host_AudioPlayChime(void) {
+    g_chime_pos = 0;
 }
 
 static void wav_header(void) {
@@ -43,6 +51,29 @@ static void wav_header(void) {
 
 static void render(int frames) {
     PsxSpu_Render(g_mixbuf, frames);
+    Host_MusicMix(g_mixbuf, frames);
+    if (g_chime_pos >= 0) {
+        int i;
+        for (i = 0; i < frames && g_chime_pos < k_chime_len; i++, g_chime_pos++) {
+            int split = (AUDIO_RATE * 9) / 100;
+            double freq = (g_chime_pos < split) ? 880.0 : 1320.0;
+            int local = (g_chime_pos < split) ? g_chime_pos : (g_chime_pos - split);
+            int seg_len = (g_chime_pos < split) ? split : (k_chime_len - split);
+            double env = (local < 220) ? ((double)local / 220.0) : (1.0 - (double)(local - 220) / (double)(seg_len - 220));
+            int32_t s = (int32_t)(sin(2.0 * 3.141592653589793 * freq * (double)g_chime_pos / (double)AUDIO_RATE) * 4200.0 * env);
+            int32_t l = (int32_t)g_mixbuf[i * 2 + 0] + s;
+            int32_t r = (int32_t)g_mixbuf[i * 2 + 1] + s;
+            if (l > 32767) l = 32767;
+            if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767;
+            if (r < -32768) r = -32768;
+            g_mixbuf[i * 2 + 0] = (int16_t)l;
+            g_mixbuf[i * 2 + 1] = (int16_t)r;
+        }
+        if (g_chime_pos >= k_chime_len) {
+            g_chime_pos = -1;
+        }
+    }
     if (g_master_vol < 100) {
         int i, count = frames * 2;
         int vol = g_master_vol;

@@ -4,6 +4,32 @@
 #include "gte.h"
 #ifdef AC_NATIVE
 #include "backend/psxgpu_hd.h"
+#include "host/achievements.h"
+#include "host/cheats.h"
+#include "host/music.h"
+#include "host/overlay.h"
+#include "host/sio_lan.h"
+
+static void ac1_eval_nest_achievements(int in_nest) {
+    static const u8 k_hidden[11] = {
+        0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
+    };
+    int hidden = 0, parts = 0, i, final_cleared;
+    for (i = 0; i < 11; i++) {
+        if (D_80031A94[k_hidden[i]] || D_80031B34[k_hidden[i]]) {
+            hidden++;
+        }
+    }
+    for (i = 0; i <= 147; i++) {
+        if (D_80031A94[i] || D_80031B34[i]) {
+            parts++;
+        }
+    }
+    final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
+    Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
+                      hidden, parts, func_800867C4(), final_cleared,
+                      D_80039D20 != 0, in_nest);
+}
 #endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
@@ -45,6 +71,9 @@ Obj8004DEB0 *func_8004DCC0(void) {
     }
     func_8004F924();
     D_801A2574 = 0;
+#ifdef AC_NATIVE
+    ac1_eval_nest_achievements(1);
+#endif
     return task;
 }
 
@@ -1473,6 +1502,9 @@ void func_80050CE0(void) {
 void func_80050D58(void) {
     s16 i;
 
+#ifdef AC_NATIVE
+    Host_MusicOnNestStop();
+#endif
     SsSeqStop(D_801BC450.seq[D_801BC450.unk20]);
     SsSeqClose(D_801BC450.seq[D_801BC450.unk20]);
     SsVabClose(D_801BC450.vab[D_801BC450.unk20]);
@@ -1498,6 +1530,9 @@ void func_80050D58(void) {
 void func_80050E94(void) {
     s16 i;
 
+#ifdef AC_NATIVE
+    Host_MusicOnNestStop();
+#endif
     SsSeqStop(D_801BC450.seq[D_801BC450.unk20]);
     SsSeqClose(D_801BC450.seq[D_801BC450.unk20]);
     SsVabClose(D_801BC450.vab[D_801BC450.unk20]);
@@ -2103,6 +2138,25 @@ void func_80052334(Obj80052334 *arg0) {
 /* The mission report, once its box is up: the pilot's and AC's names, the labels, and the credits, ranking, sorties,
  * successes and failures with their shares, and the overall completion (the special parts owned, D_80031A94 or
  * D_80031B34, with func_800B1ED0's and func_80086750's counts, out of 63); then on to func_80052BD0. */
+#ifdef AC_NATIVE
+static u8 s_sys_ach_focus = 0;
+static DrawEnv201 *s_sys_ov_lbl = NULL;
+static DrawEnv201 *s_sys_ov_val = NULL;
+static DrawEnv201 *s_sys_ov_pct = NULL;
+
+static void ac1_sys_set_ach_focus(int on) {
+    Obj8004DEB0 *cur;
+    s_sys_ach_focus = (u8)(on ? 1 : 0);
+    if (s_sys_ov_lbl) s_sys_ov_lbl->mode = on ? 0xB : 0x15;
+    if (s_sys_ov_val) s_sys_ov_val->mode = on ? 0xB : 0x15;
+    if (s_sys_ov_pct) s_sys_ov_pct->mode = on ? 0xB : 0x15;
+    cur = func_80050078((void (*)())func_80051D38);
+    if (cur != &D_801BC4F8) {
+        cur->unk2 = on ? 0 : 1;
+    }
+}
+#endif
+
 void func_8005252C(Obj8004DEB0 *arg0) {
     s32 credits;
     s16 n;
@@ -2121,7 +2175,13 @@ void func_8005252C(Obj8004DEB0 *arg0) {
         func_8005CB94("Sorties>", 8, 0x58, 6);
         func_8005CB94("Success>", 8, 0x68, 6);
         func_8005CB94("Failure>", 8, 0x78, 6);
+#ifdef AC_NATIVE
+        s_sys_ach_focus = 0;
+        ac1_eval_nest_achievements(1);
+        s_sys_ov_lbl = (DrawEnv201 *)func_8005CB94("Overall>", 8, 0x88, 6);
+#else
         func_8005CB94("Overall>", 8, 0x88, 6);
+#endif
         credits = D_80039CA4;
         n = 0;
         rank = func_800B203C();
@@ -2177,7 +2237,11 @@ void func_8005252C(Obj8004DEB0 *arg0) {
         } else {
             func_800519A4(D_8017E454[5], (s16)(100 - wins * 100 / sorties));
         }
+#ifdef AC_NATIVE
+        func_800519A4(D_8017E454[6], (s16)Host_AchPercent());
+#else
         func_800519A4(D_8017E454[6], (s16)((n + func_80086750()) * 100 / 63));
+#endif
         func_8005D80C(1, D_8017E448, 0x10, 0x40, 0x28, 6);
         if (rank < 10) {
             func_8005D80C(1, D_8017E454[0], 0x10, 0x40, 0x38, 6);
@@ -2189,12 +2253,20 @@ void func_8005252C(Obj8004DEB0 *arg0) {
         func_8005D80C(1, D_8017E454[3], 0x10, 0x60, 0x68, 6);
         func_8005D80C(1, D_8017E454[4], 0x10, 0x40, 0x78, 6);
         func_8005D80C(1, D_8017E454[5], 0x10, 0x60, 0x78, 6);
+#ifdef AC_NATIVE
+        s_sys_ov_val = (DrawEnv201 *)func_8005D80C(1, D_8017E454[6], 0x10, 0x68, 0x88, 6);
+#else
         func_8005D80C(1, D_8017E454[6], 0x10, 0x68, 0x88, 6);
+#endif
         func_8005D80C(1, "/", 0x10, 0x58, 0x68, 6);
         func_8005D80C(1, "/", 0x10, 0x58, 0x78, 6);
         func_8005D80C(1, "%", 0x10, 0x78, 0x68, 6);
         func_8005D80C(1, "%", 0x10, 0x78, 0x78, 6);
+#ifdef AC_NATIVE
+        s_sys_ov_pct = (DrawEnv201 *)func_8005D80C(1, "%", 0x10, 0x80, 0x88, 6);
+#else
         func_8005D80C(1, "%", 0x10, 0x80, 0x88, 6);
+#endif
         arg0->unk74 = func_80052BD0;
     }
 }
@@ -2207,6 +2279,35 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
     Menu7C *m;
 
     m = (Menu7C *)((u8 *)arg0 + 0x7C);
+#ifdef AC_NATIVE
+    if (m->unk4 == 0 && s_sys_ach_focus) {
+        if ((D_801A2550_pad.press & 0x8000) || (D_801A2550_pad.press & 0x1000)) {
+            D_801A2550 |= (D_801A2550_pad.press & 0x9000);
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_sys_set_ach_focus(0);
+            return;
+        }
+        if (D_801A2550_pad.press & 0x4000) {
+            D_801A2550 |= 0x4000;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            m->unk25 = 0;
+            ac1_sys_set_ach_focus(0);
+            return;
+        }
+        if (D_801A2550_pad.press & 0x40) {
+            D_801A2550_pad.rep |= 0x40;
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            Host_OverlayOpen(6);
+            return;
+        }
+    }
+    if (m->unk4 == 0 && !s_sys_ach_focus && (D_801A2550_pad.press & 0x2000)) {
+        D_801A2550 |= 0x2000;
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        ac1_sys_set_ach_focus(1);
+        return;
+    }
+#endif
     if (m->unk4 == 0) {
         if (D_801A2550_pad.press & 0x1000) {
             D_801A2550_pad.rep |= 0x1000;
@@ -2243,15 +2344,29 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
                 }
             }
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+            if (m->unk25 == 4) {
+                ac1_sys_set_ach_focus(1);
+            } else {
+                m->unk25++;
+            }
+#else
             if (m->unk25 == 4) {
                 m->unk25 = 0;
             } else {
                 m->unk25++;
             }
+#endif
             return;
         }
     }
     if (D_801A2550_pad.press & 0x20) {
+#ifdef AC_NATIVE
+        s_sys_ach_focus = 0;
+        s_sys_ov_lbl = NULL;
+        s_sys_ov_val = NULL;
+        s_sys_ov_pct = NULL;
+#endif
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         func_800506EC(4);
@@ -5725,7 +5840,16 @@ void func_8005D544(Obj8004DEB0 *arg0) {
     }
     i = nxt;
     *(q = &D_801BC450.seq[i]) = SsSeqOpen(D_801BC450.seqdata[i], D_801BC450.vab[i]);
+#ifdef AC_NATIVE
+    Host_MusicOnNestStart();
+    if (Host_MusicIsActive()) {
+        SsSeqSetVol(*q, 0, 0);
+    } else {
+        SsSeqSetVol(*q, D_80048662 * 2, D_80048662 * 2);
+    }
+#else
     SsSeqSetVol(*q, D_80048662 * 2, D_80048662 * 2);
+#endif
     SsSeqPlay(*q, 1, 0);
     D_801BC450.unk20 = v;
     D_801BC44C = 1;
@@ -26590,6 +26714,11 @@ void func_8009B414(void) {
     }
 loop:
     while (D_801A2560 == 0) {
+#ifdef AC_NATIVE
+        if (D_80039C5E == 0 && !Host_SioIsEnabled()) {
+            Host_CheatsTickNest();
+        }
+#endif
         D_801EF6C8.id = D_801EF6C8.id == 0;
         D_801EF6C8.prim = D_801BCE18[D_801EF6C8.id].unk458;
         for (i = 0; i < 10; i++) {
@@ -32502,7 +32631,12 @@ void func_800AE838(void) {
     D_80039D10 = D_80048660;
     SsSetMVol(D_80048661 * 2, D_80048661 * 2);
     if (D_801BC44C != 0) {
+#ifdef AC_NATIVE
+        int mv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
+        SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], mv, mv);
+#else
         SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], D_80048662 * 2, D_80048662 * 2);
+#endif
     }
 }
 

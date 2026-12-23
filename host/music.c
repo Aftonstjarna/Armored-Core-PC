@@ -1,0 +1,396 @@
+#include <SDL3/SDL.h>
+#include <dirent.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "host/card.h"
+#include "host/config.h"
+#include "host/music.h"
+
+#define MUSIC_RATE 44100
+#define MUSIC_FADE_FRAMES 44100
+#define MUSIC_MAX_POOL 64
+#define MUSIC_SLOT_NEST 16
+
+static char g_music_dir[1024];
+static int g_dir_ready;
+
+static int g_active_slot = -1;
+static int g_active;
+static int g_fade_pos;
+static int16_t *g_pcm;
+static size_t g_pcm_frames;
+static size_t g_pcm_pos;
+static char g_last_path[1200];
+
+static void ensure_dir_path(void) {
+    if (!g_dir_ready) {
+        const char *base = Host_CardGetDir();
+        snprintf(g_music_dir, sizeof(g_music_dir), "%smusic/", base ? base : "");
+        g_dir_ready = 1;
+    }
+}
+
+static void slot_name(int slot, char *out, size_t out_sz) {
+    if (slot == MUSIC_SLOT_NEST) {
+        snprintf(out, out_sz, "BGM02_00");
+    } else if (slot >= 0 && slot < 8) {
+        snprintf(out, out_sz, "BGM00_%02d", slot);
+    } else if (slot >= 8 && slot < 16) {
+        snprintf(out, out_sz, "BGM01_%02d", slot - 8);
+    } else {
+        snprintf(out, out_sz, "BGM00_00");
+    }
+}
+
+static int is_supported_ext(const char *name) {
+    const char *dot = strrchr(name, '.');
+    if (!dot) return 0;
+    return strcasecmp(dot, ".wav") == 0 ||
+           strcasecmp(dot, ".mp3") == 0 ||
+           strcasecmp(dot, ".flac") == 0 ||
+           strcasecmp(dot, ".ogg") == 0;
+}
+
+static int is_wav_file(const char *path) {
+    const char *dot = strrchr(path, '.');
+    return dot && strcasecmp(dot, ".wav") == 0;
+}
+
+static void clear_track(void) {
+    free(g_pcm);
+    g_pcm = NULL;
+    g_pcm_frames = 0;
+    g_pcm_pos = 0;
+    g_active = 0;
+    g_fade_pos = 0;
+    g_last_path[0] = '\0';
+}
+
+static int load_wav_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
+    SDL_AudioSpec src_spec, dst_spec;
+    Uint8 *raw = NULL;
+    Uint32 raw_len = 0;
+    Uint8 *conv = NULL;
+    int conv_len = 0;
+
+    if (!SDL_LoadWAV(path, &src_spec, &raw, &raw_len)) {
+        return 0;
+    }
+    dst_spec.format = SDL_AUDIO_S16;
+    dst_spec.channels = 2;
+    dst_spec.freq = MUSIC_RATE;
+    if (!SDL_ConvertAudioSamples(&src_spec, raw, (int)raw_len, &dst_spec, &conv, &conv_len) || conv_len < 4) {
+        SDL_free(raw);
+        if (conv) SDL_free(conv);
+        return 0;
+    }
+    SDL_free(raw);
+    *out_pcm = (int16_t *)malloc((size_t)conv_len);
+    if (!*out_pcm) {
+        SDL_free(conv);
+        return 0;
+    }
+    memcpy(*out_pcm, conv, (size_t)conv_len);
+    SDL_free(conv);
+    *out_frames = (size_t)conv_len / 4u;
+    return 1;
+}
+
+static int load_ffmpeg_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
+    int pfd[2];
+    pid_t pid;
+    uint8_t *buf = NULL;
+    size_t cap = 0, len = 0;
+    int status = 0;
+
+    if (pipe(pfd) != 0) {
+        return 0;
+    }
+    pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        char *args[12];
+        args[0] = "ffmpeg";
+        args[1] = "-loglevel";
+        args[2] = "error";
+        args[3] = "-i";
+        args[4] = (char *)path;
+        args[5] = "-f";
+        args[6] = "s16le";
+        args[7] = "-ac";
+        args[8] = "2";
+        args[9] = "-ar";
+        args[10] = "44100";
+        args[11] = NULL;
+        /* pipe output to stdout without shell */
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[0]);
+        close(pfd[1]);
+        {
+            char *args_out[13];
+            int i;
+            for (i = 0; i < 11; i++) args_out[i] = args[i];
+            args_out[11] = "-";
+            args_out[12] = NULL;
+            execvp("ffmpeg", args_out);
+        }
+        _exit(127);
+    }
+    close(pfd[1]);
+    cap = 262144u;
+    buf = (uint8_t *)malloc(cap);
+    if (!buf) {
+        close(pfd[0]);
+        waitpid(pid, &status, 0);
+        return 0;
+    }
+    for (;;) {
+        ssize_t n;
+        if (len + 16384u > cap) {
+            size_t ncap = cap * 2u;
+            uint8_t *nb;
+            if (ncap > 96u * 1024u * 1024u) {
+                break;
+            }
+            nb = (uint8_t *)realloc(buf, ncap);
+            if (!nb) {
+                break;
+            }
+            buf = nb;
+            cap = ncap;
+        }
+        n = read(pfd[0], buf + len, cap - len);
+        if (n <= 0) {
+            break;
+        }
+        len += (size_t)n;
+    }
+    close(pfd[0]);
+    waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || len < 4) {
+        free(buf);
+        return 0;
+    }
+    *out_pcm = (int16_t *)buf;
+    *out_frames = len / 4u;
+    return 1;
+}
+
+static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
+    static const char *const k_exts[4] = { ".wav", ".mp3", ".flac", ".ogg" };
+    char name[32];
+    char folder[1152];
+    DIR *d;
+    int i;
+
+    ensure_dir_path();
+    slot_name(slot, name, sizeof(name));
+
+    /* 1. Random pool folder: <music_dir>/<SLOT>/ */
+    snprintf(folder, sizeof(folder), "%s%s", g_music_dir, name);
+    d = opendir(folder);
+    if (d) {
+        char pool[MUSIC_MAX_POOL][1200];
+        int count = 0;
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && count < MUSIC_MAX_POOL) {
+            if (ent->d_name[0] == '.' || !is_supported_ext(ent->d_name)) {
+                continue;
+            }
+            snprintf(pool[count], sizeof(pool[count]), "%s/%s", folder, ent->d_name);
+            count++;
+        }
+        closedir(d);
+        if (count > 0) {
+            int pick = 0;
+            if (count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
+                pick = rand() % count;
+                if (avoid_last && strcmp(pool[pick], g_last_path) == 0) {
+                    pick = (pick + 1) % count;
+                }
+            }
+            snprintf(out, out_sz, "%s", pool[pick]);
+            return 1;
+        }
+    }
+
+    /* 2. Single file: <music_dir>/<SLOT>.{wav,mp3,flac,ogg} */
+    for (i = 0; i < 4; i++) {
+        FILE *fp;
+        snprintf(out, out_sz, "%s%s%s", g_music_dir, name, k_exts[i]);
+        fp = fopen(out, "rb");
+        if (fp) {
+            fclose(fp);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int start_slot_track(int slot, int avoid_last) {
+    char path[1200];
+    int16_t *pcm = NULL;
+    size_t frames = 0;
+    int ok;
+
+    if (!Host_Config()->custom_music) {
+        clear_track();
+        return 0;
+    }
+    if (!find_slot_file(slot, path, sizeof(path), avoid_last)) {
+        clear_track();
+        return 0;
+    }
+    ok = is_wav_file(path) ? load_wav_pcm(path, &pcm, &frames) : load_ffmpeg_pcm(path, &pcm, &frames);
+    if (!ok || !pcm || frames == 0) {
+        clear_track();
+        return 0;
+    }
+    free(g_pcm);
+    g_pcm = pcm;
+    g_pcm_frames = frames;
+    g_pcm_pos = 0;
+    g_fade_pos = 0;
+    g_active = 1;
+    snprintf(g_last_path, sizeof(g_last_path), "%s", path);
+    printf("[music] slot %d playing %s (%zu frames)\n", slot, path, frames);
+    fflush(stdout);
+    return 1;
+}
+
+void Host_MusicSetDir(const char *dir) {
+    size_t n;
+    if (!dir || !dir[0]) {
+        return;
+    }
+    n = strlen(dir);
+    if (n >= sizeof(g_music_dir) - 16) {
+        n = sizeof(g_music_dir) - 16;
+    }
+    memcpy(g_music_dir, dir, n);
+    if (n > 0 && g_music_dir[n - 1] != '/' && g_music_dir[n - 1] != '\\') {
+        g_music_dir[n++] = '/';
+    }
+    g_music_dir[n] = '\0';
+    g_dir_ready = 1;
+}
+
+void Host_MusicInit(void) {
+    ensure_dir_path();
+    srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
+    if (Host_Config()->custom_music) {
+        char tracks_path[1200];
+        FILE *fp;
+        int s;
+        SDL_CreateDirectory(g_music_dir);
+        for (s = 0; s <= MUSIC_SLOT_NEST; s++) {
+            char name[32], sub[1152];
+            slot_name(s, name, sizeof(name));
+            snprintf(sub, sizeof(sub), "%s%s", g_music_dir, name);
+            SDL_CreateDirectory(sub);
+        }
+        snprintf(tracks_path, sizeof(tracks_path), "%sTRACKS.txt", g_music_dir);
+        fp = fopen(tracks_path, "r");
+        if (fp) {
+            fclose(fp);
+        } else {
+            fp = fopen(tracks_path, "w");
+            if (fp) {
+                fprintf(fp, "Armored Core PC - Custom Soundtrack\n\n");
+                fprintf(fp, "Place single files (BGM00_00.wav/.mp3/.flac/.ogg) or random pools inside\n");
+                fprintf(fp, "matching folders (e.g. BGM02_00/).\n");
+                fprintf(fp, "BGM02_00 = Raven's Nest and Garage\n");
+                fprintf(fp, "BGM00_00..07 = Mission XA bank 0\n");
+                fprintf(fp, "BGM01_00..07 = Mission XA bank 1\n");
+                fclose(fp);
+            }
+        }
+    }
+}
+
+void Host_MusicShutdown(void) {
+    clear_track();
+    g_active_slot = -1;
+}
+
+void Host_MusicOnXaStart(int bank, int chan) {
+    int slot = (bank ? 8 : 0) + (chan & 7);
+    g_active_slot = slot;
+    start_slot_track(slot, 0);
+}
+
+void Host_MusicOnXaStop(void) {
+    if (g_active_slot >= 0 && g_active_slot < MUSIC_SLOT_NEST) {
+        clear_track();
+        g_active_slot = -1;
+    }
+}
+
+void Host_MusicOnNestStart(void) {
+    if (g_active_slot == MUSIC_SLOT_NEST && g_active) {
+        return;
+    }
+    g_active_slot = MUSIC_SLOT_NEST;
+    start_slot_track(MUSIC_SLOT_NEST, 0);
+}
+
+void Host_MusicOnNestStop(void) {
+    if (g_active_slot == MUSIC_SLOT_NEST) {
+        clear_track();
+        g_active_slot = -1;
+    }
+}
+
+int Host_MusicIsActive(void) {
+    return g_active && Host_Config()->custom_music;
+}
+
+void Host_MusicMix(int16_t *stereo_buf, int frames) {
+    int vol, i;
+    if (!stereo_buf || frames <= 0 || !Host_MusicIsActive() || !g_pcm || g_pcm_frames == 0) {
+        return;
+    }
+    vol = Host_Config()->music_volume;
+    if (vol <= 0) {
+        return;
+    }
+    for (i = 0; i < frames; i++) {
+        int32_t l, r, ml, mr;
+        int gain = vol;
+        if (g_fade_pos < MUSIC_FADE_FRAMES) {
+            gain = (gain * g_fade_pos) / MUSIC_FADE_FRAMES;
+            g_fade_pos++;
+        }
+        if (g_pcm_pos >= g_pcm_frames) {
+            if (!Host_Config()->music_loop) {
+                clear_track();
+                return;
+            }
+            if (!start_slot_track(g_active_slot, 1)) {
+                return;
+            }
+        }
+        l = ((int32_t)g_pcm[g_pcm_pos * 2u + 0u] * gain) / 100;
+        r = ((int32_t)g_pcm[g_pcm_pos * 2u + 1u] * gain) / 100;
+        g_pcm_pos++;
+        ml = (int32_t)stereo_buf[i * 2 + 0] + l;
+        mr = (int32_t)stereo_buf[i * 2 + 1] + r;
+        if (ml > 32767) ml = 32767;
+        if (ml < -32768) ml = -32768;
+        if (mr > 32767) mr = 32767;
+        if (mr < -32768) mr = -32768;
+        stereo_buf[i * 2 + 0] = (int16_t)ml;
+        stereo_buf[i * 2 + 1] = (int16_t)mr;
+    }
+}

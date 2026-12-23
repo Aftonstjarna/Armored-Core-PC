@@ -3,6 +3,7 @@
 
 #include "backend/xadec.h"
 #include "host/host.h"
+#include "host/music.h"
 #include "libapi.h"
 #include "libcd.h"
 #include "psyq_log.h"
@@ -151,7 +152,9 @@ static void xa_advance(void) {
         if ((d_mode & 0x08) && (body[0] != d_file || body[1] != d_chan)) {
             continue;
         }
-        XaDec_Sector(body);
+        if (!Host_MusicIsActive()) {
+            XaDec_Sector(body);
+        }
         xs_audio++;
     }
 }
@@ -168,6 +171,20 @@ static void xs_start(int lba, int movie) {
     xs_t0 = Host_VBlankCount();
     XaDec_Reset();
     if (!movie) {
+        static int s_bgm0_lba = -1;
+        static int s_bgm1_lba = -1;
+        int bank = 0;
+        CdlFILE f;
+        if (s_bgm0_lba < 0 && CdSearchFile(&f, "\\GG\\BGM\\BGM00.XA;1")) {
+            s_bgm0_lba = CdPosToInt(&f.pos);
+        }
+        if (s_bgm1_lba < 0 && CdSearchFile(&f, "\\GG\\BGM\\BGM01.XA;1")) {
+            s_bgm1_lba = CdPosToInt(&f.pos);
+        }
+        if (s_bgm1_lba >= 0 && lba >= s_bgm1_lba && (s_bgm0_lba < s_bgm1_lba || lba < s_bgm0_lba)) {
+            bank = 1;
+        }
+        Host_MusicOnXaStart(bank, d_chan);
         printf("[xa] file 0x%03X lba %d, channel %d (filter %s, mode 0x%02X): playing\n", id, lba, d_chan,
                (d_mode & 0x08) ? "on" : "off", d_mode);
     }
@@ -180,6 +197,9 @@ static void xs_stop(const char *why) {
     }
     d_pos = xs_pos();
     xs_on = 0;
+    if (!xs_movie) {
+        Host_MusicOnXaStop();
+    }
     printf("[xa] %s stream stopped (%s) at lba %d: %d sectors, %d audio, %llu VBlanks, %d underruns\n",
            xs_movie ? "movie" : "XA", why, d_pos, d_pos - xs_lba0, xs_audio, Host_VBlankCount() - xs_t0,
            XaDec_Underruns());

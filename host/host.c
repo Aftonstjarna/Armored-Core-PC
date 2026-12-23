@@ -8,11 +8,13 @@
 #include "backend/pgxp.h"
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_hd.h"
+#include "host/achievements.h"
 #include "host/audio.h"
 #include "host/card.h"
 #include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/music.h"
 #include "host/overlay.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
@@ -87,6 +89,7 @@ void Host_Quit(const char *why) {
     fflush(stdout);
     Host_InputShutdown();
     Host_SioShutdown();
+    Host_MusicShutdown();
     Host_AudioClose();
     Host_PakClose();
     if (g_texture) {
@@ -404,6 +407,8 @@ int main(int argc, char **argv) {
             assets_dir = argv[++i];
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
+        } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
+            Host_MusicSetDir(argv[++i]);
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
@@ -523,6 +528,8 @@ int main(int argc, char **argv) {
 
     PsxHd_SetThreads(0);
     Host_ConfigApply();
+    Host_AchLoad();
+    Host_MusicInit();
 
     g_clock_t0 = SDL_GetTicksNS();
     printf("[host] entering Armored Core main (func_80011F28)...\n");
