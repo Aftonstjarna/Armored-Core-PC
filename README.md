@@ -28,9 +28,9 @@ later.
     (`2048 B` Form 1 + raw `2336 B` `.XA`/`.STR` sectors). Direct `.bin`/`.chd` reading can plug
     into the same interface later.
 - **Milestone 1A-2 (boot & loading screen, confirmed in windowed mode):**
-  - Added the SDL3/headless `host/` runtime (`--assets`, `--no-window`, `--fast`, `--vblanks`,
-    `--shot-dir`, `--shot-at`), BIOS event/pad/card/timer stubs (`psyq/libapi.c`), `libsnd` stubs
-    (`psyq/libsnd_stub.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
+  - Added the SDL3/headless `host/` runtime (`--assets`, `--no-window`, `--movies`, `--press`,
+    `--fast`, `--vblanks`, `--shot-dir`, `--shot-at`), BIOS event/pad/card/timer stubs
+    (`psyq/libapi.c`), `libsnd` stubs (`psyq/libsnd_stub.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
   - Wired AC1's `main` (`games/ac1/src/main/1664.c`) to link and boot natively on Linux x64, mount
     `COM\RTIM.T`, `COM\FDAT.T`, and the 16 `MS\*.T` archives, load `FDAT_201`, and render the
     pulsing "Now Loading" screen (windowed display confirmed by human testing).
@@ -41,9 +41,14 @@ later.
   - Added async CD completion events, memory-card no-card event responses, `InitHeap2`,
     `DMACallback`, `RotMatrix`, `CompMatrix`, `TransMatrix`, `SetLightMatrix`, `SetColorMatrix`,
     `SetBackColor`, `SetGeomScreen`, `SetDrawArea`, `SetTexWindow`, `MargePrim`, and `libsnd` stubs.
-  - Verified in headless mode that AC1 progresses past "Now Loading" through the Agetec logo,
-    skips the opening movies cleanly in headless mode, and renders the blinking **"Armored Core —
-    Push Start Button"** title screen. Interactive windowed testing is pending.
+  - Added PS1 STR Version 3 (Huffman DC difference) decoding to `backend/mdec.c` so the opening
+    movies decode instead of showing a black screen after the Agetec splash.
+  - Converted the remaining 21 raw double-pointer (`**`) casts and declarations in `fdat201.c` to
+    `__ptr32` (fixing the menu/New Game crash) and guarded uncompiled mode overlays (`FDAT_202..204`)
+    to log and return cleanly to the menu until Milestone 1C.
+  - Verified in headless mode that AC1 plays `ACOPA.STR` with `--movies` and navigates from the
+    title screen through **Scenario Mode → New Game → PILOT NAME** with `--press` without crashing.
+    Interactive windowed testing of both fixes is pending.
 - **Static SDL3 & multi-controller input (pending human testing):**
   - Updated `CMakeLists.txt` to link SDL3 statically by default (no runtime `libSDL3.so`
     dependency), automatically building SDL3 3.4.0 via `FetchContent` if not preinstalled (or when

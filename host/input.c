@@ -1,5 +1,7 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "host/host.h"
 #include "host/input.h"
@@ -13,6 +15,7 @@
  * - With --split-pads (2P VS mode), slot 0 + keyboard drive Port 0 and slot 1 drives Port 1. */
 
 #define AC_MAX_CONTROLLERS 16
+#define AC_MAX_PRESSES     32
 #define AC_STICK_DEADZONE  16384
 #define AC_TRIGGER_ON      8192
 
@@ -50,6 +53,68 @@ static JoystickSlot g_joysticks[AC_MAX_CONTROLLERS];
 static int g_joystick_count;
 static int g_split_pads;
 static unsigned short g_pad_buttons[2];
+
+typedef struct {
+    unsigned long long start_vb;
+    unsigned long long end_vb;
+    unsigned short mask;
+} ScriptedPress;
+
+static ScriptedPress g_presses[AC_MAX_PRESSES];
+static int g_press_count;
+
+static unsigned short parse_button_name(const char *name) {
+    if (strcasecmp(name, "Start") == 0)    return PS1_BTN_START;
+    if (strcasecmp(name, "Select") == 0)   return PS1_BTN_SELECT;
+    if (strcasecmp(name, "Cross") == 0)    return PS1_BTN_CROSS;
+    if (strcasecmp(name, "Circle") == 0)   return PS1_BTN_CIRCLE;
+    if (strcasecmp(name, "Square") == 0)   return PS1_BTN_SQUARE;
+    if (strcasecmp(name, "Triangle") == 0) return PS1_BTN_TRIANGLE;
+    if (strcasecmp(name, "Up") == 0)       return PS1_BTN_UP;
+    if (strcasecmp(name, "Down") == 0)     return PS1_BTN_DOWN;
+    if (strcasecmp(name, "Left") == 0)     return PS1_BTN_LEFT;
+    if (strcasecmp(name, "Right") == 0)    return PS1_BTN_RIGHT;
+    if (strcasecmp(name, "L1") == 0)       return PS1_BTN_L1;
+    if (strcasecmp(name, "R1") == 0)       return PS1_BTN_R1;
+    if (strcasecmp(name, "L2") == 0)       return PS1_BTN_L2;
+    if (strcasecmp(name, "R2") == 0)       return PS1_BTN_R2;
+    if (strcasecmp(name, "L3") == 0)       return PS1_BTN_L3;
+    if (strcasecmp(name, "R3") == 0)       return PS1_BTN_R3;
+    return 0;
+}
+
+int Host_InputAddPress(const char *spec) {
+    char btn[32];
+    unsigned long long vb = 0, len = 0;
+    unsigned short mask;
+
+    if (!spec || g_press_count >= AC_MAX_PRESSES) {
+        return -1;
+    }
+    if (sscanf(spec, "%llu:%31[^:]:%llu", &vb, btn, &len) != 3 || len == 0) {
+        return -1;
+    }
+    mask = parse_button_name(btn);
+    if (!mask) {
+        return -1;
+    }
+    g_presses[g_press_count].start_vb = vb;
+    g_presses[g_press_count].end_vb = vb + len;
+    g_presses[g_press_count].mask = mask;
+    g_press_count++;
+    return 0;
+}
+
+static unsigned short poll_scripted(unsigned long long vb) {
+    unsigned short btns = 0;
+    int i;
+    for (i = 0; i < g_press_count; i++) {
+        if (vb >= g_presses[i].start_vb && vb < g_presses[i].end_vb) {
+            btns |= g_presses[i].mask;
+        }
+    }
+    return btns;
+}
 
 static int find_gamepad_index(SDL_JoystickID id) {
     int i;
@@ -315,7 +380,7 @@ void Host_InputPoll(int no_window) {
     int i;
 
     if (no_window) {
-        g_pad_buttons[0] = 0;
+        g_pad_buttons[0] = poll_scripted(Host_VBlankCount());
         g_pad_buttons[1] = 0;
         return;
     }
@@ -333,6 +398,7 @@ void Host_InputPoll(int no_window) {
     }
 
     p0 |= poll_keyboard();
+    p0 |= poll_scripted(Host_VBlankCount());
 
     for (i = 0; i < g_gamepad_count; i++) {
         unsigned short b = poll_gamepad(g_gamepads[i].pad);

@@ -9,5 +9,6 @@ void Host_InputInit(int split_pads);
 void Host_InputShutdown(void);
 void Host_InputHandleEvent(const SDL_Event *ev);
 void Host_InputPoll(int no_window);
+int Host_InputAddPress(const char *spec);
 
 #endif /* HOST_INPUT_H */

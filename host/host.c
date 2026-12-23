@@ -23,6 +23,7 @@ static uint32_t g_irq_mmio[2];
 #define VBLANK_PERIOD_NS 16683333ULL /* ~59.94 Hz */
 
 static int g_no_window;
+static int g_force_movies;
 static int g_fast;
 static unsigned long long g_max_vblanks;
 static unsigned long long g_vblank_count;
@@ -69,7 +70,7 @@ unsigned long long Host_VBlankCount(void) {
 }
 
 int Host_MoviesOn(void) {
-    return g_no_window ? 0 : 1;
+    return g_force_movies ? 1 : (g_no_window ? 0 : 1);
 }
 
 int Host_CardLoad(int port, unsigned char *buf, int size) {
@@ -241,6 +242,13 @@ int main(int argc, char **argv) {
             assets_dir = argv[++i];
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
+        } else if (strcmp(argv[i], "--movies") == 0) {
+            g_force_movies = 1;
+        } else if (strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
+            if (Host_InputAddPress(argv[++i]) != 0) {
+                fprintf(stderr, "[host] invalid --press spec (expected VBLANK:BTN:LEN): %s\n", argv[i]);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--fast") == 0) {
             g_fast = 1;
         } else if (strcmp(argv[i], "--split-pads") == 0) {
@@ -252,7 +260,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--no-window] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
