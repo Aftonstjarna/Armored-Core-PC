@@ -33192,7 +33192,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_GFX_COUNT 11
+#define AC1_OPT_GFX_COUNT 12
 #define AC1_OPT_GAME_COUNT 16
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
@@ -33255,6 +33255,7 @@ static const char *ac1_opt_row_label(int row) {
         "ASPECT RATIO",
         "PGXP GEOMETRY",
         "PGXP TEXTURES",
+        "PGXP Z-BUFFER",
         "SHARPENING",
         "SCANLINES",
         "FRAMERATE",
@@ -33293,6 +33294,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Standard 4:3 or wide 16:9.>",
         "Reduce 3D wobble and jitter.>",
         "Fix 3D texture warping.>",
+        "Fix 3D polygon overlap order.>",
         "3D unsharp mask strength.>",
         "CRT scanline darkening filter.>",
         "Target frame rate for 3D play.>",
@@ -33353,18 +33355,21 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? "ON" : "OFF");
             return;
         case 6:
-            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
+            ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? "ON" : "OFF");
             return;
         case 7:
-            ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
+            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
             return;
         case 8:
-            ac1_opt_copy_str(out, out_sz, k_fps[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]);
+            ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
             return;
         case 9:
-            ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, k_fps[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]);
             return;
         case 10:
+            ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
+            return;
+        case 11:
             ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
             return;
         }
@@ -33485,15 +33490,16 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 3: c->wide = !c->wide; break;
         case 4: c->pgxp = !c->pgxp; break;
         case 5: c->pgxp_tex = !c->pgxp_tex; break;
-        case 6:
+        case 6: c->pgxp_zbuf = !c->pgxp_zbuf; break;
+        case 7:
             c->sharpen += delta * 10;
             if (c->sharpen < 0) c->sharpen = 0;
             if (c->sharpen > 100) c->sharpen = 100;
             break;
-        case 7: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 8: c->framerate = (c->framerate + delta + 5) % 5; break;
-        case 9: c->fullscreen = !c->fullscreen; break;
-        case 10: c->vsync = !c->vsync; break;
+        case 8: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case 9: c->framerate = (c->framerate + delta + 5) % 5; break;
+        case 10: c->fullscreen = !c->fullscreen; break;
+        case 11: c->vsync = !c->vsync; break;
         default: return 0;
         }
         s_opt_dirty = 1;

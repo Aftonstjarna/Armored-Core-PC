@@ -306,24 +306,25 @@ static void polygon(const uint32_t *w, int op) {
         /* PG.2: the precise position of each vertex the GTE projected this frame, the integer
          * one (no depth) for the others. A vertex shared by two polygons normally gets the same
          * answer in both (same point, or the same depth picks it), so edges stay closed. */
-        int px[4], py[4], hit = 0, precise;
+        int px[4], py[4], hit = 0, precise, no_zbuf = 0;
         int src[4] = { -1, -1, -1, -1 };
         float fx[4], fy[4], fz[4];
         int use_geom = PsxHd_Pgxp() || PsxHd_SmoothActive(); /* PR.34: smooth frames draw no wobble too */
         int use_tex = PsxHd_PgxpTex();
+        int use_zbuf = PsxHd_PgxpZbuf();
         for (k = 0; k < nv; k++) {
             px[k] = v[k].x - st.ofs_x;
             py[k] = v[k].y - st.ofs_y;
         }
-        if (use_geom || use_tex) {
-            hit = Pgxp_LookupPoly(PsxHd_Packet, nv, px, py, fx, fy, fz, src);
+        if (use_geom || use_tex || use_zbuf) {
+            hit = Pgxp_LookupPoly(PsxHd_Packet, nv, px, py, fx, fy, fz, src, &no_zbuf);
         }
         for (k = 0; k < nv; k++) {
             v[k].src = -1;
             if (hit & (1 << k)) {
                 v[k].px = use_geom ? (fx[k] + (float)st.ofs_x) : (float)v[k].x;
                 v[k].py = use_geom ? (fy[k] + (float)st.ofs_y) : (float)v[k].y;
-                v[k].pz = use_tex ? fz[k] : 0;
+                v[k].pz = (use_tex || use_zbuf) ? fz[k] : 0;
                 v[k].src = src[k]; /* PR.34 smooth frames */
             } else {
                 v[k].px = (float)v[k].x;
@@ -342,10 +343,11 @@ static void polygon(const uint32_t *w, int op) {
                 v[k].pz = 0;
             }
         }
-        PsxHd_Triangle(&st, &v[0], &v[1], &v[2], gouraud, textured ? &tex : NULL, semi, (tpage >> 5) & 3, precise);
+        PsxHd_Triangle(&st, &v[0], &v[1], &v[2], gouraud, textured ? &tex : NULL, semi, (tpage >> 5) & 3, precise,
+                       no_zbuf);
         if (quad) {
             PsxHd_Triangle(&st, &v[1], &v[2], &v[3], gouraud, textured ? &tex : NULL, semi, (tpage >> 5) & 3,
-                           precise);
+                           precise, no_zbuf);
         }
     }
 }
@@ -543,7 +545,7 @@ static void line(const uint32_t *w, int op) {
             int lx = p->x - st.ofs_x, ly = p->y - st.ofs_y, src = -1;
             float fx, fy, fz;
 
-            if (Pgxp_LookupPoly(PsxHd_Packet, 1, &lx, &ly, &fx, &fy, &fz, &src) & 1) {
+            if (Pgxp_LookupPoly(PsxHd_Packet, 1, &lx, &ly, &fx, &fy, &fz, &src, NULL) & 1) {
                 p->px = fx + (float)st.ofs_x;
                 p->py = fy + (float)st.ofs_y;
                 p->pz = fz;

@@ -140,7 +140,7 @@ static int g_toast_timer;
 static int tab_row_count(int tab) {
     switch (tab) {
     case 0: return 4;  /* Resume, Portable Mode, Save Settings, Quit Game */
-    case 1: return 16; /* Renderer, Resolution, Filtering..PGXP Geometry, PGXP Textures..Frame Rate..Chase Camera */
+    case 1: return 17; /* Renderer, Resolution, Filtering..PGXP Geometry, PGXP Textures, PGXP Z-Buffer..Frame Rate..Chase Camera */
     case 2: return 4;  /* Deadzone, Curve, Preset Analog, Preset Original */
     case 3: return 7;  /* Local IP, TCP Port, Host IP, Host, Join, Disconnect, Status */
     case 4: return 6;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop, Music Folder */
@@ -282,20 +282,21 @@ static void adjust_row(int delta) {
         case 3: c->wide = !c->wide; break;
         case 4: c->pgxp = !c->pgxp; break;
         case 5: c->pgxp_tex = !c->pgxp_tex; break;
-        case 6:
+        case 6: c->pgxp_zbuf = !c->pgxp_zbuf; break;
+        case 7:
             c->sharpen += delta * 10;
             if (c->sharpen < 0) c->sharpen = 0;
             if (c->sharpen > 100) c->sharpen = 100;
             break;
-        case 7: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 8: c->framerate = (c->framerate + delta + 5) % 5; break;
-        case 9: c->fullscreen = !c->fullscreen; break;
-        case 10: c->vsync = !c->vsync; break;
-        case 11: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
-        case 12: c->skip_startup_all = !c->skip_startup_all; break;
-        case 13: c->skip_fmvs = !c->skip_fmvs; break;
-        case 14: c->custom_cutscenes = !c->custom_cutscenes; break;
-        case 15: c->camera_step = (c->camera_step + delta + 5) % 5; break;
+        case 8: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case 9: c->framerate = (c->framerate + delta + 5) % 5; break;
+        case 10: c->fullscreen = !c->fullscreen; break;
+        case 11: c->vsync = !c->vsync; break;
+        case 12: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
+        case 13: c->skip_startup_all = !c->skip_startup_all; break;
+        case 14: c->skip_fmvs = !c->skip_fmvs; break;
+        case 15: c->custom_cutscenes = !c->custom_cutscenes; break;
+        case 16: c->camera_step = (c->camera_step + delta + 5) % 5; break;
         default: return;
         }
         g_dirty = 1;
@@ -648,16 +649,17 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
         case 3: snprintf(label, lsz, "Aspect Ratio"); snprintf(val, vsz, c->wide ? "16:9" : "4:3"); break;
         case 4: snprintf(label, lsz, "PGXP Geometry"); snprintf(val, vsz, c->pgxp ? "On" : "Off"); break;
         case 5: snprintf(label, lsz, "PGXP Textures"); snprintf(val, vsz, c->pgxp_tex ? "On" : "Off"); break;
-        case 6: snprintf(label, lsz, "Sharpening"); snprintf(val, vsz, "%d%%", c->sharpen); break;
-        case 7: snprintf(label, lsz, "Scanlines"); snprintf(val, vsz, "%s", k_scanline_names[c->scanlines & 3]); break;
-        case 8: snprintf(label, lsz, "Frame Rate"); snprintf(val, vsz, "%s", k_fps_names[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]); break;
-        case 9: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
-        case 10: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
-        case 11: snprintf(label, lsz, "Skip Startup FMVs"); snprintf(val, vsz, c->skip_startup_fmvs ? "On" : "Off"); break;
-        case 12: snprintf(label, lsz, "Skip Startup All"); snprintf(val, vsz, c->skip_startup_all ? "On" : "Off"); break;
-        case 13: snprintf(label, lsz, "Skip All FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
-        case 14: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
-        case 15: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
+        case 6: snprintf(label, lsz, "PGXP Z-Buffer"); snprintf(val, vsz, c->pgxp_zbuf ? "On" : "Off"); break;
+        case 7: snprintf(label, lsz, "Sharpening"); snprintf(val, vsz, "%d%%", c->sharpen); break;
+        case 8: snprintf(label, lsz, "Scanlines"); snprintf(val, vsz, "%s", k_scanline_names[c->scanlines & 3]); break;
+        case 9: snprintf(label, lsz, "Frame Rate"); snprintf(val, vsz, "%s", k_fps_names[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]); break;
+        case 10: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
+        case 11: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
+        case 12: snprintf(label, lsz, "Skip Startup FMVs"); snprintf(val, vsz, c->skip_startup_fmvs ? "On" : "Off"); break;
+        case 13: snprintf(label, lsz, "Skip Startup All"); snprintf(val, vsz, c->skip_startup_all ? "On" : "Off"); break;
+        case 14: snprintf(label, lsz, "Skip All FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
+        case 15: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
+        case 16: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
         }
         break;
     case 2:

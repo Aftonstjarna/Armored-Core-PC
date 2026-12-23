@@ -27,7 +27,7 @@
  * sharpen pipeline and the device are shared (SDL_GPU command buffers per thread). */
 
 typedef struct {
-    float x, y, w;
+    float x, y, z, w;
     float u, v;
     uint8_t r, g, b, a;
     uint32_t par[4];
@@ -36,6 +36,7 @@ typedef struct {
 typedef struct {
     PsxHdSurf *s;
     int pipe; /* 0 opaque, 1 + abr blended */
+    int ztest;
     SDL_Rect scissor;
     Uint32 first, count;
 } Draw;
@@ -65,6 +66,8 @@ typedef struct {
 
 static SDL_GPUDevice *dev;
 static SDL_GPUGraphicsPipeline *pipes[5];
+static SDL_GPUGraphicsPipeline *zpipes_none[5];
+static SDL_GPUGraphicsPipeline *zpipe_rw;
 static SDL_GPUBuffer *vram_buf;
 static SDL_GPUTransferBuffer *vram_tb;
 static SDL_GPUTransferBuffer *read_tb;
@@ -167,17 +170,17 @@ int PsxHw_Init(void *device) {
     vbd.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_zeroa(va);
     va[0].location = 0;
-    va[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+    va[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
     va[0].offset = 0;
     va[1].location = 1;
     va[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-    va[1].offset = 12;
+    va[1].offset = 16;
     va[2].location = 2;
     va[2].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
-    va[2].offset = 20;
+    va[2].offset = 24;
     va[3].location = 3;
     va[3].format = SDL_GPU_VERTEXELEMENTFORMAT_UINT4;
-    va[3].offset = 24;
+    va[3].offset = 28;
     for (i = 0; i < 5; i++) {
         SDL_GPUColorTargetBlendState *b = &ctd.blend_state;
 
@@ -210,6 +213,27 @@ int PsxHw_Init(void *device) {
             printf("[gpu] GPU renderer: pipeline failed: %s\n", SDL_GetError());
             dev = NULL;
             return 0;
+        }
+        pi.target_info.has_depth_stencil_target = true;
+        pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        pi.depth_stencil_state.enable_depth_test = false;
+        pi.depth_stencil_state.enable_depth_write = false;
+        zpipes_none[i] = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        if (zpipes_none[i] == NULL) {
+            printf("[gpu] GPU renderer: depth-none pipeline failed: %s\n", SDL_GetError());
+            dev = NULL;
+            return 0;
+        }
+        if (i == 0) {
+            pi.depth_stencil_state.enable_depth_test = true;
+            pi.depth_stencil_state.enable_depth_write = true;
+            pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+            zpipe_rw = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+            if (zpipe_rw == NULL) {
+                printf("[gpu] GPU renderer: depth pipeline failed: %s\n", SDL_GetError());
+                dev = NULL;
+                return 0;
+            }
         }
     }
     SDL_ReleaseGPUShader(device, vs);
@@ -257,6 +281,11 @@ void PsxHw_Shutdown(void) {
     }
     for (i = 0; i < 5; i++) {
         SDL_ReleaseGPUGraphicsPipeline(dev, pipes[i]);
+        SDL_ReleaseGPUGraphicsPipeline(dev, zpipes_none[i]);
+    }
+    if (zpipe_rw != NULL) {
+        SDL_ReleaseGPUGraphicsPipeline(dev, zpipe_rw);
+        zpipe_rw = NULL;
     }
     SDL_ReleaseGPUGraphicsPipeline(dev, sharpen_pipe);
     SDL_ReleaseGPUSampler(dev, sharpen_sampler);
@@ -293,6 +322,23 @@ void *PsxHw_Create(int w, int h) {
     return SDL_CreateGPUTexture(dev, &tci);
 }
 
+void *PsxHw_CreateDepth(int w, int h) {
+    SDL_GPUTextureCreateInfo tci;
+
+    if (dev == NULL) {
+        return NULL;
+    }
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    tci.width = (Uint32)w;
+    tci.height = (Uint32)h;
+    tci.layer_count_or_depth = 1;
+    tci.num_levels = 1;
+    return SDL_CreateGPUTexture(dev, &tci);
+}
+
 void PsxHw_Release(void *tex) {
     if (dev != NULL) {
         SDL_ReleaseGPUTexture(dev, tex);
@@ -320,7 +366,7 @@ void PsxHw_MarkDirty(int y, int h) {
 
 /* ---- queue to triangles ---- */
 
-static void emit(Ctx *x, PsxHdSurf *s, int pipe, const SDL_Rect *scin, const Vert *v, int n) {
+static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest, const SDL_Rect *scin, const Vert *v, int n) {
     Draw *d = x->ndraws > 0 ? &x->draws[x->ndraws - 1] : NULL;
     SDL_Rect scr = *scin, *sc = &scr;
     int i;
@@ -354,7 +400,7 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, const SDL_Rect *scin, const Ver
         x->verts = nv;
         x->verts_cap = cap;
     }
-    if (d == NULL || d->s != s || d->pipe != pipe || d->scissor.x != sc->x || d->scissor.y != sc->y ||
+    if (d == NULL || d->s != s || d->pipe != pipe || d->ztest != ztest || d->scissor.x != sc->x || d->scissor.y != sc->y ||
         d->scissor.w != sc->w || d->scissor.h != sc->h) {
         if (x->ndraws == x->draws_cap) {
             int cap = x->draws_cap ? x->draws_cap * 2 : 1024;
@@ -368,6 +414,7 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, const SDL_Rect *scin, const Ver
         d = &x->draws[x->ndraws++];
         d->s = s;
         d->pipe = pipe;
+        d->ztest = ztest;
         d->scissor = *sc;
         d->first = (Uint32)x->nverts;
         d->count = 0;
@@ -383,7 +430,7 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, const SDL_Rect *scin, const Ver
 
 /* Emits n vertices once, or twice for a textured semi-transparent primitive (opaque texels, then
  * semi-transparent texels blended). */
-static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int textured) {
+static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int textured, int ztest) {
     SDL_Rect sc;
     int x0, y0, x1, y1, i;
 
@@ -396,14 +443,14 @@ static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int 
     sc.w = x1 - x0 + 1;
     sc.h = y1 - y0 + 1;
     if (!c->semi) {
-        emit(x, c->s, 0, &sc, v, n);
+        emit(x, c->s, 0, ztest, &sc, v, n);
         return;
     }
     if (textured) {
         for (i = 0; i < n; i++) {
             v[i].par[2] |= F_PASS(1);
         }
-        emit(x, c->s, 0, &sc, v, n);
+        emit(x, c->s, 0, ztest, &sc, v, n);
         for (i = 0; i < n; i++) {
             v[i].par[2] = (v[i].par[2] ^ (F_PASS(1) ^ F_PASS(2))) | F_ABR(c->abr & 3);
         }
@@ -412,7 +459,7 @@ static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int 
             v[i].par[2] |= F_PASS(2) | F_ABR(c->abr & 3);
         }
     }
-    emit(x, c->s, 1 + c->abr, &sc, v, n);
+    emit(x, c->s, 1 + c->abr, 0, &sc, v, n);
 }
 
 static uint32_t tex_bits(const PsxTex *t) {
@@ -442,7 +489,9 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
     PsxHdSurf *s = c->s;
     float ox = (float)(s->x - s->m), oy = (float)s->y, S = (float)scale;
     const PsxVtx *p = c->v;
-    int persp = t != NULL && PsxHd_PgxpTex() && p[0].pz > 0 && p[1].pz > 0 && p[2].pz > 0;
+    int has_z = p[0].pz > 0 && p[1].pz > 0 && p[2].pz > 0;
+    int persp = t != NULL && PsxHd_PgxpTex() && has_z;
+    int ztest = PsxHd_PgxpZbuf() && !c->no_zbuf && has_z;
     int block = 0;
     uint32_t fl = 0, lim = 0;
     Vert v[3];
@@ -489,7 +538,15 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
             v[i].x = ((float)p[i].x - ox) * S + 0.5f;
             v[i].y = ((float)p[i].y - oy) * S + 0.5f;
         }
-        v[i].w = persp ? (blend ? p[i].qz * k + p[i].pz * a : p[i].pz) : 1.0f;
+        float zval = blend ? (p[i].qz * k + p[i].pz * a) : p[i].pz;
+        float iz = 0.0f;
+        if (has_z && zval > 0.0f) {
+            iz = 1.0f / zval;
+            if (iz < 1e-6f) iz = 1e-6f;
+            if (iz > 1.0f) iz = 1.0f;
+        }
+        v[i].z = iz;
+        v[i].w = persp ? zval : 1.0f;
         v[i].u = (float)p[i].u;
         v[i].v = (float)p[i].v;
         v[i].r = (uint8_t)q->r;
@@ -498,7 +555,7 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
         v[i].a = 0;
     }
     set_par(v, 3, t != NULL ? tex_bits(t) : 0, win_bits(st), fl, lim);
-    emit_prim(x, c, scale, v, 3, t != NULL);
+    emit_prim(x, c, scale, v, 3, t != NULL, ztest);
 }
 
 /* Two triangles of the quad a b c d (a b on one side, c d on the other). */
@@ -515,6 +572,7 @@ static void corner(Vert *v, float x, float y, float u, float t, int r, int g, in
     memset(v, 0, sizeof(*v));
     v->x = x;
     v->y = y;
+    v->z = 0.0f;
     v->w = 1.0f;
     v->u = u;
     v->v = t;
@@ -557,7 +615,7 @@ static void rect(Ctx *x, const PsxHdCmd *c, int scale) {
         }
     }
     set_par(v, 6, t != NULL ? tex_bits(t) : 0, win_bits(st), fl | (st->set_mask ? F_SETMASK : 0), lim);
-    emit_prim(x, c, scale, v, 6, t != NULL);
+    emit_prim(x, c, scale, v, 6, t != NULL, 0);
 }
 
 /* A line S pixels thick: a parallelogram from the first end pixel's block to the last one's
@@ -609,7 +667,7 @@ static void line(Ctx *x, const PsxHdCmd *c, int scale) {
     }
     quad(v, &k[0], &k[1], &k[2], &k[3]);
     set_par(v, 6, 0, 0, (st->dither && c->gouraud ? F_DITHER : 0) | (st->set_mask ? F_SETMASK : 0), 0);
-    emit_prim(x, c, scale, v, 6, 0);
+    emit_prim(x, c, scale, v, 6, 0, 0);
 }
 
 /* Fill (kind 1, colour in VRAM format) or VRAM copy (kind 2) of the surface pixel rect x0, y0,
@@ -633,7 +691,7 @@ static void transfer(Ctx *x, const PsxHdCmd *c, int scale) {
     corner(&k[3], x1, y1, u1, v1, r, g, b);
     quad(v, &k[0], &k[1], &k[2], &k[3]);
     set_par(v, 6, 0, 0, F_KIND(c->type == PSXHD_FILL ? 1 : 2) | F_BLOCK, 0);
-    emit(x, s, 0, &sc, v, 6);
+    emit(x, s, 0, 0, &sc, v, 6);
 }
 
 /* ---- batch ---- */
@@ -781,13 +839,16 @@ static void build(Ctx *x, const PsxHdCmd *q, int n, int scale) {
 static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuffer *vram, void *target, int tw, int th) {
     SDL_GPURenderPass *pass = NULL;
     PsxHdSurf *cur = NULL;
-    int curpipe = -1, i;
+    int curpipe = -1, cur_depth = 0, i;
+    int want_depth = (target == NULL && PsxHd_PgxpZbuf());
 
     for (i = 0; i < x->ndraws; i++) {
         const Draw *d = &x->draws[i];
+        int pkey;
 
         if (pass == NULL || (target == NULL && d->s != cur)) {
             SDL_GPUColorTargetInfo ct;
+            SDL_GPUDepthStencilTargetInfo dt;
             SDL_GPUBufferBinding vb;
             SDL_FColor half = { 0.5f, 0.5f, 0.5f, 0.5f };
             float size[2];
@@ -797,11 +858,28 @@ static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuff
                 SDL_EndGPURenderPass(pass);
             }
             cur = d->s;
+            cur_depth = 0;
+            if (want_depth) {
+                if (cur->ztex == NULL) {
+                    cur->ztex = PsxHw_CreateDepth((cur->w + 2 * cur->m) * scale, cur->h * scale);
+                }
+                if (cur->ztex != NULL) {
+                    SDL_zero(dt);
+                    dt.texture = cur->ztex;
+                    dt.load_op = cur->zclear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+                    dt.clear_depth = 0.0f;
+                    dt.store_op = SDL_GPU_STOREOP_STORE;
+                    dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+                    dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+                    cur->zclear = 0;
+                    cur_depth = 1;
+                }
+            }
             SDL_zero(ct);
             ct.texture = target != NULL ? target : cur->tex;
             ct.load_op = SDL_GPU_LOADOP_LOAD;
             ct.store_op = SDL_GPU_STOREOP_STORE;
-            pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+            pass = SDL_BeginGPURenderPass(cmd, &ct, 1, cur_depth ? &dt : NULL);
             vb.buffer = x->vbuf;
             vb.offset = 0;
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
@@ -813,9 +891,16 @@ static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuff
             SDL_PushGPUFragmentUniformData(cmd, 0, par, sizeof(par));
             curpipe = -1;
         }
-        if (d->pipe != curpipe) {
-            curpipe = d->pipe;
-            SDL_BindGPUGraphicsPipeline(pass, pipes[curpipe]);
+        pkey = cur_depth ? (d->pipe | (d->ztest ? 16 : 0)) : d->pipe;
+        if (pkey != curpipe) {
+            SDL_GPUGraphicsPipeline *p;
+            curpipe = pkey;
+            if (cur_depth) {
+                p = (d->ztest && d->pipe == 0) ? zpipe_rw : zpipes_none[d->pipe];
+            } else {
+                p = pipes[d->pipe];
+            }
+            SDL_BindGPUGraphicsPipeline(pass, p);
         }
         SDL_SetGPUScissor(pass, &d->scissor);
         SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);

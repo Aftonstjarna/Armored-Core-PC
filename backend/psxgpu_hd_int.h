@@ -19,7 +19,10 @@ typedef struct {
     int x, y, w, h; /* VRAM rect */
     int m;          /* 16:9 margin on each side, VRAM pixels */
     uint16_t *px;   /* software: (w + 2m)*S x h*S, NULL until used */
+    float *zbuf;    /* software reversed-Z buffer, NULL until used */
     void *tex;      /* GPU: the render texture, NULL until used */
+    void *ztex;     /* GPU: the D32_FLOAT depth texture, NULL until used */
+    int zclear;     /* 1 = clear depth buffer on next render pass / flush */
 } PsxHdSurf;
 
 enum { PSXHD_TRI, PSXHD_RECT, PSXHD_LINE, PSXHD_FILL, PSXHD_COPY };
@@ -32,7 +35,7 @@ typedef struct {
     PsxGpuState st;
     PsxVtx v[3];
     PsxTex tex;
-    int textured, gouraud, semi, abr, precise;
+    int textured, gouraud, semi, abr, precise, no_zbuf;
     int wide; /* may draw into the 16:9 margins */
     int x0, y0, w, h, u0, v0, r, g, b; /* rectangles */
     int layer;    /* PR.34: the 2D layer of its packet (PsxHd_SmoothLayer), 0 none */
@@ -48,6 +51,7 @@ void PsxHd_CmdClipAt(const PsxHdCmd *c, int scale, int *x0, int *y0, int *x1, in
 /* backend/psxgpu_hw.c: the queue drawn on the GPU. PsxHw_Flush draws n commands in order
  * (uploading the VRAM rows marked dirty first); surfaces get their texture from PsxHw_Create.
  * PsxHw_Read downloads the surface pixels x, y, w, h (surface pixels) as 0x00RRGGBB. */
+void *PsxHw_CreateDepth(int w, int h);
 int PsxHw_Active(void);
 void PsxHw_MarkDirty(int y, int h);
 void PsxHw_Flush(const PsxHdCmd *q, int n, int scale);

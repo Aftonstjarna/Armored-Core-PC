@@ -99,6 +99,7 @@ u_long *ClearOTagR(u_long *ot, int n) {
         ot[i] = (u_long)(uintptr_t)&ot[i - 1] & 0xFFFFFF;
     }
     ot[0] = 0xFFFFFF;
+    Pgxp_RegisterOT(ot, n);
     return ot;
 }
 
@@ -204,7 +205,7 @@ void AddPrim(void *ot, void *p) {
     PSYQ_LOG("%p, %p", ot, p);
     *t = (*t & 0xFF000000) | (*o & 0xFFFFFF);
     *o = (*o & 0xFF000000) | ((u_long)(uintptr_t)t & 0xFFFFFF);
-    Pgxp_TagPacket(p);
+    Pgxp_TagPacket(ot, p);
 }
 
 void AddPrims(void *ot, void *p0, void *p1) {

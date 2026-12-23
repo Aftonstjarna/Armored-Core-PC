@@ -70,10 +70,17 @@ static const int dither_tbl[4][4] = {
 static void free_surf(Surf *s) {
     free(s->px);
     s->px = NULL;
+    free(s->zbuf);
+    s->zbuf = NULL;
     if (s->tex != NULL) {
         PsxHw_Release(s->tex);
         s->tex = NULL;
     }
+    if (s->ztex != NULL) {
+        PsxHw_Release(s->ztex);
+        s->ztex = NULL;
+    }
+    s->zclear = 0;
 }
 
 static void drop(int i) {
@@ -154,6 +161,7 @@ static int queued, queue_cap;
 static int threads_wanted; /* 0 = automatic */
 static int pgxp;
 static int pgxp_tex;
+static int pgxp_zbuf;
 static int parts = 1;      /* worker threads + the calling thread */
 
 typedef struct {
@@ -267,6 +275,20 @@ static void flush(void) {
         queued = 0;
         return;
     }
+    if (pgxp_zbuf) {
+        int i;
+        for (i = 0; i < queued; i++) {
+            Surf *s = queue[i].s;
+            size_t cnt = (size_t)PITCH(s) * (size_t)s->h * (size_t)scale;
+            if (s->zbuf == NULL) {
+                s->zbuf = calloc(cnt, sizeof(float));
+                s->zclear = 0;
+            } else if (s->zclear) {
+                memset(s->zbuf, 0, cnt * sizeof(float));
+                s->zclear = 0;
+            }
+        }
+    }
     run_parts();
     queued = 0;
 }
@@ -337,6 +359,26 @@ int PsxHd_PgxpTex(void) {
     return pgxp_tex;
 }
 
+void PsxHd_SetPgxpZbuf(int on) {
+    int prev = PsxHd_On();
+    pgxp_zbuf = on != 0;
+    if (pgxp_zbuf) {
+        int i;
+        for (i = 0; i < nsurf; i++) {
+            surf[i].zclear = 1;
+        }
+    }
+    if (PsxHd_On() != prev) {
+        flush();
+        release_all();
+        serial++;
+    }
+}
+
+int PsxHd_PgxpZbuf(void) {
+    return pgxp_zbuf;
+}
+
 void PsxHd_SetGpu(int on) {
     on = on != 0 && PsxHw_Active();
     if (on != gpu) {
@@ -374,7 +416,7 @@ int PsxHd_Scale(void) {
 }
 
 int PsxHd_On(void) {
-    return scale > 1 || wide || pgxp || pgxp_tex;
+    return scale > 1 || wide || pgxp || pgxp_tex || pgxp_zbuf;
 }
 
 void PsxHd_SetSharpen(int strength) {
@@ -416,8 +458,12 @@ void PsxHd_PillarboxFrame(void) {
 }
 
 void PsxHd_BeginFrame(void) {
+    int i;
     frame_wide = wide && !pillar_next;
     pillar_next = 0;
+    for (i = 0; i < nsurf; i++) {
+        surf[i].zclear = 1;
+    }
     if (PsxHd_SmoothActive()) {
         /* PR.34: what was queued before belongs to no frame, except the fills at its end
          * (PutDrawEnv's background clear: the dungeon's black, PR.34), which start the log */
@@ -470,7 +516,10 @@ void PsxHd_Register(int x, int y, int w, int h) {
     surf[nsurf].h = h;
     surf[nsurf].m = 0;
     surf[nsurf].px = NULL;
+    surf[nsurf].zbuf = NULL;
     surf[nsurf].tex = NULL;
+    surf[nsurf].ztex = NULL;
+    surf[nsurf].zclear = 1;
     nsurf++;
     serial++;
 }
@@ -596,15 +645,24 @@ static int to5(int c8, int d) {
     return c8 >> 3;
 }
 
-/* One pixel of a primitive (see shade() in backend/psxgpu.c); d = dither offset or 0. */
-static void hshade(const PsxGpuState *st, uint16_t *p, const PsxTex *t, int u, int v, int r, int g, int b, int semi,
-                   int abr, int d) {
+/* One pixel of a primitive (see shade() in backend/psxgpu.c); d = dither offset or 0.
+ * When zp != NULL, opaque pixels test and write reversed-Z depth iz (semi-transparent pixels skip
+ * depth test/write). Returns 1 if a pixel was written, 0 if discarded. */
+static int hshade_z(const PsxGpuState *st, uint16_t *p, float *zp, float iz, const PsxTex *t, int u, int v, int r,
+                    int g, int b, int semi, int abr, int d) {
     if (t != NULL) {
         uint16_t c = texel(st, t, u, v);
         int tr, tg, tb;
+        int is_semi = semi && (c & 0x8000);
 
         if (c == 0) {
-            return;
+            return 0;
+        }
+        if (zp != NULL && !is_semi) {
+            if (iz < *zp || (st->check_mask && (*p & 0x8000))) {
+                return 0;
+            }
+            *zp = iz;
         }
         tr = c & 31;
         tg = (c >> 5) & 31;
@@ -614,10 +672,22 @@ static void hshade(const PsxGpuState *st, uint16_t *p, const PsxTex *t, int u, i
             tg = to5((tg * g) >> 4, d);
             tb = to5((tb * b) >> 4, d);
         }
-        hput(st, p, tr, tg, tb, semi && (c & 0x8000), abr, c & 0x8000);
+        hput(st, p, tr, tg, tb, is_semi, abr, c & 0x8000);
     } else {
+        if (zp != NULL && !semi) {
+            if (iz < *zp || (st->check_mask && (*p & 0x8000))) {
+                return 0;
+            }
+            *zp = iz;
+        }
         hput(st, p, to5(r, d), to5(g, d), to5(b, d), semi, abr, 0);
     }
+    return 1;
+}
+
+static int hshade(const PsxGpuState *st, uint16_t *p, const PsxTex *t, int u, int v, int r, int g, int b, int semi,
+                  int abr, int d) {
+    return hshade_z(st, p, NULL, 0.0f, t, u, v, r, g, b, semi, abr, d);
 }
 
 /* ---- triangles ---- */
@@ -677,7 +747,7 @@ static int precise_fits(const PsxVtx *v0, const PsxVtx *v1, const PsxVtx *v2) {
 }
 
 void PsxHd_Triangle(const PsxGpuState *st, const PsxVtx *v0, const PsxVtx *v1, const PsxVtx *v2, int gouraud,
-                    const PsxTex *t, int semi, int abr, int precise) {
+                    const PsxTex *t, int semi, int abr, int precise, int no_zbuf) {
     int minx1, maxx1, miny1, maxy1;
     Surf *s;
     Cmd *c;
@@ -716,6 +786,7 @@ void PsxHd_Triangle(const PsxGpuState *st, const PsxVtx *v0, const PsxVtx *v1, c
     c->semi = semi;
     c->abr = abr;
     c->precise = precise;
+    c->no_zbuf = no_zbuf;
 }
 
 static void draw_tri(const Cmd *c, int part, int parts) {
@@ -734,6 +805,8 @@ static void draw_tri(const Cmd *c, int part, int parts) {
     int block = 0;
     int umin = 0, umax = 0;
     int persp = 0;
+    int use_z = pgxp_zbuf && (!semi || t != NULL) && !c->no_zbuf && s->zbuf != NULL && v0->pz > 0 && v1->pz > 0 &&
+                v2->pz > 0;
     double pw[3] = { 0 }, puw[3] = { 0 }, pvw[3] = { 0 };
 
     /* fixed-point positions; the orientation from them (the integer one without PGXP) */
@@ -803,6 +876,11 @@ static void draw_tri(const Cmd *c, int part, int parts) {
         umax = v[0]->u > v[1]->u ? v[0]->u : v[1]->u;
         umax = v[2]->u > umax ? v[2]->u : umax;
     }
+    if (use_z && !persp) {
+        for (i = 0; i < 3; i++) {
+            pw[i] = 1.0 / v[i]->pz;
+        }
+    }
     natt = gouraud ? 3 : 0;
 
     pitch = PITCH(s);
@@ -824,6 +902,7 @@ static void draw_tri(const Cmd *c, int part, int parts) {
         int64_t c24[3], d24[3];
         int64_t vrow = 0;
         uint16_t *row = s->px + (size_t)Y * pitch;
+        float *zrow = use_z ? (s->zbuf + (size_t)Y * pitch) : NULL;
         int X, bx, sub, dy;
         int r = v[0]->r, g = v[0]->g, b = v[0]->b, u = 0, vv = 0;
         int64_t u24 = 0, v24 = 0, du24 = 0, dv24 = 0;
@@ -852,16 +931,19 @@ static void draw_tri(const Cmd *c, int part, int parts) {
             c24[k] = (fdiv(n << 16, area) << 8) + 0x80;
             d24[k] = fdiv(dn[k] << 24, area);
         }
-        if (persp) {
+        if (persp || use_z) {
             double e0 = (double)(nr[0] + step[0] * xl), e1 = (double)(nr[1] + step[1] * xl);
             double e2 = (double)(nr[2] + step[2] * xl), a = (double)area;
             qw = (pw[0] * e0 + pw[1] * e1 + pw[2] * e2) / a;
-            qu = (puw[0] * e0 + puw[1] * e1 + puw[2] * e2) / a;
-            qv = (pvw[0] * e0 + pvw[1] * e1 + pvw[2] * e2) / a;
             dqw = (pw[0] * step[0] + pw[1] * step[1] + pw[2] * step[2]) / a;
-            dqu = (puw[0] * step[0] + puw[1] * step[1] + puw[2] * step[2]) / a;
-            dqv = (pvw[0] * step[0] + pvw[1] * step[1] + pvw[2] * step[2]) / a;
-        } else if (t != NULL && !block) {
+            if (persp) {
+                qu = (puw[0] * e0 + puw[1] * e1 + puw[2] * e2) / a;
+                qv = (pvw[0] * e0 + pvw[1] * e1 + pvw[2] * e2) / a;
+                dqu = (puw[0] * step[0] + puw[1] * step[1] + puw[2] * step[2]) / a;
+                dqv = (pvw[0] * step[0] + pvw[1] * step[1] + pvw[2] * step[2]) / a;
+            }
+        }
+        if (!persp && t != NULL && !block) {
             int64_t nu = att[3][0] * (nr[0] + step[0] * xl) + att[3][1] * (nr[1] + step[1] * xl) +
                          att[3][2] * (nr[2] + step[2] * xl);
             int64_t nv = att[4][0] * (nr[0] + step[0] * xl) + att[4][1] * (nr[1] + step[1] * xl) +
@@ -870,7 +952,7 @@ static void draw_tri(const Cmd *c, int part, int parts) {
             v24 = (fdiv(nv << 16, area) << 8) + 0x80;
             du24 = fdiv(dn[3] << 24, area);
             dv24 = fdiv(dn[4] << 24, area);
-        } else if (t != NULL) {
+        } else if (!persp && t != NULL) {
             /* v from the row of the 1x pixel (constant along the row) */
             int yb = Y - Y % scale;
             int64_t n = 0;
@@ -913,7 +995,14 @@ static void draw_tri(const Cmd *c, int part, int parts) {
                     vv = (int)(v24 >> 24);
                 }
             }
-            hshade(st, row + X, t, u, vv, r, g, b, semi, abr, d);
+            if (use_z) {
+                float iz = (float)qw;
+                if (iz < 1e-6f) iz = 1e-6f;
+                if (iz > 1.0f) iz = 1.0f;
+                hshade_z(st, row + X, zrow + X, iz, t, u, vv, r, g, b, semi, abr, d);
+            } else {
+                hshade_z(st, row + X, NULL, 0.0f, t, u, vv, r, g, b, semi, abr, d);
+            }
             for (k = 0; k < natt; k++) {
                 c24[k] += d24[k];
             }

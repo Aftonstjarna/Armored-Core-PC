@@ -25,10 +25,15 @@ typedef struct P_TAG {
 #define setlen(_p, _len) (((P_TAG *)(_p))->len = (unsigned char)(_len))
 #define setcode(_p, _code) (((P_TAG *)(_p))->code = (unsigned char)(_code))
 #ifdef AC_NATIVE
-void Pgxp_TagPacket(const void *p);
-#define addPrim(ot, p) (setaddr(p, getaddr(ot)), setaddr(ot, p), Pgxp_TagPacket(p))
+void Pgxp_TagPacket(const void *ot, const void *p);
+void Pgxp_SetZScale(float scale);
+#define addPrim(ot, p) (setaddr(p, getaddr(ot)), setaddr(ot, p), Pgxp_TagPacket((ot), (p)))
+#define PGXP_SET_ZSCALE(s) Pgxp_SetZScale(s)
+#define PGXP_SET_ZSCALE_SHIFT(sh) Pgxp_SetZScale((sh) < 0 ? (1.0f / (float)(1 << -(sh))) : (float)(1 << (sh)))
 #else
 #define addPrim(ot, p) setaddr(p, getaddr(ot)), setaddr(ot, p)
+#define PGXP_SET_ZSCALE(s) ((void)0)
+#define PGXP_SET_ZSCALE_SHIFT(sh) ((void)0)
 #endif
 
 typedef struct POLY_FT3 {

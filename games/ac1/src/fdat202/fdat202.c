@@ -7191,11 +7191,13 @@ void func_8005C904(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
             ApplyMatrixLV(&gRenderGlobal.mats[4], &rel, &out);
             SetRotMatrix(&gRenderGlobal.mats[4 + m]);
             SetTransMatrix((MATRIX *)((u8 *)&out - 0x14));
+            PGXP_SET_ZSCALE(4.0f);
             if (lights != 0) {
                 func_80067EBC((u16)lod);
             } else {
                 func_80068D18((u16)lod, a->flags >> 28);
             }
+            PGXP_SET_ZSCALE(0.5f);
             return;
         }
         ApplyMatrixLV(&gRenderGlobal.mats[0], &rel, &out);
@@ -7294,6 +7296,7 @@ void func_8005CE3C(void) {
     cam.vz = gRenderGlobal.view.t[2];
     D_801987CC = -1;
     D_801987C8 = 2;
+    PGXP_SET_ZSCALE(0.5f);
     func_8005C904(a, 0, &pA, &pB, &cam);
     l = a - (Area *)D_801D0B68;
     ((u32 *)gRenderGlobal.unkFrame)[l >> 5] = gRenderGlobal.visible[l >> 5] = 1 << (l & 0x1F);
@@ -7323,6 +7326,7 @@ void func_8005CE3C(void) {
     pA->mtx = pB->mtx = -1;
     func_8005AF90(listA);
     func_800639D8(listB);
+    PGXP_SET_ZSCALE(1.0f);
 }
 
 void func_8005D0F0(ColorRampSrc *src) {
@@ -7454,6 +7458,7 @@ s32 func_8005D19C(u16 tmd, SVECTOR *pos, SVECTOR *rot, ModelInst * __ptr32 *mode
             D_800B1228.t[2] <<= 2;
         }
     }
+    PGXP_SET_ZSCALE_SHIFT(D_801987CC);
     if (t[5] != 0) {
         lights = func_80067AB4(pos, rxz, ry);
         if (func_80054750(model, tmd, part, a5, a6, a7, a8, a9) != 0) {
@@ -7478,6 +7483,7 @@ s32 func_8005D19C(u16 tmd, SVECTOR *pos, SVECTOR *rot, ModelInst * __ptr32 *mode
             func_80064C3C((u16)part, d, lights, ramp->flags, mask & (1 << part));
         }
     }
+    PGXP_SET_ZSCALE(1.0f);
     return ret;
 }
 
@@ -7592,6 +7598,7 @@ void func_8005DB10(s32 tmd, s32 part, SVECTOR *pos, SVECTOR *rot, s32 a4, s32 a5
     func_8001462C(&D_800B1228, a4);
     MulMatrix2(&gRenderGlobal.viewQ, &D_800B1228);
     D_801987CC = 0;
+    PGXP_SET_ZSCALE(1.0f);
     SetRotMatrix(&D_800B1228);
     SetTransMatrix(&D_800B1228);
     gRenderGlobal.vtxSrc = *((SVECTOR * __ptr32 *)gRenderGlobal.tmd + 3 + part * 8 - part);
@@ -7641,7 +7648,9 @@ void func_8005DC7C(s8 flag, u16 tmd, SVECTOR *pos, SVECTOR *rot, s32 a4, s32 a5,
         D_800B1228.t[2] <<= D_801987CC;
     }
     if (a4 != 0) {
+        PGXP_SET_ZSCALE_SHIFT(D_801987CC);
         func_80057C44(a4, t, d);
+        PGXP_SET_ZSCALE(1.0f);
     }
 }
 
@@ -7716,11 +7725,13 @@ void func_8005DEC4(u16 tmd, SVECTOR *pos, SVECTOR *rot, ModelInst *model, ColorR
         D_800B1228.t[2] <<= 2;
     }
     lights = func_80067AB4(pos, rxz, ry);
+    PGXP_SET_ZSCALE_SHIFT(D_801987CC);
     if (lights == 0) {
         func_80058B04(model, (ModelInfo *)t, d, ramp->flags, extra, base);
     } else {
         func_800659EC(model, (ModelInfo *)t, d, lights, ramp->flags, extra, base);
     }
+    PGXP_SET_ZSCALE(1.0f);
 }
 
 /* Sets up the lighting and matrices for a model drawn at the view's rotation and 0x1F4 ahead (rot, then

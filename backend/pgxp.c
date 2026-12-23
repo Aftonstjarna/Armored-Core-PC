@@ -48,6 +48,8 @@
 #define PKT_SIZE (1 << PKT_BITS)
 #define PKT_PROBE 32
 
+#define MAX_OT 4
+
 #define MAX_INST 32768
 #define MAX_SRC (1 << 18)
 #define ORD_BITS 12
@@ -97,12 +99,21 @@ typedef struct {
 typedef struct {
     uintptr_t pkt;
     uint32_t batch, gen;
+    uint32_t ot_idx, ot_len;
 } PktEntry;
+
+typedef struct {
+    uintptr_t base;
+    int len;
+} OtRange;
 
 static Entry tab[PG_SIZE];
 static PktEntry pkt_tab[PKT_SIZE];
+static OtRange ot_ranges[MAX_OT];
+static int num_ot_ranges;
 static uint32_t gen = 1;
 static uint32_t last_rec_batch;
+static float cur_z_scale = 1.0f;
 
 /* PR.34: the frame being recorded, the frame drawn last and the one before it */
 static int sources;
@@ -126,6 +137,26 @@ static uint32_t slot(uint32_t key, uint32_t batch) {
 
 static uint32_t pkt_slot(uintptr_t pkt) {
     return (uint32_t)(((uintptr_t)pkt * 2654435761u) >> (32 - PKT_BITS));
+}
+
+void Pgxp_SetZScale(float scale) {
+    cur_z_scale = scale > 0.0f ? scale : 1.0f;
+}
+
+static int find_ot_slot(const void *ot, uint32_t *out_idx, uint32_t *out_len) {
+    uintptr_t addr = (uintptr_t)ot;
+    int i;
+
+    for (i = 0; i < num_ot_ranges; i++) {
+        uintptr_t base = ot_ranges[i].base;
+        uintptr_t bytes = (uintptr_t)ot_ranges[i].len * sizeof(uint32_t);
+        if (addr >= base && addr < base + bytes) {
+            *out_idx = (uint32_t)((addr - base) / sizeof(uint32_t));
+            *out_len = (uint32_t)ot_ranges[i].len;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static uint32_t make_key(int x, int y) {
@@ -263,7 +294,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     int i, j, src = -1;
     uint32_t key, batch, k;
     int sxy_clamped;
-    float fx, fy;
+    float fx, fy, fz;
 
     if (sources) {
         src = add_src(v0, 0, 0);
@@ -283,6 +314,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     }
     fx = (float)(x - 0.5);
     fy = (float)(y - 0.5);
+    fz = (float)(z / (double)cur_z_scale);
     key = make_key(sx, sy);
     k = slot(key, batch);
     for (i = 0; i < PG_PROBE; i++) {
@@ -294,7 +326,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
             e->n = 1;
             e->c[0].x = fx;
             e->c[0].y = fy;
-            e->c[0].z = (float)z;
+            e->c[0].z = fz;
             e->c[0].src = src;
             return;
         }
@@ -309,7 +341,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
             if (e->n < PG_CAND) {
                 e->c[e->n].x = fx;
                 e->c[e->n].y = fy;
-                e->c[e->n].z = (float)z;
+                e->c[e->n].z = fz;
                 e->c[e->n].src = src;
                 e->n++;
             } else {
@@ -320,14 +352,35 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     }
 }
 
-void Pgxp_TagPacket(const void *p) {
+void Pgxp_RegisterOT(const void *ot, int n) {
+    uintptr_t base = (uintptr_t)ot;
+    int i;
+
+    if (ot == NULL || n <= 0) {
+        return;
+    }
+    for (i = 0; i < num_ot_ranges; i++) {
+        if (ot_ranges[i].base == base) {
+            ot_ranges[i].len = n;
+            return;
+        }
+    }
+    if (num_ot_ranges < MAX_OT) {
+        ot_ranges[num_ot_ranges].base = base;
+        ot_ranges[num_ot_ranges].len = n;
+        num_ot_ranges++;
+    }
+}
+
+void Pgxp_TagPacket(const void *ot, const void *p) {
     uintptr_t pkt = (uintptr_t)p;
-    uint32_t k;
+    uint32_t k, ot_idx = 0, ot_len = 0;
     int i;
 
     if (Gte_PreciseHook == NULL || p == NULL || last_rec_batch == 0) {
         return;
     }
+    find_ot_slot(ot, &ot_idx, &ot_len);
     k = pkt_slot(pkt);
     for (i = 0; i < PKT_PROBE; i++) {
         PktEntry *e = &pkt_tab[(k + i) & (PKT_SIZE - 1)];
@@ -335,12 +388,14 @@ void Pgxp_TagPacket(const void *p) {
             e->gen = gen;
             e->pkt = pkt;
             e->batch = last_rec_batch;
+            e->ot_idx = ot_idx;
+            e->ot_len = ot_len;
             return;
         }
     }
 }
 
-static int find_pkt_batch(uintptr_t pkt, uint32_t *out_batch) {
+static int find_pkt_info(uintptr_t pkt, uint32_t *out_batch, uint32_t *out_ot_idx, uint32_t *out_ot_len) {
     uint32_t k = pkt_slot(pkt);
     int i;
 
@@ -351,6 +406,8 @@ static int find_pkt_batch(uintptr_t pkt, uint32_t *out_batch) {
         }
         if (e->pkt == pkt) {
             *out_batch = e->batch;
+            *out_ot_idx = e->ot_idx;
+            *out_ot_len = e->ot_len;
             return 1;
         }
     }
@@ -395,15 +452,26 @@ static int nearest(const Entry *e, float z) {
     return best;
 }
 
-int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src) {
+int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src,
+                    int *no_zbuf) {
     const Entry *e[4];
     int pick[4];
     int i, j, mask = 0, nref = 0, multi = -1;
-    uint32_t batch = 0;
+    uint32_t batch = 0, ot_idx = 0, ot_len = 0;
     float zref = 0;
+    int skip_z = 0;
 
-    if (pkt == 0 || !find_pkt_batch(pkt, &batch)) {
+    if (no_zbuf != NULL) {
+        *no_zbuf = 0;
+    }
+    if (pkt == 0 || !find_pkt_info(pkt, &batch, &ot_idx, &ot_len)) {
         return 0;
+    }
+    if (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10)) {
+        skip_z = 1;
+    }
+    if (no_zbuf != NULL) {
+        *no_zbuf = skip_z;
     }
     for (i = 0; i < n; i++) {
         e[i] = find(x[i], y[i], batch);
@@ -576,6 +644,8 @@ void Pgxp_EndFrame(void) {
         }
     }
     last_rec_batch = 0;
+    num_ot_ranges = 0;
+    cur_z_scale = 1.0f;
     if (++gen == 0) {
         memset(tab, 0, sizeof(tab));
         memset(pkt_tab, 0, sizeof(pkt_tab));
