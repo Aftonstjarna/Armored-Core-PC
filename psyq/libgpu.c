@@ -204,6 +204,42 @@ void AddPrim(void *ot, void *p) {
     *o = (*o & 0xFF000000) | ((u_long)(uintptr_t)t & 0xFFFFFF);
 }
 
+void AddPrims(void *ot, void *p0, void *p1) {
+    u_long *o = ot;
+    u_long *t1 = p1;
+
+    PSYQ_LOG("%p, %p, %p", ot, p0, p1);
+    *t1 = (*t1 & 0xFF000000u) | (*o & 0xFFFFFFu);
+    *o = (*o & 0xFF000000u) | ((u_long)(uintptr_t)p0 & 0xFFFFFFu);
+}
+
+void SetDrawEnv(DR_ENV *dr_env, DRAWENV *env) {
+    int x0 = env->clip.x, y0 = env->clip.y;
+    int x1 = x0 + env->clip.w - 1, y1 = y0 + env->clip.h - 1;
+    int len = 6;
+
+    PSYQ_LOG("%p, %p", (void *)dr_env, (void *)env);
+    x0 = x0 < 0 ? 0 : x0 > 1023 ? 1023 : x0;
+    x1 = x1 < 0 ? 0 : x1 > 1023 ? 1023 : x1;
+    y0 = y0 < 0 ? 0 : y0 > 511 ? 511 : y0;
+    y1 = y1 < 0 ? 0 : y1 > 511 ? 511 : y1;
+    dr_env->code[0] = 0xE3000000u | ((u_long)y0 << 10) | (u_long)x0;
+    dr_env->code[1] = 0xE4000000u | ((u_long)y1 << 10) | (u_long)x1;
+    dr_env->code[2] = 0xE5000000u | ((u_long)(env->ofs[1] & 0x7FF) << 11) | (u_long)(env->ofs[0] & 0x7FF);
+    dr_env->code[3] = draw_mode(env->dfe, env->dtd, env->tpage);
+    dr_env->code[4] = tex_window(&env->tw);
+    dr_env->code[5] = 0xE6000000u;
+    if (env->isbg) {
+        int w = env->clip.w < 0 ? 0 : env->clip.w > 1023 ? 1023 : env->clip.w;
+        int h = env->clip.h < 0 ? 0 : env->clip.h > 511 ? 511 : env->clip.h;
+        dr_env->code[6] = 0x60000000u | ((u_long)env->b0 << 16) | ((u_long)env->g0 << 8) | (u_long)env->r0;
+        dr_env->code[7] = ((u_long)(u_short)(env->clip.y - env->ofs[1]) << 16) | (u_short)(env->clip.x - env->ofs[0]);
+        dr_env->code[8] = ((u_long)(u_short)h << 16) | (u_short)w;
+        len = 9;
+    }
+    set_len(dr_env, len);
+}
+
 void SetPolyF4(POLY_F4 *p) {
     PSYQ_LOG("%p", (void *)p);
     set_len(p, 5);

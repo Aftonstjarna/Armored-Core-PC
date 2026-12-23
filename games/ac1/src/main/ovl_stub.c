@@ -92,6 +92,14 @@ void func_80016EF8(s32 chan) {
     DeliverEvent(0xF4000001ul, 4);
 }
 
+/* Forward declarations for compiled VS overlays. */
+void Ac1_RelocateFdat204(void);
+void Ac1_RelocateFdat160(void);
+void Ac1_RelocateFdat162(void);
+void Ac1_RelocateFdat164(void);
+void Ac1_RelocateFdat166(void);
+s32 func_8004BF3C(void);
+
 /* Mission overlay relocations for compiled mission scripts. */
 void Ac1_RelocateMission(u8 mission_id) {
     if (mission_id == 0) {
@@ -104,7 +112,30 @@ void Ac1_RelocateMission(u8 mission_id) {
     }
 }
 
-/* Mode overlays: FDAT_202 (mode 0) runs compiled mission scripts (Raven Test and AC Test). */
+/* VS arena overlay relocations (FDAT_168 is identical to FDAT_166). */
+void Ac1_RelocateVsStage(u8 stage_id) {
+    switch (stage_id) {
+    case 0x50:
+        Ac1_RelocateFdat160();
+        break;
+    case 0x51:
+        Ac1_RelocateFdat162();
+        break;
+    case 0x52:
+        Ac1_RelocateFdat164();
+        break;
+    case 0x53:
+    case 0x54:
+        Ac1_RelocateFdat166();
+        break;
+    default:
+        printf("[ac1] WARNING: VS stage overlay 0x%02X not yet compiled\n", (unsigned)stage_id);
+        fflush(stdout);
+        break;
+    }
+}
+
+/* Mode overlays: FDAT_202 (mode 0) runs missions; FDAT_204 (mode 2) runs split-screen 2P VS. */
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
     if (mode == 0 && (mission_id == 0 || mission_id == 0x46)) {
@@ -113,6 +144,12 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         fflush(stdout);
         Ac1_RelocateFdat202();
         return func_8004C340();
+    }
+    if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
+        printf("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X)\n", (unsigned)mission_id);
+        fflush(stdout);
+        Ac1_RelocateFdat204();
+        return func_8004BF3C();
     }
     printf("[ac1] mode overlay %d (mission 0x%02X) not yet compiled; returning to menu\n",
            mode, (unsigned)mission_id);

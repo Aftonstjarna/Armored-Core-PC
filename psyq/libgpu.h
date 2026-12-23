@@ -99,6 +99,8 @@ DISPENV *PutDispEnv(DISPENV *env);
 DRAWENV *SetDefDrawEnv(DRAWENV *env, int x, int y, int w, int h);
 DISPENV *SetDefDispEnv(DISPENV *env, int x, int y, int w, int h);
 void AddPrim(void *ot, void *p);
+void AddPrims(void *ot, void *p0, void *p1);
+void SetDrawEnv(DR_ENV *dr_env, DRAWENV *env);
 void SetPolyF4(POLY_F4 *p);
 void SetDrawMove(DR_MOVE *p, RECT *rect, int x, int y);
 void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw);
