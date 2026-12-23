@@ -6773,16 +6773,29 @@ void func_8005BE20(u16 idx, s32 otOfs) {
 s32 func_8005C630(SVECTOR *v) {
     u16 *sp = (u16 *)Ac1_Scratchpad;
     s32 clip;
+#ifdef AC_NATIVE
+    s32 *sz;
+#else
     long *sz;
+#endif
 
     gte_ldv0(v);
     gte_rtps();
+#ifdef AC_NATIVE
+    gte_stsxy((s32 *)(Ac1_Scratchpad + 0x50));
+    sz = (s32 *)(Ac1_Scratchpad + 0x54);
+#else
     gte_stsxy((long *)(Ac1_Scratchpad + 0x50));
     sz = (long *)(Ac1_Scratchpad + 0x54);
+#endif
     gte_stszotz(sz);
     clip = 0;
     if (*sz == 0) {
+#ifdef AC_NATIVE
+        gte_stlvnl((s32 *)(Ac1_Scratchpad + 0x40));
+#else
         gte_stlvnl((long *)(Ac1_Scratchpad + 0x40));
+#endif
         if (*(s32 *)(Ac1_Scratchpad + 0x48) < -0x2800) {
             return -1;
         }

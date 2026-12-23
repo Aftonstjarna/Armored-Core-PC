@@ -658,7 +658,11 @@ typedef struct BoardScratch {
     SVECTOR c[4];      /* 0x04 */
     VECTOR t;          /* 0x24: SetTransMatrix reads it as the t of a MATRIX at 0x10 */
     u32 unk34;
+#ifdef AC_NATIVE
+    s32 flag;          /* 0x38 */
+#else
     long flag;         /* 0x38 */
+#endif
 } BoardScratch;
 
 /* A face's texture words (FDAT_202 func_80060800); tri != 0 draws a triangle. */
