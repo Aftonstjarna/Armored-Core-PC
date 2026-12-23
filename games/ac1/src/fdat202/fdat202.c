@@ -12963,6 +12963,21 @@ void func_8006E718(mask, a)
     }
 }
 
+#ifdef AC_NATIVE
+void func_8006E780(s32 *arg0, Area *arg1) {
+    s32 *p;
+    s32 i;
+
+    p = arg0;
+    i = 0x10;
+    do {
+        *p = 0;
+        i--;
+        p++;
+    } while (i != 0);
+    func_8006E718(arg0, arg1);
+}
+#else
 void func_8006E780(s32 *arg0) {
     s32 *p;
     s32 i;
@@ -12976,6 +12991,7 @@ void func_8006E780(s32 *arg0) {
     } while (i != 0);
     func_8006E718(arg0);
 }
+#endif
 
 void func_8006E7B8(s32 *arg0) {
     s32 i;
@@ -17185,7 +17201,11 @@ void func_80078E1C(Actor *a) {
 void func_80078EC8(s32 arg0) {
     s32 temp;
 
+#ifdef AC_NATIVE
+    temp = func_80078ADC(arg0);
+#else
     temp = func_80078ADC();
+#endif
     if (temp != 0) {
         func_80078D78(temp, arg0);
     }
@@ -20203,9 +20223,15 @@ s32 func_8008080C(Actor *a, s32 msg, ...) {
     return 0;
 }
 
+#ifdef AC_NATIVE
+void func_80080D00(Actor *a) {
+    func_8007DF98(a);
+}
+#else
 void func_80080D00(void) {
     func_8007DF98();
 }
+#endif
 
 void func_80080D20(Obj8007618C *arg0) {
     arg0->unk50 = func_8007EF94;
@@ -20988,7 +21014,11 @@ void func_800826FC(Actor *a) {
     s32 min;
     s16 m;
 
+#ifdef AC_NATIVE
+    func_8007DF98(a);
+#else
     func_8007DF98();
+#endif
     func_8004CC30(((u8 *)gPlayer.unk4C)[1], (u8 *)D_801A5DC0 + 0x1300, (void *)&a->unk8, (a->unk10E >> 7) + 0x32,
                   0x1F40, 0x2710, a->unk10E >> 7);
     a->unk10E -= 0x100;

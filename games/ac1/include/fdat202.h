@@ -730,7 +730,11 @@ extern Sub80078CFC * __ptr32 D_8019F51C;
 extern u8 D_8019FB68[];
 Obj80078CFC *func_80078A2C(Sub80075350 *arg0);
 void func_80078B14(Obj80078CFC *arg0, u8 *arg1);
+#ifdef AC_NATIVE
+s32 func_80078ADC(s32 key);
+#else
 s32 func_80078ADC(); /* (fork) K&R: retail reads its key from a0, which the matched callers leave set */
+#endif
 void func_80078D78(s32 arg0, s32 arg1);
 void func_8004EDAC(Sub8007618C *arg0, Sub8004DE88 *arg1);
 void func_8004ECA8(Sub8007618C *arg0);
@@ -742,7 +746,12 @@ extern Obj8007A19C * __ptr32 D_801A5DC0;
 void func_8004CE44(s32 arg0, Sub8004DE88 *arg1, s32 arg2, s32 arg3);
 s32 func_8004CC30(s32 arg0, u8 *arg1, Sub8004DE88 *arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6); /* fork: when matched: returns a value (was void) */
 s32 func_8004ED5C(Sub8007618C *arg0); /* (fork) from void: retail returns the done flag */
+#ifdef AC_NATIVE
+void func_8007DF98(struct Actor *a);
+void func_80080D00(struct Actor *a);
+#else
 void func_8007DF98(); /* (fork) from (void): its matched callers leave the actor in a0 */
+#endif
 extern s8 D_801987D1;
 extern s8 D_801987D2;
 extern s32 D_801987D4;
@@ -962,7 +971,12 @@ void func_80057134(void);
 void func_800154D8(u8 *arg0, u8 *arg1, s32 arg2);
 void func_80057288(void);
 extern s32 D_801A5F2C[];
+#ifdef AC_NATIVE
+void func_8006E718(s32 *mask, struct Area *a);
+void func_8006E780(s32 *arg0, struct Area *arg1);
+#else
 void func_8006E718(); /* fork: (s32 *mask, Area *a): upstream's func_8006E780 passes a1 through */
+#endif
 s32 func_80071ADC(uptr arg0, s32 arg1);
 Elem80071DC4 *func_80071D4C(s32 arg0);
 extern Elem800730DC D_801D0B68[];
@@ -986,7 +1000,9 @@ extern u16 D_800411C0;
 void func_8007EF94();
 s32 func_8008080C(Actor *a, s32 msg, ...); /* fork: typed when matched */
 void func_8007DB98();
+#ifndef AC_NATIVE
 void func_80080D00(void);
+#endif
 void func_800813D8();
 s32 func_8008238C(Actor *a, s32 msg, ...); /* fork: typed when matched */
 void func_800826FC();

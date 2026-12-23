@@ -1360,7 +1360,11 @@ extern u8 D_800B7FC4[];
 void func_8006C1B4(Obj8004DEB0 *arg0);
 /* fork: addition (the next line) */
 /* K&R: retail passes the task (func_8006AFA0), the matched callers nothing. */
+#ifdef AC_NATIVE
+void func_8006BA08(struct Obj80068A20 *arg0);
+#else
 void func_8006BA08(); /* fork: when matched: K&R (was a fixed prototype) */
+#endif
 void func_80068C08(Obj8004DEB0 *arg0);
 void func_800695E8(Obj80068A20 *arg0); /* fork: when matched: pointer type changed */
 /* fork: addition (the next line) */
@@ -1396,7 +1400,11 @@ typedef struct Obj8006A3EC {
     u8 _pad78[0x4];
     Sample7C unk7C;
 } Obj8006A3EC;
+#ifdef AC_NATIVE
+void func_8006C324(struct Obj80068A20 *arg0);
+#else
 void func_8006C324();
+#endif
 #ifndef AC_NATIVE
 void MoveImage(u8 *, s32, s32);
 #endif
@@ -1438,11 +1446,20 @@ Obj800A8974 *func_8007C68C(void);
 void func_8004EFE8(void);
 s32 func_800728D8(Obj800709D4 *arg0);
 void func_800728A8(Obj8004DEB0 *arg0);
+#ifdef AC_NATIVE
+void func_800728F8(struct Obj800709D4 *arg0);
+#else
 void func_800728F8();
+#endif
 s32 func_80072958(Obj800709D4 *arg0);
 void func_80073740(void);
 void func_80073904(void);
+#ifdef AC_NATIVE
+struct Part78D84;
+void func_80075898(struct Part78D84 *arg0);
+#else
 void func_80075898();
+#endif
 void func_80078AAC();
 /* fork: addition (the next line) */
 /* Returns the task it starts (retail keeps it in v0). */
@@ -1781,10 +1798,17 @@ Obj80056EF4 *func_8005D754(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4);
 extern u8 D_800BDCFC[];
 void func_800A7808(Obj8004DEB0 *arg0);
 extern u8 D_8004D388[];
+#ifdef AC_NATIVE
+void func_800A7880(Obj8004DEB0 *arg0);
+void func_800A6EA0(Obj8004DEB0 *arg0);
+void func_800A7908(Obj8004DEB0 *arg0);
+void func_800A7990(Obj8004DEB0 *arg0);
+#else
 void func_800A7880(void);
 void func_800A6EA0(); /* fork: when matched: K&R (was a fixed prototype) */
 void func_800A7908(void);
 void func_800A7990(void);
+#endif
 u8 func_800A86D0(s32 arg0, s32 arg1, s32 arg2);
 /* fork: addition (the next 22 lines) */
 /* The link block in the main executable: the read and write handles (0x2F4, 0x2F8), the answer packet (0x2FC) and the
