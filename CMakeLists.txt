@@ -309,3 +309,10 @@ target_compile_options(pacer_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(pacer_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(pacer_test PRIVATE m)
 target_link_options(pacer_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless audio volume scaling and live SEQ voice update test suite.
+add_executable(audio_vol_test tests/audio_vol_test.c host/music.c)
+target_compile_options(audio_vol_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(audio_vol_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(audio_vol_test PRIVATE ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)
+target_link_options(audio_vol_test PRIVATE ${AC_LOW_LINK_FLAGS})

@@ -6151,6 +6151,7 @@ void func_8005D544(Obj8004DEB0 *arg0) {
     i = nxt;
     *(q = &D_801BC450.seq[i]) = SsSeqOpen(D_801BC450.seqdata[i], D_801BC450.vab[i]);
 #ifdef AC_NATIVE
+    Host_MusicSetGameBgmVol(D_80048662 * 2);
     Host_MusicOnNestStart();
     if (Host_MusicIsActive()) {
         SsSeqSetVol(*q, 0, 0);
@@ -33126,6 +33127,9 @@ void func_800AE838(void) {
     D_80041BBA = D_80048662 * 2;
     D_80039D10 = D_80048660;
     SsSetMVol(D_80048661 * 2, D_80048661 * 2);
+#ifdef AC_NATIVE
+    Host_MusicSetGameBgmVol(D_80048662 * 2);
+#endif
     if (D_801BC44C != 0) {
 #ifdef AC_NATIVE
         int mv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
@@ -34265,7 +34269,15 @@ void func_800B0048(Obj8004DEB0 *arg0) {
         if (sub[8] == 'M') {
             SsSetMVol(sub[9] * 2, sub[9] * 2);
         } else {
+#ifdef AC_NATIVE
+            Host_MusicSetGameBgmVol(sub[9] * 2);
+            if (D_801BC44C != 0) {
+                int sv = Host_MusicIsActive() ? 0 : (sub[9] * 2);
+                SsSeqSetVol(((s16 *)&D_801BC470)[*(u8 *)&D_801BC470 - 14], sv, sv);
+            }
+#else
             SsSeqSetVol(((s16 *)&D_801BC470)[*(u8 *)&D_801BC470 - 14], sub[9] * 2, sub[9] * 2);
+#endif
         }
     } else if (D_801A2550_pad.press & 0x8000) {
         D_801A2550 |= 0x8000;
@@ -34286,7 +34298,15 @@ void func_800B0048(Obj8004DEB0 *arg0) {
         if (sub[8] == 'M') {
             SsSetMVol(sub[9] * 2, sub[9] * 2);
         } else {
+#ifdef AC_NATIVE
+            Host_MusicSetGameBgmVol(sub[9] * 2);
+            if (D_801BC44C != 0) {
+                int sv = Host_MusicIsActive() ? 0 : (sub[9] * 2);
+                SsSeqSetVol(((s16 *)&D_801BC470)[*(u8 *)&D_801BC470 - 14], sv, sv);
+            }
+#else
             SsSeqSetVol(((s16 *)&D_801BC470)[*(u8 *)&D_801BC470 - 14], sub[9] * 2, sub[9] * 2);
+#endif
         }
     } else if (D_801A2550_pad.press & 0x20) {
         D_801A2550 |= 0x20;
@@ -34328,7 +34348,15 @@ void func_800B02D0(Obj8004DEB0 *arg0) {
 #endif
         seq = &D_801BC470;
         svol = D_80048662 * 2;
+#ifdef AC_NATIVE
+        Host_MusicSetGameBgmVol(svol);
+        if (D_801BC44C != 0) {
+            int sv = Host_MusicIsActive() ? 0 : svol;
+            SsSeqSetVol(((s16 *)&D_801BC470)[*seq - 14], sv, sv);
+        }
+#else
         SsSeqSetVol(((s16 *)&D_801BC470)[*seq - 14], svol, svol);
+#endif
     }
     arg0->unk74 = func_800B03A4;
 }

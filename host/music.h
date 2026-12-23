@@ -13,6 +13,10 @@ void Host_MusicOnNestStart(void);
 void Host_MusicOnNestStop(void);
 int Host_MusicIsActive(void);
 int Host_MusicIsCompanion(void);
+int Host_MusicIsXaSlot(void);
+void Host_MusicSetGameMasterVol(int vol127);
+void Host_MusicSetGameBgmVol(int vol127);
+int Host_MusicEffectiveGainQ12(void);
 void Host_MusicMix(int16_t *stereo_buf, int frames);
 
 #endif /* HOST_MUSIC_H */

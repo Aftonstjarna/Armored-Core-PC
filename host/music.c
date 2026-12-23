@@ -96,6 +96,8 @@ static int contains_ci_word(const char *haystack, const char *needle) {
 static int g_active_slot = -1;
 static int g_active;
 static int g_fade_pos;
+static int g_game_mvol = 126;
+static int g_game_bgm_vol = 62;
 static int16_t *g_pcm;
 static size_t g_pcm_frames;
 static size_t g_pcm_pos;
@@ -517,20 +519,64 @@ int Host_MusicIsCompanion(void) {
     return !g_custom_dir && g_companion_dir;
 }
 
+int Host_MusicIsXaSlot(void) {
+    return g_active_slot >= 0 && g_active_slot < MUSIC_SLOT_NEST;
+}
+
+void Host_MusicSetGameMasterVol(int vol127) {
+    if (vol127 < 0) vol127 = 0;
+    if (vol127 > 126) vol127 = 126;
+    g_game_mvol = vol127;
+}
+
+void Host_MusicSetGameBgmVol(int vol127) {
+    if (vol127 < 0) vol127 = 0;
+    if (vol127 > 126) vol127 = 126;
+    g_game_bgm_vol = vol127;
+}
+
+int Host_MusicEffectiveGainQ12(void) {
+    int vol = Host_Config()->music_volume;
+    int64_t gain;
+    if (vol <= 0 || g_game_bgm_vol <= 0 || g_game_mvol <= 0) {
+        return 0;
+    }
+    if (vol > 100) vol = 100;
+    gain = ((int64_t)vol * g_game_bgm_vol * g_game_mvol * 4096LL) / (100LL * 126LL * 126LL);
+    if (gain < 0) gain = 0;
+    if (gain > 4096) gain = 4096;
+    return (int)gain;
+}
+
 void Host_MusicMix(int16_t *stereo_buf, int frames) {
-    int vol, i;
+    int gain_q12, i;
     if (!stereo_buf || frames <= 0 || !Host_MusicIsActive() || !g_pcm || g_pcm_frames == 0) {
         return;
     }
-    vol = Host_Config()->music_volume;
-    if (vol <= 0) {
+    gain_q12 = Host_MusicEffectiveGainQ12();
+    if (gain_q12 <= 0) {
+        for (i = 0; i < frames; i++) {
+            if (g_fade_pos < MUSIC_FADE_FRAMES) {
+                g_fade_pos++;
+            }
+            if (g_pcm_pos >= g_pcm_frames) {
+                if (!Host_Config()->music_loop) {
+                    clear_track();
+                    return;
+                }
+                if (!start_slot_track(g_active_slot, 1)) {
+                    return;
+                }
+            }
+            g_pcm_pos++;
+        }
         return;
     }
     for (i = 0; i < frames; i++) {
         int32_t l, r, ml, mr;
-        int gain = vol;
+        int sample_gain = gain_q12;
         if (g_fade_pos < MUSIC_FADE_FRAMES) {
-            gain = (gain * g_fade_pos) / MUSIC_FADE_FRAMES;
+            sample_gain = (int)(((int64_t)sample_gain * g_fade_pos) / MUSIC_FADE_FRAMES);
             g_fade_pos++;
         }
         if (g_pcm_pos >= g_pcm_frames) {
@@ -542,8 +588,8 @@ void Host_MusicMix(int16_t *stereo_buf, int frames) {
                 return;
             }
         }
-        l = ((int32_t)g_pcm[g_pcm_pos * 2u + 0u] * gain) / 100;
-        r = ((int32_t)g_pcm[g_pcm_pos * 2u + 1u] * gain) / 100;
+        l = ((int32_t)g_pcm[g_pcm_pos * 2u + 0u] * sample_gain) >> 12;
+        r = ((int32_t)g_pcm[g_pcm_pos * 2u + 1u] * sample_gain) >> 12;
         g_pcm_pos++;
         ml = (int32_t)stereo_buf[i * 2 + 0] + l;
         mr = (int32_t)stereo_buf[i * 2 + 1] + r;

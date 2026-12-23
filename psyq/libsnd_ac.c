@@ -68,6 +68,7 @@ typedef struct {
     short fine;
     short seq_id;
     short seq_ch;
+    uint8_t note_vel;
     uint32_t age;
 } VoiceState;
 
@@ -212,6 +213,7 @@ void SsInit(void) {
 
     PsxSpu_Write16(0x180, 0x3FFF);
     PsxSpu_Write16(0x182, 0x3FFF);
+    Host_MusicSetGameMasterVol(126);
     PsxSpu_Write16(0x184, 0);
     PsxSpu_Write16(0x186, 0);
     PsxSpu_Write16(0x198, 0);
@@ -240,6 +242,7 @@ void SsEnd(void) {
     }
     PsxSpu_Write16(0x180, 0);
     PsxSpu_Write16(0x182, 0);
+    Host_MusicSetGameMasterVol(0);
 }
 
 void SsSetTableSize(char *table, short s_max, short t_max) {
@@ -253,10 +256,13 @@ void SsSetTickMode(int tick_mode) {
 void SsSeqCalledTbyT(void) {}
 
 void SsSetMVol(short voll, short volr) {
-    uint16_t l = (uint16_t)((clamp_int(voll, 0, 127) * 0x3FFF) / 127);
-    uint16_t r = (uint16_t)((clamp_int(volr, 0, 127) * 0x3FFF) / 127);
+    int l127 = clamp_int(voll, 0, 127);
+    int r127 = clamp_int(volr, 0, 127);
+    uint16_t l = (uint16_t)((l127 * 0x3FFF) / 127);
+    uint16_t r = (uint16_t)((r127 * 0x3FFF) / 127);
     PsxSpu_Write16(0x180, l);
     PsxSpu_Write16(0x182, r);
+    Host_MusicSetGameMasterVol((l127 + r127) / 2);
 }
 
 void SsSetRVol(short voll, short volr) {
@@ -280,13 +286,17 @@ void SsSetSerialAttr(char s_num, char attr, char mode) {
 }
 
 void SsSetSerialVol(char s_num, short voll, short volr) {
+    int l127, r127;
     if (s_num != 0) {
         return;
     }
-    uint16_t l = (uint16_t)((clamp_int(voll, 0, 127) * 0x7FFF) / 127);
-    uint16_t r = (uint16_t)((clamp_int(volr, 0, 127) * 0x7FFF) / 127);
-    PsxSpu_Write16(0x1B0, l);
-    PsxSpu_Write16(0x1B2, r);
+    l127 = clamp_int(voll, 0, 127);
+    r127 = clamp_int(volr, 0, 127);
+    PsxSpu_Write16(0x1B0, (uint16_t)((l127 * 0x7FFF) / 127));
+    PsxSpu_Write16(0x1B2, (uint16_t)((r127 * 0x7FFF) / 127));
+    if (Host_MusicIsXaSlot()) {
+        Host_MusicSetGameBgmVol((l127 + r127) / 2);
+    }
 }
 
 short SsUtSetReverbType(short type) {
@@ -553,6 +563,20 @@ static int pick_voice(void) {
     return oldest;
 }
 
+static void calc_voice_spu_vols(const VabSlot *v, short prog, const VabTone *vt,
+                                short voll, short volr, uint16_t *out_vl, uint16_t *out_vr) {
+    int64_t base_scale = (int64_t)v->mvol * (int64_t)v->progs[prog].mvol * (int64_t)vt->vol;
+    int pan = clamp_int((int)vt->pan, 0, 127);
+    int lp = (pan <= 64) ? 127 : (127 - pan) * 2;
+    int rp = (pan >= 64) ? 127 : pan * 2;
+    *out_vl = (uint16_t)clamp_int((int)((int64_t)clamp_int(voll, 0, 127) * base_scale * lp * 0x3FFF /
+                                        (127LL * 127 * 127 * 127 * 127)),
+                                  0, 0x3FFF);
+    *out_vr = (uint16_t)clamp_int((int)((int64_t)clamp_int(volr, 0, 127) * base_scale * rp * 0x3FFF /
+                                        (127LL * 127 * 127 * 127 * 127)),
+                                  0, 0x3FFF);
+}
+
 static long key_on_voice(int voice, short vabid, short prog, short tone,
                          short note, short fine, short voll, short volr,
                          short seq_id, short seq_ch) {
@@ -561,8 +585,6 @@ static long key_on_voice(int voice, short vabid, short prog, short tone,
     int t;
     uint32_t start_addr;
     uint16_t pitch;
-    int64_t base_scale;
-    int pan, lp, rp;
     uint16_t vl, vr;
     uint32_t off;
 
@@ -606,17 +628,7 @@ static long key_on_voice(int voice, short vabid, short prog, short tone,
     }
 
     pitch = calc_pitch(vt->center, vt->shift, note, fine);
-    base_scale = (int64_t)v->mvol * (int64_t)v->progs[prog].mvol * (int64_t)vt->vol;
-    pan = clamp_int((int)vt->pan, 0, 127);
-    lp = (pan <= 64) ? 127 : (127 - pan) * 2;
-    rp = (pan >= 64) ? 127 : pan * 2;
-
-    vl = (uint16_t)clamp_int((int)((int64_t)clamp_int(voll, 0, 127) * base_scale * lp * 0x3FFF /
-                                   (127LL * 127 * 127 * 127 * 127)),
-                             0, 0x3FFF);
-    vr = (uint16_t)clamp_int((int)((int64_t)clamp_int(volr, 0, 127) * base_scale * rp * 0x3FFF /
-                                   (127LL * 127 * 127 * 127 * 127)),
-                             0, 0x3FFF);
+    calc_voice_spu_vols(v, prog, vt, voll, volr, &vl, &vr);
 
     off = (uint32_t)voice * 16u;
     PsxSpu_Write16(off + 0, vl);
@@ -825,12 +837,53 @@ void SsSeqStop(short seq) {
     seq_stop_voices(seq);
 }
 
+static void seq_update_voice_vols(short seq_id) {
+    int v;
+    SeqSlot *s;
+    if (seq_id < 0 || seq_id >= AC_MAX_SEQS || !g_seqs[seq_id].used) {
+        return;
+    }
+    s = &g_seqs[seq_id];
+    for (v = 0; v < AC_MAX_VOICES; v++) {
+        VoiceState *vs = &g_voices[v];
+        int ch, pan, lp, rp;
+        short voll, volr;
+        uint16_t vl, vr;
+        uint32_t off;
+        VabSlot *vb;
+        if (!vs->active || vs->seq_id != seq_id) {
+            continue;
+        }
+        if (vs->vabid < 0 || vs->vabid >= AC_MAX_VABS || !g_vabs[vs->vabid].used) {
+            continue;
+        }
+        if (vs->prog < 0 || vs->prog >= 128 || vs->tone < 0 || vs->tone >= 16) {
+            continue;
+        }
+        ch = vs->seq_ch;
+        if (ch < 0 || ch >= 16) {
+            continue;
+        }
+        vb = &g_vabs[vs->vabid];
+        pan = s->ch[ch].pan;
+        lp = (pan <= 64) ? 127 : (127 - pan) * 2;
+        rp = (pan >= 64) ? 127 : pan * 2;
+        voll = (short)((int64_t)vs->note_vel * s->ch[ch].vol * s->voll * lp / (127LL * 127 * 127));
+        volr = (short)((int64_t)vs->note_vel * s->ch[ch].vol * s->volr * rp / (127LL * 127 * 127));
+        calc_voice_spu_vols(vb, vs->prog, &vb->tones[vs->prog][vs->tone], voll, volr, &vl, &vr);
+        off = (uint32_t)v * 16u;
+        PsxSpu_Write16(off + 0, vl);
+        PsxSpu_Write16(off + 2, vr);
+    }
+}
+
 void SsSeqSetVol(short seq, short voll, short volr) {
     if (seq < 0 || seq >= AC_MAX_SEQS || !g_seqs[seq].used) {
         return;
     }
     g_seqs[seq].voll = (short)clamp_int(voll, 0, 127);
     g_seqs[seq].volr = (short)clamp_int(volr, 0, 127);
+    seq_update_voice_vols(seq);
 }
 
 static void seq_tick(short idx) {
@@ -935,7 +988,9 @@ static void seq_tick(short idx) {
                         if (vt->vag > 0 && vt->vag <= vb->vs &&
                             note >= vt->min_note && note <= vt->max_note) {
                             int v = pick_voice();
-                            key_on_voice(v, s->vabid, (short)prog, (short)t, note, 0, vl, vr, idx, ch);
+                            if (key_on_voice(v, s->vabid, (short)prog, (short)t, note, 0, vl, vr, idx, ch) >= 0) {
+                                g_voices[v].note_vel = vel;
+                            }
                         }
                     }
                 }
@@ -948,9 +1003,13 @@ static void seq_tick(short idx) {
         case 0xB0u: {
             uint8_t cc = *s->cur++;
             uint8_t val = *s->cur++;
-            if (cc == 7) s->ch[ch].vol = val;
-            else if (cc == 10) s->ch[ch].pan = val;
-            else if (cc == 99) s->loop_ptr = s->cur;
+            if (cc == 7) {
+                s->ch[ch].vol = val;
+                seq_update_voice_vols(idx);
+            } else if (cc == 10) {
+                s->ch[ch].pan = val;
+                seq_update_voice_vols(idx);
+            } else if (cc == 99) s->loop_ptr = s->cur;
             else if (cc == 100 && s->loop_ptr) {
                 if (s->loop_count == 0) {
                     s->cur = s->loop_ptr;
