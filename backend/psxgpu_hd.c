@@ -153,6 +153,7 @@ static Cmd *queue;
 static int queued, queue_cap;
 static int threads_wanted; /* 0 = automatic */
 static int pgxp;
+static int pgxp_tex;
 static int parts = 1;      /* worker threads + the calling thread */
 
 typedef struct {
@@ -309,11 +310,31 @@ void PsxHd_SetThreads(int n) {
 }
 
 void PsxHd_SetPgxp(int on) {
+    int prev = PsxHd_On();
     pgxp = on != 0;
+    if (PsxHd_On() != prev) {
+        flush();
+        release_all();
+        serial++;
+    }
 }
 
 int PsxHd_Pgxp(void) {
     return pgxp;
+}
+
+void PsxHd_SetPgxpTex(int on) {
+    int prev = PsxHd_On();
+    pgxp_tex = on != 0;
+    if (PsxHd_On() != prev) {
+        flush();
+        release_all();
+        serial++;
+    }
+}
+
+int PsxHd_PgxpTex(void) {
+    return pgxp_tex;
 }
 
 void PsxHd_SetGpu(int on) {
@@ -353,7 +374,7 @@ int PsxHd_Scale(void) {
 }
 
 int PsxHd_On(void) {
-    return scale > 1 || wide;
+    return scale > 1 || wide || pgxp || pgxp_tex;
 }
 
 void PsxHd_SetSharpen(int strength) {
@@ -768,10 +789,10 @@ static void draw_tri(const Cmd *c, int part, int parts) {
         /* No cross terms (du / dy = dv / dx = 0): a 2D sprite-like mapping. Its texels are read
          * at the 1x pixel's position so pixel art stays exact at any scale. */
         int64_t dudy = att[3][0] * e[0].dx + att[3][1] * e[1].dx + att[3][2] * e[2].dx;
-        block = !c->precise && dudy == 0 && dn[4] == 0;
         /* PG.2: perspective-correct mapping from the precise depths (1 / z interpolates
          * linearly on screen, so do u / z, v / z) */
-        persp = c->precise && v[0]->pz > 0 && v[1]->pz > 0 && v[2]->pz > 0;
+        persp = pgxp_tex && v[0]->pz > 0 && v[1]->pz > 0 && v[2]->pz > 0;
+        block = !c->precise && !persp && dudy == 0 && dn[4] == 0;
         for (i = 0; i < 3 && persp; i++) {
             pw[i] = 1.0 / v[i]->pz;
             puw[i] = v[i]->u * pw[i];

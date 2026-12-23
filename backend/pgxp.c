@@ -42,7 +42,7 @@
 #define PG_BITS 15
 #define PG_SIZE (1 << PG_BITS)
 #define PG_PROBE 16
-#define PG_CAND 8
+#define PG_CAND 16
 
 #define MAX_INST 32768
 #define MAX_SRC (1 << 18)
@@ -245,15 +245,12 @@ static int add_src(const int16_t *v0, int shx, int shy) {
 void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int16_t *v0) {
     int sx = (int16_t)(sxy & 0xFFFF);
     int sy = (int16_t)((uint32_t)sxy >> 16);
-    int w, h, shx, shy, i, j, src = -1;
+    int i, j, src = -1;
     uint32_t key, k;
     float fx, fy;
 
-    PsxGpu_DrawAreaSize(&w, &h);
-    shx = w != 640;
-    shy = h != 480;
     if (sources) {
-        src = add_src(v0, shx, shy);
+        src = add_src(v0, 0, 0);
     }
     if (flags & GTE_PRECISE_NEAR) {
         return; /* only the source counts */
@@ -263,9 +260,9 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     if (!(flags & GTE_PRECISE_CLAMPED) && !(x > sx - 2.0 && x < sx + 2.0 && y > sy - 2.0 && y < sy + 2.0)) {
         return;
     }
-    fx = (float)((shx ? x / 2.0 : x) - 0.5);
-    fy = (float)((shy ? y / 2.0 : y) - 0.5);
-    key = make_key(sx >> shx, sy >> shy);
+    fx = (float)(x - 0.5);
+    fy = (float)(y - 0.5);
+    key = make_key(sx, sy);
     k = slot(key);
     for (i = 0; i < PG_PROBE; i++) {
         Entry *e = &tab[(k + i) & (PG_SIZE - 1)];

@@ -26,6 +26,7 @@ enum {
     CFG_KEY_SCALE_FILTER,
     CFG_KEY_WIDE,
     CFG_KEY_PGXP,
+    CFG_KEY_PGXP_TEX,
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
     CFG_KEY_FRAMERATE,
@@ -90,6 +91,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->scale_filter = 0;
     c->wide = 0;
     c->pgxp = 1;
+    c->pgxp_tex = 1;
     c->sharpen = 0;
     c->scanlines = 0;
     c->framerate = AC_FPS_60;
@@ -193,6 +195,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "pgxp") == 0) {
             c->pgxp = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_PGXP;
+        } else if (strcmp(key, "pgxp_tex") == 0) {
+            c->pgxp_tex = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_PGXP_TEX;
         } else if (strcmp(key, "sharpen") == 0) {
             c->sharpen = clamp_int(atoi(val), 0, 100);
             seen |= 1ULL << CFG_KEY_SHARPEN;
@@ -335,6 +340,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "wide=%d\n", c->wide ? 1 : 0);
     fprintf(fp, "# PGXP geometry precision (0/1)\n");
     fprintf(fp, "pgxp=%d\n", c->pgxp ? 1 : 0);
+    fprintf(fp, "# Perspective-correct 3D textures to fix PS1 texture warping (0/1)\n");
+    fprintf(fp, "pgxp_tex=%d\n", c->pgxp_tex ? 1 : 0);
     fprintf(fp, "# Sharpening (0..100)\n");
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
     fprintf(fp, "# Scanlines: 0 = Off, 1 = Light, 2 = Medium, 3 = Strong\n");
@@ -407,7 +414,8 @@ void Host_ConfigApply(void) {
     PsxHd_SetScale(c->scale);
     PsxHd_SetWide(c->wide);
     PsxHd_SetPgxp(c->pgxp);
-    Gte_PreciseHook = (c->pgxp && PsxHd_On()) ? Pgxp_Record : NULL;
+    PsxHd_SetPgxpTex(c->pgxp_tex);
+    Gte_PreciseHook = ((c->pgxp || c->pgxp_tex) && PsxHd_On()) ? Pgxp_Record : NULL;
     PsxHd_SetSharpen(c->sharpen);
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);

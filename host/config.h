@@ -29,6 +29,7 @@ typedef struct {
     int scale_filter;  /* 0 = Nearest, 1 = Pixel Art, 2 = Linear (default 0) */
     int wide;          /* 0 = 4:3, 1 = 16:9 (default 0) */
     int pgxp;          /* 0/1 (default 1) */
+    int pgxp_tex;      /* 0/1: perspective-correct textures (default 1) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
     int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */

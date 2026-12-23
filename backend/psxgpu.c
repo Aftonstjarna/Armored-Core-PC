@@ -309,19 +309,21 @@ static void polygon(const uint32_t *w, int op) {
         int px[4], py[4], hit = 0, precise;
         int src[4] = { -1, -1, -1, -1 };
         float fx[4], fy[4], fz[4];
+        int use_geom = PsxHd_Pgxp() || PsxHd_SmoothActive(); /* PR.34: smooth frames draw no wobble too */
+        int use_tex = PsxHd_PgxpTex();
         for (k = 0; k < nv; k++) {
             px[k] = v[k].x - st.ofs_x;
             py[k] = v[k].y - st.ofs_y;
         }
-        if (PsxHd_Pgxp() || PsxHd_SmoothActive()) { /* PR.34: smooth frames draw no wobble too */
+        if (use_geom || use_tex) {
             hit = Pgxp_LookupPoly(nv, px, py, fx, fy, fz, src);
         }
         for (k = 0; k < nv; k++) {
             v[k].src = -1;
             if (hit & (1 << k)) {
-                v[k].px = fx[k] + (float)st.ofs_x;
-                v[k].py = fy[k] + (float)st.ofs_y;
-                v[k].pz = fz[k];
+                v[k].px = use_geom ? (fx[k] + (float)st.ofs_x) : (float)v[k].x;
+                v[k].py = use_geom ? (fy[k] + (float)st.ofs_y) : (float)v[k].y;
+                v[k].pz = use_tex ? fz[k] : 0;
                 v[k].src = src[k]; /* PR.34 smooth frames */
             } else {
                 v[k].px = (float)v[k].x;
@@ -329,12 +331,15 @@ static void polygon(const uint32_t *w, int op) {
                 v[k].pz = 0;
             }
         }
-        precise = hit != 0;
-        if (precise && textured && sprite_like(&v[0], &v[1], &v[2]) && (!quad || sprite_like(&v[1], &v[2], &v[3]))) {
+        precise = use_geom && hit != 0;
+        if (hit != 0 && textured && sprite_like(&v[0], &v[1], &v[2]) && (!quad || sprite_like(&v[1], &v[2], &v[3]))) {
             /* a 2D sprite-like mapping keeps its integer corners. Decided for the whole quad: a
              * floor tile whose side is vertical on screen has one sprite-like triangle, and that
              * half drawn on integer corners left a gap along the diagonal (PG.10). */
             precise = 0;
+            for (k = 0; k < nv; k++) {
+                v[k].pz = 0;
+            }
         }
         PsxHd_Triangle(&st, &v[0], &v[1], &v[2], gouraud, textured ? &tex : NULL, semi, (tpage >> 5) & 3, precise);
         if (quad) {

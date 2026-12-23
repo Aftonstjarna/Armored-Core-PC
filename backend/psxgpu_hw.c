@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include "backend/psxgpu.h"
+#include "backend/psxgpu_hd.h"
 #include "backend/psxgpu_hd_int.h"
 #include "backend/psxgpu_hw_spv.h"
 
@@ -441,7 +442,7 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
     PsxHdSurf *s = c->s;
     float ox = (float)(s->x - s->m), oy = (float)s->y, S = (float)scale;
     const PsxVtx *p = c->v;
-    int persp = t != NULL && c->precise && p[0].pz > 0 && p[1].pz > 0 && p[2].pz > 0;
+    int persp = t != NULL && PsxHd_PgxpTex() && p[0].pz > 0 && p[1].pz > 0 && p[2].pz > 0;
     int block = 0;
     uint32_t fl = 0, lim = 0;
     Vert v[3];
@@ -449,7 +450,7 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
     int blend = a < 1.0f && c->blend, shift = a < 1.0f && !c->precise && (c->dx != 0 || c->dy != 0);
     int i;
 
-    if (t != NULL && !c->precise) {
+    if (t != NULL && !c->precise && !persp) {
         /* no cross terms in the mapping (du / dy = dv / dx = 0): sprite-like, read at the 1x pixel */
         int64_t dudy = (int64_t)p[0].u * (p[2].x - p[1].x) + (int64_t)p[1].u * (p[0].x - p[2].x) +
                        (int64_t)p[2].u * (p[1].x - p[0].x);

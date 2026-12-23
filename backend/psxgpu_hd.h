@@ -59,6 +59,8 @@ void PsxHd_BeginFrame(void);
  * (backend/pgxp.c) are drawn there, with perspective-correct texture mapping. */
 void PsxHd_SetPgxp(int on);
 int PsxHd_Pgxp(void);
+void PsxHd_SetPgxpTex(int on);
+int PsxHd_PgxpTex(void);
 
 /* PR.2b sharpening of the HD picture (contrast adaptive, strength 0..100, 0 = off): applied by
  * PsxHd_ReadDisplay and by the host's GPU publish (PsxHw_Sharpen), only with a scale above 1
