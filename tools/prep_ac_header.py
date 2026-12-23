@@ -9,9 +9,10 @@ import re
 
 PSYQ_FUNCS = {
     "strcat", "strcpy", "strcmp", "strlen", "memcpy", "memset", "printf", "sprintf", "abs", "rand", "exit", "open",
-    "CompMatrix", "MulMatrix0", "MulMatrix", "MulMatrix2", "ScaleMatrix", "TransMatrix",
-    "SetGeomOffset", "SetGeomScreen", "SetLightMatrix", "SetRotMatrix", "SetTransMatrix",
-    "SetBackColor", "RotMatrixYXZ", "RotTransPers", "ApplyMatrixLV", "ApplyMatrixSV", "PushMatrix", "PopMatrix",
+    "CompMatrix", "MulMatrix0", "MulMatrix", "MulMatrix2", "MulRotMatrix", "ScaleMatrix", "TransMatrix",
+    "SetGeomOffset", "SetGeomScreen", "SetLightMatrix", "SetRotMatrix", "SetTransMatrix", "SetFarColor", "SetFogNearFar",
+    "SetBackColor", "RotMatrix", "RotMatrixYXZ", "RotTrans", "RotTransPers", "ApplyMatrix", "ApplyMatrixLV", "ApplyMatrixSV", "PushMatrix", "PopMatrix",
+    "Square0", "LoadAverageCol", "LoadAverageShort12",
     "InitGeom", "rsin", "rcos", "ratan2", "SquareRoot0", "VectorNormalSS",
     "ClearImage", "ClearImage2", "ClearOTagR", "DrawOTag", "DrawPrim", "DrawSync", "FntFlush",
     "LoadImage", "MoveImage", "StoreImage", "PutDispEnv", "PutDrawEnv", "SetDefDispEnv", "SetDefDrawEnv",
@@ -23,10 +24,12 @@ PSYQ_FUNCS = {
     "EnterCriticalSection", "ExitCriticalSection", "FlushCache", "GetRCnt", "SetRCnt", "StartRCnt",
     "InitHeap2", "malloc2", "free2", "ResetCallback", "VSync",
     "InitPAD", "StartPAD", "ChangeClearPAD", "InitCARD", "StartCARD", "StopCARD", "_bu_init", "_card_clear",
-    "SsInit", "SsStart2", "SsSetTickMode", "SsSetTableSize", "SsSetMVol", "SsSetRVol",
+    "SsInit", "SsStart", "SsStart2", "SsEnd", "SsSetTickMode", "SsSetTableSize", "SsSetMVol", "SsSetRVol",
     "SsSetSerialAttr", "SsSetSerialVol", "SsSeqOpen", "SsSeqClose", "SsSeqPlay", "SsSeqStop", "SsSeqSetVol",
-    "SsUtAllKeyOff", "SsUtKeyOn", "SsUtSetReverbDepth", "SsUtSetReverbType",
-    "SsVabClose", "SsVabOpenHead", "SsVabTransBody", "SsVabTransCompleted",
+    "SsUtAllKeyOff", "SsUtKeyOn", "SsUtKeyOnV", "SsUtKeyOffV", "SsUtSetVVol", "SsUtChangePitch",
+    "SsUtSetReverbDepth", "SsUtSetReverbType", "SsUtSetReverbDelay", "SsUtSetReverbFeedback",
+    "SsVabClose", "SsVabOpenHead", "SsVabTransBody", "SsVabTransBodyPartly", "SsVabTransCompleted",
+    "SpuGetAllKeysStatus",
 }
 
 SKIP_TYPEDEFS = {"RECT", "MATRIX", "VECTOR", "SVECTOR", "CVECTOR", "DRAWENV", "DISPENV", "DR_ENV", "DR_MODE", "DR_MOVE", "POLY_F4"}

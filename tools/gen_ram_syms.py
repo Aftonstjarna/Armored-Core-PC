@@ -9,6 +9,22 @@ import re
 
 SYM_RE = re.compile(r"\b(D_(80[01][0-9A-Fa-f]{5})(?:_[A-Za-z0-9_]+)?)\b")
 
+# Named overlay symbols from decomp configs/USA/c_syms.fdat202.txt.
+EXTRA_SYMS = {
+    "gRenderGlobal": 0x801A5F28 & 0x1FFFFF,
+    "gCdState": 0x80041BBE & 0x1FFFFF,
+    "gSeq": 0x801D0B50 & 0x1FFFFF,
+    "gPlayer": 0x80040FA0 & 0x1FFFFF,
+    "gMsgQ": 0x801ED840 & 0x1FFFFF,
+    "gViewAdj": 0x801ED790 & 0x1FFFFF,
+    "gHeapTop": 0x8019F520 & 0x1FFFFF,
+    "gCdSyncCb": 0x8008D924 & 0x1FFFFF,
+    "gMapObj": 0x80198B08 & 0x1FFFFF,
+    "gMsnNodes": 0x80198B08 & 0x1FFFFF,
+    "gMsnKinds": 0x80198808 & 0x1FFFFF,
+    "gMsnActors": 0x801A26B8 & 0x1FFFFF,
+}
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -16,7 +32,7 @@ def main() -> int:
     ap.add_argument("inputs", nargs="+")
     args = ap.parse_args()
 
-    found: dict[str, int] = {}
+    found: dict[str, int] = dict(EXTRA_SYMS)
     native_globals: set[str] = set()
     for inp in args.inputs:
         text = pathlib.Path(inp).read_text(encoding="utf-8", errors="ignore")

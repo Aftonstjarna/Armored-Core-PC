@@ -1,9 +1,14 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "common.h"
+#include "host/card.h"
 #include "main.h"
 #include "psyq/libapi.h"
+
+/* 1 KB PS1 Scratchpad RAM (0x1F800000..0x1F8003FF) backed by low BSS. */
+u8 Ac1_Scratchpad[0x400] __attribute__((aligned(16)));
 
 _Static_assert(sizeof(Elem80015D80) == 12, "Elem80015D80 must match PS1 size (12)");
 _Static_assert(sizeof(Elem80015D80) == sizeof(Elem80015D80b), "Elem80015D80 layout mismatch");
@@ -12,6 +17,10 @@ _Static_assert(sizeof(Elem80015580) == 0x28, "Elem80015580 must match PS1 size (
 _Static_assert(sizeof(CdQueue) == 8, "CdQueue must match PS1 size (8)");
 
 /* PsyQ libc wrappers called by AC1 main and overlays. */
+void *func_8002A480(void *dst, const void *src, unsigned int n) {
+    return memcpy(dst, src, n);
+}
+
 void *func_8002A490(void *dst, int val, unsigned int n) {
     return memset(dst, val, n);
 }
@@ -20,62 +29,78 @@ char *func_8002A470(char *dst, char *src) {
     return strcpy(dst, src);
 }
 
-/* Stub for SIO / memory-card open() so libc open() is never shadowed. */
+/* Virtual memory-card / SIO open(): bu00:/bu10: go to host/card.c, others return -1. */
 int psyq_open(const char *path, int flags) {
-    (void)path; (void)flags;
-    return -1;
+    return Host_CardOpen(path, flags);
 }
 
-/* BIOS / card helpers in main called by FDAT_201. */
+/* BIOS A0:30 srand(). */
+void func_8002A4B0(u32 seed) {
+    srand(seed);
+}
+
+/* BIOS B0:09 CloseEvent() — calling TestEvent here leaked all event slots and froze the Save/Load menu. */
 s32 func_80029AD0(s32 ev) {
-    return TestEvent(ev);
+    return CloseEvent(ev);
 }
 
 s32 func_80029B70(s32 fd, u8 *buf, s32 len) {
-    (void)fd; (void)buf; (void)len;
-    return -1;
+    return Host_CardRead(fd, buf, len);
 }
 
 s32 func_80029B80(s32 fd, const u8 *buf, s32 len) {
-    (void)fd; (void)buf; (void)len;
-    return -1;
+    return Host_CardWrite(fd, buf, len);
 }
 
 void func_80029B90(s32 fd) {
-    (void)fd;
+    Host_CardClose(fd);
 }
 
 s32 func_80029BA0(char *dev) {
-    (void)dev;
-    return 0;
+    return Host_CardFormat(dev);
 }
 
 void *func_80029BB0(char *name, void *dir) {
-    (void)name; (void)dir;
-    return NULL;
+    return Host_CardFirstFile(name, dir);
 }
 
 void *func_80029BC0(void *dir) {
-    (void)dir;
-    return NULL;
+    return Host_CardNextFile(dir);
 }
 
-/* _card_info: report no card inserted (event spec 0x100 -> func_80068828 returns 2). */
+/* _card_info: report card present & ready (event spec 4 -> func_80068828 returns 0). */
 void func_80016EE8(s32 chan) {
     (void)chan;
-    DeliverEvent(0xF4000001ul, 0x100);
+    DeliverEvent(0xF4000001ul, 4);
 }
 
-/* _card_load: report no card inserted (event spec 0x100). */
+/* _card_load: report card present & ready (event spec 4 -> func_80068828 returns 0). */
 void func_80016EF8(s32 chan) {
     (void)chan;
-    DeliverEvent(0xF4000001ul, 0x100);
+    DeliverEvent(0xF4000001ul, 4);
 }
 
-/* Mode overlays FDAT_202..204 are not yet compiled (Milestone 1C). */
+/* Mission overlay relocations: FDAT_000 (Raven Test) is compiled natively in Milestone 1C. */
+void Ac1_RelocateMission(u8 mission_id) {
+    if (mission_id == 0) {
+        Ac1_RelocateFdat000();
+    } else {
+        printf("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
+        fflush(stdout);
+    }
+}
+
+/* Mode overlays: FDAT_202 (mode 0) + FDAT_000 (mission 0, Raven Test) are compiled in Milestone 1C. */
 s32 Ac1_RunModeOverlay(s32 mode) {
-    printf("[ac1] mode overlay %d (mission 0x%02X) not yet compiled (Milestone 1C); returning to menu\n",
-           mode, (unsigned)D_800411F8);
+    u8 mission_id = D_800411F8;
+    if (mode == 0 && mission_id == 0) {
+        printf("[ac1] launching FDAT_202 (mission 0x%02X: Raven Test)\n", (unsigned)mission_id);
+        fflush(stdout);
+        Ac1_RelocateFdat202();
+        return func_8004C340();
+    }
+    printf("[ac1] mode overlay %d (mission 0x%02X) not yet compiled; returning to menu\n",
+           mode, (unsigned)mission_id);
     fflush(stdout);
     return 0;
 }

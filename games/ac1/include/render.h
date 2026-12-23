@@ -416,7 +416,7 @@ typedef struct Obj800563DC {
     SVECTOR quad[4];   /* 0x60: those four, transformed; their average is the centre */
     s32 unk80;
     s32 unk84;         /* 0x84: the number of the packet func_800560F4 is at, over the objects */
-    s32 unk88;         /* 0x88: the next PartTime record (func_80056304 fills the times) */
+    uptr unk88;         /* 0x88: the next PartTime record (func_80056304 fills the times) */
 } Obj800563DC;
 
 /*
@@ -574,7 +574,12 @@ typedef struct RenderScratch {
     CVECTOR lit;       /* 0x30: the lit face colour, reloaded before each corner's depth cue */
 } RenderScratch;
 
+#ifdef AC_NATIVE
+extern u8 Ac1_Scratchpad[0x400];
+#define RSCRATCH ((RenderScratch *)Ac1_Scratchpad)
+#else
 #define RSCRATCH ((RenderScratch *)0x1F800000)
+#endif
 
 /* The scratchpad's packet state (FDAT_202 func_8008C95C, func_8008C890): its ordering table and next packet. */
 typedef struct PktScratch {
@@ -582,11 +587,20 @@ typedef struct PktScratch {
     u32 * __ptr32 ot;           /* 0x140 */
     u32 * __ptr32 next;         /* 0x144 */
 } PktScratch;
+#ifdef AC_NATIVE
+#define PSCRATCH ((PktScratch *)Ac1_Scratchpad)
+#else
 #define PSCRATCH ((PktScratch *)0x1F800000)
+#endif
 
 /* The positional-sound scratch (FDAT_202 func_8004C98C): the listener-relative offset and its squares. */
+#ifdef AC_NATIVE
+#define SND_D ((VECTOR *)(Ac1_Scratchpad + 0x3F0))
+#define SND_SQ ((VECTOR *)(Ac1_Scratchpad + 0x3E0))
+#else
 #define SND_D ((VECTOR *)0x1F8003F0)
 #define SND_SQ ((VECTOR *)0x1F8003E0)
+#endif
 
 
 /* A texture rectangle for the screen-facing quad (FDAT_202 func_8006023C). */
@@ -911,7 +925,11 @@ typedef struct DivScratch {
     u8 code2;          /* 0x393: primitive code (flat subdividers) */
 } DivScratch;
 
+#ifdef AC_NATIVE
+#define DSCRATCH ((DivScratch *)Ac1_Scratchpad)
+#else
 #define DSCRATCH ((DivScratch *)0x1F800000)
+#endif
 
 /* func_80068D18: queues the current packet for subdivision n levels deep in list k. */
 #define DIV_QUEUE(k, n)                                                                             \
@@ -985,7 +1003,11 @@ typedef struct AnimScratch {
     u16 d[3];          /* 0x04: the current delta, scaled in place by gpf */
 } AnimScratch;
 
+#ifdef AC_NATIVE
+#define ASCRATCH ((AnimScratch *)Ac1_Scratchpad)
+#else
 #define ASCRATCH ((AnimScratch *)0x1F800000)
+#endif
 
 /* A model instance and its parts' scratchpad (FDAT_202 func_80058B04, func_80057C44). */
 typedef struct ModelInst {

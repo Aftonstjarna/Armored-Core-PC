@@ -390,6 +390,7 @@ typedef struct Elem8007334C {
     u16 unk8[8];
 } Elem8007334C;
 
+#ifndef AC_NATIVE
 /* libspu (in the executable) */
 void SpuGetAllKeysStatus(char *status);
 
@@ -398,6 +399,7 @@ s16 SsUtKeyOnV(s16 voice, s16 vabId, s16 prog, s16 tone, s16 note, s16 fine, s16
 s16 SsUtSetVVol(s16 vc, s16 voll, s16 volr);
 s16 SsUtChangePitch(s16 voice, s16 vabId, s16 prog, s16 old_note, s16 old_fine, s16 new_note,
                     s16 new_fine);
+#endif
 
 /* A loaded data block's slot (FDAT_202 D_8019F538[], func_80073AD8). */
 typedef struct BlockSlot {
@@ -419,11 +421,20 @@ typedef struct MaskScratch {
     u32 y[0x10];       /* 0xC0 */
 } MaskScratch;
 
+#ifdef AC_NATIVE
+extern u8 Ac1_Scratchpad[0x400];
+#define MSCRATCH ((MaskScratch *)Ac1_Scratchpad)
+#else
 #define MSCRATCH ((MaskScratch *)0x1F800000)
+#endif
 
 /* func_8005CE3C's distance test: a vector squared in place in the scratchpad (Square0). */
+#ifdef AC_NATIVE
+#define VSCRATCH ((VECTOR *)Ac1_Scratchpad)
+#else
 #define VSCRATCH ((VECTOR *)0x1F800000)
 void Square0(VECTOR *v0, VECTOR *v1); /* libgte */
+#endif
 
 /* A sound slot (the executable's D_80041DE0[23]; upstream's Elem8004CF0C / Elem80016D64). */
 typedef struct SndSlot {
@@ -1523,7 +1534,11 @@ typedef struct AreaLamp {
 } AreaLamp;
 
 /* The polygon query lives in the scratchpad while func_80071ADC runs it. */
+#ifdef AC_NATIVE
+#define CSCRATCH ((CollQuery *)Ac1_Scratchpad)
+#else
 #define CSCRATCH ((CollQuery *)0x1F800000)
+#endif
 
 /* A LINE_F2 with the SDK's short endpoints (psyq_gpu.h's keeps each as one word, for gte_stsxy). */
 typedef struct LineF2 {

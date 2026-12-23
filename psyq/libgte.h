@@ -46,7 +46,15 @@ int SquareRoot0(int a);
 MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2);
 MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1);
 MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1);
+MATRIX *MulRotMatrix(MATRIX *m0);
 MATRIX *TransMatrix(MATRIX *m, VECTOR *v);
 MATRIX *CompMatrix(MATRIX *m0, MATRIX *m1, MATRIX *m2);
+VECTOR *ApplyMatrix(MATRIX *m, SVECTOR *v0, VECTOR *v1);
+void RotTrans(SVECTOR *v0, VECTOR *v1, int *flag);
+void SetFarColor(int rfc, int gfc, int bfc);
+void SetFogNearFar(int a, int b, int h);
+VECTOR *Square0(VECTOR *v0, VECTOR *v1);
+void LoadAverageCol(u_char *v0, u_char *v1, int p0, int p1, u_char *v2);
+void LoadAverageShort12(SVECTOR *v0, SVECTOR *v1, int p0, int p1, SVECTOR *v2);
 
 #endif /* PSYQ_LIBGTE_H */

@@ -410,3 +410,130 @@ MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1) {
 MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1) {
     return MulMatrix0(m0, m1, m1);
 }
+
+/* Retail MulRotMatrix: multiplies current GTE rotation matrix by m0 and writes the result back to m0. */
+MATRIX *MulRotMatrix(MATRIX *m0) {
+    unsigned int r0[3], r1[3], r2[3];
+    unsigned int vxy, vz;
+
+    /* Column 0: (m[0][0], m[1][0], m[2][0]) */
+    vxy = ((unsigned int)(unsigned short)m0->m[0][0]) | ((unsigned int)(unsigned short)m0->m[1][0] << 16);
+    vz = (unsigned int)(int)m0->m[2][0];
+    Gte_Mtc2(GTE_VXY0, vxy);
+    Gte_Mtc2(GTE_VZ0, vz);
+    Gte_Command(GTE_CMD_MVMVA(1, 0, 0, 3, 0));
+    r0[0] = Gte_Mfc2(GTE_IR1);
+    r1[0] = Gte_Mfc2(GTE_IR2);
+    r2[0] = Gte_Mfc2(GTE_IR3);
+
+    /* Column 1: (m[0][1], m[1][1], m[2][1]) */
+    vxy = ((unsigned int)(unsigned short)m0->m[0][1]) | ((unsigned int)(unsigned short)m0->m[1][1] << 16);
+    vz = (unsigned int)(int)m0->m[2][1];
+    Gte_Mtc2(GTE_VXY0, vxy);
+    Gte_Mtc2(GTE_VZ0, vz);
+    Gte_Command(GTE_CMD_MVMVA(1, 0, 0, 3, 0));
+    r0[1] = Gte_Mfc2(GTE_IR1);
+    r1[1] = Gte_Mfc2(GTE_IR2);
+    r2[1] = Gte_Mfc2(GTE_IR3);
+
+    /* Column 2: (m[0][2], m[1][2], m[2][2]) */
+    vxy = ((unsigned int)(unsigned short)m0->m[0][2]) | ((unsigned int)(unsigned short)m0->m[1][2] << 16);
+    vz = (unsigned int)(int)m0->m[2][2];
+    Gte_Mtc2(GTE_VXY0, vxy);
+    Gte_Mtc2(GTE_VZ0, vz);
+    Gte_Command(GTE_CMD_MVMVA(1, 0, 0, 3, 0));
+    r0[2] = Gte_Mfc2(GTE_IR1);
+    r1[2] = Gte_Mfc2(GTE_IR2);
+    r2[2] = Gte_Mfc2(GTE_IR3);
+
+    m0->m[0][0] = (short)r0[0]; m0->m[0][1] = (short)r0[1]; m0->m[0][2] = (short)r0[2];
+    m0->m[1][0] = (short)r1[0]; m0->m[1][1] = (short)r1[1]; m0->m[1][2] = (short)r1[2];
+    m0->m[2][0] = (short)r2[0]; m0->m[2][1] = (short)r2[1]; m0->m[2][2] = (short)r2[2];
+    return m0;
+}
+
+VECTOR *ApplyMatrix(MATRIX *m, SVECTOR *v0, VECTOR *v1) {
+    set_rot(m);
+    Gte_Lwc2(GTE_VXY0, &v0->vx);
+    Gte_Lwc2(GTE_VZ0, &v0->vz);
+    Gte_Command(GTE_CMD_MVMVA(1, 0, 0, 3, 0));
+    Gte_Swc2(GTE_MAC1, &v1->vx);
+    Gte_Swc2(GTE_MAC2, &v1->vy);
+    Gte_Swc2(GTE_MAC3, &v1->vz);
+    return v1;
+}
+
+void RotTrans(SVECTOR *v0, VECTOR *v1, int *flag) {
+    Gte_Lwc2(GTE_VXY0, &v0->vx);
+    Gte_Lwc2(GTE_VZ0, &v0->vz);
+    Gte_Command(GTE_CMD_MVMVA(1, 0, 0, 0, 0));
+    Gte_Swc2(GTE_MAC1, &v1->vx);
+    Gte_Swc2(GTE_MAC2, &v1->vy);
+    Gte_Swc2(GTE_MAC3, &v1->vz);
+    if (flag != NULL) {
+        *flag = (int)Gte_Cfc2(GTE_FLAG);
+    }
+}
+
+void SetFarColor(int rfc, int gfc, int bfc) {
+    Gte_Ctc2(GTE_RFC, (unsigned int)rfc << 4);
+    Gte_Ctc2(GTE_GFC, (unsigned int)gfc << 4);
+    Gte_Ctc2(GTE_BFC, (unsigned int)bfc << 4);
+}
+
+void SetFogNearFar(int a, int b, int h) {
+    int d = b - a;
+    int dqa, dqb;
+    if (d < 100 || h == 0) {
+        return;
+    }
+    dqa = (((-a * b) / d) << 8) / h;
+    if (dqa < -0x8000) dqa = -0x8000;
+    if (dqa > 0x7FFF) dqa = 0x7FFF;
+    dqb = ((b << 12) / d) << 12;
+    Gte_Ctc2(GTE_DQA, (unsigned int)dqa);
+    Gte_Ctc2(GTE_DQB, (unsigned int)dqb);
+}
+
+VECTOR *Square0(VECTOR *v0, VECTOR *v1) {
+    Gte_Mtc2(GTE_IR1, (unsigned int)v0->vx);
+    Gte_Mtc2(GTE_IR2, (unsigned int)v0->vy);
+    Gte_Mtc2(GTE_IR3, (unsigned int)v0->vz);
+    Gte_Command(GTE_CMD_SQR(0));
+    Gte_Swc2(GTE_MAC1, &v1->vx);
+    Gte_Swc2(GTE_MAC2, &v1->vy);
+    Gte_Swc2(GTE_MAC3, &v1->vz);
+    return v1;
+}
+
+void LoadAverageCol(u_char *v0, u_char *v1, int p0, int p1, u_char *v2) {
+    Gte_Mtc2(GTE_IR0, (unsigned int)p0);
+    Gte_Mtc2(GTE_IR1, (unsigned int)v0[0]);
+    Gte_Mtc2(GTE_IR2, (unsigned int)v0[1]);
+    Gte_Mtc2(GTE_IR3, (unsigned int)v0[2]);
+    Gte_Command(GTE_CMD_GPF(0));
+    Gte_Mtc2(GTE_IR0, (unsigned int)p1);
+    Gte_Mtc2(GTE_IR1, (unsigned int)v1[0]);
+    Gte_Mtc2(GTE_IR2, (unsigned int)v1[1]);
+    Gte_Mtc2(GTE_IR3, (unsigned int)v1[2]);
+    Gte_Command(GTE_CMD_GPL(0));
+    v2[0] = (u_char)((int)Gte_Mfc2(GTE_MAC1) >> 12);
+    v2[1] = (u_char)((int)Gte_Mfc2(GTE_MAC2) >> 12);
+    v2[2] = (u_char)((int)Gte_Mfc2(GTE_MAC3) >> 12);
+}
+
+void LoadAverageShort12(SVECTOR *v0, SVECTOR *v1, int p0, int p1, SVECTOR *v2) {
+    Gte_Mtc2(GTE_IR0, (unsigned int)p0);
+    Gte_Mtc2(GTE_IR1, (unsigned int)(int)v0->vx);
+    Gte_Mtc2(GTE_IR2, (unsigned int)(int)v0->vy);
+    Gte_Mtc2(GTE_IR3, (unsigned int)(int)v0->vz);
+    Gte_Command(GTE_CMD_GPF(1));
+    Gte_Mtc2(GTE_IR0, (unsigned int)p1);
+    Gte_Mtc2(GTE_IR1, (unsigned int)(int)v1->vx);
+    Gte_Mtc2(GTE_IR2, (unsigned int)(int)v1->vy);
+    Gte_Mtc2(GTE_IR3, (unsigned int)(int)v1->vz);
+    Gte_Command(GTE_CMD_GPL(1));
+    v2->vx = (short)Gte_Mfc2(GTE_IR1);
+    v2->vy = (short)Gte_Mfc2(GTE_IR2);
+    v2->vz = (short)Gte_Mfc2(GTE_IR3);
+}
