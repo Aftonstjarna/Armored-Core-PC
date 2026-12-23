@@ -5,6 +5,7 @@
 
 #include "host/host.h"
 #include "psyq/libapi.h"
+#include "psyq/libpress.h"
 #include "psyq/psyq_log.h"
 
 #define MAX_EVENTS 16
@@ -162,11 +163,23 @@ void InitCARD(long val) { (void)val; }
 long StartCARD(void) { return 1; }
 long StopCARD(void) { return 1; }
 void _bu_init(void) {}
+long _card_clear(long chan) {
+    (void)chan;
+    DeliverEvent(0xF0000011ul, 0x100);
+    return 1;
+}
 
 long AddDrv(void *dev) { (void)dev; return 0; }
 long DelDrv(const char *name) { (void)name; return 0; }
 long SysEnqIntRP(long priority, void *struc) { (void)priority; (void)struc; return 0; }
 long SysDeqIntRP(long priority, void *struc) { (void)priority; (void)struc; return 0; }
+
+void *DMACallback(int dma, void (*func)(void)) {
+    if (dma == 1) {
+        DecDCToutCallback(func);
+    }
+    return NULL;
+}
 
 /* Low-window bump/free allocator (2 MB inside image BSS, below 2 GB) so 32-bit pointers stay valid. */
 #define AC_HEAP_SIZE (2 * 1024 * 1024)
@@ -187,6 +200,12 @@ static void heap_init(void) {
     g_heap_head->size = AC_HEAP_SIZE - sizeof(HeapHdr);
     g_heap_head->used = 0;
     g_heap_head->next = NULL;
+}
+
+void InitHeap2(void *addr, unsigned int size) {
+    (void)addr; (void)size;
+    g_heap_head = NULL;
+    heap_init();
 }
 
 void *malloc2(unsigned int size) {

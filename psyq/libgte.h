@@ -32,8 +32,13 @@ SVECTOR *ApplyMatrixSV(MATRIX *m, SVECTOR *v0, SVECTOR *v1);
 MATRIX *ScaleMatrix(MATRIX *m, VECTOR *v);
 void SetRotMatrix(MATRIX *m);
 void SetTransMatrix(MATRIX *m);
+void SetLightMatrix(MATRIX *m);
+void SetColorMatrix(MATRIX *m);
+void SetBackColor(int rbk, int gbk, int bbk);
 void SetGeomOffset(int ofx, int ofy);
+void SetGeomScreen(int h);
 int RotTransPers(SVECTOR *v0, int *sxy, int *p, int *flag);
+MATRIX *RotMatrix(SVECTOR *r, MATRIX *m);
 MATRIX *RotMatrixYXZ(SVECTOR *r, MATRIX *m);
 int ratan2(int y, int x);
 SVECTOR *VectorNormalSS(SVECTOR *v0, SVECTOR *v1);
@@ -41,5 +46,7 @@ int SquareRoot0(int a);
 MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2);
 MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1);
 MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1);
+MATRIX *TransMatrix(MATRIX *m, VECTOR *v);
+MATRIX *CompMatrix(MATRIX *m0, MATRIX *m1, MATRIX *m2);
 
 #endif /* PSYQ_LIBGTE_H */

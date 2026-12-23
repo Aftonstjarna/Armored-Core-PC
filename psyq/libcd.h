@@ -59,12 +59,14 @@ int CdRead(int sectors, u_long *buf, int mode);
 int CdReadSync(int mode, u_char *result);
 CdlFILE *CdSearchFile(CdlFILE *fp, char *name);
 int CdRead2(int mode);
+int CdMix(void *vol);
 
 void StSetRing(u_long *ring_addr, u_long ring_size);
 void StUnSetRing(void);
 void StSetStream(u_long mode, u_long start_frame, u_long end_frame, void (*func1)(), void (*func2)());
 u_long StFreeRing(u_long *base);
 u_long StGetNext(u_long **addr, u_long **header);
+int StGetBackloc(CdlLOC *loc);
 void StCdInterrupt(void);
 
 /* Set when a stream interrupt was deferred (the game runs StCdInterrupt itself). */

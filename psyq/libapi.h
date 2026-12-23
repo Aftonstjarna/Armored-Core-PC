@@ -31,12 +31,15 @@ void InitCARD(long val);
 long StartCARD(void);
 long StopCARD(void);
 void _bu_init(void);
+long _card_clear(long chan);
 
 long AddDrv(void *dev);
 long DelDrv(const char *name);
 long SysEnqIntRP(long priority, void *struc);
 long SysDeqIntRP(long priority, void *struc);
+void *DMACallback(int dma, void (*func)(void));
 
+void InitHeap2(void *addr, unsigned int size);
 void *malloc2(unsigned int size);
 void free2(void *ptr);
 

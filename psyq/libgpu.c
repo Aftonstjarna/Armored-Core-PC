@@ -227,6 +227,36 @@ void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw) {
     p->code[1] = tex_window(tw);
 }
 
+void SetDrawArea(DR_AREA *p, RECT *r) {
+    int x0 = r->x, y0 = r->y;
+    int x1 = x0 + r->w - 1, y1 = y0 + r->h - 1;
+    x0 = x0 < 0 ? 0 : x0 > 1023 ? 1023 : x0;
+    x1 = x1 < 0 ? 0 : x1 > 1023 ? 1023 : x1;
+    y0 = y0 < 0 ? 0 : y0 > 511 ? 511 : y0;
+    y1 = y1 < 0 ? 0 : y1 > 511 ? 511 : y1;
+    set_len(p, 2);
+    p->code[0] = 0xE3000000u | ((u_long)y0 << 10) | (u_long)x0;
+    p->code[1] = 0xE4000000u | ((u_long)y1 << 10) | (u_long)x1;
+}
+
+void SetTexWindow(DR_TWIN *p, RECT *tw) {
+    set_len(p, 2);
+    p->code[0] = tex_window(tw);
+    p->code[1] = 0;
+}
+
+int MargePrim(void *p0, void *p1) {
+    u_char *a = (u_char *)p0;
+    u_char *b = (u_char *)p1;
+    int sum = a[3] + b[3] + 1;
+    if (sum >= 0x11) {
+        return -1;
+    }
+    a[3] = (u_char)sum;
+    *(u_long *)p1 = 0;
+    return 0;
+}
+
 void DrawPrim(void *p) {
     u_long *tag = (u_long *)p;
     int len = (int)((*tag >> 24) & 0xFFu);
@@ -235,6 +265,11 @@ void DrawPrim(void *p) {
     if (len > 0) {
         PsxGpu_Gp0((const uint32_t *)(tag + 1), len);
     }
+}
+
+u_long *FntFlush(int id) {
+    (void)id;
+    return 0;
 }
 
 static u_long *tim_ptr;

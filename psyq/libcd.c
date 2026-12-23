@@ -3,6 +3,7 @@
 
 #include "backend/xadec.h"
 #include "host/host.h"
+#include "libapi.h"
 #include "libcd.h"
 #include "psyq_log.h"
 #include "psyq_vblank.h"
@@ -43,6 +44,8 @@ static int sector_pos;
 static int log_file = -2;   /* file of the read in progress (-2 none, -1 no file at the LBA) */
 static int log_lba, log_count;
 static int st_lba = -1;     /* Setloc of the STR stream (CdControl before CdRead2) */
+static int cd_ev_pending;
+static int cd_ev_depth;
 
 /* drive model (PR.5) */
 #define XA_AHEAD 16         /* sectors decoded ahead of the position: two 1/8 interleave periods */
@@ -320,6 +323,17 @@ int CdControl(u_char com, u_char *param, u_char *result) {
     if (result != 0) {
         memcpy(result, d_result, sizeof(d_result));
     }
+    if (com == CdlSeekP) {
+        cd_ev_pending = 1;
+        if (cd_ev_depth == 0) {
+            cd_ev_depth++;
+            while (cd_ev_pending) {
+                cd_ev_pending = 0;
+                DeliverEvent(0xF0000003ul, 0x20);
+            }
+            cd_ev_depth--;
+        }
+    }
     return 1;
 }
 
@@ -357,6 +371,17 @@ int CdControlB(u_char com, u_char *param, u_char *result) {
     if (result != 0) {
         memcpy(result, d_result, sizeof(d_result));
     }
+    if (com == CdlSeekP) {
+        cd_ev_pending = 1;
+        if (cd_ev_depth == 0) {
+            cd_ev_depth++;
+            while (cd_ev_pending) {
+                cd_ev_pending = 0;
+                DeliverEvent(0xF0000003ul, 0x20);
+            }
+            cd_ev_depth--;
+        }
+    }
     return 1;
 }
 
@@ -375,6 +400,7 @@ int CdRead(int sectors, u_long *buf, int mode) {
         memcpy(dst + (size_t)i * 2048u, body + 8, 2048u);
     }
     d_pos = d_loc + sectors;
+    cd_ev_pending = 1;
     return 1;
 }
 
@@ -551,15 +577,28 @@ u_long StGetNext(u_long **addr, u_long **header) {
         int sectors;
         int id = Host_PakFileAt(st_lba, &sectors);
 
-        st_end = sectors / 10 + 1;
-        printf("[movie] stub: file 0x%03X (%d sectors, lba %d), StGetNext reports frame %d (past the end), "
-               "no decode\n", id, sectors, st_lba, st_end);
+        st_end = 0x7FFFFFFF;
+        printf("[movie] stub: file 0x%03X (%d sectors, lba %d), StGetNext reports EOF, no decode\n",
+               id, sectors, st_lba);
     }
     memset(frame_header, 0, sizeof(frame_header));
     frame_header[0] = 0x80010160;
     frame_header[2] = (u_long)st_end;
     *addr = frame_data;
     *header = frame_header;
+    return 0;
+}
+
+int CdMix(void *vol) {
+    (void)vol;
+    return 1;
+}
+
+int StGetBackloc(CdlLOC *loc) {
+    if (!loc) {
+        return -1;
+    }
+    CdIntToPos((st_lba >= 0 ? st_lba : d_pos) + st_pos, loc);
     return 0;
 }
 

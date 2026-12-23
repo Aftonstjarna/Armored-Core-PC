@@ -318,6 +318,76 @@ int SquareRoot0(int a) {
     return (int)floor(sqrt((double)a));
 }
 
+void SetLightMatrix(MATRIX *m) {
+    Gte_Ctc2(GTE_LLM0 + 0, (unsigned int)(unsigned short)m->m[0][0] | ((unsigned int)(unsigned short)m->m[0][1] << 16));
+    Gte_Ctc2(GTE_LLM0 + 1, (unsigned int)(unsigned short)m->m[0][2] | ((unsigned int)(unsigned short)m->m[1][0] << 16));
+    Gte_Ctc2(GTE_LLM0 + 2, (unsigned int)(unsigned short)m->m[1][1] | ((unsigned int)(unsigned short)m->m[1][2] << 16));
+    Gte_Ctc2(GTE_LLM0 + 3, (unsigned int)(unsigned short)m->m[2][0] | ((unsigned int)(unsigned short)m->m[2][1] << 16));
+    Gte_Ctc2(GTE_LLM0 + 4, (unsigned int)(unsigned short)m->m[2][2]);
+}
+
+void SetColorMatrix(MATRIX *m) {
+    Gte_Ctc2(GTE_LCM0 + 0, (unsigned int)(unsigned short)m->m[0][0] | ((unsigned int)(unsigned short)m->m[0][1] << 16));
+    Gte_Ctc2(GTE_LCM0 + 1, (unsigned int)(unsigned short)m->m[0][2] | ((unsigned int)(unsigned short)m->m[1][0] << 16));
+    Gte_Ctc2(GTE_LCM0 + 2, (unsigned int)(unsigned short)m->m[1][1] | ((unsigned int)(unsigned short)m->m[1][2] << 16));
+    Gte_Ctc2(GTE_LCM0 + 3, (unsigned int)(unsigned short)m->m[2][0] | ((unsigned int)(unsigned short)m->m[2][1] << 16));
+    Gte_Ctc2(GTE_LCM0 + 4, (unsigned int)(unsigned short)m->m[2][2]);
+}
+
+void SetBackColor(int rbk, int gbk, int bbk) {
+    Gte_Ctc2(GTE_RBK, (unsigned int)rbk << 4);
+    Gte_Ctc2(GTE_GBK, (unsigned int)gbk << 4);
+    Gte_Ctc2(GTE_BBK, (unsigned int)bbk << 4);
+}
+
+void SetGeomScreen(int h) {
+    Gte_Ctc2(GTE_H, (unsigned int)h);
+}
+
+MATRIX *RotMatrix(SVECTOR *r, MATRIX *m) {
+    int sx, cx, sy, cy, sz, cz;
+    int nsy, t8;
+    tables_init();
+    cossin(r->vx, &sx, &cx);
+    cossin(r->vy, &sy, &cy);
+    cossin(r->vz, &sz, &cz);
+    nsy = -sy;
+    m->m[0][2] = (short)sy;
+    m->m[1][2] = (short)((-(cy * sx)) >> 12);
+    m->m[2][2] = (short)((cy * cx) >> 12);
+    m->m[0][0] = (short)((cz * cy) >> 12);
+    m->m[0][1] = (short)((-(sz * cy)) >> 12);
+    t8 = (cz * nsy) >> 12;
+    m->m[1][0] = (short)(((sz * cx) >> 12) - ((t8 * sx) >> 12));
+    m->m[2][0] = (short)(((sz * sx) >> 12) + ((t8 * cx) >> 12));
+    t8 = (sz * nsy) >> 12;
+    m->m[1][1] = (short)(((cz * cx) >> 12) + ((t8 * sx) >> 12));
+    m->m[2][1] = (short)(((cz * sx) >> 12) - ((t8 * cx) >> 12));
+    return m;
+}
+
+MATRIX *TransMatrix(MATRIX *m, VECTOR *v) {
+    m->t[0] = v->vx;
+    m->t[1] = v->vy;
+    m->t[2] = v->vz;
+    return m;
+}
+
+MATRIX *CompMatrix(MATRIX *m0, MATRIX *m1, MATRIX *m2) {
+    VECTOR v1;
+    VECTOR t;
+    v1.vx = m1->t[0];
+    v1.vy = m1->t[1];
+    v1.vz = m1->t[2];
+    v1.pad = 0;
+    ApplyMatrixLV(m0, &v1, &t);
+    MulMatrix0(m0, m1, m2);
+    m2->t[0] = m0->t[0] + t.vx;
+    m2->t[1] = m0->t[1] + t.vy;
+    m2->t[2] = m0->t[2] + t.vz;
+    return m2;
+}
+
 MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2) {
     MATRIX tmp;
     int r, c;

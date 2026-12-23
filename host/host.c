@@ -10,9 +10,13 @@
 #include "psyq/ps1mem.h"
 #include "psyq/psyq_vblank.h"
 
-/* AC1 game entry point & native overlay buffer pointer. */
+/* AC1 game entry point. */
 extern void func_80011F28(void);
-extern uint32_t *D_800112C8;
+
+/* Dummy MMIO backing buffers for PS1 SIO and interrupt controller registers (kept in low BSS < 2 GB). */
+static uint8_t g_sio_mmio[16];
+static uint32_t g_sio_word_mmio;
+static uint32_t g_irq_mmio[2];
 
 #define MAX_SHOTS 32
 #define VBLANK_PERIOD_NS 16683333ULL /* ~59.94 Hz */
@@ -230,17 +234,20 @@ static int load_boot_exe(const char *assets_dir) {
     free(buf);
 
     /* Ensure the low-window assumption holds so 32-bit pointer relocations inside Ps1_Ram stay exact. */
-    if ((uintptr_t)Ps1_Ram >= 0x80000000ULL) {
-        fprintf(stderr, "[host] FATAL: Ps1_Ram=%p is above 2 GB\n", (void *)Ps1_Ram);
+    if ((uintptr_t)Ps1_Ram >= 0x80000000ULL || (uintptr_t)g_sio_mmio >= 0x80000000ULL ||
+        (uintptr_t)&g_sio_word_mmio >= 0x80000000ULL || (uintptr_t)g_irq_mmio >= 0x80000000ULL) {
+        fprintf(stderr, "[host] FATAL: Ps1_Ram=%p or MMIO dummy is above 2 GB\n", (void *)Ps1_Ram);
         return -1;
     }
 
     /* Relocate known PS1 RAM pointer words inside main's .rodata / .sdata.
-     * In Milestone 1A-2, D_800112C8 holds the overlay buffer address (0x8004ADA0). */
+     * D_800112C8 holds the overlay load address (0x8004ADA0), and D_80039BD4/BD8/BEC point to MMIO. */
     ram_words = (uint32_t *)Ps1_Ram;
     off = (0x800112C8u & 0x1FFFFFu) / 4u;
-    D_800112C8 = (uint32_t *)PS1_RAM(ram_words[off]);
-    ram_words[off] = (uint32_t)(uintptr_t)D_800112C8;
+    ram_words[off] = (uint32_t)(uintptr_t)PS1_RAM(ram_words[off]);
+    ram_words[(0x80039BD4u & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_sio_mmio;
+    ram_words[(0x80039BD8u & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)&g_sio_word_mmio;
+    ram_words[(0x80039BECu & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_irq_mmio;
 
     printf("[host] loaded %s -> Ps1_Ram+0x%X (size=0x%X, Ps1_Ram=%p)\n",
            path, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);

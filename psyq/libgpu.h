@@ -61,6 +61,16 @@ typedef struct {
 } DR_MOVE;
 
 typedef struct {
+    u_long tag;
+    u_long code[2];
+} DR_AREA;
+
+typedef struct {
+    u_long tag;
+    u_long code[2];
+} DR_TWIN;
+
+typedef struct {
     u_long mode;    /* pixel mode */
     RECT *crect;    /* CLUT rect */
     u_long *caddr;  /* CLUT data */
@@ -81,6 +91,7 @@ int MoveImage(RECT *rect, int x, int y);
 u_long *ClearOTagR(u_long *ot, int n);
 void DrawOTag(u_long *p);
 void DrawPrim(void *p);
+u_long *FntFlush(int id);
 int OpenTIM(u_long *addr);
 TIM_IMAGE *ReadTIM(TIM_IMAGE *tim);
 DRAWENV *PutDrawEnv(DRAWENV *env);
@@ -91,5 +102,8 @@ void AddPrim(void *ot, void *p);
 void SetPolyF4(POLY_F4 *p);
 void SetDrawMove(DR_MOVE *p, RECT *rect, int x, int y);
 void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw);
+void SetDrawArea(DR_AREA *p, RECT *r);
+void SetTexWindow(DR_TWIN *p, RECT *tw);
+int MargePrim(void *p0, void *p1);
 
 #endif /* PSYQ_LIBGPU_H */

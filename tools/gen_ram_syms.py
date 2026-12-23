@@ -17,21 +17,7 @@ def main() -> int:
     args = ap.parse_args()
 
     found: dict[str, int] = {}
-    native_globals = {
-        "D_800112C8",
-        "D_8004A394",
-        "D_8004A394_a",
-        "D_8004A2A4",
-        "D_80049F98",
-        "D_8004A260",
-        "D_8004A264",
-        "D_8004A260_q",
-        "D_80049FE0",
-        "D_80039BD4",
-        "D_80039BD8",
-        "D_80039BEC",
-        "D_80041BD0",
-    }
+    native_globals: set[str] = set()
     for inp in args.inputs:
         text = pathlib.Path(inp).read_text(encoding="utf-8", errors="ignore")
         for m in SYM_RE.finditer(text):
