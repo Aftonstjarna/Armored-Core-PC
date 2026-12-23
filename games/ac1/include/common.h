@@ -36,10 +36,12 @@ typedef intptr_t sptr;
 typedef uintptr_t uptr;
 #if UINTPTR_MAX > 0xFFFFFFFFu
 #define AC_PTR64 1
-#define PTR32(T) u32
+#define P32_ATTR __ptr32
+#define PTR32(T) T * __ptr32
 #define P32(T, x) ((T *)(uptr)(x))
 #define P32_SET(x) ((u32)(uptr)(x))
 #else
+#define P32_ATTR
 #define PTR32(T) T *
 #define P32(T, x) ((T *)(x))
 #define P32_SET(x) (x)

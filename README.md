@@ -27,16 +27,25 @@ later.
   - Added `host/disc_fs.c` implementing `psyq/libcd.c`'s `Host_Pak*` interface over extracted files
     (`2048 B` Form 1 + raw `2336 B` `.XA`/`.STR` sectors). Direct `.bin`/`.chd` reading can plug
     into the same interface later.
-- **Milestone 1A-2 (boot & loading screen, pending human testing):**
+- **Milestone 1A-2 (boot & loading screen, confirmed in windowed mode):**
   - Added the SDL3/headless `host/` runtime (`--assets`, `--no-window`, `--fast`, `--vblanks`,
     `--shot-dir`, `--shot-at`), BIOS event/pad/card/timer stubs (`psyq/libapi.c`), `libsnd` stubs
     (`psyq/libsnd_stub.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
   - Wired AC1's `main` (`games/ac1/src/main/1664.c`) to link and boot natively on Linux x64, mount
     `COM\RTIM.T`, `COM\FDAT.T`, and the 16 `MS\*.T` archives, load `FDAT_201`, and render the
-    pulsing "Now Loading" screen (verified in headless mode; interactive windowed run pending human
-    testing).
-- **Next:** Compile and link `FDAT_201` (title screen and menus), then `FDAT_202..204` and mission
-  overlays.
+    pulsing "Now Loading" screen (windowed display confirmed by human testing).
+- **Milestone 1B (`FDAT_201` title screen & menus, pending human testing):**
+  - Compiled and linked `FDAT_201` (`games/ac1/src/fdat201/fdat201.c`) natively on Linux x64
+    alongside `main`, sharing exact 32-bit pointer layouts inside `Ps1_Ram` (`__ptr32`) and
+    relocating all `FDAT_201` data/function pointer tables on load (`tools/gen_ovl_relocs.py`).
+  - Added async CD completion events, memory-card no-card event responses, `InitHeap2`,
+    `DMACallback`, `RotMatrix`, `CompMatrix`, `TransMatrix`, `SetLightMatrix`, `SetColorMatrix`,
+    `SetBackColor`, `SetGeomScreen`, `SetDrawArea`, `SetTexWindow`, `MargePrim`, and `libsnd` stubs.
+  - Verified in headless mode that AC1 progresses past "Now Loading" through the Agetec logo,
+    skips the opening movies cleanly in headless mode, and renders the blinking **"Armored Core —
+    Push Start Button"** title screen. Interactive windowed testing is pending.
+- **Next:** Compile and link `FDAT_202..204` and mission overlays, then wire full SPU/VAB audio and
+  modern input/rendering features.
 
 ## Extracting your disc
 
@@ -53,7 +62,8 @@ check a disc without extracting.
 
 ## Building on Linux (Advanced Install)
 
-Prerequisites: CMake 3.20+, Ninja, GCC/G++ (x86_64), and SDL3 development headers/libraries.
+Prerequisites: CMake 3.20+, Ninja, Clang (x86_64, for `-fms-extensions` / `__ptr32`), `lld`, and
+SDL3 development headers/libraries.
 
 ```bash
 cmake -S . -B build/linux64 -G Ninja
@@ -63,9 +73,9 @@ cmake --build build/linux64
 ./build/linux64/ac1 --assets assets/ac1
 ```
 
-Pass `--no-window --fast --vblanks 90 --shot-dir /tmp/ac1_shots --shot-at 30` to run a quick
-headless boot test and capture display/VRAM PNGs. If SDL3 is installed in a custom prefix, pass
-`-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+Pass `--no-window --fast --vblanks 600 --shot-dir /tmp/ac1_shots --shot-at 30 --shot-at 350` to run
+a headless boot test through the Agetec logo to the title screen and capture display/VRAM PNGs. If
+SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ## Credits & Contributors
 

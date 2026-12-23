@@ -7,20 +7,27 @@
  * address, which is what retail's 0xFF000000 / 0x00FFFFFF masking is.
  */
 
+#ifdef AC_NATIVE
+#define P_TAG_ULONG u_long
+#define P_TAG_LONG int
+#else
+#define P_TAG_ULONG unsigned long
+#define P_TAG_LONG long
 typedef struct P_TAG {
     unsigned addr : 24;
     unsigned len : 8;
     unsigned char r0, g0, b0, code;
 } P_TAG;
+#endif
 
-#define setaddr(_p, _addr) (((P_TAG *)(_p))->addr = (unsigned long)(_addr))
-#define getaddr(_p) (unsigned long)(((P_TAG *)(_p))->addr)
+#define setaddr(_p, _addr) (((P_TAG *)(_p))->addr = (unsigned int)(uintptr_t)(_addr))
+#define getaddr(_p) (unsigned int)(((P_TAG *)(_p))->addr)
 #define setlen(_p, _len) (((P_TAG *)(_p))->len = (unsigned char)(_len))
 #define setcode(_p, _code) (((P_TAG *)(_p))->code = (unsigned char)(_code))
 #define addPrim(ot, p) setaddr(p, getaddr(ot)), setaddr(ot, p)
 
 typedef struct POLY_FT3 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char u0, v0;
@@ -34,7 +41,7 @@ typedef struct POLY_FT3 {
 } POLY_FT3;
 
 typedef struct POLY_FT4 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char u0, v0;
@@ -51,7 +58,7 @@ typedef struct POLY_FT4 {
 } POLY_FT4;
 
 typedef struct POLY_GT3 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char u0, v0;
@@ -67,7 +74,7 @@ typedef struct POLY_GT3 {
 } POLY_GT3;
 
 typedef struct POLY_GT4 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char u0, v0;
@@ -87,13 +94,14 @@ typedef struct POLY_GT4 {
 } POLY_GT4;
 
 typedef struct POLY_F3 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     short x1, y1;
     short x2, y2;
 } POLY_F3;
 
+#ifndef AC_NATIVE
 typedef struct POLY_F4 {
     unsigned long tag;
     unsigned char r0, g0, b0, code;
@@ -102,9 +110,10 @@ typedef struct POLY_F4 {
     short x2, y2;
     short x3, y3;
 } POLY_F4;
+#endif
 
 typedef struct POLY_G3 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char r1, g1, b1, pad1;
@@ -114,7 +123,7 @@ typedef struct POLY_G3 {
 } POLY_G3;
 
 typedef struct POLY_G4 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char r1, g1, b1, pad1;
@@ -126,14 +135,14 @@ typedef struct POLY_G4 {
 } POLY_G4;
 
 typedef struct TILE {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     short w, h;
 } TILE;
 
 typedef struct SPRT {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
     short x0, y0;
     unsigned char u0, v0;
@@ -141,58 +150,66 @@ typedef struct SPRT {
     short w, h;
 } SPRT;
 
+#ifndef AC_NATIVE
 int MargePrim(void *p0, void *p1);
+#endif
 
+#ifndef AC_NATIVE
 typedef struct RECT {
     short x, y;
     short w, h;
 } RECT;
+#endif
 
 typedef struct LINE_F2 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
-    long xy0;          /* the SDK spells these short x0, y0; one word here, as gte_stsxy writes it */
-    long xy1;
+    P_TAG_LONG xy0;          /* the SDK spells these short x0, y0; one word here, as gte_stsxy writes it */
+    P_TAG_LONG xy1;
 } LINE_F2;
 
 typedef struct LINE_F3 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
-    long xy0;
-    long xy1;
-    long xy2;
-    unsigned long pad;  /* the polyline terminator, 0x55555555 */
+    P_TAG_LONG xy0;
+    P_TAG_LONG xy1;
+    P_TAG_LONG xy2;
+    P_TAG_ULONG pad;  /* the polyline terminator, 0x55555555 */
 } LINE_F3;
 
 typedef struct LINE_F4 {
-    unsigned long tag;
+    P_TAG_ULONG tag;
     unsigned char r0, g0, b0, code;
-    long xy0;
-    long xy1;
-    long xy2;
-    long xy3;
-    unsigned long pad;  /* the polyline terminator, 0x55555555 */
+    P_TAG_LONG xy0;
+    P_TAG_LONG xy1;
+    P_TAG_LONG xy2;
+    P_TAG_LONG xy3;
+    P_TAG_ULONG pad;  /* the polyline terminator, 0x55555555 */
 } LINE_F4;
 
+#ifndef AC_NATIVE
 typedef struct DR_MODE {
     unsigned long tag;
     unsigned long code[2];
 } DR_MODE;
 
 void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw);
+#endif
 
+#ifndef AC_NATIVE
 typedef struct DR_AREA {
-    unsigned long tag;
-    unsigned long code[2];
+    P_TAG_ULONG tag;
+    P_TAG_ULONG code[2];
 } DR_AREA;
 
 void SetDrawArea(DR_AREA *p, RECT *r);
 
 typedef struct DR_TWIN {
-    unsigned long tag;
-    unsigned long code[2];
+    P_TAG_ULONG tag;
+    P_TAG_ULONG code[2];
 } DR_TWIN;
 
 void SetTexWindow(DR_TWIN *p, RECT *tw);
+#endif
 
 #endif /* PSYQ_GPU_H */

@@ -98,7 +98,7 @@ void func_800121AC(void) {
     PutDispEnv(&disp);
     PutDrawEnv(&draw);
 #ifdef AC_NATIVE
-    D_80049F98 = (uptr)func_80012048;
+    D_80049F98 = (u32)(uptr)func_80012048;
 #else
     D_80049F98 = (s32)func_80012048;
 #endif
@@ -159,6 +159,9 @@ void func_800122A8(void) {
         func_80015538((s32 *)D_800112C8, 0, ((s32)0x801F8000 - (s32)D_800112C8) >> 2);
 #endif
         func_800165E4(2, 0xC9, D_800112C8);
+#ifdef AC_NATIVE
+        Ac1_RelocateFdat201();
+#endif
         func_8009B414();
         func_800121AC();
         D_80039D2A = 0;
@@ -1639,7 +1642,11 @@ void func_800155F0(void) {
     CdReq e;
     Elem80015580 *p;
     Elem80015580 *q;
+#ifdef AC_NATIVE
+    Elem80015580 * __ptr32 *cur;
+#else
     Elem80015580 **cur;
+#endif
     s32 i;
 
     EnterCriticalSection();
@@ -1807,8 +1814,11 @@ s32 func_80015B24(u32 *arg0, s32 arg1) {
    address held across the call) and the advanced entry is a block-local. */
 Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4) {
     Elem80015580 *e;
+#ifdef AC_NATIVE
+    Elem80015580 * __ptr32 *cur;
+#else
     Elem80015580 **cur;
-
+#endif
     cur = &D_8004A260;
     e = *cur;
     func_80015AC8(&e->unk0);
@@ -2060,7 +2070,11 @@ void func_800161F8(void) {
 void func_80016220(void) {
     D_80049F94++;
     if (D_80049F98 != 0) {
+#ifdef AC_NATIVE
+        ((void (*)(void))(uptr)D_80049F98)();
+#else
         ((void (*)(void))D_80049F98)();
+#endif
     }
 }
 
@@ -2256,7 +2270,11 @@ void func_800167A8(void) {
 void func_800167D0(void) {
     u8 mode[16];
     Elem80015580 *p;
+#ifdef AC_NATIVE
+    Elem80015580 * __ptr32 *pp;
+#else
     Elem80015580 **pp;
+#endif
     s32 *q;
     s32 ev;
     s32 i;
@@ -2268,11 +2286,7 @@ void func_800167D0(void) {
     *q = ev;
     D_80049F94 = ev;
     EnableEvent(ev);
-#ifdef AC_NATIVE
-    p = D_80049FE0;
-#else
     p = (Elem80015580 *)(q + 20);
-#endif
     SetRCnt(0xF2000001, 0xFFFF, 0x2000);
     StartRCnt(0xF2000001);
     D_80049FCC = 0;
@@ -2283,14 +2297,9 @@ void func_800167D0(void) {
         p->unk1 = 0;
         p++;
     } while (i < 16);
-#ifdef AC_NATIVE
-    D_8004A260_q.r = D_80049FE0;
-    D_8004A260_q.w = D_80049FE0;
-#else
     pp = &D_8004A260;
     D_8004A264 = (Elem80015580 *)pp - 16;
     *pp = D_8004A264;
-#endif
     D_80049FD0 = OpenEvent(0xF0000003, 0x8000, 0x1000, func_8001585C);
     D_80049FD4 = OpenEvent(0xF0000003, 0x20, 0x1000, func_80015710);
     D_80049FDC = OpenEvent(0xF0000003, 0x40, 0x1000, func_80015854);
@@ -2430,7 +2439,9 @@ void func_80016DA8(void) {
 }
 
 /* The current player's record: a tentative definition, so maspsx reaches it through $gp (it is defined in .sdata). */
+#ifndef AC_NATIVE
 Obj80039D18 *D_80039D18;
+#endif
 
 /* Clears the current player's record up to 0x254 (0x12A halfwords), then clears bits 16 and 17 of its word at 0x254 and
  * sets bit 18. */

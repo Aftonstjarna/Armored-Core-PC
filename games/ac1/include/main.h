@@ -15,6 +15,9 @@ s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 void *func_8002A490(void *dst, int val, unsigned int n);
 int psyq_open(const char *path, int flags);
 #define open psyq_open
+void Ac1_RelocateFdat201(void);
+struct Obj80039D18;
+extern struct Obj80039D18 * __ptr32 D_80039D18;
 #endif
 
 /* @types */
@@ -55,7 +58,7 @@ typedef struct Obj80015E48 {
     u8 unk1;
     u16 unk2;
     s32 unk4;
-    s32 *unk8;
+    s32 * __ptr32 unk8;
     s32 unkC;
 } Obj80015E48;
 
@@ -85,7 +88,7 @@ typedef struct Obj80013430 {
 } Obj80013430;
 
 typedef struct Elem80015D80 {
-    u16 *unk0;
+    u16 * __ptr32 unk0;
     Obj800158C8 unk4;
     u8 _pad7[5];
 } Elem80015D80;
@@ -99,7 +102,7 @@ typedef struct Elem80016D64 {
 typedef struct Elem8004C840 {
     s16 unk0;
     u8 _pad2[0x2];
-    u32 *unk4;
+    u32 * __ptr32 unk4;
 } Elem8004C840;
 
 typedef struct Obj800121AC {
@@ -122,8 +125,7 @@ typedef struct Obj800131D0 {
 void free2(u32 *arg0);
 #endif
 #ifdef AC_NATIVE
-extern volatile uptr D_80049F98;
-#define D_8004A394_a (&D_8004A394)
+extern volatile u32 D_80049F98;
 #else
 extern volatile s32 D_80049F98;
 #endif
@@ -156,7 +158,10 @@ s32 func_80014F78(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 *arg5, s
 #ifndef AC_NATIVE
 s32 CdControl(s32 arg0, u8 *arg1, s32 arg2);
 #endif
-#ifndef AC_NATIVE
+#ifdef AC_NATIVE
+extern Elem80015580 * __ptr32 D_8004A260;
+extern Elem80015580 * __ptr32 D_8004A264;
+#else
 extern Elem80015580 *D_8004A260;
 extern Elem80015580 *D_8004A264;
 #endif
@@ -250,8 +255,8 @@ void PutDispEnv(Obj800121AC *arg0);
 void PutDrawEnv(Sub800121AC *arg0);
 #endif
 void func_80012048();
-#ifndef AC_NATIVE
-extern u32 *D_800112C8;
+#ifdef AC_NATIVE
+extern u32 * __ptr32 D_800112C8;
 #else
 extern u32 *D_800112C8;
 #endif
@@ -316,14 +321,10 @@ Obj80013A88 *MulMatrix0(Obj80013A88 *m0, Obj80013A88 *m1, Obj80013A88 *m2); /* f
 /* fork */
 /* The CD request queue's cursors as one block: where the next request is written, and the one being read (func_80015A48). */
 typedef struct CdQueue {
-    Elem80015580 *w;
-    Elem80015580 *r;
+    Elem80015580 * __ptr32 w;
+    Elem80015580 * __ptr32 r;
 } CdQueue;
 extern CdQueue D_8004A260_q;
-#ifdef AC_NATIVE
-#define D_8004A260 (D_8004A260_q.w)
-#define D_8004A264 (D_8004A260_q.r)
-#endif
 /* Four bytes copied as one block (lwl/lwr pairs: func_80015B78). */
 typedef struct Blk4 {
     u8 b[4];
@@ -395,7 +396,11 @@ extern s32 D_8004A278;
 extern s32 D_8004A27C;
 extern s32 D_8004A284;
 extern s32 D_8004A288;
+#ifdef AC_NATIVE
+extern u8 * __ptr32 D_8004A394;
+#else
 extern u8 *D_8004A394;
+#endif
 extern char D_80039C98[];
 extern u8 D_80043508[];
 
@@ -475,7 +480,7 @@ extern char D_80039C94[];
 
 /* fork: D_8004A2A4's records as func_80016678 fills them (the file's position and size after the table pointer) */
 typedef struct Elem80015D80b {
-    u16 *tbl;
+    u16 * __ptr32 tbl;
     CdlLOCm loc;
     s32 size;
 } Elem80015D80b;
@@ -487,7 +492,9 @@ s32 printf(char *fmt, ...);
 u16 *func_80015508(u16 *arg0, u16 *arg1, s32 arg2);
 void func_800165A8(u32 *arg0, Obj8001654C *arg1, s32 arg2);
 extern u8 D_80048508[];
-#ifndef AC_NATIVE
+#ifdef AC_NATIVE
+extern u8 * __ptr32 D_8004A394_a[];
+#else
 extern u8 *D_8004A394_a[]; /* D_8004A394 read as [0]: an in-struct load, which the store through e orders */
 #endif
 
@@ -509,7 +516,11 @@ extern u8 D_800416CC;
 extern u8 D_80041330;
 extern u8 D_800411F8;
 extern s32 D_80048610;
+#ifdef AC_NATIVE
+extern s32 (* __ptr32 D_8004ADA4)(void);
+#else
 extern s32 (*D_8004ADA4)(void);
+#endif
 
 /* fork */
 /* The serial port's registers (the link cable), reached through D_80039BD4 (0x1F801050): data, status at 0x4, mode,
@@ -524,9 +535,15 @@ typedef struct SioPort {
     u16 padC;
     u16 baud;   /* 0xE */
 } SioPort;
+#ifdef AC_NATIVE
+extern volatile SioPort * __ptr32 D_80039BD4;
+/* The same port's data register, read a word at a time. */
+extern volatile u32 * __ptr32 D_80039BD8;
+#else
 extern volatile SioPort *D_80039BD4;
 /* The same port's data register, read a word at a time. */
 extern volatile u32 *D_80039BD8;
+#endif
 /* The link driver's two transfers (send at 0x8004080C, receive at 0x8004081C): busy flag, buffer, length, and for the
    send the DSR level (0x80040818). */
 extern volatile s32 D_8004080C[];
@@ -540,7 +557,7 @@ extern volatile s32 D_80040824;
 /* The send transfer as one block (D_8004080C_s, the same address): busy, buffer, bytes left, the DSR level last seen. */
 typedef struct LinkXfer {
     s32 busy;   /* 0x0 */
-    u8 *buf;    /* 0x4 */
+    u8 * __ptr32 buf;    /* 0x4 */
     s32 len;    /* 0x8 */
     s32 dsr;    /* 0xC */
 } LinkXfer;
@@ -552,7 +569,11 @@ typedef struct Pad80039BEC {
     s32 now;    /* 0x0 */
     s32 mask;   /* 0x4 */
 } Pad80039BEC;
+#ifdef AC_NATIVE
+extern Pad80039BEC * __ptr32 D_80039BEC;
+#else
 extern Pad80039BEC *D_80039BEC;
+#endif
 
 /* The interrupt controller (0x1F801070: status, mask) and the link driver's handler node for SysEnqIntRP. */
 extern s32 D_80039BDC[4];
@@ -563,7 +584,11 @@ extern volatile u16 D_80040802;
 extern volatile u16 D_80040802_a[]; /* the same halfword as an array (base-register reads) */
 extern volatile u16 D_80040806;
 /* The link's poll callback (1 receiving or 2 sending, count): returns 0 to abort a blocking transfer. */
+#ifdef AC_NATIVE
+extern s32 (* __ptr32 D_80040808)(s32, s32);
+#else
 extern s32 (*D_80040808)(s32, s32);
+#endif
 #ifndef AC_NATIVE
 s32 SysEnqIntRP(s32 arg0, void *arg1);
 #endif

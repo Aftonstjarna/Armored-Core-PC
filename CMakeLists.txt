@@ -87,31 +87,39 @@ target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(ac_host PUBLIC ${AC_INCLUDES})
 target_link_libraries(ac_host PUBLIC ${AC_SDL3_TARGET} ac_backend ac_disc_fs ac_psyq)
 
-# Auto-generated PS1 RAM symbol bindings for AC1 main (1664.c).
+# Auto-generated PS1 RAM symbol bindings for AC1 main + overlays.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(AC1_RAM_SYMS_LD ${CMAKE_BINARY_DIR}/ac1_main_syms.ld)
+set(AC1_RAM_SYMS_LD ${CMAKE_BINARY_DIR}/ac1_syms.ld)
+set(AC1_SYM_INPUTS
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/engine.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/render.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat201.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat201/fdat201.c
+)
 add_custom_command(
     OUTPUT ${AC1_RAM_SYMS_LD}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
             --out ${AC1_RAM_SYMS_LD}
-            ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
-            ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
+            ${AC1_SYM_INPUTS}
     DEPENDS ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
-            ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
-            ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
-    COMMENT "Generating AC1 main RAM symbol map"
+            ${AC1_SYM_INPUTS}
+    COMMENT "Generating AC1 RAM symbol map"
 )
 add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_LD})
 
-# AC1 main executable (1664.c) compiled natively against psyq/ + host/.
+# AC1 executable (main + FDAT_201) compiled natively against psyq/ + host/.
 add_executable(ac1
     games/ac1/src/main/1664.c
     games/ac1/src/main/ovl_stub.c
+    games/ac1/src/fdat201/fdat201.c
+    games/ac1/src/fdat201/fdat201_relocs.c
 )
 add_dependencies(ac1 ac1_ram_syms)
 target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
 target_compile_options(ac1 PRIVATE
-    ${AC_ARCH_FLAGS} -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration
+    ${AC_ARCH_FLAGS} -fms-extensions -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-return-mismatch
 )
 target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
 target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)

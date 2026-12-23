@@ -4,6 +4,8 @@
 #ifdef AC_NATIVE
 #define INCLUDE_ASM(FOLDER, NAME)
 #define INCLUDE_RODATA(FOLDER, NAME)
+#define ASM_SOURCE(FOLDER, NAME)
+#define DATA_LABEL(NAME, BASE, OFF)
 #else
 #define INCLUDE_ASM(FOLDER, NAME) \
     __asm__( \
