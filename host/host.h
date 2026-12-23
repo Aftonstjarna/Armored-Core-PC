@@ -24,6 +24,9 @@ int Host_MoviesOn(void);
 #define AC_KEY_LS_RIGHT    0x00800000u
 #define AC_KEY_LS_MASK     0x00F00000u
 #define AC_KEY_ANALOG_MASK (AC_KEY_RS_MASK | AC_KEY_LS_MASK)
+#define AC_KEY_ALT_SHIFT   24u
+#define AC_KEY_ALT_MASK    0x0F000000u
+#define AC_KEY_PRI_MASK    0x00FFFFFFu
 
 int Host_PadConnected(int port);
 unsigned short Host_PadButtons(int port);

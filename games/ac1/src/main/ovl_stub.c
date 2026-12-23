@@ -302,9 +302,22 @@ void Ac1_RelocateVsStage(u8 stage_id) {
 /* Virtual carrier translation so analog stick bindings work without altering retail action bit tests. */
 static u32 s_keymap_src[2][12];
 static u16 s_keymap_carrier[2][12];
+static u16 s_keymap_alt_strafe[2][2];
 static u8 s_keymap_has_ls[2];
 static u8 s_keymap_has_rs[2];
 static u8 s_keymap_init[2];
+
+static u16 ac1_alt_code_to_bit(u32 code) {
+    static const u16 k_alt_bits[12] = {
+        0x1000u, 0x4000u, 0x8000u, 0x2000u,
+        0x0004u, 0x0008u, 0x0001u, 0x0002u,
+        0x0020u, 0x0040u, 0x0010u, 0x0080u,
+    };
+    if (code >= 1u && code <= 12u) {
+        return k_alt_bits[code - 1u];
+    }
+    return 0;
+}
 
 static u16 ac1_phys_buttons(int player) {
     u16 raw = Host_PadRawButtons(player);
@@ -346,21 +359,23 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
         return;
     }
     for (i = 0; i < 12; i++) {
-        s_keymap_src[player][i] = src[i];
+        u32 pri = src[i] & AC_KEY_PRI_MASK;
+        s_keymap_src[player][i] = pri;
         s_keymap_carrier[player][i] = 0;
-        if (src[i] & 0xFFFFu) {
-            u16 bit = (u16)(src[i] & 0xFFFFu);
+        if (pri & 0xFFFFu) {
+            u16 bit = (u16)(pri & 0xFFFFu);
             s_keymap_carrier[player][i] = bit;
             used |= bit;
         }
     }
     for (i = 0; i < 12; i++) {
-        if (src[i] & AC_KEY_ANALOG_MASK) {
+        u32 pri = s_keymap_src[player][i];
+        if (pri & AC_KEY_ANALOG_MASK) {
             int k;
-            if (src[i] & AC_KEY_LS_MASK) {
+            if (pri & AC_KEY_LS_MASK) {
                 has_ls = 1;
             }
-            if (src[i] & AC_KEY_RS_MASK) {
+            if (pri & AC_KEY_RS_MASK) {
                 has_rs = 1;
             }
             for (k = 0; k < 14; k++) {
@@ -372,6 +387,8 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
             }
         }
     }
+    s_keymap_alt_strafe[player][0] = ac1_alt_code_to_bit((src[4] & AC_KEY_ALT_MASK) >> AC_KEY_ALT_SHIFT);
+    s_keymap_alt_strafe[player][1] = ac1_alt_code_to_bit((src[5] & AC_KEY_ALT_MASK) >> AC_KEY_ALT_SHIFT);
     for (i = 0; i < 12; i++) {
         dst[i] = s_keymap_carrier[player][k_cfg_for_slot[i]];
     }
@@ -381,7 +398,7 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
 }
 
 u16 Ac1_TranslatePad(int player, u16 raw_btns) {
-    u16 phys;
+    u16 raw_phys, phys;
     u32 ls, rs;
     u16 out;
     int i;
@@ -392,7 +409,8 @@ u16 Ac1_TranslatePad(int player, u16 raw_btns) {
     if (raw_btns & 0x0800u) {
         return raw_btns;
     }
-    phys = ac1_phys_buttons(player);
+    raw_phys = ac1_phys_buttons(player);
+    phys = raw_phys;
     ls = Host_PadLeftStick(player);
     rs = Host_PadRightStick(player);
     if (!s_keymap_has_ls[player]) {
@@ -412,6 +430,12 @@ u16 Ac1_TranslatePad(int player, u16 raw_btns) {
             out |= s_keymap_carrier[player][i];
         }
     }
+    if (s_keymap_alt_strafe[player][0] && (raw_phys & s_keymap_alt_strafe[player][0])) {
+        out |= s_keymap_carrier[player][4];
+    }
+    if (s_keymap_alt_strafe[player][1] && (raw_phys & s_keymap_alt_strafe[player][1])) {
+        out |= s_keymap_carrier[player][5];
+    }
     return out;
 }
 
@@ -425,6 +449,14 @@ s32 Ac1_ActionStrength(int player, int slot, u16 active_btns) {
     }
     if (!(active_btns & s_keymap_carrier[player][slot])) {
         return 0;
+    }
+    if (slot == 4 && s_keymap_alt_strafe[player][0] &&
+        (ac1_phys_buttons(player) & s_keymap_alt_strafe[player][0])) {
+        return 4096;
+    }
+    if (slot == 5 && s_keymap_alt_strafe[player][1] &&
+        (ac1_phys_buttons(player) & s_keymap_alt_strafe[player][1])) {
+        return 4096;
     }
     bind = s_keymap_src[player][slot];
     if (bind & AC_KEY_LS_MASK) {
@@ -483,6 +515,12 @@ s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int
             if (!(active_btns & s_keymap_carrier[player][s])) {
                 continue;
             }
+            if (s == 4 && s_keymap_alt_strafe[player][0] && (phys & s_keymap_alt_strafe[player][0])) {
+                continue;
+            }
+            if (s == 5 && s_keymap_alt_strafe[player][1] && (phys & s_keymap_alt_strafe[player][1])) {
+                continue;
+            }
             if (bind & AC_KEY_ANALOG_MASK) {
                 is_analog = 1;
                 break;
@@ -515,6 +553,11 @@ void Ac1_SwapKeymaps(void) {
         s_keymap_src[1][i] = ts;
         s_keymap_carrier[0][i] = s_keymap_carrier[1][i];
         s_keymap_carrier[1][i] = tc;
+    }
+    for (i = 0; i < 2; i++) {
+        u16 ta = s_keymap_alt_strafe[0][i];
+        s_keymap_alt_strafe[0][i] = s_keymap_alt_strafe[1][i];
+        s_keymap_alt_strafe[1][i] = ta;
     }
     tmp = s_keymap_has_ls[0];
     s_keymap_has_ls[0] = s_keymap_has_ls[1];

@@ -32960,6 +32960,109 @@ Obj800B04BC *func_800B04BC(Obj8004DEB0 *arg0, void (*arg1)()) {
 #ifdef AC_NATIVE
 static u32 s_lstick_prev = 0;
 static u32 s_rstick_prev = 0;
+static DrawEnv201 *s_alt_icon[2];
+static DrawEnv201 *s_alt_label[2];
+
+static const SprDesc201 s_none_desc = { { 0xC0, 0x80, 0x3817, 16, 16 }, 0x4A };
+
+static u32 ac1_alt_code_to_bit(u32 code) {
+    static const u32 k_bits[12] = {
+        0x1000u, 0x4000u, 0x8000u, 0x2000u,
+        0x0004u, 0x0008u, 0x0001u, 0x0002u,
+        0x0020u, 0x0040u, 0x0010u, 0x0080u,
+    };
+    if (code >= 1u && code <= 12u) {
+        return k_bits[code - 1u];
+    }
+    return 0;
+}
+
+static u32 ac1_alt_bit_to_code(u32 bit) {
+    static const u32 k_bits[12] = {
+        0x1000u, 0x4000u, 0x8000u, 0x2000u,
+        0x0004u, 0x0008u, 0x0001u, 0x0002u,
+        0x0020u, 0x0040u, 0x0010u, 0x0080u,
+    };
+    u32 i;
+    for (i = 0; i < 12u; i++) {
+        if (k_bits[i] == bit) {
+            return i + 1u;
+        }
+    }
+    return 0;
+}
+
+static u32 ac1_key_slot_val(int slot) {
+    if (slot < 12) {
+        return (u32)D_80048630.w[slot] & AC_KEY_PRI_MASK;
+    }
+    return ac1_alt_code_to_bit(((u32)D_80048630.w[4 + (slot - 12)] & AC_KEY_ALT_MASK) >> AC_KEY_ALT_SHIFT);
+}
+
+static int ac1_key_has_overlap(void) {
+    int i, j;
+    for (i = 0; i < 14; i++) {
+        u32 vi = ac1_key_slot_val(i);
+        if (vi == 0) {
+            continue;
+        }
+        for (j = i + 1; j < 14; j++) {
+            if (vi == ac1_key_slot_val(j)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void ac1_key_refresh_colors(void) {
+    int i, j;
+    for (i = 0; i < 12; i++) {
+        D_8017F4D8[i]->mode = 0x15;
+        D_8017F508[i]->mode = 0x15;
+    }
+    for (i = 0; i < 2; i++) {
+        if (s_alt_icon[i]) s_alt_icon[i]->mode = 0x15;
+        if (s_alt_label[i]) s_alt_label[i]->mode = 0x15;
+    }
+    for (i = 0; i < 14; i++) {
+        u32 vi = ac1_key_slot_val(i);
+        if (vi == 0) {
+            continue;
+        }
+        for (j = 0; j < 14; j++) {
+            if (i != j && vi == ac1_key_slot_val(j)) {
+                if (j < 12) {
+                    D_8017F4D8[j]->mode = 0xD;
+                    D_8017F508[j]->mode = 0xD;
+                } else {
+                    if (s_alt_icon[j - 12]) s_alt_icon[j - 12]->mode = 0xD;
+                    if (s_alt_label[j - 12]) s_alt_label[j - 12]->mode = 0xD;
+                }
+            }
+        }
+    }
+}
+
+static void ac1_upload_single_glyph(const char *const glyph[16], s16 vram_x, s16 vram_y) {
+    u16 buf[4 * 16];
+    RECT rect = { vram_x, vram_y, 4, 16 };
+    int y, x, n;
+
+    for (y = 0; y < 16; y++) {
+        const char *row = glyph[y];
+        for (x = 0; x < 4; x++) {
+            u16 w = 0;
+            for (n = 0; n < 4; n++) {
+                char c = row[x * 4 + n];
+                u16 nib = (u16)(c >= 'A' ? (c - 'A' + 10) : (c - '0'));
+                w |= (u16)(nib << (n * 4));
+            }
+            buf[y * 4 + x] = w;
+        }
+    }
+    LoadImage(&rect, (u32 *)buf);
+}
 
 static const SprDesc201 s_rstick_desc[4] = {
     { { 0x80, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Up */
@@ -33148,8 +33251,27 @@ static void ac1_upload_stick_icons(void) {
             "0FFFFFFFFFFFFFFF",
         },
     };
+    static const char *const k_none_glyph[16] = {
+        "6666666666666780",
+        "688888888888889F",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888111111888AF",
+        "68888111111888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "68888888888888AF",
+        "78888888888888AF",
+        "89AAAAAAAAAAAAAF",
+        "0FFFFFFFFFFFFFFF",
+    };
     ac1_upload_glyph_row(k_r_glyphs, 0x80);
     ac1_upload_glyph_row(k_l_glyphs, 0x90);
+    ac1_upload_single_glyph(k_none_glyph, 688, 0x80);
     DrawSync(0);
 }
 
@@ -33188,18 +33310,24 @@ void func_800B0598(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
 #ifdef AC_NATIVE
         ac1_upload_stick_icons();
-        D_8017F4D8[0] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[0]), 0x7E, 0x10, 8);
-        D_8017F4D8[1] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[1]), 0x7E, 0x20, 8);
-        D_8017F4D8[2] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[2]), 0x7E, 0x30, 8);
-        D_8017F4D8[3] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[3]), 0x7E, 0x40, 8);
-        D_8017F4D8[4] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[4]), 0x7E, 0x50, 8);
-        D_8017F4D8[5] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[5]), 0x7E, 0x60, 8);
-        D_8017F4D8[6] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[6]), 0x7E, 0x70, 8);
-        D_8017F4D8[7] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[7]), 0x7E, 0x80, 8);
-        D_8017F4D8[8] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[8]), 0x110, 0x10, 8);
-        D_8017F4D8[9] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[9]), 0x110, 0x20, 8);
-        D_8017F4D8[10] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[10]), 0x110, 0x30, 8);
-        D_8017F4D8[11] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[11]), 0x110, 0x40, 8);
+        D_8017F4D8[0] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[0] & AC_KEY_PRI_MASK), 0x7E, 0x10, 8);
+        D_8017F4D8[1] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[1] & AC_KEY_PRI_MASK), 0x7E, 0x20, 8);
+        D_8017F4D8[2] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[2] & AC_KEY_PRI_MASK), 0x7E, 0x30, 8);
+        D_8017F4D8[3] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[3] & AC_KEY_PRI_MASK), 0x7E, 0x40, 8);
+        D_8017F4D8[4] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[4] & AC_KEY_PRI_MASK), 0x7E, 0x50, 8);
+        D_8017F4D8[5] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[5] & AC_KEY_PRI_MASK), 0x7E, 0x60, 8);
+        D_8017F4D8[6] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[6] & AC_KEY_PRI_MASK), 0x7E, 0x70, 8);
+        D_8017F4D8[7] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[7] & AC_KEY_PRI_MASK), 0x7E, 0x80, 8);
+        D_8017F4D8[8] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[8] & AC_KEY_PRI_MASK), 0x110, 0x10, 8);
+        D_8017F4D8[9] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[9] & AC_KEY_PRI_MASK), 0x110, 0x20, 8);
+        D_8017F4D8[10] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[10] & AC_KEY_PRI_MASK), 0x110, 0x30, 8);
+        D_8017F4D8[11] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[11] & AC_KEY_PRI_MASK), 0x110, 0x40, 8);
+        {
+            u32 alt_l = ac1_key_slot_val(12);
+            u32 alt_r = ac1_key_slot_val(13);
+            s_alt_icon[0] = (DrawEnv201 *)func_8005D754(3, (u8 *)(alt_l ? ac1_key_desc(alt_l) : (SprDesc201 *)&s_none_desc), 0x110, 0x50, 8);
+            s_alt_icon[1] = (DrawEnv201 *)func_8005D754(3, (u8 *)(alt_r ? ac1_key_desc(alt_r) : (SprDesc201 *)&s_none_desc), 0x110, 0x60, 8);
+        }
         (void)key;
 #else
         for (i = 0; i < 12; i++) {
@@ -33267,8 +33395,17 @@ void func_800B0598(Obj8004DEB0 *arg0) {
         D_8017F508[9] = (DrawEnv201 *)func_8005D80C(3, "BOOST", 0x10, 0x98, 0x20, 8);
         D_8017F508[10] = (DrawEnv201 *)func_8005D80C(3, "CHANGE WEAPON", 0x10, 0x98, 0x30, 8);
         D_8017F508[11] = (DrawEnv201 *)func_8005D80C(3, "FIRE WEAPON", 0x10, 0x98, 0x40, 8);
+#ifdef AC_NATIVE
+        s_alt_label[0] = (DrawEnv201 *)func_8005D80C(3, "MOVE LEFT 2", 0x10, 0x98, 0x50, 8);
+        s_alt_label[1] = (DrawEnv201 *)func_8005D80C(3, "MOVE RIGHT 2", 0x10, 0x98, 0x60, 8);
+#endif
         func_8005D80C(3, "DEFAULT", 0x10, 0x98, 0x70, 8);
         func_8005D80C(3, "EXIT", 0x10, 0x98, 0x80, 8);
+#ifdef AC_NATIVE
+        ac1_key_refresh_colors();
+        (void)i;
+        (void)j;
+#else
         for (i = 0; i < 12; i++) {
             for (j = 0; j < 12; j++) {
                 if (D_80048630.w[i] == D_80048630.w[j] && i != j) {
@@ -33277,6 +33414,7 @@ void func_800B0598(Obj8004DEB0 *arg0) {
                 }
             }
         }
+#endif
         func_800B1980((u8 *)arg0 + 0x7C, (u8 *)arg0 + 0x7D);
         arg0->unk74 = func_800B0CF0;
     }
@@ -33323,7 +33461,11 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 sub[1] = 7;
                 break;
             case 6:
+#ifdef AC_NATIVE
+                sub[1] = 5;
+#else
                 sub[1] = 3;
+#endif
                 break;
             default:
                 sub[1]--;
@@ -33356,7 +33498,11 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 sub[1] = 0;
                 break;
             case 3:
+#ifdef AC_NATIVE
+                sub[1] = 4;
+#else
                 sub[1] = 6;
+#endif
                 break;
             default:
                 sub[1]++;
@@ -33380,6 +33526,9 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
         if (sub[0] == 1) {
             sub[0] = 0;
         } else {
+#ifdef AC_NATIVE
+            sub[0] = 1;
+#else
             i = sub[1];
             if (i < 6) {
                 if (i < 4) {
@@ -33388,6 +33537,7 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
             } else {
                 sub[0] = 1;
             }
+#endif
         }
     } else if (D_801A2550_pad.press & 0x8000) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
@@ -33404,6 +33554,9 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
             }
         }
         if (sub[0] == 0) {
+#ifdef AC_NATIVE
+            sub[0] = 1;
+#else
             i = sub[1];
             if (i < 6) {
                 if (i < 4) {
@@ -33412,6 +33565,7 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
             } else {
                 sub[0] = 1;
             }
+#endif
         } else {
             sub[0] = 0;
         }
@@ -33425,7 +33579,27 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 D_8017F4D8[i]->mode = 0x15;
                 D_8017F508[i]->mode = 0x15;
             }
+#ifdef AC_NATIVE
+            for (i = 0; i < 2; i++) {
+                if (s_alt_icon[i]) {
+                    s_alt_icon[i]->desc = (SprDesc201 *)&s_none_desc;
+                    s_alt_icon[i]->mode = 0x15;
+                }
+                if (s_alt_label[i]) {
+                    s_alt_label[i]->mode = 0x15;
+                }
+            }
+#endif
         } else if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x701) {
+#ifdef AC_NATIVE
+            if (ac1_key_has_overlap()) {
+                func_8005DED8(arg0, func_800B0CF0, "Overlapping key assignments.>", 0xA);
+                arg0->unk74 = func_800507FC;
+                return;
+            }
+            (void)j;
+            (void)k;
+#else
             for (j = 0; j < 12; j++) {
                 for (k = 0; k < 12; k++) {
                     if (D_80048630.w[j] == D_80048630.w[k] && j != k) {
@@ -33435,25 +33609,44 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                     }
                 }
             }
+#endif
             func_800506EC(8);
             func_8005015C(7)->unk1 = 1;
             func_8005C2D0(0xC, 0x30, 0x128, 0xA0, 7);
             arg0->unk74 = func_800B1924;
         } else {
-            D_8017F4D8[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
-            D_8017F508[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
 #ifdef AC_NATIVE
             {
+                int slot = ((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D];
                 int port = *(u8 *)&D_801A2570 ? 1 : 0;
+                if (slot < 12) {
+                    D_8017F4D8[slot]->mode = 0xB;
+                    D_8017F508[slot]->mode = 0xB;
+                } else if (slot == 12 || slot == 13) {
+                    if (s_alt_icon[slot - 12]) s_alt_icon[slot - 12]->mode = 0xB;
+                    if (s_alt_label[slot - 12]) s_alt_label[slot - 12]->mode = 0xB;
+                }
                 s_lstick_prev = Host_PadStickBindMask(port, 0);
                 s_rstick_prev = Host_PadStickBindMask(port, 1);
             }
+#else
+            D_8017F4D8[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
+            D_8017F508[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
 #endif
             arg0->unk74 = func_800B146C;
         }
     } else if (D_801A2550_pad.press & 0x20) {
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        if (ac1_key_has_overlap()) {
+            func_8005DED8(arg0, func_800B0CF0, "Overlapping key assignments.>", 0xA);
+            arg0->unk74 = func_800507FC;
+            return;
+        }
+        (void)l;
+        (void)k;
+#else
         for (l = 0; l < 12; l++) {
             for (k = 0; k < 12; k++) {
                 if (D_80048630.w[l] == D_80048630.w[k] && l != k) {
@@ -33463,6 +33656,7 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 }
             }
         }
+#endif
         func_800506EC(8);
         func_8005015C(7)->unk1 = 1;
         func_8005C2D0(0xC, 0x30, 0x128, 0xA0, 7);
@@ -33481,8 +33675,46 @@ void func_800B146C(Obj8004DEB0 *arg0) {
 
     idx = ((u8 *)arg0)[0x7D] + ((u8 *)arg0)[0x7C] * 8;
 #ifdef AC_NATIVE
+    if (idx == 12 || idx == 13) {
+        int ai = idx - 12;
+        int target = 4 + ai;
+        u32 cur_code = ((u32)D_80048630.w[target] & AC_KEY_ALT_MASK) >> AC_KEY_ALT_SHIFT;
+        u32 press = (u32)D_801A2550_pad.press;
+        u32 bit = 0;
+        u32 code = 0;
+
+        if (press & (0x0800u | 0x0100u)) {
+            D_80048630.w[target] = (s32)((u32)D_80048630.w[target] & AC_KEY_PRI_MASK);
+            if (s_alt_icon[ai]) s_alt_icon[ai]->desc = (SprDesc201 *)&s_none_desc;
+            goto bound;
+        }
+        if      (press & 0x1000u) bit = 0x1000u;
+        else if (press & 0x4000u) bit = 0x4000u;
+        else if (press & 0x8000u) bit = 0x8000u;
+        else if (press & 0x2000u) bit = 0x2000u;
+        else if (press & 0x0004u) bit = 0x0004u;
+        else if (press & 0x0008u) bit = 0x0008u;
+        else if (press & 0x0001u) bit = 0x0001u;
+        else if (press & 0x0002u) bit = 0x0002u;
+        else if (press & 0x0040u) bit = 0x0040u;
+        else if (press & 0x0010u) bit = 0x0010u;
+        else if (press & 0x0020u) bit = 0x0020u;
+        else if (press & 0x0080u) bit = 0x0080u;
+        else return;
+
+        code = ac1_alt_bit_to_code(bit);
+        if (code == cur_code) {
+            D_80048630.w[target] = (s32)((u32)D_80048630.w[target] & AC_KEY_PRI_MASK);
+            if (s_alt_icon[ai]) s_alt_icon[ai]->desc = (SprDesc201 *)&s_none_desc;
+        } else {
+            D_80048630.w[target] = (s32)(((u32)D_80048630.w[target] & AC_KEY_PRI_MASK) | (code << AC_KEY_ALT_SHIFT));
+            if (s_alt_icon[ai]) s_alt_icon[ai]->desc = &D_800BDE18[code - 1u];
+        }
+        goto bound;
+    }
     {
         int port = *(u8 *)&D_801A2570 ? 1 : 0;
+        u32 alt_keep = (u32)D_80048630.w[idx] & AC_KEY_ALT_MASK;
         u32 ls_now = Host_PadStickBindMask(port, 0);
         u32 ls_press = ls_now & ~s_lstick_prev;
         u32 rs_now = Host_PadStickBindMask(port, 1);
@@ -33490,40 +33722,83 @@ void func_800B146C(Obj8004DEB0 *arg0) {
         s_lstick_prev = ls_now;
         s_rstick_prev = rs_now;
         if (ls_press & AC_KEY_LS_UP) {
-            D_80048630.w[idx] = AC_KEY_LS_UP;
+            D_80048630.w[idx] = (s32)(AC_KEY_LS_UP | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[0];
             goto bound;
         } else if (ls_press & AC_KEY_LS_DOWN) {
-            D_80048630.w[idx] = AC_KEY_LS_DOWN;
+            D_80048630.w[idx] = (s32)(AC_KEY_LS_DOWN | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[1];
             goto bound;
         } else if (ls_press & AC_KEY_LS_LEFT) {
-            D_80048630.w[idx] = AC_KEY_LS_LEFT;
+            D_80048630.w[idx] = (s32)(AC_KEY_LS_LEFT | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[2];
             goto bound;
         } else if (ls_press & AC_KEY_LS_RIGHT) {
-            D_80048630.w[idx] = AC_KEY_LS_RIGHT;
+            D_80048630.w[idx] = (s32)(AC_KEY_LS_RIGHT | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[3];
             goto bound;
         } else if (rs_press & AC_KEY_RS_UP) {
-            D_80048630.w[idx] = AC_KEY_RS_UP;
+            D_80048630.w[idx] = (s32)(AC_KEY_RS_UP | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[0];
             goto bound;
         } else if (rs_press & AC_KEY_RS_DOWN) {
-            D_80048630.w[idx] = AC_KEY_RS_DOWN;
+            D_80048630.w[idx] = (s32)(AC_KEY_RS_DOWN | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[1];
             goto bound;
         } else if (rs_press & AC_KEY_RS_LEFT) {
-            D_80048630.w[idx] = AC_KEY_RS_LEFT;
+            D_80048630.w[idx] = (s32)(AC_KEY_RS_LEFT | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[2];
             goto bound;
         } else if (rs_press & AC_KEY_RS_RIGHT) {
-            D_80048630.w[idx] = AC_KEY_RS_RIGHT;
+            D_80048630.w[idx] = (s32)(AC_KEY_RS_RIGHT | alt_keep);
             D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[3];
             goto bound;
         }
     }
-#endif
+    {
+        u32 alt_keep = (u32)D_80048630.w[idx] & AC_KEY_ALT_MASK;
+        if (D_801A2550_pad.press & 0x1000) {
+            D_80048630.w[idx] = (s32)(0x1000u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[0];
+        } else if (D_801A2550_pad.press & 0x4000) {
+            D_80048630.w[idx] = (s32)(0x4000u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[1];
+        } else if (D_801A2550_pad.press & 0x8000) {
+            D_80048630.w[idx] = (s32)(0x8000u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[2];
+        } else if (D_801A2550_pad.press & 0x2000) {
+            D_80048630.w[idx] = (s32)(0x2000u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[3];
+        } else if (D_801A2550_pad.press & 0x4) {
+            D_80048630.w[idx] = (s32)(0x4u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[4];
+        } else if (D_801A2550_pad.press & 0x8) {
+            D_80048630.w[idx] = (s32)(0x8u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[5];
+        } else if (D_801A2550_pad.press & 0x1) {
+            D_80048630.w[idx] = (s32)(0x1u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[6];
+        } else if (D_801A2550_pad.press & 0x2) {
+            D_80048630.w[idx] = (s32)(0x2u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[7];
+        } else if (D_801A2550_pad.press & 0x40) {
+            D_80048630.w[idx] = (s32)(0x40u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[9];
+        } else if (D_801A2550_pad.press & 0x10) {
+            D_80048630.w[idx] = (s32)(0x10u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[10];
+        } else if (D_801A2550_pad.press & 0x20) {
+            D_80048630.w[idx] = (s32)(0x20u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[8];
+        } else if (D_801A2550_pad.press & 0x80) {
+            D_80048630.w[idx] = (s32)(0x80u | alt_keep);
+            D_8017F4D8[idx]->desc = &D_800BDE18[11];
+        } else {
+            return;
+        }
+    }
+bound:
+#else
     if (D_801A2550_pad.press & 0x1000) {
         D_80048630.w[idx] = 0x1000;
         D_8017F4D8[idx]->desc = &D_800BDE18[0];
@@ -33563,8 +33838,6 @@ void func_800B146C(Obj8004DEB0 *arg0) {
     } else {
         return;
     }
-#ifdef AC_NATIVE
-bound:
 #endif
     SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
     D_801A2550_pad.rep = D_801A2550_pad.rep | D_801A2568 | 0xF000;
@@ -33579,6 +33852,11 @@ bound:
             D_801A2556 = 0xC;
         }
     }
+#ifdef AC_NATIVE
+    ac1_key_refresh_colors();
+    (void)i;
+    (void)j;
+#else
     for (i = 0; i < 12; i++) {
         D_8017F4D8[i]->mode = 0x15;
         D_8017F508[i]->mode = 0x15;
@@ -33591,6 +33869,7 @@ bound:
             }
         }
     }
+#endif
     arg0->unk74 = func_800B0CF0;
 }
 
