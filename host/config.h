@@ -22,6 +22,7 @@ typedef struct {
     int fullscreen;    /* 0/1 (default 0) */
     int vsync;         /* 0/1 (default 1) */
     int skip_startup_fmvs; /* 0/1 (default 0) */
+    int skip_startup_all;  /* 0/1 (default 0) */
     int skip_fmvs;         /* 0/1 (default 0) */
     int custom_cutscenes;  /* 0/1 (default 0) */
     char cutscenes_dir[512]; /* empty = companion <exe_dir>/cutscenes/ or <save_dir>/cutscenes/ */

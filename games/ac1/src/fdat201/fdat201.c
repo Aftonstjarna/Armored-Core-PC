@@ -28470,6 +28470,11 @@ static void ac1_title_option_return(Obj8004DEB0 *arg0) {
 Obj800A2D0C *func_800A2D0C(u8 arg0) {
     Obj800A2D0C *task;
 
+#ifdef AC_NATIVE
+    if (arg0 == 0 && Host_SkipStartupAll()) {
+        arg0 = 1;
+    }
+#endif
     task = func_800501BC(0);
     task->unk70 = (void (*)())func_800A2D0C;
     task->unk74 = func_800A2DBC;
@@ -28478,10 +28483,10 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
     task->unk2 = 0;
     task->unk3 = 0;
     task->unk5 = 0;
+    task->unk9D = 0;
     D_800BDBBC = 0;
     D_800BDBBD = 1;
     if (arg0 == 0) {
-        task->unk9D = 0;
 #ifdef AC_NATIVE
         s_skip_startup_fmv_once = 1;
 #endif

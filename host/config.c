@@ -30,6 +30,7 @@ enum {
     CFG_KEY_FULLSCREEN,
     CFG_KEY_VSYNC,
     CFG_KEY_SKIP_STARTUP_FMVS,
+    CFG_KEY_SKIP_STARTUP_ALL,
     CFG_KEY_SKIP_FMVS,
     CFG_KEY_CUSTOM_CUTSCENES,
     CFG_KEY_CUTSCENES_DIR,
@@ -91,6 +92,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->fullscreen = 0;
     c->vsync = 1;
     c->skip_startup_fmvs = 0;
+    c->skip_startup_all = 0;
     c->skip_fmvs = 0;
     c->custom_cutscenes = 0;
 
@@ -197,6 +199,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "skip_startup_fmvs") == 0) {
             c->skip_startup_fmvs = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_SKIP_STARTUP_FMVS;
+        } else if (strcmp(key, "skip_startup_all") == 0) {
+            c->skip_startup_all = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_SKIP_STARTUP_ALL;
         } else if (strcmp(key, "skip_fmvs") == 0) {
             c->skip_fmvs = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_SKIP_FMVS;
@@ -315,6 +320,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "vsync=%d\n", c->vsync ? 1 : 0);
     fprintf(fp, "# Skip startup intro FMVs only; title screen idle and ending FMVs still play (0/1)\n");
     fprintf(fp, "skip_startup_fmvs=%d\n", c->skip_startup_fmvs ? 1 : 0);
+    fprintf(fp, "# Skip Agetec splash, startup FMVs, and Push Start screen straight to main menu (0/1)\n");
+    fprintf(fp, "skip_startup_all=%d\n", c->skip_startup_all ? 1 : 0);
     fprintf(fp, "# Skip FMVs (0/1)\n");
     fprintf(fp, "skip_fmvs=%d\n", c->skip_fmvs ? 1 : 0);
     fprintf(fp, "# Load replacement cutscenes from cutscenes_dir or companion cutscenes/ (0/1)\n");
