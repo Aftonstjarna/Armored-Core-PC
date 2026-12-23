@@ -16,8 +16,10 @@
 /* AC1 game entry point. */
 extern void func_80011F28(void);
 
-/* Dummy MMIO backing buffers for PS1 SIO and interrupt controller registers (kept in low BSS < 2 GB). */
-static uint8_t g_sio_mmio[16];
+/* Dummy MMIO backing buffers for PS1 SIO and interrupt controller registers (kept in low BSS/data < 2 GB).
+ * Offset 0x04 is SioPort.stat: bit 7 set means no link cable is attached, so VS mode picks split-screen
+ * instead of spinning in the link handshake. */
+static uint8_t g_sio_mmio[16] = { 0, 0, 0, 0, 0x80 };
 static uint32_t g_sio_word_mmio;
 static uint32_t g_irq_mmio[2];
 
