@@ -28691,6 +28691,28 @@ const char D_8004D1F4[] = "\\GG\\STR\\ACOPB.STR;1";
 const char D_8004D208[] = "\\GG\\STR\\DEMOPLAY.STR;1";
 const char D_8004D220[] = "\\GG\\STR\\ACOPA.STR;1";
 
+#ifdef AC_NATIVE
+static u8 s_preset_from_load = 0;
+static u8 s_preset_desc_drawn = 0xFF;
+
+static const Blk30 k_ac1_analog_preset = {{
+    (s32)AC_KEY_LS_UP,    /* 0: GO FORWARD          */
+    (s32)AC_KEY_LS_DOWN,  /* 1: GO BACK             */
+    (s32)AC_KEY_RS_LEFT,  /* 2: TURN LEFT           */
+    (s32)AC_KEY_RS_RIGHT, /* 3: TURN RIGHT          */
+    (s32)AC_KEY_LS_LEFT,  /* 4: ANALOG STRAFE L     */
+    (s32)AC_KEY_LS_RIGHT, /* 5: ANALOG STRAFE R     */
+    (s32)AC_KEY_RS_UP,    /* 6: LOOK UP             */
+    (s32)AC_KEY_RS_DOWN,  /* 7: LOOK DOWN           */
+    0x0001,               /* 8: ACTION/SWORD (L2)   */
+    0x0004,               /* 9: BOOST (L1)          */
+    0x0008,               /* 10: CHANGE WEAPON (R1) */
+    0x0002,               /* 11: FIRE WEAPON (R2)   */
+}};
+
+static void ac1_newgame_preset_open(Obj8004DEB0 *arg0);
+#endif
+
 /* The two-entry cursor's keys: up and down (0x1000, 0x4000; key repeat, sound 1) toggle unk22 of 0x7C; confirm (0x40,
    sound 2) runs func_80073B7C and the message for entry 1 or closes box 3 for entry 0; cancel (0x20) closes box 3; on to
    func_800A3D90, func_800A3E5C or func_800A3D30. The first branch reads the pad block as one struct (D_801A2550_pad),
@@ -28741,12 +28763,20 @@ void func_800A39D8(Obj8004DEB0 *arg0) {
         D_801A2550 |= 0x40;
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         if (((u8 *)arg0)[0x9E] == 1) {
+#ifdef AC_NATIVE
+            s_preset_from_load = 0;
+            func_800506EC(4);
+            func_8005015C(3)->unk1 = 1;
+            func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+            arg0->unk74 = ac1_newgame_preset_open;
+#else
             func_80073B7C();
             func_80051450(4, 7);
             func_800506EC(4);
             func_8005015C(3)->unk1 = 1;
             func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
             arg0->unk74 = func_800A3D90;
+#endif
         } else if (((u8 *)arg0)[0x9E] == 0) {
             func_800506EC(4);
             func_8005015C(3)->unk1 = 1;
@@ -28781,6 +28811,123 @@ void func_800A3D90(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+static void ac1_newgame_preset_refresh_desc(u8 sel) {
+    if (s_preset_desc_drawn == sel) {
+        return;
+    }
+    s_preset_desc_drawn = sel;
+    func_800506EC(6);
+    func_8005CB94((u8 *)(sel == 0 ? "Control preset: Twin-stick.>" : "Control preset: Original PS1.>"), 8, 4, 6);
+}
+
+static void ac1_newgame_preset_cancel(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        ((u8 *)arg0)[0x9E] = 1;
+        arg0->unk74 = func_800A38CC;
+    }
+}
+
+static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
+    u8 *m;
+
+    m = (u8 *)arg0 + 0x7C;
+    if (D_801A2550_pad.press & 0x1000) {
+        D_801A2550_pad.rep |= 0x1000;
+        if (D_801A2574 != 0) {
+            D_801A2550_pad.delay = 6 / D_801A2574;
+            if (!(D_801A2550_pad.prev & 0x1000)) {
+                D_801A2550_pad.delay2 = 12 / D_801A2574;
+            }
+        } else {
+            D_801A2550_pad.delay = 6;
+            if (!(D_801A2550_pad.prev & 0x1000)) {
+                D_801A2550_pad.delay2 = 12;
+            }
+        }
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        m[0x22] = (m[0x22] == 0) ? 1 : 0;
+        ac1_newgame_preset_refresh_desc(m[0x22]);
+    } else if (D_801A2550_pad.press & 0x4000) {
+        D_801A2550 |= 0x4000;
+        if (D_801A2574 != 0) {
+            D_801A2554 = 6 / D_801A2574;
+            if (!(D_801A256C & 0x4000)) {
+                D_801A2556 = 12 / D_801A2574;
+            }
+        } else {
+            D_801A2554 = 6;
+            if (!(D_801A256C & 0x4000)) {
+                D_801A2556 = 12;
+            }
+        }
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        m[0x22] = (m[0x22] == 1) ? 0 : 1;
+        ac1_newgame_preset_refresh_desc(m[0x22]);
+    } else if (D_801A2550_pad.press & 0x40) {
+        D_801A2550 |= 0x40;
+        SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+        if (m[0x22] == 0) {
+            D_80048630 = k_ac1_analog_preset;
+        } else {
+            D_80048630 = D_800BDDA0;
+        }
+        func_800AE838();
+        s_title_opts_touched = 1;
+        if (!s_preset_from_load) {
+            func_80073B7C();
+            func_80051450(4, 7);
+        }
+        func_800506EC(4);
+        func_800506EC(6);
+        func_8005015C(3)->unk1 = 1;
+        func_8005015C(5)->unk1 = 1;
+        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
+        arg0->unk74 = func_800A3D90;
+    } else if (D_801A2550_pad.press & 0x20) {
+        SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        D_801A2550 |= 0x20;
+        func_800506EC(4);
+        func_800506EC(6);
+        func_8005015C(3)->unk1 = 1;
+        func_8005015C(5)->unk1 = 1;
+        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
+        arg0->unk74 = ac1_newgame_preset_cancel;
+    }
+}
+
+static void ac1_newgame_preset_draw(Obj8004DEB0 *arg0) {
+    if (func_800517C8() == 0 && func_80050078(func_8005BA2C) == &D_801BC4F8) {
+        func_8005DD38(0x3C0, 0x10, 0xF);
+        func_8005DE08(0x3C0, 0x28, 0xF);
+        DrawSync(0);
+        func_8005D754(3, D_800BDC44, 0, 0, 4);
+        func_8005D754(3, D_800BDC44, 0, 0x18, 4);
+        func_800A3814((s32)((u8 *)arg0 + 0x9E));
+        func_8005CB94("ANALOG>", 0x10, 4, 4)->unk14 = 2;
+        func_8005CB94("ORIGINAL>", 0x10, 0x1C, 4)->unk14 = 2;
+        s_preset_desc_drawn = 0xFF;
+        ac1_newgame_preset_refresh_desc(((u8 *)arg0)[0x9E]);
+        arg0->unk74 = ac1_newgame_preset_input;
+    }
+}
+
+static void ac1_newgame_preset_open(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        ((u8 *)arg0)[0x9E] = 0;
+        s_preset_desc_drawn = 0xFF;
+        func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+        func_8005BA2C(0x10, 0xC8, 0x120, 0x18, 5, 1, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        arg0->unk74 = ac1_newgame_preset_draw;
+    }
+}
+#endif
+
 void func_800A3E5C(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_80052134(arg0, func_800A3EBC);
@@ -28790,11 +28937,16 @@ void func_800A3E5C(Obj8004DEB0 *arg0) {
 
 void func_800A3EBC(Obj800A3EBC *arg0) {
     if (arg0->unk9C == 0x4E) {
+#ifdef AC_NATIVE
+        s_preset_from_load = 1;
+        arg0->unk74 = (void (*)())ac1_newgame_preset_open;
+#else
         func_8005BA2C(0x18, 0x28, 0x120, 0x88, 3, 1, 0);
         func_8005BA2C(0x18, 0xB2, 0x90, 0x30, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         func_800689E0();
         arg0->unk74 = func_800A3F90;
+#endif
     } else {
         func_8004DCC0();
         arg0->unk1 = 1;
