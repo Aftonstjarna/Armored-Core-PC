@@ -31,7 +31,7 @@ typedef struct {
     uint8_t vol;
     uint8_t pan;
     uint8_t center;
-    int8_t shift;
+    uint8_t shift;
     uint8_t min_note;
     uint8_t max_note;
     uint16_t adsr1;
@@ -112,6 +112,10 @@ static uint16_t rd_le16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
 
+static uint32_t rd_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static uint32_t rd_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
@@ -177,8 +181,8 @@ static void spu_free(uint32_t addr) {
     }
 }
 
-static uint16_t calc_pitch(uint8_t center, int8_t shift, int note, int fine) {
-    double semi = (double)(note - (int)center) + (double)(fine - (int)shift) / 128.0;
+static uint16_t calc_pitch(uint8_t center, uint8_t shift, int note, int fine) {
+    double semi = (double)(note - (int)center) + (double)(fine + (int)shift) / 128.0;
     double p = 4096.0 * pow(2.0, semi / 12.0);
     if (p < 1.0) p = 1.0;
     if (p > 16383.0) p = 16383.0;
@@ -315,9 +319,26 @@ void func_800228E4(void) {
     SsUtReverbOn();
 }
 
+static void upload_spu_zeros(uint32_t spu_addr, uint32_t bytes) {
+    static const uint32_t zero_buf[4096];
+    uint32_t offset = 0;
+    while (offset < bytes) {
+        uint32_t chunk = bytes - offset;
+        uint32_t words;
+        if (chunk > sizeof(zero_buf)) {
+            chunk = sizeof(zero_buf);
+        }
+        words = (chunk + 3u) >> 2;
+        PsxSpu_Write16(0x1A6, (uint16_t)((spu_addr + offset) >> 3));
+        PsxSpu_DmaWrite(zero_buf, words);
+        offset += chunk;
+    }
+}
+
 short SsVabOpenHead(u_char *addr, short vabid) {
     int slot = -1;
     int i, p, t, k;
+    uint32_t ver, vag_mul, alloc_size;
     uint16_t ps, ts, vs;
     const uint8_t *vag_base;
     const uint8_t *sz_base;
@@ -341,6 +362,8 @@ short SsVabOpenHead(u_char *addr, short vabid) {
         return -1;
     }
 
+    ver = rd_le32(addr + 4);
+    vag_mul = (ver < 5u) ? 4u : 8u;
     ps = rd_le16(addr + 18);
     ts = rd_le16(addr + 20);
     vs = rd_le16(addr + 22);
@@ -380,7 +403,7 @@ short SsVabOpenHead(u_char *addr, short vabid) {
             vt->vol = ta[2];
             vt->pan = ta[3];
             vt->center = ta[4];
-            vt->shift = (int8_t)ta[5];
+            vt->shift = ta[5];
             vt->min_note = ta[6];
             vt->max_note = ta[7];
             vt->adsr1 = rd_le16(ta + 16);
@@ -395,7 +418,7 @@ short SsVabOpenHead(u_char *addr, short vabid) {
     off = 0;
     v->vag_off[0] = 0;
     for (i = 1; i <= (int)vs; i++) {
-        uint32_t sz = (uint32_t)rd_le16(sz_base + i * 2) * 8u;
+        uint32_t sz = (uint32_t)rd_le16(sz_base + i * 2) * vag_mul;
         v->vag_off[i] = off;
         off += sz;
     }
@@ -408,6 +431,8 @@ short SsVabOpenHead(u_char *addr, short vabid) {
         v->used = 0;
         return -1;
     }
+    alloc_size = off ? ((off + 15u) & ~15u) : 16u;
+    upload_spu_zeros(v->spu_base, alloc_size);
     return (short)slot;
 }
 
@@ -463,7 +488,7 @@ short SsVabTransBodyPartly(u_char *addr, u_long bufsize, short vabid) {
         upload_spu_bytes(v->spu_base + v->trans_pos, addr, chunk);
         v->trans_pos += chunk;
     }
-    return (v->trans_pos >= v->body_size) ? vabid : 0;
+    return (v->trans_pos >= v->body_size) ? vabid : -2;
 }
 
 short SsVabTransCompleted(short immediateFlag) {
@@ -659,6 +684,7 @@ short SsUtChangePitch(short voice, short vabid, short prog, short old_note, shor
     if (voice < 0 || voice >= AC_MAX_VOICES) return -1;
     if (vabid < 0 || vabid >= AC_MAX_VABS || !g_vabs[vabid].used) return -1;
     if (prog < 0 || prog >= 128) return -1;
+    if (!g_voices[voice].active || g_voices[voice].vabid != vabid || g_voices[voice].prog != prog) return -1;
     if (g_voices[voice].tone < 0 || g_voices[voice].tone >= 16) return -1;
     vt = &g_vabs[vabid].tones[prog][g_voices[voice].tone];
     PsxSpu_Write16((uint32_t)voice * 16u + 4, calc_pitch(vt->center, vt->shift, new_note, new_fine));
@@ -753,7 +779,7 @@ short SsSeqOpen(u_long *addr, short vab_id) {
     s->loop_ptr = s->start;
     s->need_delta = 1;
     for (i = 0; i < 16; i++) {
-        s->ch[i].prog = 0;
+        s->ch[i].prog = (uint8_t)i;
         s->ch[i].vol = 127;
         s->ch[i].pan = 64;
         s->ch[i].bend = 0;
@@ -843,11 +869,8 @@ static void seq_tick(short idx) {
 
         if (status == 0xFFu) {
             uint8_t meta = *s->cur++;
-            uint32_t len = seq_read_vlq(s);
-            if (meta == 0x51u && len == 3) {
-                s->tempo = ((uint32_t)s->cur[0] << 16) | ((uint32_t)s->cur[1] << 8) | (uint32_t)s->cur[2];
-                if (s->tempo == 0) s->tempo = 500000;
-            } else if (meta == 0x2Fu) {
+            if (meta == 0x2Fu) {
+                (void)*s->cur++;
                 if (s->loop_count == 0) {
                     s->cur = s->loop_ptr ? s->loop_ptr : s->start;
                     s->running_status = 0;
@@ -866,8 +889,14 @@ static void seq_tick(short idx) {
                     seq_stop_voices(idx);
                     break;
                 }
+            } else if (meta == 0x51u) {
+                s->tempo = ((uint32_t)s->cur[0] << 16) | ((uint32_t)s->cur[1] << 8) | (uint32_t)s->cur[2];
+                if (s->tempo == 0) s->tempo = 500000;
+                s->cur += 3;
+            } else {
+                uint32_t len = seq_read_vlq(s);
+                s->cur += len;
             }
-            s->cur += len;
             continue;
         }
 
@@ -891,8 +920,20 @@ static void seq_tick(short idx) {
                 int rp = (pan >= 64) ? 127 : pan * 2;
                 short vl = (short)((int64_t)vel * s->ch[ch].vol * s->voll * lp / (127LL * 127 * 127));
                 short vr = (short)((int64_t)vel * s->ch[ch].vol * s->volr * rp / (127LL * 127 * 127));
-                int v = pick_voice();
-                key_on_voice(v, s->vabid, s->ch[ch].prog, -1, note, 0, vl, vr, idx, ch);
+                int prog = s->ch[ch].prog;
+                if (s->vabid >= 0 && s->vabid < AC_MAX_VABS && g_vabs[s->vabid].used && prog < 128) {
+                    VabSlot *vb = &g_vabs[s->vabid];
+                    int t, max_t = vb->progs[prog].tones;
+                    if (max_t > 16) max_t = 16;
+                    for (t = 0; t < max_t; t++) {
+                        VabTone *vt = &vb->tones[prog][t];
+                        if (vt->vag > 0 && vt->vag <= vb->vs &&
+                            note >= vt->min_note && note <= vt->max_note) {
+                            int v = pick_voice();
+                            key_on_voice(v, s->vabid, (short)prog, (short)t, note, 0, vl, vr, idx, ch);
+                        }
+                    }
+                }
             }
             break;
         }
