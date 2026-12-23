@@ -22,6 +22,7 @@ int Host_IsObtainablePart(int idx);
 void Host_AchUnlock(int idx);
 
 int Host_AchHasActiveSave(void);
+int Host_AchGetBoundSlot(int *slot_out, char *letter_out);
 int Host_AchHumanPlusDisabled(void);
 void Host_AchSetHumanPlusDisabled(int disabled);
 void Host_AchOnHumanPlusReset(void);

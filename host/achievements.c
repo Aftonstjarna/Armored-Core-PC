@@ -257,6 +257,15 @@ int Host_AchHasActiveSave(void) {
     return g_slot_mode != ACH_SLOT_NONE;
 }
 
+int Host_AchGetBoundSlot(int *slot_out, char *letter_out) {
+    if (g_slot_mode != ACH_SLOT_BOUND || !valid_slot_id(g_slot_port, g_slot_letter)) {
+        return 0;
+    }
+    if (slot_out) *slot_out = g_slot_port;
+    if (letter_out) *letter_out = g_slot_letter;
+    return 1;
+}
+
 int Host_AchHumanPlusDisabled(void) {
     return (g_slot_mode != ACH_SLOT_NONE && g_opt_disable_hp) ? 1 : 0;
 }

@@ -9,6 +9,7 @@ int Host_CardImportMcds(void);
 int Host_CardOpen(const char *path, int flags);
 int Host_CardRead(int fd, void *buf, int len);
 int Host_CardWrite(int fd, const void *buf, int len);
+int Host_CardWriteAtomic(int slot, const char *name, const void *buf, int len);
 void Host_CardClose(int fd);
 int Host_CardFormat(const char *dev);
 void *Host_CardFirstFile(const char *pattern, void *dir_out);

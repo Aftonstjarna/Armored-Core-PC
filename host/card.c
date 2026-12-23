@@ -599,6 +599,35 @@ int Host_CardWrite(int fd, const void *buf, int len) {
     return (int)wrote;
 }
 
+int Host_CardWriteAtomic(int slot, const char *name, const void *buf, int len) {
+    char slot_dir[1100];
+    char tmp_path[1300];
+    char dst_path[1300];
+    FILE *fp;
+    size_t wrote;
+
+    if ((slot != 0 && slot != 1) || !name || !name[0] || !buf || len <= 0) {
+        return 0;
+    }
+    ensure_slot_dir(slot, slot_dir, sizeof(slot_dir));
+    snprintf(dst_path, sizeof(dst_path), "%s/%s", slot_dir, name);
+    snprintf(tmp_path, sizeof(tmp_path), "%s/%s.tmp", slot_dir, name);
+    fp = fopen(tmp_path, "wb");
+    if (!fp) {
+        return 0;
+    }
+    wrote = fwrite(buf, 1, (size_t)len, fp);
+    if (fflush(fp) != 0 || fclose(fp) != 0 || wrote != (size_t)len) {
+        remove(tmp_path);
+        return 0;
+    }
+    if (rename(tmp_path, dst_path) != 0) {
+        remove(tmp_path);
+        return 0;
+    }
+    return 1;
+}
+
 void Host_CardClose(int fd) {
     if (fd < 1 || fd > AC_CARD_MAX_FDS) {
         return;

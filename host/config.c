@@ -20,6 +20,7 @@ static int g_needs_write;
 
 enum {
     CFG_KEY_PORTABLE = 0,
+    CFG_KEY_AUTOSAVE,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_WIDE,
@@ -83,6 +84,7 @@ void Host_ConfigDefaults(AcConfig *c) {
         return;
     }
     memset(c, 0, sizeof(*c));
+    c->autosave = 0;
     c->gpu_renderer = 1;
     c->scale = 1;
     c->wide = 0;
@@ -171,6 +173,9 @@ int Host_ConfigLoad(void) {
 
         if (strcmp(key, "portable") == 0) {
             seen |= 1ULL << CFG_KEY_PORTABLE;
+        } else if (strcmp(key, "autosave") == 0) {
+            c->autosave = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_AUTOSAVE;
         } else if (strcmp(key, "gpu_renderer") == 0) {
             c->gpu_renderer = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_GPU_RENDERER;
@@ -303,6 +308,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "\n[System]\n");
     fprintf(fp, "# Store settings, achievements, and saves next to the binary\n");
     fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
+    fprintf(fp, "# Autosave active save slot when returning to the Nest from submenus or missions (0/1)\n");
+    fprintf(fp, "autosave=%d\n", c->autosave ? 1 : 0);
 
     fprintf(fp, "\n[Display]\n");
     fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");

@@ -5,6 +5,7 @@
 #ifdef AC_NATIVE
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
+#include "host/card.h"
 #include "host/cheats.h"
 #include "host/config.h"
 #include "host/host.h"
@@ -41,6 +42,8 @@ static void ac1_eval_nest_achievements(int in_nest) {
                       hidden, parts, func_800867C4(), final_cleared,
                       (int)D_80039D20, in_nest, cleared_mask);
 }
+
+static void ac1_autosave_now(const char *reason);
 #endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
@@ -472,6 +475,9 @@ void func_8004EEEC(Obj8004DEB0 *arg0) {
 void func_8004EFE8(void) {
     Obj8004DEB0 *obj;
 
+#ifdef AC_NATIVE
+    ac1_autosave_now("submenu");
+#endif
     obj = func_80050078((void (*)())func_8004DCC0); /* fork: cast, func_8004DCC0 now returns its task */
     obj->unk98->unk1 = 1;
     obj->unk74 = func_8004DF10;
@@ -9591,6 +9597,119 @@ fail:
     func_80051078((u32 *)buf);
     return 0;
 }
+
+#ifdef AC_NATIVE
+static void ac1_autosave_now(const char *reason) {
+    static u8 buf[0xE80];
+    char name[32];
+    int slot = 0;
+    char letter = 0;
+    s32 *d, *q;
+    u16 w;
+    u32 count;
+    s16 k;
+    u8 l;
+
+    if (!Host_Config()->autosave || D_80039C5E != 0) {
+        return;
+    }
+    if (!Host_AchGetBoundSlot(&slot, &letter)) {
+        return;
+    }
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 'S';
+    buf[1] = 'C';
+    buf[2] = 0x11;
+    buf[3] = 1;
+    func_8002A470((char *)buf + 4, (char *)D_800B7628);
+    d = (s32 *)(buf + 0x60);
+    q = D_800B7668;
+    for (w = 0; w < 8; w++) {
+        *d++ = *q++;
+    }
+    func_80086654();
+    func_800960C0();
+    *(Blk12 *)(buf + 0x230) = *(Blk12 *)&D_80031A58;
+    *(Blk60 *)(buf + 0x268) = *(Blk60 *)D_800485A0;
+    *(Blk30b *)(buf + 0x2C8) = *(Blk30b *)D_80031A64;
+    buf[0x23C] = D_80039CA2;
+    buf[0x23D] = D_80039CA3;
+    *(BlkA0 *)(buf + 0x2F8) = *(BlkA0 *)D_80031A94;
+    *(BlkA0 *)(buf + 0x398) = *(BlkA0 *)D_80031B34;
+    *(s32 *)(buf + 0x240) = D_80039CA4;
+    *(Blk24 *)(buf + 0x244) = *(Blk24 *)D_80031BD4;
+    *(u16 *)(buf + 0x23E) = D_80039CA0;
+    *(Blk78 *)(buf + 0xC58) = *(Blk78 *)&D_80041B10;
+    *(Blk38 *)(buf + 0xCD0) = *(Blk38 *)&D_80048630;
+    *(Blk40 *)(buf + 0xD08) = *(Blk40 *)&D_80049E70;
+    *(Blk7 *)(buf + 0xD48) = *(Blk7 *)&D_80039D20;
+    *(BlkC4 *)(buf + 0xD4F) = *(BlkC4 *)D_80049EC8;
+    StoreImage((u8 *)&D_800B7618, (u32 *)(buf + 0x438));
+    StoreImage((u8 *)&D_800B7620, (u32 *)(buf + 0xC38));
+    DrawSync(0);
+    *(s32 *)(buf + 0x200) = func_80066F68(buf + 0x230);
+    *(Blk24 *)(buf + 0x204) = *(Blk24 *)D_80031BD4;
+    *(s32 *)(buf + 0x22C) = D_80039CA4;
+    *(s16 *)(buf + 0x228) = D_80041B3C;
+    d = (s32 *)(buf + 0x80);
+    q = D_800B7688_t[(u8)letter - 0x41];
+    for (w = 0; w < 0x20; w++) {
+        *d++ = *q++;
+    }
+    d = (s32 *)(buf + 0x100);
+    q = D_800B7688_t[(u8)letter - 0x41];
+    for (w = 0; w < 0x20; w++) {
+        *d++ = *q++;
+    }
+    d = (s32 *)(buf + 0x180);
+    q = D_800B7688_t[(u8)letter - 0x41];
+    for (w = 0; w < 0x20; w++) {
+        *d++ = *q++;
+    }
+    l = (u8)letter;
+    if (l >= 0x4A) {
+        l -= 10;
+        buf[0x1A] = 0x82;
+        buf[0x1B] = 0x50;
+    }
+    l += 0xF;
+    buf[0x1C] = 0x82;
+    buf[0x1D] = l;
+    count = D_80041B3C;
+    w = (u16)count / 100;
+    buf[0x2A] = 0x82;
+    buf[0x2C] = 0x82;
+    buf[0x2E] = 0x82;
+    buf[0x2B] = w + 0x4F;
+    count -= w * 100;
+    w = (u16)count / 10;
+    count -= w * 10;
+    buf[0x2D] = w + 0x4F;
+    buf[0x2F] = count + 0x4F;
+    func_8002A470((char *)D_8017E5A0, (char *)D_80031BD4);
+    for (k = 0; ; k += 2) {
+        if (k >= 0x10 || D_8017E5A0[k] == 0x3E) {
+            break;
+        }
+        if (D_8017E5A0[k] == 0x84 && (u8)(D_8017E5A0[k + 1] + 0x61) < 10) {
+            D_8017E5A0[k] = 0x81;
+            D_8017E5A0[k + 1] = 0xA6;
+        }
+    }
+    for (k = 0; k < 0x10; k++) {
+        if (D_8017E5A0[k] == 0x3E) {
+            break;
+        }
+        (buf + k)[0x32] = D_8017E5A0[k];
+    }
+    snprintf(name, sizeof(name), "BASCUS-94182%c", letter);
+    if (Host_CardWriteAtomic(slot, name, buf, 0xE80)) {
+        Host_AchSaveToSlot(slot, letter);
+        printf("[autosave] saved S%d-%c (%s)\n", slot + 1, letter, reason ? reason : "auto");
+        fflush(stdout);
+    }
+}
+#endif
 
 /* Loads save `part` from the card in `slot` (0 or 1): returns nothing when the card is not ready (func_800684A0), 0 when
    the file will not open, read or checksum (three tries each), else copies the saved garage, colours, settings and
@@ -27017,6 +27136,9 @@ void func_8009B414(void) {
         m = func_8009C5C0((s8)m);
         if ((s8)m == 0x30 && (D_80041B78 & 2) && D_80041B14_s != 0) {
             if (D_80039D21 == 0) {
+#ifdef AC_NATIVE
+                ac1_autosave_now("ending");
+#endif
                 func_80050804(4, 0);
                 func_80050804(4, 1);
                 func_80050804(4, 4);
@@ -27036,6 +27158,9 @@ void func_8009B414(void) {
         while (func_800517C8() != 0) {
         }
         func_8004DCC0();
+#ifdef AC_NATIVE
+        ac1_autosave_now("mission");
+#endif
     }
 loop:
     while (D_801A2560 == 0) {
@@ -33068,7 +33193,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
 #define AC1_OPT_GFX_COUNT 10
-#define AC1_OPT_GAME_COUNT 15
+#define AC1_OPT_GAME_COUNT 16
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
 static u8 s_opt_sel;
@@ -33148,6 +33273,7 @@ static const char *ac1_opt_row_label(int row) {
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
         "PORTABLE MODE",
+        "AUTOSAVE",
         "HUMAN PLUS FX",
         "PRESET ANALOG",
         "PRESET ORIGINAL",
@@ -33184,6 +33310,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
         "Store data next to binary.>",
+        "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
         "Apply twin-stick analog preset.>",
         "Apply original PS1 preset.>",
@@ -33191,7 +33318,7 @@ static const char *ac1_opt_row_desc(int row) {
     if (s_opt_page_kind == 0) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
     }
-    if (row == 12 && !Host_AchHasActiveSave()) {
+    if (row == 13 && !Host_AchHasActiveSave()) {
         return "Load or start a save first.>";
     }
     return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
@@ -33273,14 +33400,17 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
             return;
         case 12:
+            ac1_opt_copy_str(out, out_sz, c->autosave ? "ON" : "OFF");
+            return;
+        case 13:
             if (!Host_AchHasActiveSave()) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
             }
             return;
-        case 13:
         case 14:
+        case 15:
             ac1_opt_copy_str(out, out_sz, "APPLY");
             return;
         }
@@ -33387,16 +33517,19 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         s_opt_dirty = 0;
         return 1;
     case 12:
+        c->autosave = !c->autosave;
+        break;
+    case 13:
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
-    case 13:
+    case 14:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(1);
         s_title_opts_touched = 1;
         ac1_opt_set_desc("Analog preset applied.>");
         return 2;
-    case 14:
+    case 15:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(0);
         s_title_opts_touched = 1;

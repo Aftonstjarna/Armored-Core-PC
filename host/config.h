@@ -11,6 +11,9 @@
 #define AC_CHEAT_WEAK    (1u << 7)
 
 typedef struct {
+    /* System */
+    int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
+
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */
     int scale;         /* 1..8 (default 1) */
