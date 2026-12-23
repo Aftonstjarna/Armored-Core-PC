@@ -8,6 +8,14 @@
 
 /* Host interface shared by psyq/, backend/, and game code. */
 
+const char *Host_ExeDir(void);
+const char *Host_DataDir(void);
+int Host_IsPortable(void);
+void Host_SetPortable(int on);
+int Host_IsHeadless(void);
+void Host_PresentRgb32(const uint32_t *pixels, int w, int h);
+int Host_PollCutsceneSkip(void);
+
 void Host_DisplayOn(void);
 void Host_VBlank(void);
 unsigned long long Host_VBlankCount(void);

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "backend/pgxp.h"
 #include "backend/psxgpu.h"
@@ -37,6 +38,9 @@ static uint32_t g_irq_mmio[2];
 static int g_no_window;
 static int g_force_movies;
 static int g_fast;
+static int g_portable;
+static char g_exe_dir[1024];
+static int g_exe_dir_ready;
 static unsigned long long g_max_vblanks;
 static unsigned long long g_vblank_count;
 static Uint64 g_clock_t0;
@@ -65,6 +69,150 @@ static int ensure_frame_buf(size_t words) {
     g_frame_buf = next;
     g_frame_cap = words;
     return 1;
+}
+
+static int file_exists(const char *path) {
+    struct stat st;
+    return path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+const char *Host_ExeDir(void) {
+    if (!g_exe_dir_ready) {
+        char exe[1024];
+        ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+        if (len > 0) {
+            char *slash;
+            exe[len] = '\0';
+            slash = strrchr(exe, '/');
+            if (slash) {
+                slash[1] = '\0';
+                snprintf(g_exe_dir, sizeof(g_exe_dir), "%s", exe);
+            }
+        }
+        if (!g_exe_dir[0]) {
+            const char *base = SDL_GetBasePath();
+            if (base && base[0]) {
+                size_t n = strlen(base);
+                if (n >= sizeof(g_exe_dir) - 2) {
+                    n = sizeof(g_exe_dir) - 2;
+                }
+                memcpy(g_exe_dir, base, n);
+                if (n > 0 && g_exe_dir[n - 1] != '/' && g_exe_dir[n - 1] != '\\') {
+                    g_exe_dir[n++] = '/';
+                }
+                g_exe_dir[n] = '\0';
+            } else {
+                snprintf(g_exe_dir, sizeof(g_exe_dir), "./");
+            }
+        }
+        g_exe_dir_ready = 1;
+    }
+    return g_exe_dir;
+}
+
+const char *Host_DataDir(void) {
+    return g_portable ? Host_ExeDir() : Host_CardGetDir();
+}
+
+int Host_IsPortable(void) {
+    return g_portable;
+}
+
+void Host_SetPortable(int on) {
+    char marker[1200];
+    snprintf(marker, sizeof(marker), "%sportable.txt", Host_ExeDir());
+    if (on) {
+        char saves[1200];
+        FILE *fp = fopen(marker, "w");
+        if (fp) {
+            fprintf(fp, "Armored Core PC portable mode\n");
+            fclose(fp);
+        }
+        g_portable = 1;
+        snprintf(saves, sizeof(saves), "%ssaves/", Host_ExeDir());
+        SDL_CreateDirectory(saves);
+        Host_CardSetDir(saves);
+    } else {
+        remove(marker);
+        g_portable = 0;
+    }
+    Host_ConfigSave();
+}
+
+int Host_IsHeadless(void) {
+    return g_no_window;
+}
+
+void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
+    int rw = 0, rh = 0;
+    float target_ar, win_ar;
+    SDL_FRect dst;
+
+    if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0) {
+        return;
+    }
+    if (!g_texture || g_tex_w != w || g_tex_h != h) {
+        if (g_texture) {
+            SDL_DestroyTexture(g_texture);
+        }
+        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_XRGB8888,
+                                      SDL_TEXTUREACCESS_STREAMING, w, h);
+        g_tex_w = w;
+        g_tex_h = h;
+    }
+    if (!g_texture) {
+        return;
+    }
+    target_ar = (float)w / (float)h;
+    SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+    if (rw > 0 && rh > 0) {
+        win_ar = (float)rw / (float)rh;
+        if (win_ar > target_ar) {
+            dst.h = (float)rh;
+            dst.w = dst.h * target_ar;
+            dst.x = ((float)rw - dst.w) * 0.5f;
+            dst.y = 0.0f;
+        } else {
+            dst.w = (float)rw;
+            dst.h = dst.w / target_ar;
+            dst.x = 0.0f;
+            dst.y = ((float)rh - dst.h) * 0.5f;
+        }
+    } else {
+        dst.x = 0.0f;
+        dst.y = 0.0f;
+        dst.w = (float)w;
+        dst.h = (float)h;
+    }
+    SDL_UpdateTexture(g_texture, NULL, pixels, w * 4);
+    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
+    SDL_RenderClear(g_renderer);
+    SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
+    SDL_RenderPresent(g_renderer);
+}
+
+int Host_PollCutsceneSkip(void) {
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT) {
+            Host_Quit("window closed");
+        }
+        if (ev.type == SDL_EVENT_KEY_DOWN) {
+            SDL_Scancode sc = ev.key.scancode;
+            if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_RETURN ||
+                sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_SPACE) {
+                return 1;
+            }
+        }
+        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            SDL_GamepadButton btn = (SDL_GamepadButton)ev.gbutton.button;
+            if (btn == SDL_GAMEPAD_BUTTON_SOUTH || btn == SDL_GAMEPAD_BUTTON_EAST ||
+                btn == SDL_GAMEPAD_BUTTON_START || btn == SDL_GAMEPAD_BUTTON_GUIDE) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 void Host_ApplyWindowConfig(void) {
@@ -388,16 +536,40 @@ static int load_boot_exe(const char *assets_dir) {
 
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
+    const char *exe_dir = Host_ExeDir();
+    char exe_assets[1200];
+    char exe_assets_idx[1240];
+    char default_assets_idx[1200];
+    char portable_marker[1200];
+    char exe_settings[1200];
+    int has_save_dir = 0;
+    int force_portable = 0;
+    int assets_explicit = 0;
     AcConfig *cfg;
     int split_pads = 0;
     int i, nfiles;
 
-    /* First pass: pick up --save-dir before loading settings.ini so CLI flags override it. */
-    for (i = 1; i + 1 < argc; i++) {
-        if (strcmp(argv[i], "--save-dir") == 0) {
-            Host_CardSetDir(argv[i + 1]);
-            break;
+    /* First pass: pick up --save-dir and --portable before loading settings.ini. */
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
+            Host_CardSetDir(argv[++i]);
+            has_save_dir = 1;
+        } else if (strcmp(argv[i], "--portable") == 0) {
+            force_portable = 1;
         }
+    }
+    snprintf(portable_marker, sizeof(portable_marker), "%sportable.txt", exe_dir);
+    snprintf(exe_settings, sizeof(exe_settings), "%ssettings.ini", exe_dir);
+    if (force_portable || file_exists(portable_marker) || (!has_save_dir && file_exists(exe_settings))) {
+        g_portable = 1;
+        if (!has_save_dir) {
+            char portable_saves[1200];
+            snprintf(portable_saves, sizeof(portable_saves), "%ssaves/", exe_dir);
+            SDL_CreateDirectory(portable_saves);
+            Host_CardSetDir(portable_saves);
+        }
+        printf("[host] portable mode enabled (data=%s, saves=%s)\n", Host_DataDir(), Host_CardGetDir());
+        fflush(stdout);
     }
     Host_ConfigLoad();
     cfg = Host_Config();
@@ -405,11 +577,21 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
             assets_dir = argv[++i];
+            assets_explicit = 1;
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
+        } else if (strcmp(argv[i], "--portable") == 0) {
+            /* handled in first pass */
         } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
             snprintf(cfg->music_dir, sizeof(cfg->music_dir), "%s", argv[++i]);
             cfg->custom_music = 1;
+        } else if (strcmp(argv[i], "--custom-music") == 0) {
+            cfg->custom_music = 1;
+        } else if (strcmp(argv[i], "--cutscenes-dir") == 0 && i + 1 < argc) {
+            snprintf(cfg->cutscenes_dir, sizeof(cfg->cutscenes_dir), "%s", argv[++i]);
+            cfg->custom_cutscenes = 1;
+        } else if (strcmp(argv[i], "--custom-cutscenes") == 0) {
+            cfg->custom_cutscenes = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
@@ -489,8 +671,17 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--music-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
+        }
+    }
+
+    if (!assets_explicit) {
+        snprintf(default_assets_idx, sizeof(default_assets_idx), "%s/disc_index.txt", assets_dir);
+        snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
+        snprintf(exe_assets_idx, sizeof(exe_assets_idx), "%s/disc_index.txt", exe_assets);
+        if (!file_exists(default_assets_idx) && file_exists(exe_assets_idx)) {
+            assets_dir = exe_assets;
         }
     }
 

@@ -6,12 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "host/card.h"
 #include "host/config.h"
+#include "host/host.h"
 #include "host/music.h"
 
 #define MUSIC_RATE 44100
@@ -22,6 +24,7 @@
 static char g_music_dir[1024];
 static int g_dir_ready;
 static int g_custom_dir;
+static int g_companion_dir;
 
 /* Audio-verified mapping from AC1 XA slots to official OST track titles. */
 static const char *const k_slot_titles[MUSIC_SLOT_NEST + 1] = {
@@ -98,10 +101,23 @@ static size_t g_pcm_frames;
 static size_t g_pcm_pos;
 static char g_last_path[1200];
 
+static int dir_exists(const char *path) {
+    struct stat st;
+    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static void ensure_dir_path(void) {
     if (!g_dir_ready) {
-        const char *base = Host_CardGetDir();
-        snprintf(g_music_dir, sizeof(g_music_dir), "%smusic/", base ? base : "");
+        char exe_music[1152];
+        snprintf(exe_music, sizeof(exe_music), "%smusic", Host_ExeDir());
+        if (Host_IsPortable() || dir_exists(exe_music)) {
+            snprintf(g_music_dir, sizeof(g_music_dir), "%smusic/", Host_ExeDir());
+            g_companion_dir = 1;
+        } else {
+            const char *base = Host_CardGetDir();
+            snprintf(g_music_dir, sizeof(g_music_dir), "%smusic/", base ? base : "");
+            g_companion_dir = 0;
+        }
         g_dir_ready = 1;
     }
 }
@@ -395,6 +411,7 @@ void Host_MusicSetDir(const char *dir) {
     size_t n;
     if (!dir || !dir[0]) {
         g_custom_dir = 0;
+        g_companion_dir = 0;
         g_dir_ready = 0;
         return;
     }
@@ -408,6 +425,7 @@ void Host_MusicSetDir(const char *dir) {
     }
     g_music_dir[n] = '\0';
     g_custom_dir = 1;
+    g_companion_dir = 0;
     g_dir_ready = 1;
 }
 
@@ -424,7 +442,7 @@ void Host_MusicRefresh(void) {
 void Host_MusicInit(void) {
     ensure_dir_path();
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
-    if (Host_Config()->custom_music && !g_custom_dir) {
+    if (Host_Config()->custom_music && !g_custom_dir && !g_companion_dir) {
         char tracks_path[1200];
         FILE *fp;
         int s;

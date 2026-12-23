@@ -6,6 +6,8 @@
 void Host_AudioOpen(int no_window);
 void Host_AudioFeed(void);
 void Host_AudioClose(void);
+void Host_AudioClear(void);
+void Host_AudioPushPcm(const int16_t *stereo, int frames);
 void Host_AudioSetMasterVolume(int pct);
 void Host_AudioPlayChime(void);
 

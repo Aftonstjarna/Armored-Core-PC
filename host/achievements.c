@@ -5,6 +5,7 @@
 #include "host/audio.h"
 #include "host/card.h"
 #include "host/cheats.h"
+#include "host/host.h"
 #include "host/overlay.h"
 
 typedef struct {
@@ -44,7 +45,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
 static uint8_t g_unlocked[AC_ACH_COUNT];
 
 static void ach_path(char *out, size_t out_sz) {
-    const char *dir = Host_CardGetDir();
+    const char *dir = Host_DataDir();
     snprintf(out, out_sz, "%sachievements.txt", dir ? dir : "");
 }
 

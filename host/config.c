@@ -37,6 +37,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->fullscreen = 0;
     c->vsync = 1;
     c->skip_fmvs = 0;
+    c->custom_cutscenes = 0;
 
     c->camera_step = 0;
     c->deadzone_pct = 10;
@@ -64,7 +65,7 @@ AcConfig *Host_Config(void) {
 }
 
 static void config_path(char *out, size_t out_sz) {
-    const char *dir = Host_CardGetDir();
+    const char *dir = Host_DataDir();
     snprintf(out, out_sz, "%ssettings.ini", dir ? dir : "");
 }
 
@@ -78,7 +79,7 @@ static void trim_line(char *s) {
 int Host_ConfigLoad(void) {
     AcConfig *c = Host_Config();
     char path[1200];
-    char line[256];
+    char line[1024];
     FILE *fp;
 
     Host_ConfigDefaults(c);
@@ -117,6 +118,10 @@ int Host_ConfigLoad(void) {
         else if (strcmp(key, "fullscreen") == 0)    c->fullscreen = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "vsync") == 0)         c->vsync = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "skip_fmvs") == 0)     c->skip_fmvs = clamp_int(atoi(val), 0, 1);
+        else if (strcmp(key, "custom_cutscenes") == 0) c->custom_cutscenes = clamp_int(atoi(val), 0, 1);
+        else if (strcmp(key, "cutscenes_dir") == 0) {
+            snprintf(c->cutscenes_dir, sizeof(c->cutscenes_dir), "%s", val);
+        }
         else if (strcmp(key, "camera_step") == 0)   c->camera_step = clamp_int(atoi(val), 0, 4);
         else if (strcmp(key, "deadzone_pct") == 0)  c->deadzone_pct = clamp_int(atoi(val), 0, 50);
         else if (strcmp(key, "analog_curve") == 0)  c->analog_curve = clamp_int(atoi(val), 0, 1);
@@ -165,6 +170,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "fullscreen=%d\n", c->fullscreen ? 1 : 0);
     fprintf(fp, "vsync=%d\n", c->vsync ? 1 : 0);
     fprintf(fp, "skip_fmvs=%d\n", c->skip_fmvs ? 1 : 0);
+    fprintf(fp, "custom_cutscenes=%d\n", c->custom_cutscenes ? 1 : 0);
+    fprintf(fp, "cutscenes_dir=%s\n", c->cutscenes_dir);
     fprintf(fp, "camera_step=%d\n", clamp_int(c->camera_step, 0, 4));
     fprintf(fp, "deadzone_pct=%d\n", clamp_int(c->deadzone_pct, 0, 50));
     fprintf(fp, "analog_curve=%d\n", c->analog_curve ? 1 : 0);

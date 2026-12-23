@@ -112,6 +112,7 @@ add_library(ac_host STATIC
     host/card.c
     host/cheats.c
     host/config.c
+    host/cutscene.c
     host/host.c
     host/input.c
     host/interp.c

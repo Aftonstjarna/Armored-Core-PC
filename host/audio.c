@@ -169,3 +169,35 @@ void Host_AudioClose(void) {
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
+
+void Host_AudioClear(void) {
+    if (g_stream) {
+        SDL_ClearAudioStream(g_stream);
+    }
+}
+
+void Host_AudioPushPcm(const int16_t *stereo, int frames) {
+    int offset = 0;
+    if (!g_stream || !stereo || frames <= 0) {
+        return;
+    }
+    while (offset < frames) {
+        int chunk = frames - offset;
+        int vol = g_master_vol;
+        if (chunk > 1024) {
+            chunk = 1024;
+        }
+        if (vol < 100) {
+            int i;
+            int samples = chunk * 2;
+            const int16_t *src = stereo + (size_t)offset * 2u;
+            for (i = 0; i < samples; i++) {
+                g_mixbuf[i] = (int16_t)(((int)src[i] * vol) / 100);
+            }
+            SDL_PutAudioStreamData(g_stream, g_mixbuf, chunk * FRAME_BYTES);
+        } else {
+            SDL_PutAudioStreamData(g_stream, stereo + (size_t)offset * 2u, chunk * FRAME_BYTES);
+        }
+        offset += chunk;
+    }
+}

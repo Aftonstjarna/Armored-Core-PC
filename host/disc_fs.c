@@ -226,6 +226,13 @@ int Host_PakFileAt(int lba, int *sectors_out) {
     return -1;
 }
 
+const char *Host_PakFilePath(int file_id) {
+    if (file_id < 0 || file_id >= g_count) {
+        return NULL;
+    }
+    return g_entries[file_id].rel_path;
+}
+
 static FILE *open_cached(int file_id) {
     int i;
     int lru = 0;

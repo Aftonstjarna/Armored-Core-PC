@@ -21,7 +21,9 @@ typedef struct {
     int smooth_60fps;  /* 0/1 (default 1) */
     int fullscreen;    /* 0/1 (default 0) */
     int vsync;         /* 0/1 (default 1) */
-    int skip_fmvs;     /* 0/1 (default 0) */
+    int skip_fmvs;         /* 0/1 (default 0) */
+    int custom_cutscenes;  /* 0/1 (default 0) */
+    char cutscenes_dir[512]; /* empty = companion <exe_dir>/cutscenes/ or <save_dir>/cutscenes/ */
 
     /* Camera & Input */
     int camera_step;   /* 0..4 -> 100/125/150/175/200% (default 0) */

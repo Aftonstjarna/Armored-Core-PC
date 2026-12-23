@@ -135,8 +135,8 @@ static int g_toast_timer;
 
 static int tab_row_count(int tab) {
     switch (tab) {
-    case 0: return 3;  /* Resume, Save Settings, Quit Game */
-    case 1: return 11; /* Resolution..Chase Camera */
+    case 0: return 4;  /* Resume, Portable Mode, Save Settings, Quit Game */
+    case 1: return 12; /* Resolution..Custom Cutscenes, Chase Camera */
     case 2: return 4;  /* Deadzone, Curve, Preset Analog, Preset Original */
     case 3: return 7;  /* Local IP, TCP Port, Host IP, Host, Join, Disconnect, Status */
     case 4: return 6;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop, Music Folder */
@@ -256,6 +256,12 @@ static void begin_edit(int mode) {
 
 static void adjust_row(int delta) {
     AcConfig *c = Host_Config();
+    if (g_tab == 0 && g_row == 1) {
+        Host_SetPortable(!Host_IsPortable());
+        g_dirty = 0;
+        Host_OverlayToast("Portable Mode", Host_IsPortable() ? "Enabled" : "Disabled");
+        return;
+    }
     if (g_tab == 1) {
         switch (g_row) {
         case 0: adjust_scale(delta); return;
@@ -272,7 +278,8 @@ static void adjust_row(int delta) {
         case 7: c->fullscreen = !c->fullscreen; break;
         case 8: c->vsync = !c->vsync; break;
         case 9: c->skip_fmvs = !c->skip_fmvs; break;
-        case 10: c->camera_step = (c->camera_step + delta + 5) % 5; break;
+        case 10: c->custom_cutscenes = !c->custom_cutscenes; break;
+        case 11: c->camera_step = (c->camera_step + delta + 5) % 5; break;
         default: return;
         }
         g_dirty = 1;
@@ -331,10 +338,14 @@ static void activate_row(void) {
         if (g_row == 0) {
             Host_OverlayClose();
         } else if (g_row == 1) {
+            Host_SetPortable(!Host_IsPortable());
+            g_dirty = 0;
+            Host_OverlayToast("Portable Mode", Host_IsPortable() ? "Enabled" : "Disabled");
+        } else if (g_row == 2) {
             Host_ConfigSave();
             g_dirty = 0;
             Host_OverlayToast("Settings Saved", "Saved to settings.ini");
-        } else if (g_row == 2) {
+        } else if (g_row == 3) {
             if (g_dirty) {
                 Host_ConfigSave();
                 g_dirty = 0;
@@ -581,7 +592,8 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
     switch (tab) {
     case 0:
         if (row == 0) { snprintf(label, lsz, "Resume"); snprintf(val, vsz, ""); }
-        else if (row == 1) { snprintf(label, lsz, "Save Settings"); snprintf(val, vsz, g_dirty ? "*" : ""); }
+        else if (row == 1) { snprintf(label, lsz, "Portable Mode"); snprintf(val, vsz, Host_IsPortable() ? "On" : "Off"); }
+        else if (row == 2) { snprintf(label, lsz, "Save Settings"); snprintf(val, vsz, g_dirty ? "*" : ""); }
         else { snprintf(label, lsz, "Quit Game"); snprintf(val, vsz, ""); }
         break;
     case 1:
@@ -596,7 +608,8 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
         case 7: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
         case 8: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
         case 9: snprintf(label, lsz, "Skip FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
-        case 10: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
+        case 10: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
+        case 11: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
         }
         break;
     case 2:

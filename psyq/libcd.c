@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "backend/xadec.h"
+#include "host/cutscene.h"
 #include "host/host.h"
 #include "host/music.h"
 #include "libapi.h"
@@ -504,7 +505,33 @@ static u_long st_header[8];
 int CdRead2(int mode) {
     PSYQ_LOG("0x%X", mode);
     if (Host_MoviesOn() && st_ring != 0) {
+        const char *pak_path;
         st_file = Host_PakFileAt(st_lba, &st_secs);
+        pak_path = Host_PakFilePath(st_file);
+        if (pak_path && pak_path[0]) {
+            char stem[128];
+            const char *base = strrchr(pak_path, '/');
+            const char *bslash = strrchr(pak_path, '\\');
+            const char *dot;
+            size_t len;
+            if (bslash && (!base || bslash > base)) {
+                base = bslash;
+            }
+            base = base ? (base + 1) : pak_path;
+            dot = strrchr(base, '.');
+            len = dot ? (size_t)(dot - base) : strlen(base);
+            if (len >= sizeof(stem)) {
+                len = sizeof(stem) - 1;
+            }
+            memcpy(stem, base, len);
+            stem[len] = '\0';
+            if (Host_CutscenePlay(stem)) {
+                st_on = 0;
+                st_end = 0x7FFFFFFF;
+                xs_stop("custom cutscene");
+                return 1;
+            }
+        }
         st_on = st_file >= 0;
         st_pos = 0;
         st_frames = 0;
