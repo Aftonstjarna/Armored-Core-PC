@@ -5,8 +5,16 @@
 #include "host/interp.h"
 #include "psyq/libgte.h"
 
+int Host_InterpMode(void) {
+    int mode = Host_Config()->framerate;
+    if (mode < 0 || mode >= AC_FPS_COUNT) {
+        return AC_FPS_60;
+    }
+    return mode;
+}
+
 int Host_InterpIsEnabled(void) {
-    return Host_Config()->smooth_60fps != 0;
+    return Host_InterpMode() != AC_FPS_ORIGINAL;
 }
 
 int16_t Ac1Interp_LerpS16(int16_t a, int16_t b, int num, int den) {

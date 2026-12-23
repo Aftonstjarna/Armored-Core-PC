@@ -10,6 +10,15 @@
 #define AC_CHEAT_TIME    (1u << 6)
 #define AC_CHEAT_WEAK    (1u << 7)
 
+enum {
+    AC_FPS_ORIGINAL = 0,
+    AC_FPS_30       = 1,
+    AC_FPS_60       = 2,
+    AC_FPS_120      = 3,
+    AC_FPS_UNLOCKED = 4,
+    AC_FPS_COUNT    = 5
+};
+
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
@@ -22,8 +31,7 @@ typedef struct {
     int pgxp;          /* 0/1 (default 1) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
-    int lock_30fps;    /* 0/1 (default 0) */
-    int smooth_60fps;  /* 0/1 (default 1) */
+    int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */
     int fullscreen;    /* 0/1 (default 0) */
     int vsync;         /* 0/1 (default 1) */
     int skip_startup_fmvs; /* 0/1 (default 0) */

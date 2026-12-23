@@ -196,6 +196,7 @@ typedef struct Ac1InterpState {
     Ac1InterpSnap curr;
 } Ac1InterpState;
 
+int Host_InterpMode(void);
 int Host_InterpIsEnabled(void);
 int16_t Ac1Interp_LerpS16(int16_t a, int16_t b, int num, int den);
 int16_t Ac1Interp_LerpAngle12(int16_t a, int16_t b, int num, int den);

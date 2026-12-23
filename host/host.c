@@ -487,7 +487,7 @@ static void present_frame(void) {
     if (!g_renderer) {
         return;
     }
-    if (c->lock_30fps && !c->smooth_60fps && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
+    if (c->framerate == AC_FPS_30 && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
         return;
     }
     if (PsxHd_Gpu()) {
@@ -601,15 +601,21 @@ static void present_frame(void) {
     }
 }
 
-void Host_VBlank(void) {
-    int i;
-    if (!g_fast) {
-        Uint64 target = g_clock_t0 + (g_vblank_count + 1ULL) * VBLANK_PERIOD_NS;
-        Uint64 now = SDL_GetTicksNS();
-        if (target > now) {
-            SDL_DelayNS(target - now);
-        }
-    }
+typedef struct {
+    int active;
+    int fast_mode;
+    int max_subs;
+    int sub_count;
+    unsigned long long start_vb;
+    Uint64 tick_t0_ns;
+    Uint64 tick_end_ns;
+    Uint64 step_ns;
+    Uint64 next_slot_ns;
+} HostSubframeState;
+
+static HostSubframeState g_sftk;
+
+static void host_vblank_tick_core(void) {
     g_vblank_count++;
     Host_OverlayTick();
     if (g_overlay_at_tab >= 0 && g_vblank_count == g_overlay_at_vb) {
@@ -618,6 +624,161 @@ void Host_VBlank(void) {
     Host_SioPoll(0);
     Psyq_VBlank();
     Host_AudioFeed();
+}
+
+static void host_vblank_post(void) {
+    int i;
+    if (g_shot_dir && g_shot_count > 0) {
+        for (i = 0; i < g_shot_count; i++) {
+            if (g_shot_at[i] == g_vblank_count) {
+                char tag[64];
+                snprintf(tag, sizeof(tag), "shot_%04llu", g_vblank_count);
+                Host_SaveShot(g_shot_dir, tag);
+            }
+        }
+    }
+    if (g_max_vblanks > 0 && g_vblank_count >= g_max_vblanks) {
+        Host_Quit("reached --vblanks");
+    }
+}
+
+void Host_SubframeBegin(int fps_mode) {
+    g_sftk.active = 1;
+    g_sftk.start_vb = g_vblank_count;
+    g_sftk.sub_count = 0;
+    g_sftk.fast_mode = (g_no_window || g_fast) ? 1 : 0;
+    if (g_sftk.fast_mode) {
+        g_sftk.max_subs = 5;
+        g_sftk.step_ns = 0;
+        g_sftk.next_slot_ns = 0;
+        g_sftk.tick_t0_ns = 0;
+        g_sftk.tick_end_ns = 0;
+        return;
+    }
+    {
+        Uint64 now = SDL_GetTicksNS();
+        Uint64 tick_t0 = g_clock_t0 + g_vblank_count * VBLANK_PERIOD_NS;
+        if (now > tick_t0 + 2ULL * VBLANK_PERIOD_NS) {
+            Host_ResetVBlankClock();
+            tick_t0 = now;
+        }
+        g_sftk.tick_t0_ns = tick_t0;
+        g_sftk.tick_end_ns = tick_t0 + 3ULL * VBLANK_PERIOD_NS;
+        if (fps_mode == AC_FPS_120) {
+            g_sftk.step_ns = VBLANK_PERIOD_NS / 2ULL;
+            g_sftk.next_slot_ns = tick_t0 + g_sftk.step_ns;
+            g_sftk.max_subs = 5;
+        } else {
+            g_sftk.step_ns = 0;
+            g_sftk.next_slot_ns = 0;
+            g_sftk.max_subs = 63;
+        }
+    }
+}
+
+int Host_SubframeNext(int *out_num, int *out_den) {
+    Uint64 now, dur;
+    int num;
+
+    if (!g_sftk.active || g_sftk.sub_count >= g_sftk.max_subs) {
+        return 0;
+    }
+    if (g_sftk.fast_mode) {
+        *out_num = g_sftk.sub_count + 1;
+        *out_den = g_sftk.max_subs + 1;
+        g_sftk.sub_count++;
+        return 1;
+    }
+    now = SDL_GetTicksNS();
+    if (now >= g_sftk.tick_end_ns) {
+        return 0;
+    }
+    dur = g_sftk.tick_end_ns - g_sftk.tick_t0_ns;
+    if (dur == 0) {
+        return 0;
+    }
+    if (g_sftk.step_ns > 0) {
+        Uint64 slot = g_sftk.next_slot_ns;
+        while (slot < now) {
+            slot += g_sftk.step_ns;
+        }
+        if (slot >= g_sftk.tick_end_ns) {
+            return 0;
+        }
+        g_sftk.next_slot_ns = slot;
+        num = (int)(((slot - g_sftk.tick_t0_ns) * 1024ULL) / dur);
+    } else {
+        Uint64 elapsed = (now > g_sftk.tick_t0_ns) ? (now - g_sftk.tick_t0_ns) : 0;
+        num = (int)((elapsed * 1024ULL) / dur);
+    }
+    if (num < 1) {
+        num = 1;
+    }
+    if (num > 1023) {
+        num = 1023;
+    }
+    *out_num = num;
+    *out_den = 1024;
+    g_sftk.sub_count++;
+    return 1;
+}
+
+void Host_SubframeSync(void) {
+    Uint64 now;
+
+    if (g_sftk.fast_mode) {
+        if (g_sftk.sub_count == 2 || g_sftk.sub_count == 4) {
+            host_vblank_tick_core();
+            host_vblank_post();
+        }
+        return;
+    }
+    if (g_sftk.step_ns > 0) {
+        now = SDL_GetTicksNS();
+        if (g_sftk.next_slot_ns > now) {
+            SDL_DelayNS(g_sftk.next_slot_ns - now);
+        }
+    }
+    now = SDL_GetTicksNS();
+    while (g_vblank_count < g_sftk.start_vb + 2ULL &&
+           now >= g_clock_t0 + (g_vblank_count + 1ULL) * VBLANK_PERIOD_NS) {
+        host_vblank_tick_core();
+        host_vblank_post();
+    }
+    pump_events();
+    present_frame();
+    if (!g_no_window && Host_OverlayIsOpen()) {
+        while (!g_no_window && Host_OverlayIsOpen()) {
+            pump_events();
+            Host_SioPoll(0);
+            present_frame();
+            SDL_DelayNS(VBLANK_PERIOD_NS);
+        }
+        Host_ResetVBlankClock();
+        g_sftk.tick_end_ns = SDL_GetTicksNS();
+        g_sftk.sub_count = g_sftk.max_subs;
+    } else if (g_sftk.step_ns > 0) {
+        g_sftk.next_slot_ns += g_sftk.step_ns;
+    }
+}
+
+void Host_SubframeFinish(void) {
+    while (g_vblank_count < g_sftk.start_vb + 2ULL) {
+        host_vblank_tick_core();
+        host_vblank_post();
+    }
+    g_sftk.active = 0;
+}
+
+void Host_VBlank(void) {
+    if (!g_fast) {
+        Uint64 target = g_clock_t0 + (g_vblank_count + 1ULL) * VBLANK_PERIOD_NS;
+        Uint64 now = SDL_GetTicksNS();
+        if (target > now) {
+            SDL_DelayNS(target - now);
+        }
+    }
+    host_vblank_tick_core();
     pump_events();
     present_frame();
 
@@ -631,18 +792,7 @@ void Host_VBlank(void) {
         Host_ResetVBlankClock();
     }
 
-    if (g_shot_dir && g_shot_count > 0) {
-        for (i = 0; i < g_shot_count; i++) {
-            if (g_shot_at[i] == g_vblank_count) {
-                char tag[64];
-                snprintf(tag, sizeof(tag), "shot_%04llu", g_vblank_count);
-                Host_SaveShot(g_shot_dir, tag);
-            }
-        }
-    }
-    if (g_max_vblanks > 0 && g_vblank_count >= g_max_vblanks) {
-        Host_Quit("reached --vblanks");
-    }
+    host_vblank_post();
 }
 
 static uint32_t read_le32(const uint8_t *p) {
@@ -859,12 +1009,28 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--scanlines") == 0 && i + 1 < argc) {
             int sl = atoi(argv[++i]);
             cfg->scanlines = sl < 0 ? 0 : (sl > 3 ? 3 : sl);
+        } else if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+            const char *fv = argv[++i];
+            if (strcmp(fv, "original") == 0 || strcmp(fv, "0") == 0) {
+                cfg->framerate = AC_FPS_ORIGINAL;
+            } else if (strcmp(fv, "30") == 0 || strcmp(fv, "1") == 0) {
+                cfg->framerate = AC_FPS_30;
+            } else if (strcmp(fv, "60") == 0 || strcmp(fv, "2") == 0) {
+                cfg->framerate = AC_FPS_60;
+            } else if (strcmp(fv, "120") == 0 || strcmp(fv, "3") == 0) {
+                cfg->framerate = AC_FPS_120;
+            } else if (strcmp(fv, "unlocked") == 0 || strcmp(fv, "4") == 0) {
+                cfg->framerate = AC_FPS_UNLOCKED;
+            } else {
+                fprintf(stderr, "[host] invalid --fps value (expected original, 30, 60, 120, or unlocked): %s\n", fv);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--lock-30fps") == 0) {
-            cfg->lock_30fps = 1;
+            cfg->framerate = AC_FPS_30;
         } else if (strcmp(argv[i], "--smooth-60") == 0) {
-            cfg->smooth_60fps = 1;
+            cfg->framerate = AC_FPS_60;
         } else if (strcmp(argv[i], "--no-smooth-60") == 0) {
-            cfg->smooth_60fps = 0;
+            cfg->framerate = AC_FPS_ORIGINAL;
         } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
             if (v <= 4 && v >= 0) cfg->camera_step = v;
@@ -915,7 +1081,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

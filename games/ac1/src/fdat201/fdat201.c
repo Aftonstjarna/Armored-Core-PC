@@ -33192,7 +33192,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_GFX_COUNT 11
+#define AC1_OPT_GFX_COUNT 10
 #define AC1_OPT_GAME_COUNT 16
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
@@ -33256,8 +33256,7 @@ static const char *ac1_opt_row_label(int row) {
         "PGXP GEOMETRY",
         "SHARPENING",
         "SCANLINES",
-        "60FPS SMOOTH",
-        "LOCK 30FPS",
+        "FRAMERATE",
         "FULLSCREEN",
         "VSYNC",
     };
@@ -33294,8 +33293,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Reduce 3D wobble and jitter.>",
         "3D unsharp mask strength.>",
         "CRT scanline darkening filter.>",
-        "Interpolate 3D motion to 60 FPS.>",
-        "Cap frame rate to 30 FPS.>",
+        "Target frame rate for 3D play.>",
         "Toggle fullscreen window.>",
         "Sync frames with display.>",
     };
@@ -33328,6 +33326,7 @@ static const char *ac1_opt_row_desc(int row) {
 
 static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_filter[3] = { "NEAREST", "PIXEL ART", "LINEAR" };
+    static const char *const k_fps[5] = { "ORIGINAL", "30 FPS", "60 FPS", "120 FPS", "UNLOCKED" };
     static const char *const k_scan[4] = { "OFF", "LIGHT", "MEDIUM", "STRONG" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
@@ -33355,15 +33354,12 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
             return;
         case 7:
-            ac1_opt_copy_str(out, out_sz, c->smooth_60fps ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, k_fps[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]);
             return;
         case 8:
-            ac1_opt_copy_str(out, out_sz, c->lock_30fps ? "ON" : "OFF");
-            return;
-        case 9:
             ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
             return;
-        case 10:
+        case 9:
             ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
             return;
         }
@@ -33489,10 +33485,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             if (c->sharpen > 100) c->sharpen = 100;
             break;
         case 6: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 7: c->smooth_60fps = !c->smooth_60fps; break;
-        case 8: c->lock_30fps = !c->lock_30fps; break;
-        case 9: c->fullscreen = !c->fullscreen; break;
-        case 10: c->vsync = !c->vsync; break;
+        case 7: c->framerate = (c->framerate + delta + 5) % 5; break;
+        case 8: c->fullscreen = !c->fullscreen; break;
+        case 9: c->vsync = !c->vsync; break;
         default: return 0;
         }
         s_opt_dirty = 1;

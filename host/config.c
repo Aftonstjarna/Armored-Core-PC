@@ -28,8 +28,7 @@ enum {
     CFG_KEY_PGXP,
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
-    CFG_KEY_SMOOTH_60FPS,
-    CFG_KEY_LOCK_30FPS,
+    CFG_KEY_FRAMERATE,
     CFG_KEY_FULLSCREEN,
     CFG_KEY_VSYNC,
     CFG_KEY_SKIP_STARTUP_FMVS,
@@ -93,8 +92,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->pgxp = 1;
     c->sharpen = 0;
     c->scanlines = 0;
-    c->lock_30fps = 0;
-    c->smooth_60fps = 1;
+    c->framerate = AC_FPS_60;
     c->fullscreen = 0;
     c->vsync = 1;
     c->skip_startup_fmvs = 0;
@@ -145,6 +143,8 @@ int Host_ConfigLoad(void) {
     char line[1024];
     FILE *fp;
     uint64_t seen = 0;
+    int legacy_smooth = -1;
+    int legacy_lock30 = -1;
 
     Host_ConfigDefaults(c);
     config_path(path, sizeof(path));
@@ -199,12 +199,13 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "scanlines") == 0) {
             c->scanlines = clamp_int(atoi(val), 0, 3);
             seen |= 1ULL << CFG_KEY_SCANLINES;
+        } else if (strcmp(key, "framerate") == 0) {
+            c->framerate = clamp_int(atoi(val), 0, AC_FPS_COUNT - 1);
+            seen |= 1ULL << CFG_KEY_FRAMERATE;
         } else if (strcmp(key, "smooth_60fps") == 0) {
-            c->smooth_60fps = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_SMOOTH_60FPS;
+            legacy_smooth = atoi(val) != 0;
         } else if (strcmp(key, "lock_30fps") == 0) {
-            c->lock_30fps = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_LOCK_30FPS;
+            legacy_lock30 = atoi(val) != 0;
         } else if (strcmp(key, "fullscreen") == 0) {
             c->fullscreen = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_FULLSCREEN;
@@ -292,6 +293,13 @@ int Host_ConfigLoad(void) {
         }
     }
     fclose(fp);
+    if (!(seen & (1ULL << CFG_KEY_FRAMERATE))) {
+        if (legacy_smooth == 1) {
+            c->framerate = AC_FPS_60;
+        } else if (legacy_smooth == 0) {
+            c->framerate = (legacy_lock30 == 1) ? AC_FPS_30 : AC_FPS_ORIGINAL;
+        }
+    }
     g_needs_write = ((seen & CFG_ALL_KEYS_MASK) != CFG_ALL_KEYS_MASK);
     printf("[config] loaded %s (scale=%d wide=%d pgxp=%d cam=%d dz=%d)\n",
            path, c->scale, c->wide, c->pgxp, c->camera_step, c->deadzone_pct);
@@ -331,10 +339,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
     fprintf(fp, "# Scanlines: 0 = Off, 1 = Light, 2 = Medium, 3 = Strong\n");
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
-    fprintf(fp, "# 60 FPS transform interpolation (0/1)\n");
-    fprintf(fp, "smooth_60fps=%d\n", c->smooth_60fps ? 1 : 0);
-    fprintf(fp, "# Lock output to 30 FPS when smooth_60fps is 0 (0/1)\n");
-    fprintf(fp, "lock_30fps=%d\n", c->lock_30fps ? 1 : 0);
+    fprintf(fp, "# Frame rate: 0 = Original, 1 = 30 FPS, 2 = 60 FPS, 3 = 120 FPS, 4 = Unlocked\n");
+    fprintf(fp, "framerate=%d\n", clamp_int(c->framerate, 0, AC_FPS_COUNT - 1));
     fprintf(fp, "# Fullscreen window (0/1)\n");
     fprintf(fp, "fullscreen=%d\n", c->fullscreen ? 1 : 0);
     fprintf(fp, "# VSync (0/1)\n");
