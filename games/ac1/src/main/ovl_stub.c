@@ -92,21 +92,24 @@ void func_80016EF8(s32 chan) {
     DeliverEvent(0xF4000001ul, 4);
 }
 
-/* Mission overlay relocations: FDAT_000 (Raven Test) is compiled natively in Milestone 1C. */
+/* Mission overlay relocations for compiled mission scripts. */
 void Ac1_RelocateMission(u8 mission_id) {
     if (mission_id == 0) {
         Ac1_RelocateFdat000();
+    } else if (mission_id == 0x46) {
+        Ac1_RelocateFdat140();
     } else {
         printf("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
         fflush(stdout);
     }
 }
 
-/* Mode overlays: FDAT_202 (mode 0) + FDAT_000 (mission 0, Raven Test) are compiled in Milestone 1C. */
+/* Mode overlays: FDAT_202 (mode 0) runs compiled mission scripts (Raven Test and AC Test). */
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
-    if (mode == 0 && mission_id == 0) {
-        printf("[ac1] launching FDAT_202 (mission 0x%02X: Raven Test)\n", (unsigned)mission_id);
+    if (mode == 0 && (mission_id == 0 || mission_id == 0x46)) {
+        const char *name = (mission_id == 0x46) ? "AC Test" : "Raven Test";
+        printf("[ac1] launching FDAT_202 (mission 0x%02X: %s)\n", (unsigned)mission_id, name);
         fflush(stdout);
         Ac1_RelocateFdat202();
         return func_8004C340();

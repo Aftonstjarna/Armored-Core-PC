@@ -18,6 +18,7 @@ int psyq_open(const char *path, int flags);
 void Ac1_RelocateFdat201(void);
 void Ac1_RelocateFdat202(void);
 void Ac1_RelocateFdat000(void);
+void Ac1_RelocateFdat140(void);
 void Ac1_RelocateMission(u8 mission_id);
 s32 func_8004C340(void);
 s32 Ac1_RunModeOverlay(s32 mode);

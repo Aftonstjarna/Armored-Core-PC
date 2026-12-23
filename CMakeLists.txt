@@ -128,10 +128,12 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat201.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat000.h
+    ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat140.h
     ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat201/fdat201.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat202/fdat202.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat000/fdat000.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat140/fdat140.c
 )
 add_custom_command(
     OUTPUT ${AC1_RAM_SYMS_LD}
@@ -144,7 +146,7 @@ add_custom_command(
 )
 add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_LD})
 
-# AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_000) compiled natively against psyq/ + host/.
+# AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_000 + FDAT_140) compiled natively against psyq/ + host/.
 add_executable(ac1
     games/ac1/src/main/1664.c
     games/ac1/src/main/ovl_stub.c
@@ -154,6 +156,8 @@ add_executable(ac1
     games/ac1/src/fdat202/fdat202_relocs.c
     games/ac1/src/fdat000/fdat000.c
     games/ac1/src/fdat000/fdat000_relocs.c
+    games/ac1/src/fdat140/fdat140.c
+    games/ac1/src/fdat140/fdat140_relocs.c
 )
 set_source_files_properties(
     games/ac1/src/fdat202/fdat202.c
@@ -161,6 +165,11 @@ set_source_files_properties(
     games/ac1/src/fdat000/fdat000.c
     games/ac1/src/fdat000/fdat000_relocs.c
     PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h"
+)
+set_source_files_properties(
+    games/ac1/src/fdat140/fdat140.c
+    games/ac1/src/fdat140/fdat140_relocs.c
+    PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat140_rename.h"
 )
 add_dependencies(ac1 ac1_ram_syms)
 target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
