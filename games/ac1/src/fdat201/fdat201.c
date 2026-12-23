@@ -32937,6 +32937,7 @@ Obj800B04BC *func_800B04BC(Obj8004DEB0 *arg0, void (*arg1)()) {
  * (D_800BDE18) beside the action's name, DEFAULT and EXIT, actions sharing a button in colour 0xD; then the cursor
  * (func_800B1980) and on to func_800B0CF0. */
 #ifdef AC_NATIVE
+static u32 s_lstick_prev = 0;
 static u32 s_rstick_prev = 0;
 
 static const SprDesc201 s_rstick_desc[4] = {
@@ -32946,9 +32947,39 @@ static const SprDesc201 s_rstick_desc[4] = {
     { { 0xB0, 0x80, 0x3817, 16, 16 }, 0x4A }, /* R Right */
 };
 
-static void ac1_upload_rstick_icons(void) {
+static const SprDesc201 s_lstick_desc[4] = {
+    { { 0x80, 0x90, 0x3817, 16, 16 }, 0x4A }, /* L Up */
+    { { 0x90, 0x90, 0x3817, 16, 16 }, 0x4A }, /* L Down */
+    { { 0xA0, 0x90, 0x3817, 16, 16 }, 0x4A }, /* L Left */
+    { { 0xB0, 0x90, 0x3817, 16, 16 }, 0x4A }, /* L Right */
+};
+
+static void ac1_upload_glyph_row(const char *const glyphs[4][16], s16 vram_y) {
+    u16 buf[16 * 16];
+    RECT rect = { 672, vram_y, 16, 16 };
+    int g, y, x;
+
+    for (y = 0; y < 16; y++) {
+        for (g = 0; g < 4; g++) {
+            const char *row = glyphs[g][y];
+            for (x = 0; x < 4; x++) {
+                u16 w = 0;
+                int n;
+                for (n = 0; n < 4; n++) {
+                    char c = row[x * 4 + n];
+                    u16 nib = (u16)(c >= 'A' ? (c - 'A' + 10) : (c - '0'));
+                    w |= (u16)(nib << (n * 4));
+                }
+                buf[y * 16 + g * 4 + x] = w;
+            }
+        }
+    }
+    LoadImage(&rect, (u32 *)buf);
+}
+
+static void ac1_upload_stick_icons(void) {
     /* Programmatic 16x16 4bpp button icons matching MENU_TIM.T @ 0x2C9C0 (tpage 0x4A, clut 0x3817). */
-    static const char *const k_glyphs[4][16] = {
+    static const char *const k_r_glyphs[4][16] = {
         { /* R Up */
             "6666666666666780",
             "688888888888889F",
@@ -33022,26 +33053,82 @@ static void ac1_upload_rstick_icons(void) {
             "0FFFFFFFFFFFFFFF",
         },
     };
-    u16 buf[16 * 16];
-    RECT rect = { 672, 0x80, 16, 16 };
-    int g, y, x;
-
-    for (y = 0; y < 16; y++) {
-        for (g = 0; g < 4; g++) {
-            const char *row = k_glyphs[g][y];
-            for (x = 0; x < 4; x++) {
-                u16 w = 0;
-                int n;
-                for (n = 0; n < 4; n++) {
-                    char c = row[x * 4 + n];
-                    u16 nib = (u16)(c >= 'A' ? (c - 'A' + 10) : (c - '0'));
-                    w |= (u16)(nib << (n * 4));
-                }
-                buf[y * 16 + g * 4 + x] = w;
-            }
-        }
-    }
-    LoadImage(&rect, (u32 *)buf);
+    static const char *const k_l_glyphs[4][16] = {
+        { /* L Up */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68188888881888AF",
+            "68188888811188AF",
+            "68188888111118AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68111188881888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* L Down */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888881888AF",
+            "68188888111118AF",
+            "68188888811188AF",
+            "68111188881888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* L Left */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68188888888888AF",
+            "68188888888888AF",
+            "68188888811888AF",
+            "68188888111118AF",
+            "68188888111118AF",
+            "68188888811888AF",
+            "68188888888888AF",
+            "68188888888888AF",
+            "68111188888888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+        { /* L Right */
+            "6666666666666780",
+            "688888888888889F",
+            "68888888888888AF",
+            "68188888888888AF",
+            "68188888888888AF",
+            "68188888881188AF",
+            "68188888111118AF",
+            "68188888111118AF",
+            "68188888881188AF",
+            "68188888888888AF",
+            "68188888888888AF",
+            "68111188888888AF",
+            "68888888888888AF",
+            "78888888888888AF",
+            "89AAAAAAAAAAAAAF",
+            "0FFFFFFFFFFFFFFF",
+        },
+    };
+    ac1_upload_glyph_row(k_r_glyphs, 0x80);
+    ac1_upload_glyph_row(k_l_glyphs, 0x90);
     DrawSync(0);
 }
 
@@ -33063,6 +33150,10 @@ static SprDesc201 *ac1_key_desc(u32 code) {
     case AC_KEY_RS_DOWN:  return (SprDesc201 *)&s_rstick_desc[1];
     case AC_KEY_RS_LEFT:  return (SprDesc201 *)&s_rstick_desc[2];
     case AC_KEY_RS_RIGHT: return (SprDesc201 *)&s_rstick_desc[3];
+    case AC_KEY_LS_UP:    return (SprDesc201 *)&s_lstick_desc[0];
+    case AC_KEY_LS_DOWN:  return (SprDesc201 *)&s_lstick_desc[1];
+    case AC_KEY_LS_LEFT:  return (SprDesc201 *)&s_lstick_desc[2];
+    case AC_KEY_LS_RIGHT: return (SprDesc201 *)&s_lstick_desc[3];
     default:     return &D_800BDE18[0];
     }
 }
@@ -33075,7 +33166,7 @@ void func_800B0598(Obj8004DEB0 *arg0) {
 
     if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
 #ifdef AC_NATIVE
-        ac1_upload_rstick_icons();
+        ac1_upload_stick_icons();
         D_8017F4D8[0] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[0]), 0x7E, 0x10, 8);
         D_8017F4D8[1] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[1]), 0x7E, 0x20, 8);
         D_8017F4D8[2] = (DrawEnv201 *)func_8005D754(3, (u8 *)ac1_key_desc((u32)D_80048630.w[2]), 0x7E, 0x30, 8);
@@ -33331,7 +33422,11 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
             D_8017F4D8[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
             D_8017F508[((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D]]->mode = 0xB;
 #ifdef AC_NATIVE
-            s_rstick_prev = Host_PadRightStick(*(u8 *)&D_801A2570 ? 1 : 0);
+            {
+                int port = *(u8 *)&D_801A2570 ? 1 : 0;
+                s_lstick_prev = Host_PadStickBindMask(port, 0);
+                s_rstick_prev = Host_PadStickBindMask(port, 1);
+            }
 #endif
             arg0->unk74 = func_800B146C;
         }
@@ -33364,6 +33459,50 @@ void func_800B146C(Obj8004DEB0 *arg0) {
     s16 j;
 
     idx = ((u8 *)arg0)[0x7D] + ((u8 *)arg0)[0x7C] * 8;
+#ifdef AC_NATIVE
+    {
+        int port = *(u8 *)&D_801A2570 ? 1 : 0;
+        u32 ls_now = Host_PadStickBindMask(port, 0);
+        u32 ls_press = ls_now & ~s_lstick_prev;
+        u32 rs_now = Host_PadStickBindMask(port, 1);
+        u32 rs_press = rs_now & ~s_rstick_prev;
+        s_lstick_prev = ls_now;
+        s_rstick_prev = rs_now;
+        if (ls_press & AC_KEY_LS_UP) {
+            D_80048630.w[idx] = AC_KEY_LS_UP;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[0];
+            goto bound;
+        } else if (ls_press & AC_KEY_LS_DOWN) {
+            D_80048630.w[idx] = AC_KEY_LS_DOWN;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[1];
+            goto bound;
+        } else if (ls_press & AC_KEY_LS_LEFT) {
+            D_80048630.w[idx] = AC_KEY_LS_LEFT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[2];
+            goto bound;
+        } else if (ls_press & AC_KEY_LS_RIGHT) {
+            D_80048630.w[idx] = AC_KEY_LS_RIGHT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_lstick_desc[3];
+            goto bound;
+        } else if (rs_press & AC_KEY_RS_UP) {
+            D_80048630.w[idx] = AC_KEY_RS_UP;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[0];
+            goto bound;
+        } else if (rs_press & AC_KEY_RS_DOWN) {
+            D_80048630.w[idx] = AC_KEY_RS_DOWN;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[1];
+            goto bound;
+        } else if (rs_press & AC_KEY_RS_LEFT) {
+            D_80048630.w[idx] = AC_KEY_RS_LEFT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[2];
+            goto bound;
+        } else if (rs_press & AC_KEY_RS_RIGHT) {
+            D_80048630.w[idx] = AC_KEY_RS_RIGHT;
+            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[3];
+            goto bound;
+        }
+    }
+#endif
     if (D_801A2550_pad.press & 0x1000) {
         D_80048630.w[idx] = 0x1000;
         D_8017F4D8[idx]->desc = &D_800BDE18[0];
@@ -33401,29 +33540,11 @@ void func_800B146C(Obj8004DEB0 *arg0) {
         D_80048630.w[idx] = 0x80;
         D_8017F4D8[idx]->desc = &D_800BDE18[11];
     } else {
-#ifdef AC_NATIVE
-        u32 rs_now = Host_PadRightStick(*(u8 *)&D_801A2570 ? 1 : 0);
-        u32 rs_press = rs_now & ~s_rstick_prev;
-        s_rstick_prev = rs_now;
-        if (rs_press & AC_KEY_RS_UP) {
-            D_80048630.w[idx] = AC_KEY_RS_UP;
-            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[0];
-        } else if (rs_press & AC_KEY_RS_DOWN) {
-            D_80048630.w[idx] = AC_KEY_RS_DOWN;
-            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[1];
-        } else if (rs_press & AC_KEY_RS_LEFT) {
-            D_80048630.w[idx] = AC_KEY_RS_LEFT;
-            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[2];
-        } else if (rs_press & AC_KEY_RS_RIGHT) {
-            D_80048630.w[idx] = AC_KEY_RS_RIGHT;
-            D_8017F4D8[idx]->desc = (SprDesc201 *)&s_rstick_desc[3];
-        } else {
-            return;
-        }
-#else
         return;
-#endif
     }
+#ifdef AC_NATIVE
+bound:
+#endif
     SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
     D_801A2550_pad.rep = D_801A2550_pad.rep | D_801A2568 | 0xF000;
     if (D_801A2574 != 0) {

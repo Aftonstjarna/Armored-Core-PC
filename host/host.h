@@ -13,15 +13,25 @@ void Host_VBlank(void);
 unsigned long long Host_VBlankCount(void);
 int Host_MoviesOn(void);
 
-#define AC_KEY_RS_UP    0x00010000u
-#define AC_KEY_RS_DOWN  0x00020000u
-#define AC_KEY_RS_LEFT  0x00040000u
-#define AC_KEY_RS_RIGHT 0x00080000u
-#define AC_KEY_RS_MASK  0x000F0000u
+#define AC_KEY_RS_UP       0x00010000u
+#define AC_KEY_RS_DOWN     0x00020000u
+#define AC_KEY_RS_LEFT     0x00040000u
+#define AC_KEY_RS_RIGHT    0x00080000u
+#define AC_KEY_RS_MASK     0x000F0000u
+#define AC_KEY_LS_UP       0x00100000u
+#define AC_KEY_LS_DOWN     0x00200000u
+#define AC_KEY_LS_LEFT     0x00400000u
+#define AC_KEY_LS_RIGHT    0x00800000u
+#define AC_KEY_LS_MASK     0x00F00000u
+#define AC_KEY_ANALOG_MASK (AC_KEY_RS_MASK | AC_KEY_LS_MASK)
 
 int Host_PadConnected(int port);
 unsigned short Host_PadButtons(int port);
+unsigned short Host_PadRawButtons(int port);
+unsigned int Host_PadLeftStick(int port);
 unsigned int Host_PadRightStick(int port);
+unsigned int Host_PadStickBindMask(int port, int stick);
+void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
 
 int Host_CardLoad(int port, unsigned char *buf, int size);
 int Host_CardStore(int port, const unsigned char *buf, int size);

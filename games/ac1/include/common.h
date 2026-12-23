@@ -65,6 +65,9 @@ typedef u32 uptr;
 void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
 void Ac1_SwapKeymaps(void);
+s32 Ac1_ActionStrength(int player, int slot, u16 active_btns);
+s32 Ac1_ActionAxis(int player, int pos_slot, int neg_slot, u16 active_btns);
+s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int *out_analog);
 #endif
 
 #endif /* COMMON_H */

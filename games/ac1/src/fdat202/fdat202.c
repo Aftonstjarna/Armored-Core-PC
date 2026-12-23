@@ -16313,6 +16313,26 @@ void func_800766E0(Obj8007618C *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
         func_8004EA3C(&arg0->unk64, arg4, arg5);
     }
     temp = func_8004E22C(&arg0->unk64, &arg0->unk10, &arg0->unk10, &sp18, &sp20);
+#ifdef AC_NATIVE
+    if (arg0 == (Obj8007618C *)D_801A26B8 && arg1 >= 1 && arg1 <= 0x13) {
+        s32 fwd = 0, left = 0, mag;
+        int is_analog = 0;
+        mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+        if (is_analog && mag > 0) {
+            s32 len = SquareRoot0(sp18.unk0 * sp18.unk0 + sp18.unk4 * sp18.unk4);
+            if (len > 0) {
+                s32 scaled_len = (len * mag + 2048) >> 12;
+                SVECTOR dir;
+                if (scaled_len == 0) {
+                    scaled_len = 1;
+                }
+                func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
+                sp18.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+                sp18.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+            }
+        }
+    }
+#endif
     func_80075108(arg0, &sp18);
     func_8004DEAC(&arg0->unk64, temp, &sp18, &sp20);
 }
@@ -17349,6 +17369,50 @@ void func_80079370(void) {
             gPlayer.unk220 = 0;
             gPlayer.unk224 = 10;
         } else {
+#ifdef AC_NATIVE
+            s32 pitch = Ac1_ActionAxis(0, 7, 6, (u16)gPlayer.unk8);
+            s32 target = (pitch * 0x30) / 4096;
+            if (pitch > 0 && target == 0) {
+                target = 1;
+            } else if (pitch < 0 && target == 0) {
+                target = -1;
+            }
+            if (target > 0) {
+                if (gPlayer.unk222 < target) {
+                    gPlayer.unk222 += 8;
+                    if (gPlayer.unk222 > target) {
+                        gPlayer.unk222 = target;
+                    }
+                } else if (gPlayer.unk222 > target) {
+                    gPlayer.unk222 -= 0x10;
+                    if (gPlayer.unk222 < target) {
+                        gPlayer.unk222 = target;
+                    }
+                }
+            } else if (target < 0) {
+                if (gPlayer.unk222 > target) {
+                    gPlayer.unk222 -= 8;
+                    if (gPlayer.unk222 < target) {
+                        gPlayer.unk222 = target;
+                    }
+                } else if (gPlayer.unk222 < target) {
+                    gPlayer.unk222 += 0x10;
+                    if (gPlayer.unk222 > target) {
+                        gPlayer.unk222 = target;
+                    }
+                }
+            } else if (gPlayer.unk222 > 0) {
+                gPlayer.unk222 -= 0x10;
+                if (gPlayer.unk222 < 0) {
+                    gPlayer.unk222 = 0;
+                }
+            } else if (gPlayer.unk222 < 0) {
+                gPlayer.unk222 += 0x10;
+                if (gPlayer.unk222 > 0) {
+                    gPlayer.unk222 = 0;
+                }
+            }
+#else
             if (gPlayer.unk2A6 & gPlayer.unk8) {
                 gPlayer.unk222 += 8;
                 if (gPlayer.unk222 > 0x30) {
@@ -17370,6 +17434,7 @@ void func_80079370(void) {
                     gPlayer.unk222 = 0;
                 }
             }
+#endif
             gPlayer.unk220 += gPlayer.unk222;
             if (gPlayer.unk220 > 0x300) {
                 gPlayer.unk220 = 0x300;
@@ -17447,6 +17512,26 @@ void func_80079798(Obj8007618C *arg0, s32 arg1, s32 arg2) {
     s16 cur;
     u16 val;
 
+#ifdef AC_NATIVE
+    {
+        s32 yaw = Ac1_ActionAxis(0, 2, 3, (u16)D_80040FA8);
+        s32 target = (yaw * arg2) / 4096;
+        if (yaw > 0 && target == 0) {
+            target = 1;
+        } else if (yaw < 0 && target == 0) {
+            target = -1;
+        }
+        cur = arg0->unk1A;
+        if (cur < target) {
+            s32 next = cur + arg1;
+            arg0->unk1A = (s16)((next > target) ? target : next);
+        } else if (cur > target) {
+            s32 next = cur - arg1;
+            arg0->unk1A = (s16)((next < target) ? target : next);
+        }
+        (void)val;
+    }
+#else
     if (D_80040FA8 & D_80041234) {
         val = arg0->unk1A + arg1;
     } else if (D_80040FA8 & D_80041236) {
@@ -17469,6 +17554,7 @@ void func_80079798(Obj8007618C *arg0, s32 arg1, s32 arg2) {
     }
     arg0->unk1A = val;
 clamp:
+#endif
     if (arg0->unk1A > arg2) {
         arg0->unk1A = arg2;
     }
@@ -17580,9 +17666,22 @@ void func_80079CDC(Obj8007618C *arg0) {
         arg0->unk50(arg0, arg0->unk41);
     }
     arg0->unkCC.unk0 += arg0->unkCC.unk2;
+#ifdef AC_NATIVE
+    {
+        s32 str = Ac1_ActionStrength(0, 2, (u16)D_80040FA8);
+        s32 max_v = (D_800411B6 * str) / 4096;
+        if (str > 0 && max_v == 0) {
+            max_v = 1;
+        }
+        if (arg0->unkCC.unk0 > max_v) {
+            arg0->unkCC.unk0 = (s16)max_v;
+        }
+    }
+#else
     if (arg0->unkCC.unk0 > D_800411B6) {
         arg0->unkCC.unk0 = D_800411B6;
     }
+#endif
     y = &arg0->unk10.unk2;
     *y += arg0->unkCC.unk0;
     func_8004CC30(D_80040FEC->unk11, D_801A5DC0->unk1200, &arg0->unk8, 0x28, 0x1F40, 0x2710, 0);
@@ -17600,9 +17699,23 @@ void func_80079DE4(Obj8007618C *a) {
         a->unk50(a, a->unk41);
     }
     a->unkCC.unk0 += a->unkCC.unk2;
+#ifdef AC_NATIVE
+    {
+        s32 str = Ac1_ActionStrength(0, 3, (u16)D_80040FA8);
+        s32 lim = ((u16 *)&D_80040FB8)[0xFF];
+        s32 min_v = -((lim * str) / 4096);
+        if (str > 0 && min_v == 0) {
+            min_v = -1;
+        }
+        if (a->unkCC.unk0 < min_v) {
+            a->unkCC.unk0 = (s16)min_v;
+        }
+    }
+#else
     if (a->unkCC.unk0 < -((u16 *)&D_80040FB8)[0xFF]) {
         a->unkCC.unk0 = -((u16 *)&D_80040FB8)[0xFF];
     }
+#endif
     *(s16 *)((u8 *)a + 0x12) += a->unkCC.unk0;
     func_8004CC30(D_80040FEC->unk11, (u8 *)D_801A5DC0 + 0x1200, &a->unk8, 0x28, 0x1F40, 0x2710, 0);
 }
@@ -18060,6 +18173,58 @@ void func_8007B160(Actor *a) {
     }
     switch (a->unk3C) {
     case 0x30:
+#ifdef AC_NATIVE
+    case 0x31:
+    case 0x32:
+    case 0x33:
+    case 0x34:
+    case 0x35:
+    case 0x36:
+    case 0x37:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (gPlayer.unk210 * mag) / 4096;
+                s32 target_max = (gPlayer.unk212 * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - gPlayer.unk210;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 0x30:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * gPlayer.unk210) >> 12;
+            a->unkCC[2] += (v.vz * gPlayer.unk210) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (gPlayer.unk212 < d) {
+                a->unkCC[0] = (a->unkCC[0] * gPlayer.unk212) / d;
+                a->unkCC[2] = (a->unkCC[2] * gPlayer.unk212) / d;
+            }
+            break;
+        case 0x31: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 0x32: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 0x35: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 0x36: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 0x37: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 0x33: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 0x34: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * gPlayer.unk210) >> 12;
@@ -18091,6 +18256,7 @@ void func_8007B160(Actor *a) {
     case 0x34:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     case 0x38:
         e = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
         k = e - gPlayer.unk210;
@@ -18145,6 +18311,58 @@ void func_8007B548(Actor *a) {
     }
     switch (a->unk3C) {
     case 0x41:
+#ifdef AC_NATIVE
+    case 0x42:
+    case 0x43:
+    case 0x44:
+    case 0x45:
+    case 0x46:
+    case 0x47:
+    case 0x48:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (gPlayer.unk20C * mag) / 4096;
+                s32 target_max = (gPlayer.unk20E * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - gPlayer.unk20C;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 0x41:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * gPlayer.unk20C) >> 12;
+            a->unkCC[2] += (v.vz * gPlayer.unk20C) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (gPlayer.unk20E < d) {
+                a->unkCC[0] = (a->unkCC[0] * gPlayer.unk20E) / d;
+                a->unkCC[2] = (a->unkCC[2] * gPlayer.unk20E) / d;
+            }
+            break;
+        case 0x42: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 0x43: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 0x44: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 0x45: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 0x46: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 0x47: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 0x48: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * gPlayer.unk20C) >> 12;
@@ -18176,6 +18394,7 @@ void func_8007B548(Actor *a) {
     case 0x48:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     default:
         func_800143B8((Sub8004DE88 *)a->unkCC, gPlayer.unk20C >> 2, gPlayer.unk20E, (Sub8004DE88 *)a->unkCC);
         break;
@@ -20348,6 +20567,59 @@ void func_80080DA0(Actor *a) {
     func_80079798((void *)a, gPlayer.unk214, gPlayer.unk216);
     switch (a->unk3C) {
     case 1:
+#ifdef AC_NATIVE
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (gPlayer.unk210 * mag) / 4096;
+                s32 target_max = (gPlayer.unk212 * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - gPlayer.unk210;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                    d = cap;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 1:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * gPlayer.unk210) >> 12;
+            a->unkCC[2] += (v.vz * gPlayer.unk210) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (gPlayer.unk212 < d) {
+                a->unkCC[0] = (a->unkCC[0] * gPlayer.unk212) / d;
+                a->unkCC[2] = (a->unkCC[2] * gPlayer.unk212) / d;
+            }
+            break;
+        case 2: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 3: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 6: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 7: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 8: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 4: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 5: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * gPlayer.unk210) >> 12;
@@ -20379,6 +20651,7 @@ void func_80080DA0(Actor *a) {
     case 5:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     default:
         d = func_800143B8((Sub8004DE88 *)a->unkCC, gPlayer.unk210, gPlayer.unk212, (Sub8004DE88 *)a->unkCC);
         break;
