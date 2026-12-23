@@ -448,11 +448,15 @@ void func_8004F024(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8004F098(s16 arg0, s16 arg1, s16 arg2, s16 arg3, u16 arg4, u16 arg5, s16 arg6) {
+#else
 void func_8004F098(s16 arg0, s16 arg1, s16 arg2, s16 arg3, u16 arg4, u16 arg5, s16 arg6) {
+#endif
     Obj8004DEB0 *obj;
 
     obj = func_800501BC(arg6);
-    obj->unk70 = func_8004F098;
+    obj->unk70 = (void (*)())func_8004F098;
     obj->unk74 = func_8004F1C8;
     obj->unk78 = func_800507F4;
     obj->unk16 = 5;
@@ -478,6 +482,9 @@ void func_8004F098(s16 arg0, s16 arg1, s16 arg2, s16 arg3, u16 arg4, u16 arg5, s
     D_800B8E70 = 0;
     D_800B8E72 = 0;
     D_800B8E74 = 0;
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 void func_8004F1C8(Obj8004DEB0 *arg0) {
@@ -1556,6 +1563,9 @@ s32 func_80051138(s32 arg0) {
         func_800511A4((u8 *)&file, (u32 *)ret, (u32)size >> 11);
         return ret;
     }
+#ifdef AC_NATIVE
+    return 0;
+#endif
 }
 
 void func_800511A4(u8 *arg0, u32 *arg1, s32 arg2) {
@@ -9148,7 +9158,11 @@ u8 func_80067CF0(u8 slot, s16 part) {
     buf = (u8 *)func_80050FC4(0xE80);
     if (func_800684A0(slot) != 0) {
         func_80051078((u32 *)buf);
+#ifdef AC_NATIVE
+        return 0;
+#else
         return;
+#endif
     }
     c[0] = D_801EF6D0[slot].saves[part].name[12];
     c[1] = 0;
@@ -10166,12 +10180,16 @@ void func_8006AE34(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+Obj80051C20 *func_8006AE88(s8 *arg0, s8 *arg1) {
+#else
 void func_8006AE88(s8 *arg0, s8 *arg1) {
+#endif
     Obj80051C20 *obj;
     s32 y;
 
     obj = func_800501BC(0xE);
-    obj->unk70 = func_8006AE88;
+    obj->unk70 = (void (*)())func_8006AE88;
     obj->unk74 = func_8006AF58;
     obj->unk78 = func_800507F4;
     obj->unkA = 3;
@@ -10188,6 +10206,9 @@ void func_8006AE88(s8 *arg0, s8 *arg1) {
     obj->unk7C = arg0;
     obj->unk80 = arg1;
     obj->unk4C = y;
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 void func_8006AF58(Obj80051C20 *arg0) {
@@ -10639,6 +10660,9 @@ s32 func_8006C4C0(Sub80068A20 *arg0, s16 arg1, s16 arg2) {
         }
         return ((u8 *)arg0->unkC)[arg1 / 2 + arg2 * 32] & 0xF;
     }
+#ifdef AC_NATIVE
+    return 0;
+#endif
 }
 
 /*
@@ -16036,6 +16060,9 @@ u16 func_8007C2F0(Obj8007C2F0 *arg0, u8 dir) {
             }
         }
     }
+#ifdef AC_NATIVE
+    return 0xFF;
+#endif
 }
 
 Obj800A8974 *func_8007C68C(void) {
@@ -21581,17 +21608,24 @@ void func_8008BA70(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8008BAB8(void) {
+#else
 void func_8008BAB8(void) {
+#endif
     Obj8004DEB0 *obj;
 
     obj = func_800501BC(0xC);
-    obj->unk70 = func_8008BAB8;
+    obj->unk70 = (void (*)())func_8008BAB8;
     obj->unk74 = func_8008BB08;
     obj->unk78 = func_800507F4;
     obj->unk2 = 0;
     obj->unk3 = 0;
     obj->unk6C = 0;
     obj->unk5 = 0;
+#ifdef AC_NATIVE
+    return obj;
+#endif
 }
 
 void func_8008BB08(Obj8004DEB0 *arg0) {
@@ -22693,6 +22727,9 @@ u8 *func_8008EED4(u8 arg0, u8 arg1) {
             return D_800BA134 + arg1 * 44;
         }
     }
+#ifdef AC_NATIVE
+    return NULL;
+#endif
 }
 
 s32 func_8008F08C(u8 arg0, u8 arg1) {
@@ -22721,6 +22758,9 @@ s32 func_8008F08C(u8 arg0, u8 arg1) {
         }
         return D_800BA158[arg1].unk0;
     }
+#ifdef AC_NATIVE
+    return 0;
+#endif
 }
 
 void func_8008F274(u8 arg0, u8 arg1, u8 arg2) {
@@ -25996,17 +26036,24 @@ void func_8009A1D0(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8009A218(void) {
+#else
 void func_8009A218(void) {
+#endif
     Obj8004DEB0 *task;
 
     task = func_800501BC(8);
-    task->unk70 = func_8009A218;
+    task->unk70 = (void (*)())func_8009A218;
     task->unk74 = func_8009A268;
     task->unk78 = func_800507F4;
     task->unk2 = 0;
     task->unk3 = 0;
     task->unk6C = 0;
     task->unk5 = 0;
+#ifdef AC_NATIVE
+    return task;
+#endif
 }
 
 void func_8009A268(Obj8004DEB0 *arg0) {
@@ -34253,7 +34300,11 @@ s32 func_800B498C(port, n)
     buf = (u8 *)func_80050FC4(0x3B00);
     if (func_800684A0(port) != 0) {
         func_80051078((u32 *)buf);
+#ifdef AC_NATIVE
+        return 0;
+#else
         return;
+#endif
     }
     tail[0] = 0x5A;
     tail[1] = 0;

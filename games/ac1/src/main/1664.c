@@ -1719,6 +1719,9 @@ s32 func_80015710(void) {
     case 0x60:
         goto next;
     }
+#ifdef AC_NATIVE
+    return 0;
+#endif
 }
 
 void func_80015854(void) {

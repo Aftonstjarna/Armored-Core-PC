@@ -4079,11 +4079,19 @@ typedef struct Txt97A08 {
 } Txt97A08;
 void func_80097A08(Txt97A08 *arg0, u8 *arg1, s32 arg2);
 void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2);
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8009A218(void);
+#else
 void func_8009A218(void);
+#endif
 void func_80088AC4(Txt97A08 *arg0, u8 *arg1, s32 arg2);
 Obj8004DEB0 *func_8008B778(void);
 Obj8004DEB0 *func_8008B918(void);
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8008BAB8(void);
+#else
 void func_8008BAB8(void);
+#endif
 extern u32 D_8017E520[];
 void func_8005F49C(s16 x, s16 kind, s16 dx, s16 dy, s32 ox, s32 oy);
 void func_80051608(void);
@@ -4197,7 +4205,12 @@ typedef struct Obj8006A14C {
     u8 unkC7;
     u16 unkC8;
 } Obj8006A14C;
+#ifdef AC_NATIVE
+struct Obj80051C20;
+struct Obj80051C20 *func_8006AE88(s8 *arg0, s8 *arg1);
+#else
 void func_8006AE88(s8 *arg0, s8 *arg1);
+#endif
 extern s32 D_8017F478[];
 extern s32 D_8017F458[];
 extern s32 D_8017F45C;
@@ -4514,7 +4527,11 @@ s32 func_80029BA0(char *dev);
 void func_80055B3C();
 void func_80055BA4();
 void func_8004DEB0(Obj8004DEB0 *arg0);
+#ifdef AC_NATIVE
+Obj8004DEB0 *func_8004F098(s16 arg0, s16 arg1, s16 arg2, s16 arg3, u16 arg4, u16 arg5, s16 arg6);
+#else
 void func_8004F098(s16 arg0, s16 arg1, s16 arg2, s16 arg3, u16 arg4, u16 arg5, s16 arg6);
+#endif
 /* A ranking entry (func_800B2398): two name pointers and the score at 0xC. */
 typedef struct Rank16 {
     u8 * __ptr32 unk0;
