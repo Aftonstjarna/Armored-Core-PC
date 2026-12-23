@@ -114,6 +114,7 @@ add_library(ac_host STATIC
     host/config.c
     host/host.c
     host/input.c
+    host/interp.c
     host/music.c
     host/overlay.c
     host/shot.c

@@ -173,7 +173,7 @@ static void present_frame(void) {
     if (g_no_window || !g_renderer) {
         return;
     }
-    if (c->lock_30fps && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
+    if (c->lock_30fps && !c->smooth_60fps && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
         return;
     }
     if (PsxHd_On() && PsxGpu_ReadDisplayHd(NULL, &w, &h) && w > 0 && h > 0) {
@@ -434,6 +434,10 @@ int main(int argc, char **argv) {
             cfg->scanlines = sl < 0 ? 0 : (sl > 3 ? 3 : sl);
         } else if (strcmp(argv[i], "--lock-30fps") == 0) {
             cfg->lock_30fps = 1;
+        } else if (strcmp(argv[i], "--smooth-60") == 0) {
+            cfg->smooth_60fps = 1;
+        } else if (strcmp(argv[i], "--no-smooth-60") == 0) {
+            cfg->smooth_60fps = 0;
         } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
             if (v <= 4 && v >= 0) cfg->camera_step = v;
@@ -484,7 +488,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

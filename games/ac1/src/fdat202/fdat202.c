@@ -8,7 +8,12 @@
 #include "host/achievements.h"
 #include "host/cheats.h"
 #include "host/host.h"
+#include "host/interp.h"
 #include "psyq/ps1mem.h"
+static int g_fdat202_subframe;
+static int g_fdat202_flush_sfx = 1;
+static int g_fdat202_end_tick = 1;
+static int g_fdat202_vsync_mode = 3;
 #endif
 
 #ifdef AC_NATIVE
@@ -2000,8 +2005,23 @@ void func_80050468(void) {
 
                     func_8005E7D8(8, e + 0x2F, 0xF, u, (CVECTOR *)&D_8008DA1C[9], 0xA, -1);
                     func_8005E7D8(8, u, 0xF, 0xCC, (CVECTOR *)&D_8008DA1C[10], 0xA, -1);
+#ifdef AC_NATIVE
+                    if (!g_fdat202_subframe) {
+                        gPlayer.unk246 = 0;
+                    }
+#else
                     gPlayer.unk246 = 0;
+#endif
                 } else {
+#ifdef AC_NATIVE
+                    if (!g_fdat202_subframe && gPlayer.unk248 < e) {
+                        gPlayer.unk246 -= e - t;
+                        if (gPlayer.unk246 <= 0) {
+                            func_8004CFC8(0x29, 0x64);
+                            gPlayer.unk246 = (157 - t) * 2;
+                        }
+                    }
+#else
                     if (gPlayer.unk248 < e) {
                         gPlayer.unk246 -= e - t;
                         if (gPlayer.unk246 <= 0) {
@@ -2009,9 +2029,16 @@ void func_80050468(void) {
                             gPlayer.unk246 = (157 - t) * 2;
                         }
                     }
+#endif
                     func_8005E7D8(8, e + 0x2F, 0xF, 0xCC, (CVECTOR *)&D_8008DA1C[10], 0xA, -1);
                 }
+#ifdef AC_NATIVE
+                if (!g_fdat202_subframe) {
+                    gPlayer.unk248 = e;
+                }
+#else
                 gPlayer.unk248 = e;
+#endif
             }
         }
     }
@@ -2049,7 +2076,13 @@ void func_80050468(void) {
             if ((*f >> 2) & 3) {
                 func_80060B54(&D_8008D994, &D_8008D988, 0, D_8008DA1C, 0xA, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe) {
+                (*f)--;
+            }
+#else
             (*f)--;
+#endif
         }
     }
     {
@@ -2059,7 +2092,13 @@ void func_80050468(void) {
             if ((*f >> 2) & 3) {
                 func_80060B54(&D_8008D9A4, &D_8008D998, 0, &D_8008DA1C[1], 0xA, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe) {
+                (*f)--;
+            }
+#else
             (*f)--;
+#endif
         }
     }
     {
@@ -2071,7 +2110,11 @@ void func_80050468(void) {
             if (*b >= gPlayer.unk24C) {
                 func_80060B54(&D_8008D9B4, &D_8008D9A8, 0, &D_8008DA1C[1], 0xA, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe && --gPlayer.unk24A == -1) {
+#else
             if (--gPlayer.unk24A == -1) {
+#endif
                 s32 x;
                 s32 z;
                 s32 d;
@@ -2121,14 +2164,27 @@ void func_80050468(void) {
                 *b = (m >> 1) - (m >> 3);
             }
         } else {
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe) {
+                gPlayer.unk24C = 0;
+                gPlayer.unk24A = 0;
+            }
+#else
             gPlayer.unk24C = 0;
             gPlayer.unk24A = 0;
+#endif
         }
     }
     if (low) {
         k = gRenderGlobal.frame & 7;
         if (k == 0) {
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe) {
+                func_8004CFC8(9, 0x5A);
+            }
+#else
             func_8004CFC8(9, 0x5A);
+#endif
         }
         if (k < 5) {
             func_80060B54(&D_8008D9C4, &D_8008D9B8, 0, &D_8008DA1C[1], 0xA, 2);
@@ -2139,7 +2195,13 @@ void func_80050468(void) {
         if (k < 5) {
             func_80060B54(&D_8008D9D4, &D_8008D9C8, 0, &D_8008DA1C[1], 0xA, 2);
             if (k == 0) {
+#ifdef AC_NATIVE
+                if (!g_fdat202_subframe) {
+                    func_8004CFC8(0x28, 0x5A);
+                }
+#else
                 func_8004CFC8(0x28, 0x5A);
+#endif
             }
         }
     }
@@ -2245,7 +2307,13 @@ void func_80050468(void) {
         s32 d;
 
         func_8005E7D8(0x60, 0x10, 0xE0, 0x1E, (CVECTOR *)&D_8008DA00, 0xA, 2);
+#ifdef AC_NATIVE
+        if (!g_fdat202_subframe) {
+            D_800908D0 = func_800132CC(D_800908D0, ((Actor *)D_801A26B8)->unk10.vy, 0x20);
+        }
+#else
         D_800908D0 = func_800132CC(D_800908D0, ((Actor *)D_801A26B8)->unk10.vy, 0x20);
+#endif
         c = &D_8008DA04.u;
         d = ((0x400 - D_800908D0) & 0xFFF) >> 4;
         *c = d;
@@ -2264,7 +2332,13 @@ void func_80050468(void) {
             func_80060B54(&D_8008DA14, s, 0, rgb, 0xA, 0);
         }
     } else {
+#ifdef AC_NATIVE
+        if (!g_fdat202_subframe) {
+            D_800908D0 = ((Actor *)D_801A26B8)->unk10.vy;
+        }
+#else
         D_800908D0 = ((Actor *)D_801A26B8)->unk10.vy;
+#endif
     }
 }
 
@@ -2504,6 +2578,29 @@ void func_800519F8(Marker *m) {
     x = (out.vx * 320) / out.vz;
     y = (out.vy * 320) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2517,6 +2614,7 @@ void func_800519F8(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0xBC && x <= 0xBC && y >= -0x86 && y <= 0x86) {
         x += 0xA0;
         y += 0x78;
@@ -2572,6 +2670,29 @@ void func_80051D04(Marker *m) {
     x = (out.vx * 320) / out.vz;
     y = (out.vy * 320) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2585,6 +2706,7 @@ void func_80051D04(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0xBC && x <= 0xBC && y >= -0x86 && y <= 0x86) {
         x += 0xA0;
         y += 0x78;
@@ -2665,6 +2787,29 @@ void func_80052048(Marker *m) {
     x = (out.vx * 320) / out.vz;
     y = (out.vy * 320) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat202_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2678,6 +2823,7 @@ void func_80052048(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0xB5 && x <= 0xB5 && y >= -0x88 && y <= 0x88) {
         x += 0xA0;
         y += 0x78;
@@ -3236,6 +3382,12 @@ void func_80053190(void) {
         }
         switch ((u16)D_801ED848) {
         case 0:
+#ifdef AC_NATIVE
+            if (g_fdat202_subframe) {
+                func_80053020((Obj80052F90 *)m, prim, (u16)D_801ED84C);
+                break;
+            }
+#endif
             if (*(u16 *)&D_801ED84C == 0) {
                 s = m->unk10;
                 for (;;) {
@@ -3276,6 +3428,11 @@ void func_80053190(void) {
         case 1:
             func_80052F90((Obj80052F90 *)m, prim);
             r = func_80052B28((MsgText *)m, (u16)D_801ED84C);
+#ifdef AC_NATIVE
+            if (g_fdat202_subframe) {
+                break;
+            }
+#endif
             if (r != 0 && r == 1) {
                 if (!(m->unkC & 1)) {
                     if (!(m->unkC & 2)) {
@@ -3293,13 +3450,23 @@ void func_80053190(void) {
         case 2:
             func_80052F90((Obj80052F90 *)m, prim);
             func_80052B28((MsgText *)m, 0x10000);
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe && (u16)D_801ED84C++ >= 0x3C) {
+#else
             if ((u16)D_801ED84C++ >= 0x3C) {
+#endif
                 if (*(volatile u8 *)&D_80041BC2 != 0 || !(D_80041BC1 & 1)) {
                     func_8005239C(3);
                 }
             }
             break;
         case 3:
+#ifdef AC_NATIVE
+            if (g_fdat202_subframe) {
+                func_80053020((Obj80052F90 *)m, prim, 0x400 - (u16)D_801ED84C);
+                break;
+            }
+#endif
             D_801ED84C += 0x100;
             func_80053020((Obj80052F90 *)m, prim, 0x400 - (u16)D_801ED84C);
             if ((u16)D_801ED84C >= 0x400) {
@@ -4943,16 +5110,25 @@ void func_8005715C(void) {
     D_801A5F24[0]->unk8 = D_801A5F24[0]->unk0;
     D_801AC818[0] = 0;
     D_801AC814[0] = 0;
+#ifdef AC_NATIVE
+    if (g_fdat202_flush_sfx) {
+        func_8004DCF8();
+    }
+#else
     func_8004DCF8();
+#endif
 }
 
 /* Ends a frame: waits for the GPU and the counter, shows the buffers and draws the ordering table. */
 void func_800571F0(void) {
     DrawSync(0);
-    func_8004D4C8();
 #ifdef AC_NATIVE
-    VSync(3); /* ~20 fps (0x2CB = 715 HBlanks ≈ 2.72 VBlanks); drives Host_VBlank for input/audio/display */
+    if (g_fdat202_end_tick) {
+        func_8004D4C8();
+    }
+    VSync(g_fdat202_vsync_mode);
 #else
+    func_8004D4C8();
     while (func_800162A0(D_801AC810) < 0x2CB) {
     }
 #endif
@@ -4960,7 +5136,13 @@ void func_800571F0(void) {
     PutDrawEnv((u8 *)D_801A5F1C[0] + 4);
     DrawOTag(gRenderGlobal.ot + 0x1FFF);
     D_801AC810 = GetRCnt(0xF2000001);
+#ifdef AC_NATIVE
+    if (g_fdat202_end_tick) {
+        func_80057288();
+    }
+#else
     func_80057288();
+#endif
 }
 
 /* Empties the light list: the next free light is the first. */
@@ -9018,11 +9200,19 @@ void func_80062090(s32 view) {
                 otz += 100;
             }
             addPrim(sp->ot + otz, prim);
+#ifdef AC_NATIVE
+            if (!g_fdat202_subframe && e->period != 0 && gRenderGlobal.frame % e->period == 0) {
+                if (++e->frame >= e->nframes) {
+                    e->frame = 0;
+                }
+            }
+#else
             if (e->period != 0 && gRenderGlobal.frame % e->period == 0) {
                 if (++e->frame >= e->nframes) {
                     e->frame = 0;
                 }
             }
+#endif
         } else {
             sp->prim -= sizeof(POLY_FT4);
         }
@@ -9185,6 +9375,114 @@ void func_80062B04(void) {
     }
 }
 
+#ifdef AC_NATIVE
+static Ac1InterpState g_fdat202_interp;
+
+static void fdat202_get_part(void *parts, int idx, Ac1InterpPartPtrs *out) {
+    AnimPart *p = &((AnimPart *)parts)[idx];
+    out->trans = p->trans;
+    out->rot = p->rot;
+    out->scale = p->scale;
+    out->m = &p->m[0][0];
+    out->world_m = &p->world.m[0][0];
+    out->world_t = p->world.t;
+    out->flags = &p->flags;
+}
+
+static void fdat202_compose_parts(void *parts, int nparts) {
+    func_8005460C((Elem8005460C *)parts, nparts);
+}
+
+static void fdat202_build_interp_desc(Ac1InterpDesc *d) {
+    Actor *a;
+    WorldObj *wo;
+    EffDraw *ef;
+    ModelInst *insts;
+    s32 i;
+
+    d->cam_count = 1;
+    d->cams[0].pos = &gRenderGlobal.cam.pos.vx;
+    d->cams[0].ang = &gRenderGlobal.cam.ang.vx;
+
+    d->actor_count = 16;
+    a = (Actor *)D_801A26B8;
+    for (i = 0; i < 16; i++, a++) {
+        d->actors[i].key = a->rec;
+        d->actors[i].pos = &a->unk8.vx;
+        d->actors[i].rot = &a->unk10.vx;
+        d->actors[i].shadow_y = &a->unk2C;
+        d->actors[i].tmd = a->unk8.pad;
+    }
+
+    d->inst_count = AC1_INTERP_MAX_INSTS;
+    d->get_part = fdat202_get_part;
+    d->compose_fn = fdat202_compose_parts;
+    insts = (ModelInst *)D_801A6548;
+    for (i = 0; i < AC1_INTERP_MAX_INSTS; i++) {
+        ModelInst *inst = &insts[i];
+        d->insts[i].slot = inst->slot;
+        d->insts[i].model = inst->model;
+        d->insts[i].parts = inst->parts;
+        if (inst->state != 0 && inst->info != NULL && inst->parts != NULL) {
+            d->insts[i].valid = 1;
+            d->insts[i].nparts = inst->info->nparts;
+        } else {
+            d->insts[i].valid = 0;
+            d->insts[i].nparts = 0;
+        }
+    }
+
+    d->wobj_count = 0x200;
+    wo = (WorldObj *)D_80198B08;
+    for (i = 0; i < 0x200; i++, wo++) {
+        d->wobjs[i].active = (wo->pos.pad != -1 && !(wo->flags & 0x8000));
+        d->wobjs[i].tmd = wo->pos.pad;
+        d->wobjs[i].pos = &wo->pos.vx;
+        d->wobjs[i].rot = &wo->rot.vx;
+    }
+
+    d->eff_count = 0x100;
+    ef = (EffDraw *)D_801AEB3C;
+    for (i = 0; i < 0x100; i++, ef++) {
+        d->effs[i].active = (ef->pos.pad == 0);
+        d->effs[i].kind = ef->kind;
+        d->effs[i].pos = &ef->pos.vx;
+        d->effs[i].vec = NULL;
+        d->effs[i].has_vec = 0;
+        d->effs[i].vec_is_angle = 0;
+        if (ef->kind == 0) {
+            d->effs[i].vec = (int16_t *)&ef->unkB8;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 1;
+        } else if (ef->kind == 1) {
+            d->effs[i].vec = (int16_t *)&ef->unkB8;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 0;
+        } else if (ef->kind == 4) {
+            d->effs[i].vec = (int16_t *)&ef->unkBC;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 1;
+        }
+    }
+
+    d->spr_count = 256;
+    for (i = 0; i < 256; i++) {
+        d->sprs[i].type = gRenderGlobal.spr[i].type;
+        d->sprs[i].id = gRenderGlobal.spr[i].id;
+        d->sprs[i].pos = &gRenderGlobal.spr[i].x;
+    }
+
+    d->mark_count = 8;
+    for (i = 0; i < 8; i++) {
+        d->marks[i].target = gPlayer.marks[i].target;
+        d->marks[i].pos = &gPlayer.marks[i].pos.vx;
+    }
+
+    d->sight_pitch = &gPlayer.unk220;
+    d->compass = &D_800908D0;
+}
+#endif
+
 /*
  * The per-frame scene update: takes the camera pose from cam (NULL = keep it), builds the view
  * matrix and the scaled copies the renderers use (mats[8] = mats[9] / 4, viewQ = view / 4,
@@ -9192,6 +9490,181 @@ void func_80062B04(void) {
  * translation and the camera's area, then puts every light into camera space with its box, clears
  * the visibility bitsets and runs the object updates. Advances the frame counter.
  */
+#ifdef AC_NATIVE
+static void fdat202_draw_pass(void) {
+    CamScratch *sp = (CamScratch *)(Ac1_Scratchpad + 0x200);
+    VolLight *l;
+    s32 n;
+
+    func_80013F5C(&gRenderGlobal.cam.pos, &gRenderGlobal.cam.ang, &gRenderGlobal.mats[9], sp->unk10,
+                  &gRenderGlobal.view);
+    {
+        s16 *s = &gRenderGlobal.mats[9].m[0][0];
+        s16 *d = &gRenderGlobal.mats[8].m[0][0];
+        s32 i = 9;
+
+        do {
+            *d++ = *s++ >> 2;
+        } while (--i);
+    }
+    {
+        s16 *s = &gRenderGlobal.view.m[0][0];
+        s16 *d = &gRenderGlobal.viewQ.m[0][0];
+        s32 i = 9;
+
+        do {
+            *d++ = *s++ >> 2;
+        } while (--i);
+    }
+    {
+        s16 *s = &gRenderGlobal.view.m[0][0];
+        s16 *d = &gRenderGlobal.mats[0].m[0][0];
+        s32 i = 9;
+
+        do {
+            *d++ = *s++ >> 3;
+        } while (--i);
+    }
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[0], (Sub80056A54 *)&gRenderGlobal.mats[1], 1);
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[1], (Sub80056A54 *)&gRenderGlobal.mats[2], 1);
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[2], (Sub80056A54 *)&gRenderGlobal.mats[3], 1);
+    gRenderGlobal.mats[4] = gRenderGlobal.view;
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[4], (Sub80056A54 *)&gRenderGlobal.mats[5], 1);
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[5], (Sub80056A54 *)&gRenderGlobal.mats[6], 1);
+    func_800135E8((Sub80056A54 *)&gRenderGlobal.mats[6], (Sub80056A54 *)&gRenderGlobal.mats[7], 1);
+    func_80062934();
+    sp->p.vx = gRenderGlobal.view.t[0] = gRenderGlobal.cam.pos.vx;
+    sp->p.vy = gRenderGlobal.view.t[1] = gRenderGlobal.cam.pos.vy;
+    sp->p.vz = gRenderGlobal.view.t[2] = gRenderGlobal.cam.pos.vz;
+    sp->n.vx = -sp->p.vx;
+    sp->n.vy = -sp->p.vy;
+    sp->n.vz = -sp->p.vz;
+    ApplyMatrix(&gRenderGlobal.view, &sp->n, &gRenderGlobal.viewTrans);
+    gRenderGlobal.area = func_8006E380(gRenderGlobal.area, &sp->p);
+    func_80062B04();
+    SetTransMatrix(&D_800315B4);
+    l = gRenderGlobal.vlight;
+    n = gRenderGlobal.nvlight;
+    while (--n != -1) {
+        sp->n.vx = l->x - sp->p.vx;
+        sp->n.vy = l->y - sp->p.vy;
+        sp->n.vz = l->z - sp->p.vz;
+        gte_ldv0(&sp->n);
+        gte_rtv0tr();
+        gte_stsv(&l->cpos);
+        l->min.vx = l->cpos.vx - l->radius;
+        l->max.vx = l->cpos.vx + l->radius;
+        l->min.vy = l->cpos.vy - l->radius;
+        l->max.vy = l->cpos.vy + l->radius;
+        l->min.vz = l->cpos.vz - l->radius;
+        l->max.vz = l->cpos.vz + l->radius;
+        l++;
+    }
+    func_80015538(gRenderGlobal.unkFrame, 0, 0x10);
+    func_80015538(gRenderGlobal.visible, 0, 0x10);
+    func_8005715C();
+    func_8006260C();
+    func_80053190();
+    func_8005CE3C();
+    func_8006131C();
+    if (!g_fdat202_subframe) {
+        func_80056DD4();
+    }
+    func_800571F0();
+}
+
+void func_80062BD8(CamPose *cam) {
+    if (!Host_InterpIsEnabled() || cam == NULL) {
+        Ac1Interp_Reset(&g_fdat202_interp);
+        g_fdat202_subframe = 0;
+        g_fdat202_flush_sfx = 1;
+        g_fdat202_end_tick = 1;
+        g_fdat202_vsync_mode = 3;
+        if (cam != NULL) {
+            gRenderGlobal.cam = *cam;
+        }
+        func_8005586C();
+        fdat202_draw_pass();
+        func_80055964();
+        gRenderGlobal.frame++;
+        return;
+    }
+
+    {
+        Ac1InterpDesc desc;
+        Actor *a;
+        s32 i;
+        s32 base_nvlight;
+        VolLight *base_vlnext;
+
+        gRenderGlobal.cam = *cam;
+        func_8005586C();
+
+        a = (Actor *)D_801A26B8;
+        for (i = 0; i < 16; i++, a++) {
+            if (a->rec != NULL && a->model != NULL && !(a->unk32 & 0x8001)) {
+                if (a->unk32 & 0x4000) {
+                    *(s16 *)a->model = 2;
+                } else {
+                    func_80054750((ModelInst * __ptr32 *)&a->model, a->unk8.pad + 0x80,
+                                  a->motion.mode, a->motion.frame, a->motion.aux, a->motion.unk1,
+                                  (s16)a->motion.time, &a->motion.unk12);
+                }
+            }
+        }
+
+        base_nvlight = gRenderGlobal.nvlight;
+        base_vlnext = gRenderGlobal.vlnext;
+
+        fdat202_build_interp_desc(&desc);
+        Ac1Interp_Capture(&g_fdat202_interp, &desc, (uint32_t)gRenderGlobal.frame);
+
+        if (!g_fdat202_interp.can_interp) {
+            g_fdat202_subframe = 0;
+            g_fdat202_flush_sfx = 1;
+            g_fdat202_end_tick = 1;
+            g_fdat202_vsync_mode = 3;
+            fdat202_draw_pass();
+        } else {
+            g_fdat202_vsync_mode = 0;
+
+            Ac1Interp_Apply(&g_fdat202_interp, &desc, 1, 3);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat202_subframe = 1;
+            g_fdat202_flush_sfx = 1;
+            g_fdat202_end_tick = 0;
+            fdat202_draw_pass();
+
+            Ac1Interp_Apply(&g_fdat202_interp, &desc, 2, 3);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat202_subframe = 1;
+            g_fdat202_flush_sfx = 0;
+            g_fdat202_end_tick = 0;
+            fdat202_draw_pass();
+
+            Ac1Interp_Restore(&g_fdat202_interp, &desc);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat202_subframe = 0;
+            g_fdat202_flush_sfx = 0;
+            g_fdat202_end_tick = 1;
+            fdat202_draw_pass();
+
+            g_fdat202_vsync_mode = 3;
+            g_fdat202_flush_sfx = 1;
+            g_fdat202_end_tick = 1;
+            g_fdat202_subframe = 0;
+        }
+
+        func_80055964();
+        Ac1Interp_CaptureCompass(&g_fdat202_interp, &desc);
+        Ac1Interp_Commit(&g_fdat202_interp, (uint32_t)gRenderGlobal.frame);
+        gRenderGlobal.frame++;
+    }
+}
+#else
 void func_80062BD8(CamPose *cam) {
     CamScratch *sp = (CamScratch *)(Ac1_Scratchpad + 0x200);
     VolLight *l;
@@ -9277,6 +9750,7 @@ void func_80062BD8(CamPose *cam) {
     func_80055964();
     gRenderGlobal.frame++;
 }
+#endif
 
 void func_80062FFC(SVECTOR *v, s32 n) {
     ProjVtx *p = gRenderGlobal.vtx;

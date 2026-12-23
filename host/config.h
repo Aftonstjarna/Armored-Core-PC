@@ -18,6 +18,7 @@ typedef struct {
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
     int lock_30fps;    /* 0/1 (default 0) */
+    int smooth_60fps;  /* 0/1 (default 1) */
     int fullscreen;    /* 0/1 (default 0) */
     int vsync;         /* 0/1 (default 1) */
     int skip_fmvs;     /* 0/1 (default 0) */

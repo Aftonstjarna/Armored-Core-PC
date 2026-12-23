@@ -5,6 +5,11 @@
 #include "render.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include "host/interp.h"
+static int g_fdat204_subframe;
+static int g_fdat204_flush_sfx = 1;
+static int g_fdat204_end_tick = 1;
+static int g_fdat204_vsync_mode = 3;
 void func_8004C7C8(void);
 void func_8004D004(SVECTOR *a, SVECTOR *b);
 void func_8004D09C(s32 arg0, s32 arg1);
@@ -2027,8 +2032,23 @@ void func_80050888(void) {
 
                     func_8005D784(9, e + 0x1D, 0xD, u, (CVECTOR *)&D_800894C0[9], 0xF, -1);
                     func_8005D784(9, u, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+#ifdef AC_NATIVE
+                    if (!g_fdat204_subframe) {
+                        PLAYER->unk246 = 0;
+                    }
+#else
                     PLAYER->unk246 = 0;
+#endif
                 } else {
+#ifdef AC_NATIVE
+                    if (!g_fdat204_subframe && PLAYER->unk248 < e) {
+                        PLAYER->unk246 -= e - t;
+                        if (PLAYER->unk246 <= 0) {
+                            func_8004D0C8(0x29, 0x64);
+                            PLAYER->unk246 = (60 - t) * 2;
+                        }
+                    }
+#else
                     if (PLAYER->unk248 < e) {
                         PLAYER->unk246 -= e - t;
                         if (PLAYER->unk246 <= 0) {
@@ -2036,28 +2056,51 @@ void func_80050888(void) {
                             PLAYER->unk246 = (60 - t) * 2;
                         }
                     }
+#endif
                     func_8005D784(9, e + 0x1D, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
                 }
+#ifdef AC_NATIVE
+                if (!g_fdat204_subframe) {
+                    PLAYER->unk248 = e;
+                }
+#else
                 PLAYER->unk248 = e;
+#endif
             }
         }
         if (PLAYER->unk24E != 0) {
             if ((PLAYER->unk24E >> 2) & 3) {
                 func_8005FB00(&D_80089440, &D_80089434, 0, D_800894C0, 0xF, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat204_subframe) {
+                PLAYER->unk24E--;
+            }
+#else
             PLAYER->unk24E--;
+#endif
         }
         if (PLAYER->unk250 != 0) {
             if ((PLAYER->unk250 >> 2) & 3) {
                 func_8005FB00(&D_80089450, &D_80089444, 0, &D_800894C0[1], 0xF, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat204_subframe) {
+                PLAYER->unk250--;
+            }
+#else
             PLAYER->unk250--;
+#endif
         }
         if ((*(u16 *)PLAYER->unk10 & 3) == 1) {
             if (PLAYER->unk24A >= PLAYER->unk24C) {
                 func_8005FB00(&D_80089460, &D_80089454, 0, &D_800894C0[1], 0xF, 2);
             }
+#ifdef AC_NATIVE
+            if (!g_fdat204_subframe && --PLAYER->unk24A == -1) {
+#else
             if (--PLAYER->unk24A == -1) {
+#endif
                 Player80039D18 *p;
                 Actor *o;
                 s32 x;
@@ -2107,13 +2150,26 @@ void func_80050888(void) {
                 p->unk24C = (m >> 1) - (m >> 3);
             }
         } else {
+#ifdef AC_NATIVE
+            if (!g_fdat204_subframe) {
+                PLAYER->unk24C = 0;
+                PLAYER->unk24A = 0;
+            }
+#else
             PLAYER->unk24C = 0;
             PLAYER->unk24A = 0;
+#endif
         }
         if (((Actor *)D_80039D18->unk394)->hp * 10 <= ((Actor *)D_80039D18->unk394)->unk162) {
             k = D_801B4114 & 7;
             if (k == 0) {
+#ifdef AC_NATIVE
+                if (!g_fdat204_subframe) {
+                    func_8004D0C8(9, 0x5A);
+                }
+#else
                 func_8004D0C8(9, 0x5A);
+#endif
             }
             if (k < 5) {
                 func_8005FB00(&D_80089470, &D_80089464, 0, &D_800894C0[1], 0xF, 2);
@@ -2124,7 +2180,13 @@ void func_80050888(void) {
             if (k < 5) {
                 func_8005FB00(&D_80089480, &D_80089474, 0, &D_800894C0[1], 0xF, 2);
                 if (k == 0) {
+#ifdef AC_NATIVE
+                    if (!g_fdat204_subframe) {
+                        func_8004D0C8(0x28, 0x5A);
+                    }
+#else
                     func_8004D0C8(0x28, 0x5A);
+#endif
                 }
             }
         }
@@ -2500,6 +2562,29 @@ void func_80051D14(Marker *m) {
     x = (out.vx * 160) / out.vz;
     y = (out.vy * 160) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2513,6 +2598,7 @@ void func_80051D14(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0x6B && x <= 0x6B && y >= -0x4A && y <= 0x4A) {
         x += 0x4F;
         y += 0x3C;
@@ -2566,6 +2652,29 @@ void func_80052020(Marker *m) {
     x = (out.vx * 160) / out.vz;
     y = (out.vy * 160) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2579,6 +2688,7 @@ void func_80052020(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0x6B && x <= 0x6B && y >= -0x4A && y <= 0x4A) {
         x += 0x4F;
         y += 0x3C;
@@ -2649,6 +2759,29 @@ void func_80052368(Marker *m) {
     x = (out.vx * 160) / out.vz;
     y = (out.vy * 160) / out.vz;
     d = (x - m->x) >> 2;
+#ifdef AC_NATIVE
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            x = m->x + d;
+        }
+    } else if (d == 0) {
+        m->x = x;
+    } else {
+        m->x += d;
+        x = m->x;
+    }
+    d = (y - m->y) >> 2;
+    if (g_fdat204_subframe) {
+        if (d != 0) {
+            y = m->y + d;
+        }
+    } else if (d == 0) {
+        m->y = y;
+    } else {
+        m->y += d;
+        y = m->y;
+    }
+#else
     if (d == 0) {
         m->x = x;
     } else {
@@ -2662,6 +2795,7 @@ void func_80052368(Marker *m) {
         m->y += d;
         y = m->y;
     }
+#endif
     if (x >= -0x64 && x <= 0x64 && y >= -0x4C && y <= 0x4C) {
         x += 0x4F;
         y += 0x3C;
@@ -4262,7 +4396,13 @@ void func_800561A8(void) {
     D_801ADCCC[0]->unk8 = D_801ADCCC[0]->unk0;
     D_801B4110[0] = 0;
     D_801B410C[0] = 0;
+#ifdef AC_NATIVE
+    if (g_fdat204_flush_sfx) {
+        func_8004DDF8();
+    }
+#else
     func_8004DDF8();
+#endif
 }
 
 /* Ends a frame: waits for the GPU and the counter, shows the buffers and draws the ordering table. */
@@ -4270,10 +4410,13 @@ void func_8005625C(void) {
     u32 * __ptr32 * __ptr32 *p;
 
     DrawSync(0);
-    func_8004D5C8();
 #ifdef AC_NATIVE
-    VSync(3);
+    if (g_fdat204_end_tick) {
+        func_8004D5C8();
+    }
+    VSync(g_fdat204_vsync_mode);
 #else
+    func_8004D5C8();
     while (func_800162A0(D_801B4108) < 0x2CB) {
     }
 #endif
@@ -4282,7 +4425,13 @@ void func_8005625C(void) {
     PutDrawEnv((u8 *)*p + 8);
     DrawOTag(*D_801ADCC4[0] + 0x1FFF);
     D_801B4108 = GetRCnt(0xF2000001);
+#ifdef AC_NATIVE
+    if (g_fdat204_end_tick) {
+        func_800562FC();
+    }
+#else
     func_800562FC();
+#endif
 }
 
 void func_800562FC(void) {
@@ -8177,11 +8326,19 @@ void func_80060C54(s32 view) {
                 otz += 100;
             }
             addPrim(sp->ot + otz, prim);
+#ifdef AC_NATIVE
+            if (!g_fdat204_subframe && e->period != 0 && gRenderGlobal.frame % e->period == 0) {
+                if (++e->frame >= e->nframes) {
+                    e->frame = 0;
+                }
+            }
+#else
             if (e->period != 0 && gRenderGlobal.frame % e->period == 0) {
                 if (++e->frame >= e->nframes) {
                     e->frame = 0;
                 }
             }
+#endif
         } else {
             sp->prim -= sizeof(POLY_FT4);
         }
@@ -8411,6 +8568,312 @@ void func_8006176C(void) {
     func_800602C8();
 }
 
+#ifdef AC_NATIVE
+static Ac1InterpState g_fdat204_interp;
+
+static void fdat204_get_part(void *parts, int idx, Ac1InterpPartPtrs *out) {
+    AnimPart *p = &((AnimPart *)parts)[idx];
+    out->trans = p->trans;
+    out->rot = p->rot;
+    out->scale = p->scale;
+    out->m = &p->m[0][0];
+    out->world_m = &p->world.m[0][0];
+    out->world_t = p->world.t;
+    out->flags = &p->flags;
+}
+
+static void fdat204_compose_parts(void *parts, int nparts) {
+    func_80053658((Elem80053658 *)parts, nparts);
+}
+
+static void fdat204_build_interp_desc(Ac1InterpDesc *d) {
+    Actor *a;
+    WorldObj *wo;
+    EffDraw *ef;
+    ModelInst *insts;
+    s32 i;
+
+    d->cam_count = 2;
+    d->cams[0].pos = &RG_VIEW[0].pose.pos.vx;
+    d->cams[0].ang = &RG_VIEW[0].pose.ang.vx;
+    d->cams[1].pos = &RG_VIEW[1].pose.pos.vx;
+    d->cams[1].ang = &RG_VIEW[1].pose.ang.vx;
+
+    d->actor_count = 2;
+    a = (Actor *)D_801AB748;
+    for (i = 0; i < 2; i++, a++) {
+        d->actors[i].key = a->rec;
+        d->actors[i].pos = &a->unk8.vx;
+        d->actors[i].rot = &a->unk10.vx;
+        d->actors[i].shadow_y = &a->unk2C;
+        d->actors[i].tmd = a->unk8.pad;
+    }
+
+    d->inst_count = 2;
+    d->get_part = fdat204_get_part;
+    d->compose_fn = fdat204_compose_parts;
+    insts = (ModelInst *)D_801AE2F0;
+    for (i = 0; i < 2; i++) {
+        ModelInst *inst = &insts[i];
+        d->insts[i].slot = inst->slot;
+        d->insts[i].model = inst->model;
+        d->insts[i].parts = inst->parts;
+        if (inst->state != 0 && inst->info != NULL && inst->parts != NULL) {
+            d->insts[i].valid = 1;
+            d->insts[i].nparts = inst->info->nparts;
+        } else {
+            d->insts[i].valid = 0;
+            d->insts[i].nparts = 0;
+        }
+    }
+
+    d->wobj_count = 0x200;
+    wo = (WorldObj *)D_801A4C68;
+    for (i = 0; i < 0x200; i++, wo++) {
+        d->wobjs[i].active = (wo->pos.pad != -1 && !(wo->flags & 0x8000));
+        d->wobjs[i].tmd = wo->pos.pad;
+        d->wobjs[i].pos = &wo->pos.vx;
+        d->wobjs[i].rot = &wo->rot.vx;
+    }
+
+    d->eff_count = 0x100;
+    ef = (EffDraw *)D_801B645C;
+    for (i = 0; i < 0x100; i++, ef++) {
+        d->effs[i].active = (ef->pos.pad == 0);
+        d->effs[i].kind = ef->kind;
+        d->effs[i].pos = &ef->pos.vx;
+        d->effs[i].vec = NULL;
+        d->effs[i].has_vec = 0;
+        d->effs[i].vec_is_angle = 0;
+        if (ef->kind == 0) {
+            d->effs[i].vec = (int16_t *)&ef->unkB8;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 1;
+        } else if (ef->kind == 1) {
+            d->effs[i].vec = (int16_t *)&ef->unkB8;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 0;
+        } else if (ef->kind == 4) {
+            d->effs[i].vec = (int16_t *)&ef->unkBC;
+            d->effs[i].has_vec = 1;
+            d->effs[i].vec_is_angle = 1;
+        }
+    }
+
+    d->spr_count = 256;
+    for (i = 0; i < 256; i++) {
+        d->sprs[i].type = gRenderGlobal.spr[i].type;
+        d->sprs[i].id = gRenderGlobal.spr[i].id;
+        d->sprs[i].pos = &gRenderGlobal.spr[i].x;
+    }
+
+    d->mark_count = 0;
+    d->sight_pitch = NULL;
+    d->compass = NULL;
+}
+
+static void fdat204_draw_pass(void) {
+    char buf[12];
+    void *env0;
+    void *env1;
+    void *env2;
+    void *env3;
+    s32 t;
+    s32 m;
+    s32 f;
+    char c;
+    char d;
+
+    RG_VIEW[0].area = func_8006D65C(RG_VIEW[0].area, &RG_VIEW[0].pose.pos);
+    RG_VIEW[1].area = func_8006D65C(RG_VIEW[1].area, &RG_VIEW[1].pose.pos);
+    func_800614C8();
+    if (!g_fdat204_subframe) {
+        func_80055E20();
+    }
+    func_800561A8();
+    env0 = (void *)D_801ADCCC[0]->unk8;
+    D_801ADCCC[0]->unk8 = (s32)env0 + 0x40;
+    env1 = (void *)D_801ADCCC[0]->unk8;
+    D_801ADCCC[0]->unk8 = (s32)env1 + 0x40;
+    env2 = (void *)D_801ADCCC[0]->unk8;
+    D_801ADCCC[0]->unk8 = (s32)env2 + 0x40;
+    env3 = (void *)D_801ADCCC[0]->unk8;
+    D_801ADCCC[0]->unk8 = (s32)env3 + 0x40;
+    func_80054E04(((Actor *)D_801AB748)[0].model);
+    func_80054E04(((Actor *)D_801AB748)[1].model);
+    if (*(u32 *)((Player80039D18 *)D_80040FA0)[0].unk254 & 0x10000) {
+        func_80054E6C(((Actor *)D_801AB748)[0].model, (u8 *)D_80040FA0[0].unk398->unk4);
+    }
+    gRenderGlobal.ot = ((Elem800561A8 *)D_801ADCC4[0])->ot[0];
+    gRenderGlobal.cam = RG_VIEW[0].pose;
+    gRenderGlobal.area = RG_VIEW[0].area;
+    D_80039D18 = &D_80040FA0[0];
+    func_8006176C();
+    SetDrawEnv(env0, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 8);
+    AddPrim((u8 *)gRenderGlobal.ot + 0x7FFC, env0);
+    if (*(u32 *)((Player80039D18 *)D_80040FA0)[0].unk254 & 0x10000) {
+        func_80054E04(((Actor *)D_801AB748)[0].model);
+    }
+    if (*(u32 *)((Player80039D18 *)&D_80040FA0[1])->unk254 & 0x10000) {
+        func_80054E6C(((Actor *)D_801AB748)[1].model, (u8 *)D_80040FA0[1].unk398->unk4);
+    }
+    gRenderGlobal.ot = ((Elem800561A8 *)D_801ADCC4[0])->ot[1];
+    gRenderGlobal.cam = RG_VIEW[1].pose;
+    gRenderGlobal.area = RG_VIEW[1].area;
+    D_80039D18 = &D_80040FA0[1];
+    func_8006176C();
+    SetDrawEnv(env1, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 0x64);
+    AddPrim((u8 *)gRenderGlobal.ot + 0x7FFC, env1);
+    D_80039D18 = &D_80040FA0[0];
+    D_800AD958 = 0;
+    func_80050E60();
+    D_80039D18 = &D_80040FA0[1];
+    D_800AD958 = 0x90;
+    func_80050E60();
+    if (*(u8 *)&D_801B419B != 0) {
+        func_8005D784(0, 0, 0x140, 0xF0, (CVECTOR *)&gRenderGlobal.visible[0x10], 2, 2);
+    }
+    if (D_801AB68A >= 0x10 && *(u16 *)&D_801AB68C != 0) {
+        t = (*(u16 *)&D_801AB68C - 1) * 100 / 22;
+        m = t / 6000;
+        func_80012670((u8 *)buf, m, 2);
+        func_80012670((u8 *)buf + 3, t - m * 6000, 4);
+        buf[2] = 'A';
+        buf[8] = 0;
+        c = buf[5];
+        buf[5] = 0;
+        buf[7] = buf[6];
+        buf[6] = c;
+        func_8005145C(0x7C, 0x12, 4, 0xF0, 0, buf);
+        func_8005145C(0xC5, 0x1A, 4, 0x80, 0, buf + 6);
+    }
+    func_8005FB00(&D_80089FD0, &D_80089FC4, 0, (s32 *)&D_80089FC4.rgb, 4, 0);
+    func_8005FB00(&D_80089FE0, &D_80089FD4, 0, (s32 *)&D_80089FD4.rgb, 4, 0);
+    f = D_801AB684;
+    if (f & 0x1000) {
+        if (D_801AB68A < 0x17) {
+            func_8005FB00(&D_80089FF0, &D_80089FE4, 0, &D_800894D4, 4, 2);
+        } else {
+            func_8005FB00(&D_8008A000, &D_80089FF4, 0, &D_800894D4, 4, 2);
+        }
+    } else if ((D_80040FB0 & 0x30) == 0x30) {
+        func_8005FB00(&D_8008A010, &D_8008A004, 0, &D_800894D4, 4, 2);
+    } else if (f & 0x40) {
+        func_8005FB00(&D_8008A020, &D_8008A014, 0, &D_800894D4, 4, 2);
+    } else if (f & 0x80) {
+        func_8005FB00(&D_8008A030, &D_8008A024, 0, &D_800894D4, 4, 2);
+    }
+    func_8005FB00(&D_80089FB4, &D_80089F84, 0, (s32 *)&D_80089F84.rgb, 4, 0);
+    func_8005FB00(&D_80089FB8, &D_80089F90, 0, (s32 *)&D_80089F90.rgb, 4, 0);
+    func_8005FB00(&D_80089FBC, &D_80089F9C, 0, (s32 *)&D_80089F9C.rgb, 4, 0);
+    func_8005FB00(&D_80089FC0, &D_80089FA8, 0, (s32 *)&D_80089FA8.rgb, 4, 0);
+    SetDrawEnv(env2, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 0xC0);
+    AddPrim((u8 *)gRenderGlobal.ot + 0x14, env2);
+    gRenderGlobal.ot = ((Elem800561A8 *)D_801ADCC4[0])->ot[0];
+    SetDrawEnv(env3, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 0xC0);
+    AddPrim((u8 *)gRenderGlobal.ot + 0x7FFC, env3);
+    AddPrims(((Elem800561A8 *)D_801ADCC4[0])->ot[0], (u8 *)((Elem800561A8 *)D_801ADCC4[0])->ot[1] + 0x7FFC, ((Elem800561A8 *)D_801ADCC4[0])->ot[1]);
+    func_8005625C();
+    (void)d;
+}
+
+void func_80061AD4(CamPose *a, CamPose *b) {
+    Actor *act;
+    s32 i;
+
+    if (!Host_InterpIsEnabled() || a == NULL || b == NULL) {
+        Ac1Interp_Reset(&g_fdat204_interp);
+        g_fdat204_subframe = 0;
+        g_fdat204_flush_sfx = 1;
+        g_fdat204_end_tick = 1;
+        g_fdat204_vsync_mode = 3;
+        if (a != NULL) {
+            RG_VIEW[0].pose = *a;
+        }
+        if (b != NULL) {
+            RG_VIEW[1].pose = *b;
+        }
+        func_800548B8();
+        act = (Actor *)D_801AB748;
+        for (i = 2; i != 0; i--, act++) {
+            if (act->rec != NULL) {
+                func_8005379C((ModelInst * __ptr32 *)&act->model, act->unk8.pad + 0x80, act->motion.mode, act->motion.frame, act->motion.aux, act->motion.unk1,
+                              (s16)act->motion.time, &act->motion.unk12);
+            }
+        }
+        fdat204_draw_pass();
+        func_800549B0();
+        D_801B4114++;
+        return;
+    }
+
+    {
+        Ac1InterpDesc desc;
+        s32 base_nvlight;
+        VolLight *base_vlnext;
+
+        RG_VIEW[0].pose = *a;
+        RG_VIEW[1].pose = *b;
+        func_800548B8();
+        act = (Actor *)D_801AB748;
+        for (i = 2; i != 0; i--, act++) {
+            if (act->rec != NULL) {
+                func_8005379C((ModelInst * __ptr32 *)&act->model, act->unk8.pad + 0x80, act->motion.mode, act->motion.frame, act->motion.aux, act->motion.unk1,
+                              (s16)act->motion.time, &act->motion.unk12);
+            }
+        }
+
+        base_nvlight = gRenderGlobal.nvlight;
+        base_vlnext = gRenderGlobal.vlnext;
+
+        fdat204_build_interp_desc(&desc);
+        Ac1Interp_Capture(&g_fdat204_interp, &desc, (uint32_t)D_801B4114);
+
+        if (!g_fdat204_interp.can_interp) {
+            g_fdat204_subframe = 0;
+            g_fdat204_flush_sfx = 1;
+            g_fdat204_end_tick = 1;
+            g_fdat204_vsync_mode = 3;
+            fdat204_draw_pass();
+        } else {
+            g_fdat204_vsync_mode = 0;
+
+            Ac1Interp_Apply(&g_fdat204_interp, &desc, 1, 3);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat204_subframe = 1;
+            g_fdat204_flush_sfx = 1;
+            g_fdat204_end_tick = 0;
+            fdat204_draw_pass();
+
+            Ac1Interp_Apply(&g_fdat204_interp, &desc, 2, 3);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat204_subframe = 1;
+            g_fdat204_flush_sfx = 0;
+            g_fdat204_end_tick = 0;
+            fdat204_draw_pass();
+
+            Ac1Interp_Restore(&g_fdat204_interp, &desc);
+            gRenderGlobal.nvlight = base_nvlight;
+            gRenderGlobal.vlnext = base_vlnext;
+            g_fdat204_subframe = 0;
+            g_fdat204_flush_sfx = 0;
+            g_fdat204_end_tick = 1;
+            fdat204_draw_pass();
+
+            g_fdat204_vsync_mode = 3;
+            g_fdat204_flush_sfx = 1;
+            g_fdat204_end_tick = 1;
+            g_fdat204_subframe = 0;
+        }
+
+        func_800549B0();
+        Ac1Interp_Commit(&g_fdat204_interp, (uint32_t)D_801B4114);
+        D_801B4114++;
+    }
+}
+#else
 void func_80061AD4(CamPose *a, CamPose *b) {
     char buf[12];
     Actor *act;
@@ -8531,6 +8994,7 @@ void func_80061AD4(CamPose *a, CamPose *b) {
     func_800549B0();
     D_801B4114++;
 }
+#endif
 
 void func_800622D8(SVECTOR *v, s32 n) {
     ProjVtx *p = gRenderGlobal.vtx;

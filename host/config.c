@@ -32,6 +32,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->sharpen = 0;
     c->scanlines = 0;
     c->lock_30fps = 0;
+    c->smooth_60fps = 1;
     c->fullscreen = 0;
     c->vsync = 1;
     c->skip_fmvs = 0;
@@ -111,6 +112,7 @@ int Host_ConfigLoad(void) {
         else if (strcmp(key, "sharpen") == 0)       c->sharpen = clamp_int(atoi(val), 0, 100);
         else if (strcmp(key, "scanlines") == 0)     c->scanlines = clamp_int(atoi(val), 0, 3);
         else if (strcmp(key, "lock_30fps") == 0)    c->lock_30fps = clamp_int(atoi(val), 0, 1);
+        else if (strcmp(key, "smooth_60fps") == 0)  c->smooth_60fps = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "fullscreen") == 0)    c->fullscreen = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "vsync") == 0)         c->vsync = clamp_int(atoi(val), 0, 1);
         else if (strcmp(key, "skip_fmvs") == 0)     c->skip_fmvs = clamp_int(atoi(val), 0, 1);
@@ -155,6 +157,7 @@ int Host_ConfigSave(void) {
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
     fprintf(fp, "lock_30fps=%d\n", c->lock_30fps ? 1 : 0);
+    fprintf(fp, "smooth_60fps=%d\n", c->smooth_60fps ? 1 : 0);
     fprintf(fp, "fullscreen=%d\n", c->fullscreen ? 1 : 0);
     fprintf(fp, "vsync=%d\n", c->vsync ? 1 : 0);
     fprintf(fp, "skip_fmvs=%d\n", c->skip_fmvs ? 1 : 0);
