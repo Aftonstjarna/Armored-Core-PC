@@ -4702,11 +4702,11 @@ void func_8005A3A4(u32 *ot) {
     u8 *prim;
     u8 *prim2;
     WirePktF4 *pk;
-    u8 *volatile *pp;
+    u8 * __ptr32 *pp;
 
     for (n = ((WirePktF4 *)D_8017E508)->count; n > 0; n--) {
         pk = (WirePktF4 *)D_8017E508;
-        pp = (u8 *volatile *)&D_801EF6CC;
+        pp = &D_801EF6CC;
         prim = *pp;
         *(s32 *)(prim + 0x08) = *(s32 *)((u8 *)D_8019F428 + pk->v[0]);
         *(s32 *)(prim + 0x0C) = *(s32 *)((u8 *)D_8019F428 + pk->v[1]);
@@ -4746,11 +4746,11 @@ void func_8005A5F8(u32 *ot) {
     u8 *prim;
     u8 *prim2;
     WirePktFT4 *pk;
-    u8 *volatile *pp;
+    u8 * __ptr32 *pp;
 
     for (n = ((WirePktFT4 *)D_8017E508)->count; n > 0; n--) {
         pk = (WirePktFT4 *)D_8017E508;
-        pp = (u8 *volatile *)&D_801EF6CC;
+        pp = &D_801EF6CC;
         prim = *pp;
         *(s32 *)(prim + 0x08) = *(s32 *)((u8 *)D_8019F428 + pk->v[0]);
         *(s32 *)(prim + 0x0C) = *(s32 *)((u8 *)D_8019F428 + pk->v[1]);
@@ -4790,11 +4790,11 @@ void func_8005A84C(u32 *ot) {
     u8 *prim;
     u8 *prim2;
     WirePktG4 *pk;
-    u8 *volatile *pp;
+    u8 * __ptr32 *pp;
 
     for (n = ((WirePktG4 *)D_8017E508)->count; n > 0; n--) {
         pk = (WirePktG4 *)D_8017E508;
-        pp = (u8 *volatile *)&D_801EF6CC;
+        pp = &D_801EF6CC;
         prim = *pp;
         *(s32 *)(prim + 0x08) = *(s32 *)((u8 *)D_8019F428 + pk->v0);
         *(s32 *)(prim + 0x0C) = *(s32 *)((u8 *)D_8019F428 + pk->v1);
@@ -4834,11 +4834,11 @@ void func_8005AAA0(u32 *ot) {
     u8 *prim;
     u8 *prim2;
     WirePktGT4 *pk;
-    u8 *volatile *pp;
+    u8 * __ptr32 *pp;
 
     for (n = ((WirePktGT4 *)D_8017E508)->count; n > 0; n--) {
         pk = (WirePktGT4 *)D_8017E508;
-        pp = (u8 *volatile *)&D_801EF6CC;
+        pp = &D_801EF6CC;
         prim = *pp;
         *(s32 *)(prim + 0x08) = *(s32 *)((u8 *)D_8019F428 + pk->v0);
         *(s32 *)(prim + 0x0C) = *(s32 *)((u8 *)D_8019F428 + pk->v1);
