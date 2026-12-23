@@ -18,9 +18,30 @@ later.
   - Extended `psyq/gte.c` / `psyq/gte_native.h` with all 50+ inline GTE macros used by AC1's
     `include/gte.h`.
   - Replaced DW2's embedded `ratan_tbl.bin` with generated `math.h` `atan()` lookup initialization.
-  - Added CMake/Ninja Linux x64 build (`ac_gte`, `ac_backend`, `gte_test`).
-- **Next:** Milestone 1A-2 wires the SDL3 `host/` layer, disc pack loader (`SCUS_941.82` +
-  `FDAT.T`), and compiles/links AC1's `main` + program overlays + mission overlays natively.
+  - Added CMake/Ninja Linux x64 build (`ac_gte`, `ac_backend`, `ac_disc_fs`, `gte_test`,
+    `disc_fs_test`).
+- **ROM extractor & extracted-disc backend (implemented, pending human testing):**
+  - Added `tools/extract_rom.py` (pure Python 3) supporting AC1 (`SCUS_941.82` / `SLUS_013.23`),
+    Project Phantasma (`SLUS_006.70`), and Master of Arena (`SLUS_010.30` / `SLUS_010.81`) with
+    hash-only manifests in `configs/{ac1,pp,moa}/manifest.txt`.
+  - Added `host/disc_fs.c` implementing `psyq/libcd.c`'s `Host_Pak*` interface over extracted files
+    (`2048 B` Form 1 + raw `2336 B` `.XA`/`.STR` sectors). Direct `.bin`/`.chd` reading can plug
+    into the same interface later.
+- **Next:** Wire the SDL3 `host/` layer and compile/link AC1's `main` + program overlays + mission
+  overlays natively.
+
+## Extracting your disc
+
+Supply your own clean USA PlayStation `.cue`/`.bin` image (MODE2/2352). If you have a `.chd`,
+convert it first with `chdman extractcd -i game.chd -o game.cue`.
+
+```bash
+python3 tools/extract_rom.py "/path/to/Armored Core (USA).cue"
+```
+
+Files are extracted into `assets/<game>/` (gitignored) and checked against the hash-only manifest
+in `configs/<game>/manifest.txt`. Pass `--out DIR` to write somewhere else or `--verify-only` to
+check a disc without extracting.
 
 ## Building on Linux (Advanced Install)
 
@@ -30,9 +51,11 @@ Prerequisites: CMake 3.20+, Ninja, GCC/G++ (x86_64), and SDL3 development header
 cmake -S . -B build/linux64 -G Ninja
 cmake --build build/linux64
 ./build/linux64/gte_test
+./build/linux64/disc_fs_test
 ```
 
-If SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+Pass `--assets assets/ac1` to `disc_fs_test` to also verify reading `FDAT_201` sectors from your
+extracted AC1 disc. If SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ## Credits & Contributors
 

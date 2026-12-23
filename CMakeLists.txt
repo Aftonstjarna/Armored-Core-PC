@@ -50,6 +50,13 @@ target_compile_options(ac_backend PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
 target_include_directories(ac_backend PUBLIC ${AC_INCLUDES})
 target_link_libraries(ac_backend PUBLIC ${AC_SDL3_TARGET} ac_gte m)
 
+# Extracted-disc filesystem backend implementing psyq/libcd.c's Host_Pak* interface.
+add_library(ac_disc_fs STATIC
+    host/disc_fs.c
+)
+target_compile_options(ac_disc_fs PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(ac_disc_fs PUBLIC ${AC_INCLUDES})
+
 # Headless GTE model + AC1 macro test suite.
 add_executable(gte_test tests/gte_test.c)
 target_compile_options(gte_test PRIVATE ${AC_ARCH_FLAGS})
@@ -58,4 +65,14 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     target_link_options(gte_test PRIVATE -m64 -no-pie -Wl,--image-base=0x01000000)
 else()
     target_link_options(gte_test PRIVATE -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
+endif()
+
+# Headless extracted-disc storage test suite.
+add_executable(disc_fs_test tests/disc_fs_test.c)
+target_compile_options(disc_fs_test PRIVATE ${AC_ARCH_FLAGS})
+target_link_libraries(disc_fs_test PRIVATE ac_disc_fs)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    target_link_options(disc_fs_test PRIVATE -m64 -no-pie -Wl,--image-base=0x01000000)
+else()
+    target_link_options(disc_fs_test PRIVATE -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
 endif()
