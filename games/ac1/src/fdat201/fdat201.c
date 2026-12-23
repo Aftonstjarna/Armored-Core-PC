@@ -16,13 +16,16 @@ static void ac1_eval_nest_achievements(int in_nest) {
         0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
     };
     int hidden = 0, parts = 0, i, final_cleared;
+    if (D_80039C5E != 0) {
+        return;
+    }
     for (i = 0; i < 11; i++) {
         if (D_80031A94[k_hidden[i]] || D_80031B34[k_hidden[i]]) {
             hidden++;
         }
     }
-    for (i = 0; i <= 147; i++) {
-        if (D_80031A94[i] || D_80031B34[i]) {
+    for (i = 0; i < AC_PART_SLOT_COUNT; i++) {
+        if (Host_IsObtainablePart(i) && D_80031A94[i] != 0) {
             parts++;
         }
     }
@@ -24098,6 +24101,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                     D_80039CA4 -= func_8008F08C(D_8019C090_s.cat, D_8019C24C[j]);
                 }
                 func_8009406C();
+#ifdef AC_NATIVE
+                ac1_eval_nest_achievements(1);
+#endif
                 box->unk74 = func_800960B4;
                 func_800506EC(0xE);
                 func_8005015C(0xD)->unk1 = 1;

@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #define AC_ACH_COUNT 25
+#define AC_PART_SLOT_COUNT 0x93
+#define AC_OBTAINABLE_PARTS 138
 
 void Host_AchLoad(void);
 void Host_AchSave(void);
@@ -11,6 +13,7 @@ int Host_AchCount(void);
 int Host_AchUnlockedCount(void);
 int Host_AchPercent(void);
 int Host_AchInfo(int idx, const char **title, const char **desc, int *unlocked);
+int Host_IsObtainablePart(int idx);
 void Host_AchUnlock(int idx);
 
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,

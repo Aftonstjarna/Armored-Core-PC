@@ -1,5 +1,6 @@
 #include <stdint.h>
 
+#include "host/achievements.h"
 #include "host/cheats.h"
 #include "host/config.h"
 #include "host/sio_lan.h"
@@ -45,8 +46,8 @@ static void apply_common(unsigned int flags) {
     }
     if (flags & AC_CHEAT_PARTS) {
         uint32_t i;
-        for (i = 0; i <= 147u; i++) {
-            if (Ps1_Ram[0x31A94u + i] == 0) {
+        for (i = 0; i < (uint32_t)AC_PART_SLOT_COUNT; i++) {
+            if (Host_IsObtainablePart((int)i) && Ps1_Ram[0x31A94u + i] == 0) {
                 Ps1_Ram[0x31A94u + i] = 1;
             }
         }

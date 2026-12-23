@@ -31,7 +31,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "all_hidden",       "Relic Hunter",       "Acquire all 11 hidden parts" },
     { "armory_25",        "Hangar Expansion",   "Own 25 AC parts" },
     { "armory_75",        "Quartermaster",      "Own 75 AC parts" },
-    { "armory_all",       "Full Armory",        "Own all 148 AC parts" },
+    { "armory_all",       "Full Armory",        "Own all 138 AC parts" },
     { "credits_100k",     "Mercenary Payday",   "Hold 100,000 C or more" },
     { "credits_500k",     "Corporate Favorite", "Hold 500,000 C or more" },
     { "in_the_red",       "Drowning in Debt",   "Drop to -50,000 C or lower" },
@@ -135,6 +135,27 @@ int Host_AchInfo(int idx, const char **title, const char **desc, int *unlocked) 
     return 1;
 }
 
+int Host_IsObtainablePart(int idx) {
+    if (idx < 0 || idx >= AC_PART_SLOT_COUNT) {
+        return 0;
+    }
+    switch (idx) {
+    /* Eight DUMMY leg slots and the NO WEAPON right-arm slot. */
+    case 0x24:
+    case 0x26:
+    case 0x29:
+    case 0x2C:
+    case 0x31:
+    case 0x35:
+    case 0x36:
+    case 0x3A:
+    case 0x7F:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
 void Host_AchUnlock(int idx) {
     if (idx < 0 || idx >= AC_ACH_COUNT || g_unlocked[idx]) {
         return;
@@ -171,7 +192,7 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     if (hidden_parts >= 11)    Host_AchUnlock(13);
     if (parts_owned >= 25)     Host_AchUnlock(14);
     if (parts_owned >= 75)     Host_AchUnlock(15);
-    if (parts_owned >= 148)    Host_AchUnlock(16);
+    if (parts_owned >= AC_OBTAINABLE_PARTS) Host_AchUnlock(16);
     if (credits >= 100000)     Host_AchUnlock(17);
     if (credits >= 500000)     Host_AchUnlock(18);
     if (credits <= -50000)     Host_AchUnlock(19);
