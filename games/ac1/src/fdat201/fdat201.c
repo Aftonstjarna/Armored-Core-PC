@@ -6,6 +6,7 @@
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
 #include "host/cheats.h"
+#include "host/host.h"
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/sio_lan.h"
@@ -28455,6 +28456,7 @@ void func_800A2D04(void) {
 #ifdef AC_NATIVE
 static Obj80056EF4 *s_title_opt_lbl = NULL;
 static u8 s_title_return_to_opt = 0;
+static u8 s_skip_startup_fmv_once = 0;
 
 static void ac1_title_option_return(Obj8004DEB0 *arg0) {
     func_80050804(4, 0);
@@ -28480,6 +28482,9 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
     D_800BDBBD = 1;
     if (arg0 == 0) {
         task->unk9D = 0;
+#ifdef AC_NATIVE
+        s_skip_startup_fmv_once = 1;
+#endif
         func_80051450(4, 2);
     } else {
         task->unk74 = func_800A304C;
@@ -28541,6 +28546,15 @@ void func_800A2FD0(Obj8004DEB0 *arg0) {
 }
 
 void func_800A2FE0(Obj8004DEB0 *arg0) {
+#ifdef AC_NATIVE
+    if (s_skip_startup_fmv_once != 0) {
+        s_skip_startup_fmv_once = 0;
+        if (Host_SkipStartupFmvs()) {
+            arg0->unk74 = func_800A304C;
+            return;
+        }
+    }
+#endif
     func_800A448C(D_800BDBBC, 1);
     D_800BDBBC++;
     if (D_800BDBBC == 2) {

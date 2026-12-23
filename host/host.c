@@ -337,6 +337,10 @@ int Host_MoviesOn(void) {
     return 1;
 }
 
+int Host_SkipStartupFmvs(void) {
+    return Host_Config()->skip_startup_fmvs != 0;
+}
+
 int Host_CardLoad(int port, unsigned char *buf, int size) {
     (void)port; (void)buf; (void)size;
     return 0;
@@ -665,6 +669,8 @@ int main(int argc, char **argv) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
             g_force_movies = 1;
+        } else if (strcmp(argv[i], "--skip-startup-movies") == 0) {
+            cfg->skip_startup_fmvs = 1;
         } else if (strcmp(argv[i], "--skip-movies") == 0) {
             cfg->skip_fmvs = 1;
         } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
@@ -740,7 +746,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--movies] [--skip-startup-movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

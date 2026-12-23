@@ -21,6 +21,7 @@ void Host_VBlank(void);
 void Host_ResetVBlankClock(void);
 unsigned long long Host_VBlankCount(void);
 int Host_MoviesOn(void);
+int Host_SkipStartupFmvs(void);
 int Host_CameraDistanceStep(void);
 void Host_ApplyWindowConfig(void);
 void Ac1_ApplyControlPreset(int analog);
