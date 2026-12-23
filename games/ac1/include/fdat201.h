@@ -2227,7 +2227,7 @@ extern u8 * __ptr32 D_800B8250;
 extern u8 * __ptr32 D_800B8254;
 extern u8 * __ptr32 D_800B8258;
 /* The part counts as the part screen keeps them (func_8007DFF0 copies D_80031A64 here). */
-extern u8 D_801BCDE8[4][4][3];
+extern u8 D_801BCDE8[4][4][3] AC_PS1_ALIGN(4);
 void func_8005D2DC(u8 *arg0, s32 arg1, s32 arg2);
 extern u8 D_8004C4B4[];
 extern u8 D_8004C63C[];
@@ -3008,7 +3008,7 @@ typedef struct HudBuf201 {
 extern SVECTOR D_800B8D78;
 extern CVECTOR D_800B759C;
 extern CVECTOR D_800B7598;
-extern HudBuf201 D_801BCE88[2];
+extern HudBuf201 D_801BCE88[2] AC_PS1_ALIGN(4);
 extern CVECTOR D_800B75B0;
 extern CVECTOR D_800B75B4;
 void func_80066898(DrawEnv201 *env);
@@ -3031,7 +3031,7 @@ extern CVECTOR D_800B755C;
 extern CVECTOR D_800B7570;
 extern CVECTOR D_800B7574;
 extern RECT D_800B7560[2];
-extern RECT D_800B7578[2];
+extern RECT D_800B7578[2] AC_PS1_ALIGN(4);
 extern MATRIX D_800B8DC4;
 extern MATRIX D_800B8DC4_a[];
 extern RECT D_8004D2E0;
@@ -3151,7 +3151,7 @@ typedef struct Blk30 {
 } Blk30;
 extern Blk30 D_80048630;
 /* The two 0x30-byte blocks at D_80048538, the second refreshed from D_80048630 and copied into the first (func_800A89C0). */
-extern Blk30 D_80048538_2[2];
+extern Blk30 D_80048538_2[2] AC_PS1_ALIGN(4);
 extern Blk30 D_800BDDA0;
 extern u8 D_80041BB8;
 extern u8 D_80041BBA;
@@ -4241,7 +4241,7 @@ typedef struct Obj8007F9C4 {
     Sub7F9C4 unk7C;
 } Obj8007F9C4;
 /* The 4x4 table of three-byte colour entries (func_80073DDC reads it as a real 3D array, which keeps its address in the loads). */
-extern u8 D_80031A64[4][4][3];
+extern u8 D_80031A64[4][4][3] AC_PS1_ALIGN(4);
 extern u8 D_80031A65[];
 extern u8 D_80031A66[];
 void func_8007F9C4(Obj8007F9C4 *arg0, u8 a, s32 arg2, u8 b);
@@ -4365,10 +4365,10 @@ typedef struct Blk24 {
 /* The link garage's colours as their records (the same addresses): the two players' 4x4 at D_8004AC60 and the
    garage's at D_80031A64. Indexed by name, the address folds as retail's: slot, then row, then column. */
 extern Blk3 D_8004AC60_b[2][4][4];
-extern Blk3 D_80031A64_b[4][4];
+extern Blk3 D_80031A64_b[4][4] AC_PS1_ALIGN(4);
 /* The link's loaded models and their sizes as two sets of thirty (D_80041A10, D_80041858). */
 extern u32 * __ptr32 D_80041A10_2[2][30];
-extern s16 D_80041858_2[2][30];
+extern s16 D_80041858_2[2][30] AC_PS1_ALIGN(4);
 /* The link's twelve part bytes per player (D_80040830). */
 extern u8 D_80040830_2[2][12];
 extern u8 D_800B73A8[];
@@ -4539,9 +4539,9 @@ typedef struct Rank16 {
     s32 unk8;
     u32 unkC;
 } Rank16;
-extern Rank16 D_800BDFC8[16];
+extern Rank16 D_800BDFC8[16] AC_PS1_ALIGN(4);
 /* The sorted ranking (D_8017F584) as its own records: indexed by name, a member stays at its symbol. */
-extern Rank16 D_8017F584_r[16];
+extern Rank16 D_8017F584_r[16] AC_PS1_ALIGN(4);
 /* A list of up to 64 entries' presence bits, low word first (func_8007C2F0), at the head of a 16-byte record. */
 typedef struct BitRec {
     u32 * __ptr32 bits;
@@ -5709,7 +5709,7 @@ void func_80069490();
 /* The key-config screen (func_800B146C): the twelve key labels' tasks (two columns) and the twelve button sprites. */
 extern DrawEnv201 * __ptr32 D_8017F4D8[];
 extern DrawEnv201 * __ptr32 D_8017F508[];
-extern SprDesc201 D_800BDE18[12];
+extern SprDesc201 D_800BDE18[12] AC_PS1_ALIGN(4);
 void func_800B0CF0();
 /* The overlay's main loop (func_8009B414): the tasks as it runs them (0xD0 bytes: flags 0-5, the light set 6, the draw
    kind 0xA and its arguments 0xC, 0xE, the colour set 0x16, the two buffers' packets 0x18, the matrix 0x20 built from
@@ -5757,7 +5757,7 @@ typedef struct EnvPair9B414 {
 extern Task9B414 D_801A25E8_t[];
 extern TaskList5E8 D_801BC5E8_l;
 extern Obj2320 D_801A2320_r[10];
-extern HudDb201 D_801BCE18[2];
+extern HudDb201 D_801BCE18[2] AC_PS1_ALIGN(4);
 extern u8 D_80041B48;
 extern s8 D_80041B14_s;
 extern s32 D_80041B40_w;
@@ -6005,7 +6005,7 @@ extern u8 * __ptr32 D_800BBAA4[];
 extern u8 * __ptr32 D_800BBAB8[];
 extern u8 * __ptr32 D_800BBACC[];
 extern u8 * __ptr32 D_800BBAD8[];
-extern u8 D_8017F358[16][10];
+extern u8 D_8017F358[16][10] AC_PS1_ALIGN(4);
 extern u8 * __ptr32 * __ptr32 D_800BBA58[];
 extern u8 D_8017EE80[16][10];
 /* The AC build (func_8009C964): the AC record it fills at D_800411F4 (0x39C per AC), its weapon slots, and the part

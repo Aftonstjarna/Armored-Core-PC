@@ -9,7 +9,7 @@
 extern u8 D_80039C5E;
 extern u8 D_80039D00;
 extern u8 D_80039D2A;
-extern char D_80039C8C[5];
+extern char D_80039C8C[5] AC_PS1_ALIGN(4);
 void func_800122A8(void);
 s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 void *func_8002A490(void *dst, int val, unsigned int n);
@@ -583,7 +583,7 @@ extern Pad80039BEC *D_80039BEC;
 #endif
 
 /* The interrupt controller (0x1F801070: status, mask) and the link driver's handler node for SysEnqIntRP. */
-extern s32 D_80039BDC[4];
+extern s32 D_80039BDC[4] AC_PS1_ALIGN(4);
 /* The link driver's port settings: mode (0x8), control (0xA) and baud divisor (0xE), and the receive status. */
 extern volatile u16 D_80040800;
 extern volatile u16 D_80040800_a[]; /* the same halfword as an array */

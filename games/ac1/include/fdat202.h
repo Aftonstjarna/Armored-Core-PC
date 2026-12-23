@@ -838,7 +838,7 @@ extern u32 D_801EA790[3][0x400];
 void func_80015538(void *arg0, s32 arg1, s32 arg2);
 void func_8006DA20(void);
 s32 func_8001628C(void);
-extern s32 D_801A26B8[0x5C0];
+extern s32 D_801A26B8[0x5C0] AC_PS1_ALIGN(4);
 extern s32 * __ptr32 D_801A5DB8;
 extern s32 D_801A5DC4;
 extern s32 D_801A5DC8;
@@ -995,7 +995,7 @@ extern s16 D_80040FCA;
 extern s16 D_80040FCC;
 extern s16 D_80040FCE;
 extern s32 D_80041020;
-extern Elem8007BA2C D_80041024[8];
+extern Elem8007BA2C D_80041024[8] AC_PS1_ALIGN(4);
 extern u16 D_800411C0;
 void func_8007EF94();
 s32 func_8008080C(Actor *a, s32 msg, ...); /* fork: typed when matched */
@@ -1009,7 +1009,7 @@ void func_800826FC();
 extern u16 D_8008EF4A;
 extern u16 D_800906CC[];
 extern u8 D_8019F518;
-extern Elem800835A0 D_801AEB3C[0x100];
+extern Elem800835A0 D_801AEB3C[0x100] AC_PS1_ALIGN(4);
 extern Elem80085580 D_80090364[];
 #ifndef AC_NATIVE
 void LoadAverageCol(u8 *arg0, u8 *arg1, s32 arg2, s32 arg3, u8 *arg4);
@@ -1332,7 +1332,7 @@ void func_8005277C();
 extern u8 D_801987D0;
 extern s16 D_801987D8;
 extern s32 D_801987E8;
-extern RelPair D_80091228[0x400];
+extern RelPair D_80091228[0x400] AC_PS1_ALIGN(4);
 extern void * __ptr32 D_801E8B68;
 extern SVECTOR D_80039C78;
 extern Target D_801E8B74[];
@@ -1342,11 +1342,11 @@ extern s16 D_801D0B42;
 extern u8 D_801D0B50;
 extern u32 D_801D0B58;
 extern s32 D_80048614;
-extern Elem80056AD0 D_801AD82C[0x100];
-extern Elem8007334C D_80198808[0x20];
+extern Elem80056AD0 D_801AD82C[0x100] AC_PS1_ALIGN(4);
+extern Elem8007334C D_80198808[0x20] AC_PS1_ALIGN(4);
 void func_8002A480(void *dst, void *src, s32 n);
 Target *func_80075030(Actor *a, s32 range);
-extern SndReq D_80042A86[4];
+extern SndReq D_80042A86[4] AC_PS1_ALIGN(2);
 extern u8 D_8004A28C[];
 void func_8008938C();
 extern s32 D_8008E528; /* a spark spec for func_80086854 */
@@ -1391,7 +1391,7 @@ void func_80060B54(void *pos, SprTex *tex, s32 flip, s32 *rgb, s32 depth, s32 ar
 Target *func_8006DA98(s32 mask);
 extern CVECTOR D_80090798;
 extern CVECTOR D_8008FB48[];
-extern Tmpl80056958 D_800B1248[32];
+extern Tmpl80056958 D_800B1248[32] AC_PS1_ALIGN(4);
 extern void * __ptr32 D_8008D924;
 extern u16 D_80031764[][18];
 #ifndef AC_NATIVE
@@ -1579,7 +1579,7 @@ extern u8 D_801A5EB6;
 extern u8 D_801A5EB8;
 s32 func_8004FA44(s32 x0, s32 z0, s32 x1, s32 z1, s32 r2, s32 *ox0, s32 *oz0, s32 *ox1, s32 *oz1);
 extern u32 D_801D8B68[]; /* the map data after the areas: their lists (func_80071E14) */
-extern Elem80073B74 D_8019FAB8[0x100];
+extern Elem80073B74 D_8019FAB8[0x100] AC_PS1_ALIGN(4);
 
 #ifdef AC_NATIVE
 struct Obj800138F0;

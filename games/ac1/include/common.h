@@ -37,6 +37,7 @@ typedef unsigned int undefined4;
 #endif
 
 #ifdef AC_NATIVE
+#define AC_PS1_ALIGN(n) __attribute__((aligned(n)))
 typedef intptr_t sptr;
 typedef uintptr_t uptr;
 #if UINTPTR_MAX > 0xFFFFFFFFu
@@ -52,6 +53,7 @@ typedef uintptr_t uptr;
 #define P32_SET(x) (x)
 #endif
 #else
+#define AC_PS1_ALIGN(n)
 typedef s32 sptr;
 typedef u32 uptr;
 #define PTR32(T) T *
