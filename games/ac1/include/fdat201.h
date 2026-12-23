@@ -5699,7 +5699,12 @@ typedef struct ObjB2AC4 {
     u8 _pad0[0x74];
     void (* __ptr32 unk74)();
     u8 _pad78[0x4];
-    Obj8004DEB0 * __ptr32 unk7C, *unk80, *unk84, *unk88, *unk8C, *unk90;
+    Obj8004DEB0 * __ptr32 unk7C;
+    Obj8004DEB0 * __ptr32 unk80;
+    Obj8004DEB0 * __ptr32 unk84;
+    Obj8004DEB0 * __ptr32 unk88;
+    Obj8004DEB0 * __ptr32 unk8C;
+    Obj8004DEB0 * __ptr32 unk90;
 } ObjB2AC4;
 void func_800B2F74();
 void func_800B2EC4();
