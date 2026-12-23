@@ -32744,7 +32744,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 }
 
 #ifdef AC_NATIVE
-#define AC1_OPT_VIS_ROWS 10
+#define AC1_OPT_VIS_ROWS 8
 #define AC1_OPT_GFX_COUNT 10
 #define AC1_OPT_GAME_COUNT 14
 
@@ -32754,11 +32754,11 @@ static u8 s_opt_scroll;
 static u8 s_opt_dirty;
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][24];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][16];
-static char s_opt_cnt_buf[16];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_val_env[AC1_OPT_VIS_ROWS];
-static DrawEnv201 *s_opt_cnt_env;
 static DrawEnv201 *s_opt_cur_env;
+static Obj8004DEB0 *s_opt_up_arrow;
+static Obj8004DEB0 *s_opt_dn_arrow;
 static Obj8004DEB0 *s_opt_parent;
 static void ac1_opt_page_open(Obj8004DEB0 *arg0);
 static void ac1_opt_page_draw(Obj8004DEB0 *arg0);
@@ -32793,18 +32793,6 @@ static void ac1_opt_fmt_uint(char *dst, int dst_sz, int v, const char *suffix) {
     while (suffix && suffix[j] && i < dst_sz - 1) {
         dst[i++] = suffix[j++];
     }
-    dst[i] = '\0';
-}
-
-static void ac1_opt_fmt_ratio(char *dst, int dst_sz, int a, int b) {
-    char p1[8], p2[8];
-    int i = 0, j = 0;
-    ac1_opt_fmt_uint(p1, sizeof(p1), a, NULL);
-    ac1_opt_fmt_uint(p2, sizeof(p2), b, NULL);
-    while (p1[j] && i < dst_sz - 1) dst[i++] = p1[j++];
-    if (i < dst_sz - 1) dst[i++] = '/';
-    j = 0;
-    while (p2[j] && i < dst_sz - 1) dst[i++] = p2[j++];
     dst[i] = '\0';
 }
 
@@ -32978,21 +32966,24 @@ static void ac1_opt_page_refresh(int update_desc) {
 
     for (i = 0; i < vis; i++) {
         int r = s_opt_scroll + i;
-        u8 mode = (r == s_opt_sel) ? 0x14 : 0x15;
+        int len;
         ac1_opt_copy_str(s_opt_lbl_buf[i], sizeof(s_opt_lbl_buf[i]), ac1_opt_row_label(r));
         ac1_opt_row_value(r, s_opt_val_buf[i], sizeof(s_opt_val_buf[i]));
-        if (s_opt_lbl_env[i]) s_opt_lbl_env[i]->mode = mode;
-        if (s_opt_val_env[i]) s_opt_val_env[i]->mode = mode;
+        len = (int)strlen(s_opt_val_buf[i]);
+        if (s_opt_lbl_env[i]) s_opt_lbl_env[i]->mode = 0x15;
+        if (s_opt_val_env[i]) {
+            s_opt_val_env[i]->mode = 0x15;
+            s_opt_val_env[i]->x = 0xF8 - len * 8;
+        }
     }
     if (s_opt_cur_env) {
-        s_opt_cur_env->y = (s16)(0x14 + (s_opt_sel - s_opt_scroll) * 0x10);
+        s_opt_cur_env->y = (s16)((s_opt_sel - s_opt_scroll) * 0x18);
     }
-    if (s_opt_cnt_env) {
-        if (total > AC1_OPT_VIS_ROWS) {
-            ac1_opt_fmt_ratio(s_opt_cnt_buf, sizeof(s_opt_cnt_buf), s_opt_sel + 1, total);
-        } else {
-            s_opt_cnt_buf[0] = '\0';
-        }
+    if (s_opt_up_arrow) {
+        s_opt_up_arrow->unk2 = (s_opt_scroll > 0) ? 1 : 0;
+    }
+    if (s_opt_dn_arrow) {
+        s_opt_dn_arrow->unk2 = (s_opt_scroll + AC1_OPT_VIS_ROWS < total) ? 1 : 0;
     }
     if (update_desc) {
         ac1_opt_set_desc(ac1_opt_row_desc(s_opt_sel));
@@ -33092,12 +33083,31 @@ static void ac1_opt_close_to_page(Obj8004DEB0 *arg0) {
     arg0->unk74 = ac1_opt_page_open;
 }
 
+static Obj8004DEB0 *ac1_opt_make_arrow(u8 *desc, s16 x, s16 y) {
+    Obj80056EF4 *task = func_800501BC(2);
+    task->unk70 = func_8005D754;
+    task->unk74 = func_800507FC;
+    task->unk78 = func_800507F4;
+    task->unkA = 3;
+    task->unk16 = 0x15;
+    task->unk14 = 1;
+    task->unkC = desc;
+    task->unk5 = 0;
+    task->unk40 = 0;
+    task->unk42 = 0;
+    task->unk44 = 0;
+    task->unk48 = x;
+    task->unk4C = y;
+    task->unk50 = 0;
+    return (Obj8004DEB0 *)task;
+}
+
 static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
-        func_8005BA2C(0x0C, 0x0A, 0x128, 0xBC, 7, 1, 0);
+        func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
         func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_opt_page_draw;
@@ -33109,15 +33119,10 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
         int total = ac1_opt_page_count();
         int vis = total < AC1_OPT_VIS_ROWS ? total : AC1_OPT_VIS_ROWS;
         int i;
-        DrawEnv201 *hdr;
 
-        hdr = (DrawEnv201 *)func_8005D80C(3, (u8 *)(s_opt_page_kind ? "GAMEPLAY" : "GRAPHICS"), 8, 0x0C, 0x06, 8);
-        hdr->mode = 0x14;
-        s_opt_cnt_buf[0] = '\0';
-        s_opt_cnt_env = (DrawEnv201 *)func_8005D80C(3, (u8 *)s_opt_cnt_buf, 8, 0xF4, 0x06, 8);
-        s_opt_cnt_env->mode = 0x15;
-        s_opt_cur_env = (DrawEnv201 *)func_8005D80C(3, (u8 *)">", 16, 0x06, 0x14, 8);
-        s_opt_cur_env->mode = 0x14;
+        func_8005DD38(0x3C0, 0x80, 0x1E);
+        func_8005DE08(0x3C0, 0x98, 0x1E);
+        DrawSync(0);
         for (i = 0; i < AC1_OPT_VIS_ROWS; i++) {
             s_opt_lbl_env[i] = NULL;
             s_opt_val_env[i] = NULL;
@@ -33125,10 +33130,15 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
             s_opt_val_buf[i][0] = '\0';
         }
         for (i = 0; i < vis; i++) {
-            s16 ry = (s16)(0x14 + i * 0x10);
-            s_opt_lbl_env[i] = (DrawEnv201 *)func_8005D80C(3, (u8 *)s_opt_lbl_buf[i], 17, 0x12, ry, 8);
-            s_opt_val_env[i] = (DrawEnv201 *)func_8005D80C(3, (u8 *)s_opt_val_buf[i], 17, 0xC4, ry, 8);
+            s16 bar_y = (s16)(i * 0x18);
+            s16 txt_y = (s16)(bar_y + 4);
+            func_8005D754(3, D_800B8A74, 0, bar_y, 8);
+            s_opt_lbl_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_opt_lbl_buf[i], 0x10, 8, txt_y, 8);
+            s_opt_val_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_opt_val_buf[i], 0x10, 0xB8, txt_y, 8);
         }
+        s_opt_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
+        s_opt_up_arrow = ac1_opt_make_arrow(D_800B8B58, 0x120, 0x06);
+        s_opt_dn_arrow = ac1_opt_make_arrow(D_800B8B64, 0x120, 0xB6);
         ac1_opt_page_refresh(1);
         arg0->unk74 = ac1_opt_page_input;
     }
@@ -33224,13 +33234,20 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
+    if (s_opt_up_arrow) {
+        s_opt_up_arrow->unk1 = 1;
+        s_opt_up_arrow = NULL;
+    }
+    if (s_opt_dn_arrow) {
+        s_opt_dn_arrow->unk1 = 1;
+        s_opt_dn_arrow = NULL;
+    }
     func_800506EC(8);
     func_800506EC(6);
     func_8005015C(7)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
-    s_opt_cnt_env = NULL;
     s_opt_cur_env = NULL;
-    func_8005C2D0(0x0C, 0x0A, 0x128, 0xBC, 7);
+    func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
     func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
     arg0->unk74 = ac1_opt_page_return;
 }
