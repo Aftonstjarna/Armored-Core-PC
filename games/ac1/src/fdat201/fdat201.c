@@ -2460,6 +2460,21 @@ static void ac1_sys_set_ach_focus(int on) {
         cur->unk2 = on ? 0 : 1;
     }
 }
+
+static void ac1_sys_latch_dpad(u32 mask) {
+    D_801A2550 |= (s32)mask;
+    if (D_801A2574 != 0) {
+        D_801A2554 = 6 / D_801A2574;
+        if (!(D_801A256C & (s32)mask)) {
+            D_801A2556 = 12 / D_801A2574;
+        }
+    } else {
+        D_801A2554 = 6;
+        if (!(D_801A256C & (s32)mask)) {
+            D_801A2556 = 12;
+        }
+    }
+}
 #endif
 
 void func_8005252C(Obj8004DEB0 *arg0) {
@@ -2591,13 +2606,13 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
     if (m->unk4 == 0 && s_sys_ach_focus) {
         if ((D_801A2550_pad.press & 0x8000) || (D_801A2550_pad.press & 0x1000)) {
-            D_801A2550 |= (D_801A2550_pad.press & 0x9000);
+            ac1_sys_latch_dpad((u32)(D_801A2550_pad.press & 0x9000));
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
             ac1_sys_set_ach_focus(0);
             return;
         }
         if (D_801A2550_pad.press & 0x4000) {
-            D_801A2550 |= 0x4000;
+            ac1_sys_latch_dpad(0x4000u);
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
             m->unk25 = 0;
             ac1_sys_set_ach_focus(0);
@@ -2611,7 +2626,7 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
         }
     }
     if (m->unk4 == 0 && !s_sys_ach_focus && (D_801A2550_pad.press & 0x2000)) {
-        D_801A2550 |= 0x2000;
+        ac1_sys_latch_dpad(0x2000u);
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         ac1_sys_set_ach_focus(1);
         return;
