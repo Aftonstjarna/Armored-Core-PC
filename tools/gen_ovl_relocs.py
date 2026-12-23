@@ -15,6 +15,12 @@ WORD_RE = re.compile(
     r"/\*\s*[0-9A-Fa-f]+\s+(80[01][0-9A-Fa-f]{5})(?:\s+[0-9A-Fa-f]+)?\s*\*/"
     r"\s*\.word\s+([A-Za-z_][A-Za-z0-9_]*|0x[0-9A-Fa-f]+)"
 )
+SHORT_RE = re.compile(
+    r"/\*\s*[0-9A-Fa-f]+\s+(80[01][0-9A-Fa-f]{5})\s*\*/\s*\.short\s+0x([0-9A-Fa-f]+)"
+)
+BYTE_RE = re.compile(
+    r"/\*\s*[0-9A-Fa-f]+\s+(80[01][0-9A-Fa-f]{5})\s*\*/\s*\.byte\s+(.*)"
+)
 RAW_WORD_NO_ADDR_RE = re.compile(r"\.word\s+(D_80[01][0-9A-Fa-f]{5}|func_80[01][0-9A-Fa-f]{5})")
 HEX_ADDR_RE = re.compile(r"80[01][0-9A-Fa-f]{5}")
 
@@ -26,8 +32,23 @@ def parse_file(
     unresolved: list[tuple[str, str]],
 ) -> None:
     text = path.read_text(encoding="utf-8", errors="ignore")
+    byte_map: dict[int, int] = {}
     for line in text.splitlines():
         if ".word" not in line:
+            ms = SHORT_RE.search(line)
+            if ms:
+                addr = int(ms.group(1), 16)
+                val = int(ms.group(2), 16)
+                byte_map[addr] = val & 0xFF
+                byte_map[addr + 1] = (val >> 8) & 0xFF
+                continue
+            mb = BYTE_RE.search(line)
+            if mb:
+                addr = int(mb.group(1), 16)
+                for i, tok in enumerate(mb.group(2).split(",")):
+                    tok = tok.strip()
+                    if tok.startswith("0x"):
+                        byte_map[addr + i] = int(tok, 16) & 0xFF
             continue
         m = WORD_RE.search(line)
         if not m:
@@ -55,6 +76,16 @@ def parse_file(
             val = int(tok, 16)
             if 0x80010000 <= val < 0x80200000:
                 data_relocs[slot] = val
+    for addr in sorted(byte_map):
+        if addr % 4 == 0 and all((addr + i) in byte_map for i in range(4)):
+            val = (
+                byte_map[addr]
+                | (byte_map[addr + 1] << 8)
+                | (byte_map[addr + 2] << 16)
+                | (byte_map[addr + 3] << 24)
+            )
+            if 0x80010000 <= val < 0x80200000 and addr not in data_relocs and addr not in func_relocs:
+                data_relocs[addr] = val
 
 
 def main() -> int:
