@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -403,6 +405,58 @@ int Host_SioIsEnabled(void) {
 
 int Host_SioIsConnected(void) {
     return g_connected;
+}
+
+void Host_SioGetStatus(char *out, size_t out_sz) {
+    if (!out || out_sz == 0) {
+        return;
+    }
+    if (g_mode == SIO_MODE_OFF) {
+        snprintf(out, out_sz, "Idle (Split-Screen VS)");
+    } else if (g_mode == SIO_MODE_HOST) {
+        if (g_connected) {
+            snprintf(out, out_sz, "Connected (Host :%d)", g_port);
+        } else {
+            snprintf(out, out_sz, "Hosting on :%d (waiting...)", g_port);
+        }
+    } else if (g_mode == SIO_MODE_JOIN) {
+        if (g_connected) {
+            snprintf(out, out_sz, "Connected (%s:%d)", g_join_host, g_port);
+        } else {
+            snprintf(out, out_sz, "Connecting to %s:%d...", g_join_host, g_port);
+        }
+    } else {
+        snprintf(out, out_sz, "Idle");
+    }
+}
+
+void Host_SioGetLocalIp(char *out, size_t out_sz) {
+    struct ifaddrs *ifaddr = NULL;
+    struct ifaddrs *ifa;
+
+    if (!out || out_sz == 0) {
+        return;
+    }
+    snprintf(out, out_sz, "127.0.0.1");
+    if (getifaddrs(&ifaddr) != 0) {
+        return;
+    }
+    for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+        char buf[INET_ADDRSTRLEN];
+        struct sockaddr_in *sa;
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) {
+            continue;
+        }
+        sa = (struct sockaddr_in *)ifa->ifa_addr;
+        if (inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf))) {
+            snprintf(out, out_sz, "%s", buf);
+            break;
+        }
+    }
+    freeifaddrs(ifaddr);
 }
 
 static void drain_peer_rx(void) {

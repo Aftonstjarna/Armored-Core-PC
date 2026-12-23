@@ -699,6 +699,10 @@ void PsxGpu_SetDisplayEnable(int on) {
     disp.on = on;
 }
 
+int PsxGpu_IsRgb24(void) {
+    return disp.rgb24;
+}
+
 int PsxGpu_ReadDisplay(uint32_t *out, int *pw, int *ph) {
     int w = disp.w < 1 ? 1 : disp.w > 640 ? 640 : disp.w;
     int h = disp.h < 1 ? 1 : disp.h > 480 ? 480 : disp.h; /* NTSC: at most 480 visible lines */

@@ -13,6 +13,7 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/overlay.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
 #include "psyq/ps1mem.h"
@@ -40,6 +41,8 @@ static Uint64 g_clock_t0;
 static const char *g_shot_dir;
 static unsigned long long g_shot_at[MAX_SHOTS];
 static int g_shot_count;
+static unsigned long long g_overlay_at_vb;
+static int g_overlay_at_tab = -1;
 
 static SDL_Window *g_window;
 static SDL_Renderer *g_renderer;
@@ -139,15 +142,26 @@ static void pump_events(void) {
     SDL_Event ev;
 
     while (SDL_PollEvent(&ev)) {
-        Host_InputHandleEvent(&ev);
         if (ev.type == SDL_EVENT_QUIT) {
             Host_Quit("window closed");
         }
-        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
-            Host_Quit("escape pressed");
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE && !Host_OverlayIsEditing()) {
+            Host_OverlayToggle();
+            continue;
         }
+        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+            Host_OverlayToggle();
+            continue;
+        }
+        if (Host_OverlayIsOpen()) {
+            Host_OverlayHandleEvent(&ev);
+            continue;
+        }
+        Host_InputHandleEvent(&ev);
     }
-    Host_InputPoll(g_no_window);
+    if (!Host_OverlayIsOpen()) {
+        Host_InputPoll(g_no_window);
+    }
 }
 
 static void present_frame(void) {
@@ -156,7 +170,7 @@ static void present_frame(void) {
     if (g_no_window || !g_renderer) {
         return;
     }
-    if (c->lock_30fps && (g_vblank_count & 1ULL)) {
+    if (c->lock_30fps && !Host_OverlayIsOpen() && (g_vblank_count & 1ULL)) {
         return;
     }
     if (PsxHd_On() && PsxGpu_ReadDisplayHd(NULL, &w, &h) && w > 0 && h > 0) {
@@ -208,6 +222,7 @@ static void present_frame(void) {
             dst.h = (float)h;
         }
         if (g_texture) {
+            Host_OverlayComposite(g_frame_buf, w, h);
             SDL_UpdateTexture(g_texture, NULL, g_frame_buf, w * 4);
             SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
             SDL_RenderClear(g_renderer);
@@ -247,11 +262,22 @@ void Host_VBlank(void) {
         }
     }
     g_vblank_count++;
+    Host_OverlayTick();
+    if (g_overlay_at_tab >= 0 && g_vblank_count == g_overlay_at_vb) {
+        Host_OverlayOpen(g_overlay_at_tab);
+    }
     Host_SioPoll(0);
     Psyq_VBlank();
     Host_AudioFeed();
     pump_events();
     present_frame();
+
+    while (!g_no_window && Host_OverlayIsOpen()) {
+        pump_events();
+        Host_SioPoll(0);
+        present_frame();
+        SDL_DelayNS(VBLANK_PERIOD_NS);
+    }
 
     if (g_shot_dir && g_shot_count > 0) {
         for (i = 0; i < g_shot_count; i++) {
@@ -444,8 +470,16 @@ int main(int argc, char **argv) {
             g_shot_dir = argv[++i];
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--overlay-at") == 0 && i + 1 < argc) {
+            const char *spec = argv[++i];
+            unsigned long long vb = 0;
+            int tab = 0;
+            if (sscanf(spec, "%llu:%d", &vb, &tab) >= 1) {
+                g_overlay_at_vb = vb;
+                g_overlay_at_tab = tab;
+            }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

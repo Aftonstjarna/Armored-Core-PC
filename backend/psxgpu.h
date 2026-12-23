@@ -32,6 +32,7 @@ void PsxGpu_DrawAreaSize(int *w, int *h);
 /* Display (GP1 05 / 06 / 07 / 08 / 03 in one call). */
 void PsxGpu_SetDisplay(int x, int y, int w, int h, int rgb24);
 void PsxGpu_SetDisplayEnable(int on);
+int PsxGpu_IsRgb24(void);
 
 /* The visible picture: w x h pixels of 0x00RRGGBB written to `out` (at least 640 x 480 words).
  * Returns 0 when the display is off (out untouched). */

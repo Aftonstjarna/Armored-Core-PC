@@ -8,6 +8,7 @@
 #include "host/sio_lan.h"
 #include "main.h"
 #include "psyq/libapi.h"
+#include "psyq/ps1mem.h"
 
 /* 1 KB PS1 Scratchpad RAM (0x1F800000..0x1F8003FF) backed by low BSS. */
 u8 Ac1_Scratchpad[0x400] __attribute__((aligned(16)));
@@ -568,6 +569,23 @@ void Ac1_SwapKeymaps(void) {
     tmp = s_keymap_init[0];
     s_keymap_init[0] = s_keymap_init[1];
     s_keymap_init[1] = tmp;
+}
+
+void Ac1_ApplyControlPreset(int analog) {
+    static const u32 k_analog_preset[12] = {
+        AC_KEY_LS_UP, AC_KEY_LS_DOWN, AC_KEY_RS_LEFT, AC_KEY_RS_RIGHT,
+        AC_KEY_LS_LEFT, AC_KEY_LS_RIGHT, AC_KEY_RS_UP, AC_KEY_RS_DOWN,
+        0x0001u, 0x0004u, 0x0008u, 0x0002u,
+    };
+    static const u32 k_orig_preset[12] = {
+        0x1000u, 0x4000u, 0x8000u, 0x2000u,
+        0x0004u, 0x0008u, 0x0001u, 0x0002u,
+        0x0020u, 0x0040u, 0x0010u, 0x0080u,
+    };
+    u32 *cfg_ram = (u32 *)PS1_RAM(0x48630u);
+    u16 *bind_ram = (u16 *)PS1_RAM(0x41230u);
+    memcpy(cfg_ram, analog ? k_analog_preset : k_orig_preset, sizeof(k_analog_preset));
+    Ac1_ApplyKeymap(0, cfg_ram, bind_ram);
 }
 
 /* Mode overlays: FDAT_202 (mode 0) missions; FDAT_203 (mode 1) LAN link VS; FDAT_204 (mode 2) split-screen VS. */

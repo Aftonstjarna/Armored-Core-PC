@@ -5,6 +5,7 @@
 
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_hd.h"
+#include "host/overlay.h"
 #include "host/shot.h"
 
 /* Minimal zero-dependency RGB PNG writer (stored deflate blocks) for headless verification. */
@@ -163,6 +164,7 @@ void Host_SaveShot(const char *dir, const char *tag) {
         }
     }
     if (ok && disp_px) {
+        Host_OverlayComposite(disp_px, w, h);
         rgb = (uint8_t *)malloc((size_t)w * (size_t)h * 3u);
         if (rgb) {
             for (i = 0; i < w * h; i++) {

@@ -1,6 +1,7 @@
 #ifndef HOST_SIO_LAN_H
 #define HOST_SIO_LAN_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define HOST_SIO_DEFAULT_PORT 19970
@@ -9,6 +10,8 @@ int Host_SioConfigureHost(int port);
 int Host_SioConfigureJoin(const char *host_port);
 int Host_SioIsEnabled(void);
 int Host_SioIsConnected(void);
+void Host_SioGetStatus(char *out, size_t out_sz);
+void Host_SioGetLocalIp(char *out, size_t out_sz);
 
 void Host_SioPoll(int wait_ms);
 int Host_SioSpinTick(void);
