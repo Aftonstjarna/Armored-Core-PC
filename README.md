@@ -28,9 +28,9 @@ later.
     (`2048 B` Form 1 + raw `2336 B` `.XA`/`.STR` sectors). Direct `.bin`/`.chd` reading can plug
     into the same interface later.
 - **Milestone 1A-2 (boot & loading screen, confirmed in windowed mode):**
-  - Added the SDL3/headless `host/` runtime (`--assets`, `--no-window`, `--movies`, `--press`,
+  - Added the SDL3/headless `host/` runtime (`--assets`, `--save-dir`, `--no-window`, `--movies`, `--press`,
     `--fast`, `--vblanks`, `--shot-dir`, `--shot-at`), BIOS event/pad/card/timer stubs
-    (`psyq/libapi.c`), `libsnd` stubs (`psyq/libsnd_stub.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
+    (`psyq/libapi.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
   - Wired AC1's `main` (`games/ac1/src/main/1664.c`) to link and boot natively on Linux x64, mount
     `COM\RTIM.T`, `COM\FDAT.T`, and the 16 `MS\*.T` archives, load `FDAT_201`, and render the
     pulsing "Now Loading" screen (windowed display confirmed by human testing).
@@ -57,8 +57,29 @@ later.
     `SDL_Joystick` tracking, left-stick D-pad fallback, and full PS1 button mapping (including
     L1/R1/L2/R2 and L3/R3). By default all connected controllers and the keyboard feed Player 1;
     pass `--split-pads` for 2P VS mode.
-- **Next:** Compile and link `FDAT_202..204` and mission overlays, then wire full SPU/VAB audio and
-  modern input/rendering features.
+  - Added directory-backed virtual Memory Cards (`host/card.c`, default per-user `saves/` directory or
+    `--save-dir DIR`), raised BIOS event slots from 16 to 64, and fixed the Garage Save/Load menu
+    freeze caused by leaking event handles (`CloseEvent` in place of `TestEvent`).
+  - Placed `Ps1_Ram` and `Ps1_Heap` in one 16 MB-aligned arena so 24-bit ordering-table links stay
+    consistent across menus and missions.
+- **Native SDL3 audio (implemented, pending human testing):**
+  - Replaced `psyq/libsnd_stub.c` with a self-contained native `libsnd`/`libspu` implementation
+    (`psyq/libsnd_ac.c`) driving `backend/psxspu.c`, with VAB (`pBAV`) loading, 24-voice playback,
+    `pQES` MIDI sequencing, and reverb-write safety gating.
+  - Added `host/audio.c` (44.1 kHz stereo SDL3 audio stream; `AC_WAV=path` optional headless dump)
+    and wired CD/XA audio streaming for mission music and FMVs (`psyq/libcd.c`).
+- **Milestone 1C (`FDAT_202` + `FDAT_000` Raven Test, implemented, pending human testing):**
+  - Compiled and linked the mission engine (`FDAT_202`) and Raven Test mission (`FDAT_000`) natively
+    alongside `main` and `FDAT_201`, with `libgte` additions, 1 KB scratchpad backing, symbol renaming
+    across overlapping `FDAT_201`/`FDAT_202`/`FDAT_000` routines, and 64-bit pointer-width / variadic
+    ABI fixes.
+  - Replaced the mission loop's HBlank busy-wait with `VSync(3)` (~20 fps pacing matching retail's
+    frame target) so input, audio, timers, and display updates run every frame.
+  - Verified headlessly through the Raven Test hangar launch, full HUD (AP, energy, compass, radar,
+    ammo, mission timer counting down in real time), and continuous mission XA audio + SPU SFX.
+    Interactive windowed playtesting of audio, saves, and Raven Test combat is pending.
+- **Next:** Compile and link the remaining mission overlays and `FDAT_203..204`, polish audio/input
+  from interactive playtesting, and continue expanding modern rendering features.
 
 ## Extracting your disc
 
@@ -94,8 +115,10 @@ Select, `Esc` = quit. Connected gamepads work simultaneously with the keyboard f
 `--split-pads` to assign the second controller to Player 2.
 
 Pass `--no-window --fast --vblanks 600 --shot-dir /tmp/ac1_shots --shot-at 30 --shot-at 350` to run
-a headless boot test through the Agetec logo to the title screen and capture display/VRAM PNGs. If
-SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+a headless boot test through the Agetec logo to the title screen and capture display/VRAM PNGs. Pass
+`--save-dir DIR` to store virtual Memory Card slots (`slot0/`, `slot1/`) in a custom directory
+(otherwise they default to the per-user SDL preferences directory). If SDL3 is installed in a custom
+prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ## Credits & Contributors
 
