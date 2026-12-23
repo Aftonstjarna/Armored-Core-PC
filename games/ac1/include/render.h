@@ -685,8 +685,8 @@ typedef struct LineNode {
     u8 ca;             /* 0x10: the beam renderer's texture v at a and b (func_8005F5DC) */
     u8 cb;
     u8 unk12[0x2];
-    long sxy;          /* 0x14: endpoint b's projection, saved for the second half */
-    long sz;           /* 0x18 */
+    s32 sxy;           /* 0x14: endpoint b's projection, saved for the second half */
+    s32 sz;            /* 0x18 */
 } LineNode;
 
 /* func_8005EF38's scratchpad. */
@@ -701,10 +701,10 @@ typedef struct LineScratch {
     u8 unkE[0x2];
     u32 rgb;           /* 0x10 */
     LineNode node[3];  /* 0x14: the split levels of func_8005F2CC / func_8005FB90 */
-    long sxyA;         /* 0x68 */
-    long sxyB;         /* 0x6C */
-    long szA;          /* 0x70 */
-    long szB;          /* 0x74 */
+    s32 sxyA;          /* 0x68 */
+    s32 sxyB;          /* 0x6C */
+    s32 szA;           /* 0x70 */
+    s32 szB;           /* 0x74 */
     u8 * __ptr32 prev;          /* 0x78: the beam's previous quad, whose far corners start the next */
     s32 reuse;         /* 0x7C: 1 = take endpoint b from the node, not rtps */
 } LineScratch;
@@ -747,14 +747,14 @@ typedef struct RenderScratchE {
     u8 * __ptr32 prim;          /* 0x04 */
     s32 primEnd;       /* 0x08 */
     union {
-        long w;
+        s32 w;
         struct {
             s16 x;
             s16 y;
         } h;
     } sxy;             /* 0x0C: func_8005A364's previous vertex, still to be stored */
-    long dq;           /* 0x10 */
-    long sz;           /* 0x14 */
+    s32 dq;            /* 0x10 */
+    s32 sz;            /* 0x14 */
     PktHdr hdr;        /* 0x18 */
     TmdObj * __ptr32 obj;       /* 0x1C */
     u8 * __ptr32 normal;        /* 0x20 */

@@ -6,6 +6,11 @@
 #ifdef AC_NATIVE
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+int psyq_rand(void);
+void psyq_srand(unsigned int seed);
+#define rand psyq_rand
+#define srand psyq_srand
 #include "psyq/psyq.h"
 #include "psyq/gte_native.h"
 #include "host/host.h"

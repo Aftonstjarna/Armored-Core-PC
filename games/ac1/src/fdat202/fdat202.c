@@ -6064,7 +6064,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
     D_801A5F24[0]->unk8 = (s32)sp->prim;
 }
 
-void func_8005A330(SVECTOR *v0, long *sxy, long *p, long *otz) {
+void func_8005A330(SVECTOR *v0, s32 *sxy, s32 *p, s32 *otz) {
     gte_ldv0(v0);
     gte_rtps();
     gte_stsxy(sxy);
@@ -7822,8 +7822,8 @@ void func_8005EF38(LineNode *n) {
         sp->sxyA = sp->sxyB;
         sp->szA = sp->szB;
         {
-            long a = n->sxy;
-            long b = n->sz;
+            s32 a = n->sxy;
+            s32 b = n->sz;
 
             sp->sxyB = a;
             sp->szB = b;
@@ -7969,8 +7969,8 @@ void func_8005F5DC(LineNode *n) {
         sp->sxyA = sp->sxyB;
         sp->szA = sp->szB;
         {
-            long a = n->sxy;
-            long b = n->sz;
+            s32 a = n->sxy;
+            s32 b = n->sz;
 
             sp->sxyB = a;
             sp->szB = b;
@@ -8366,8 +8366,8 @@ void func_800604B8(SVECTOR *pos, SprTex *tex, s32 w, s32 h, s32 otOfs) {
     }
 }
 
-long func_800607C4(SVECTOR *v0, long *sxy) {
-    long otz;
+s32 func_800607C4(SVECTOR *v0, s32 *sxy) {
+    s32 otz;
 
     gte_ldv0(v0);
     gte_rtps();
@@ -8407,13 +8407,13 @@ void func_80060800(SVECTOR *pos, SVECTOR *rot, FaceTex *tex, s32 s) {
         *(u32 *)&FT4P->r0 = 0x808080;
         sp->v.vz = 0;
         sp->v.vx = sp->v.vy = -s;
-        otz = func_800607C4(&sp->v, (long *)&FT4P->x0) >> 1;
+        otz = func_800607C4(&sp->v, (s32 *)&FT4P->x0) >> 1;
         sp->v.vx = s;
-        func_800607C4(&sp->v, (long *)&FT4P->x1);
+        func_800607C4(&sp->v, (s32 *)&FT4P->x1);
         sp->v.vy = s;
-        func_800607C4(&sp->v, (long *)&FT4P->x3);
+        func_800607C4(&sp->v, (s32 *)&FT4P->x3);
         sp->v.vx = -s;
-        func_800607C4(&sp->v, (long *)&FT4P->x2);
+        func_800607C4(&sp->v, (s32 *)&FT4P->x2);
         setlen(prim, 9);
         FT4P->code = 0x2C;
         if (otz >= 0) {
@@ -8434,12 +8434,12 @@ void func_80060800(SVECTOR *pos, SVECTOR *rot, FaceTex *tex, s32 s) {
         sp->v.vz = 0;
         sp->v.vx = 0;
         sp->v.vy = -s;
-        otz = func_800607C4(&sp->v, (long *)&FT3P->x0) >> 1;
+        otz = func_800607C4(&sp->v, (s32 *)&FT3P->x0) >> 1;
         sp->v.vx = -s;
         sp->v.vy = s;
-        func_800607C4(&sp->v, (long *)&FT3P->x1);
+        func_800607C4(&sp->v, (s32 *)&FT3P->x1);
         sp->v.vx = s;
-        func_800607C4(&sp->v, (long *)&FT3P->x2);
+        func_800607C4(&sp->v, (s32 *)&FT3P->x2);
         setlen(prim, 7);
         FT3P->code = 0x24;
         if (otz >= 0) {
@@ -10858,7 +10858,7 @@ s32 func_80067AB4(SVECTOR *p, s32 rxz, s32 ry) {
     return bits;
 }
 
-void func_80067BAC(SVECTOR *v0, long *sxy, long *p, long *otz) {
+void func_80067BAC(SVECTOR *v0, s32 *sxy, s32 *p, s32 *otz) {
     gte_ldv0(v0);
     gte_rtps();
     gte_stsxy(sxy);
@@ -10952,8 +10952,8 @@ void func_80067BE0(s32 n) {
     } while (0);
 }
 
-long func_80067E54(long sxy0, long sxy1, long sxy2) {
-    long opz;
+s32 func_80067E54(s32 sxy0, s32 sxy1, s32 sxy2) {
+    s32 opz;
 
     gte_ldsxy3(sxy0, sxy1, sxy2);
     gte_nclip();
@@ -11215,7 +11215,7 @@ void func_80067EBC(u16 idx) {
     D_801A5F24[0]->unk8 = (s32)sp->prim;
 }
 
-void func_80068A10(SVECTOR *v0, long *sxy, long *p, long *otz) {
+void func_80068A10(SVECTOR *v0, s32 *sxy, s32 *p, s32 *otz) {
     gte_ldv0(v0);
     gte_rtps();
     gte_stsxy(sxy);
@@ -11302,7 +11302,7 @@ void func_80068A44(s32 n) {
     } while (0);
 }
 
-long func_80068CB8(long *opz, long sxy0, long sxy1, long sxy2) {
+s32 func_80068CB8(s32 *opz, s32 sxy0, s32 sxy1, s32 sxy2) {
     gte_ldsxy3(sxy0, sxy1, sxy2);
     gte_nclip();
     gte_stopz(opz);
@@ -17872,7 +17872,7 @@ void func_8007ACC0(Actor *a) {
         d.vx = t.vx - gPlayer.marks[0].pos.vx;
         d.vy = t.vy - gPlayer.marks[0].pos.vy;
         d.vz = t.vz - gPlayer.marks[0].pos.vz;
-        func_80015258(&p, 0, gPlayer.unk20E >> 6, &t, &d, &o, 0, 5);
+        func_80015258(&p, NULL, gPlayer.unk20E >> 6, &t, &d, &o, NULL, 5);
         gPlayer.marks[0].pos = t;
         h = -ratan2(o.vx - a->unk8.vx, o.vz - a->unk8.vz);
         a->unk10.vy = func_800132CC(a->unk10.vy, (s16)h, (s16)(gPlayer.unk216 << 2));
@@ -18800,8 +18800,8 @@ void func_8007D2F8(Actor *a, WeaponSpec *w) {
                                 seg[1].vy = (seg[1].vy * 75) >> 9;
                                 seg[1].vz = (seg[1].vz * 75) >> 9;
                                 if (gPlayer.marks[0].target != NULL) {
-                                    life = func_80015258(seg, 0, 0x258, &gPlayer.marks[0].pos, &gPlayer.marks[0].vel,
-                                                         &lead, 0, 8);
+                                    life = func_80015258(seg, NULL, 0x258, &gPlayer.marks[0].pos, &gPlayer.marks[0].vel,
+                                                         &lead, NULL, 8);
                                 } else {
                                     life = (s16)(w->unk16 / 600);
                                 }
@@ -21660,7 +21660,7 @@ void func_80084314(EObj80084314 *o) {
         dd.vy = tp.vy - o->aim.vy;
         dd.vz = tp.vz - o->aim.vz;
         o->aim = tp;
-        func_80015258(o, 0, k->unkE, &tp, &dd, &lead, 0, k->unk14);
+        func_80015258(o, NULL, k->unkE, &tp, &dd, &lead, NULL, k->unk14);
         lead.vx -= o->h.pos.vx;
         lead.vy -= o->h.pos.vy;
         lead.vz -= o->h.pos.vz;
@@ -24504,7 +24504,7 @@ void func_8008B380(void) {
                             if (first) {
                                 func_80078250(a, k[0], k[1], 0, 0xA0, (rand() & 0x7F) + 300, 0x42, n + 0x5100);
                             } else {
-                                func_80078250(a, k[0], k[1], 0, 0xA0, (rand() & 0x7F) + 300, -1, 0);
+                                func_80078250(a, k[0], k[1], 0, 0xA0, (rand() & 0x7F) + 300, -1, NULL);
                             }
                         } else {
                             func_8007832C((Obj8007618C *)a, k[0], k[1]);

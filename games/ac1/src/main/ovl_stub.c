@@ -34,9 +34,21 @@ int psyq_open(const char *path, int flags) {
     return Host_CardOpen(path, flags);
 }
 
+/* PS1 BIOS A0:2F rand() / A0:30 srand() (15-bit LCG, range 0..0x7FFF). */
+static u32 g_psx_rand_seed = 1u;
+
+void psyq_srand(unsigned int seed) {
+    g_psx_rand_seed = (u32)seed;
+}
+
+int psyq_rand(void) {
+    g_psx_rand_seed = g_psx_rand_seed * 1103515245u + 12345u;
+    return (int)((g_psx_rand_seed >> 16) & 0x7FFFu);
+}
+
 /* BIOS A0:30 srand(). */
 void func_8002A4B0(u32 seed) {
-    srand(seed);
+    psyq_srand(seed);
 }
 
 /* BIOS B0:09 CloseEvent() — calling TestEvent here leaked all event slots and froze the Save/Load menu. */

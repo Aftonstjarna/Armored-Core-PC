@@ -391,7 +391,7 @@ void func_801C5FA4(MsnActor *arg0) {
     if (arg0->unk2E <= arg0->unk8.unk2 && arg0->unk2E >= arg0->unk8.unk2 - arg0->unk2A) {
         h = 0xA0;
         func_80078250(arg0, def->unk30[0], def->unk30[1], 0, h, (rand() & 0x7F) + 0x12C, 0x42, D_801A5DC0->unk1000 + 0xF00);
-        func_80078250(arg0, def->unk30[2], def->unk30[3], 0, h, (rand() & 0x7F) + 0x12C, -1, 0);
+        func_80078250(arg0, def->unk30[2], def->unk30[3], 0, h, (rand() & 0x7F) + 0x12C, -1, NULL);
     } else {
         func_8007832C(arg0, def->unk30[0], def->unk30[1]);
         func_8007832C(arg0, def->unk30[2], def->unk30[3]);
@@ -1615,7 +1615,7 @@ void func_801C8CBC(MsnActor *arg0) {
    definition's unk4B). For a shot with a kind (unk4): the knock-back (func_80075798, scaled by 64) and the hit's side
    (the angle's quadrant) pick the reaction: in mode 0x22 a spin (func_801C6A28); flying or knocked down hard with a fall
    rate, the flying reaction 0x29-0x2C (func_801C5CB8); else the ground reaction 0x25-0x28. */
-void func_801C91CC(MsnActor *arg0, MsnShot *arg1, s32 arg2, s32 arg3, s32 arg4) {
+void func_801C91CC(MsnActor *arg0, MsnShot *arg1, uptr arg2, uptr arg3, s32 arg4) {
     MsnVec v;
     u8 t[2];
     MsnDef *def;
@@ -1726,9 +1726,9 @@ void func_801C95B8(Obj801C95B8 *arg0) {
         } else {
             elem = arg0->unk108;
             if (arg0->unk64.unkA == 0xC) {
-                func_80078250(arg0, elem->unk30, elem->unk31, 0, 0x50, 0xC8, 0x41, 0);
+                func_80078250(arg0, elem->unk30, elem->unk31, 0, 0x50, 0xC8, 0x41, NULL);
             } else if (arg0->unk64.unkA == 5) {
-                func_80078250(arg0, elem->unk32, elem->unk33, 0, 0x50, 0xC8, 0x41, 0);
+                func_80078250(arg0, elem->unk32, elem->unk33, 0, 0x50, 0xC8, 0x41, NULL);
             }
         }
     }
