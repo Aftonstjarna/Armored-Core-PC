@@ -26438,6 +26438,12 @@ void func_8009B414(void) {
         }
         func_800A4F44();
     } else if (D_80039CA9 != 0 || D_80039C5E != 0) {
+#ifdef AC_NATIVE
+        /* Save the garage backdrop tile/CLUT before func_800A2D0C(0) synchronously loads the overlapping title splash TIM. */
+        StoreImage(D_800BCB88, D_8004AC18);
+        StoreImage(D_800BCB80, D_80042B70);
+        DrawSync(0);
+#endif
         if (D_80039CAC != 0) {
             func_800A2D0C(1);
             D_80039CAC = 0;
@@ -26445,9 +26451,11 @@ void func_8009B414(void) {
             func_800A2D0C(0);
         }
         D_80039CA9 = 0;
+#ifndef AC_NATIVE
         StoreImage(D_800BCB88, D_8004AC18);
         StoreImage(D_800BCB80, D_80042B70);
         DrawSync(0);
+#endif
     } else {
         m = D_80041B10_u;
         func_80086838();
@@ -26463,11 +26471,18 @@ void func_8009B414(void) {
         if (*(u8 *)&D_80039CAF != 0) {
             if (!(D_80041B48 & 2)) {
                 D_80039CAF = 0;
-                func_800A2D0C(0);
-                D_80039CA9 = 0;
+#ifdef AC_NATIVE
                 StoreImage(D_800BCB98, D_8004AC18);
                 StoreImage(D_800BCB90, D_80042B70);
                 DrawSync(0);
+#endif
+                func_800A2D0C(0);
+                D_80039CA9 = 0;
+#ifndef AC_NATIVE
+                StoreImage(D_800BCB98, D_8004AC18);
+                StoreImage(D_800BCB90, D_80042B70);
+                DrawSync(0);
+#endif
                 goto loop;
             }
             func_80073B7C();
