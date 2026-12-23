@@ -71,6 +71,433 @@ static void ensure_slot_dir(int slot, char *out, size_t out_sz) {
     SDL_CreateDirectory(out);
 }
 
+#define AC_MCD_RAW_SIZE    131072
+#define AC_MCD_BLOCK_SIZE  8192
+#define AC_MCD_MAX_BLOCKS  15
+#define AC_MCD_GME_SIZE    134976
+#define AC_MCD_GME_OFFSET  0xF40
+#define AC_MCD_VMP_SIZE    131200
+#define AC_MCD_VMP_OFFSET  0x80
+#define AC_SAVE_SIZE       0xE80
+#define AC_EMBLEM_SIZE     0x3B00
+#define AC_IMPORT_MAX      256
+
+typedef struct {
+    char name[320];
+    long long size;
+    long long mtime;
+} ImportedEntry;
+
+static uint16_t rd_le16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rd_le32(const uint8_t *p) {
+    return (uint32_t)p[0]
+         | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16)
+         | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t sum_bytes(const uint8_t *buf, size_t len) {
+    uint32_t s = 0;
+    size_t i;
+    for (i = 0; i < len; i++) {
+        s += buf[i];
+    }
+    return s;
+}
+
+static int file_exists_regular(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static int file_matches_bytes(const char *path, const uint8_t *data, size_t len) {
+    struct stat st;
+    FILE *fp;
+    uint8_t *tmp;
+    int match = 0;
+
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size != len) {
+        return 0;
+    }
+    fp = fopen(path, "rb");
+    if (!fp) {
+        return 0;
+    }
+    tmp = (uint8_t *)malloc(len);
+    if (tmp && fread(tmp, 1, len, fp) == len && memcmp(tmp, data, len) == 0) {
+        match = 1;
+    }
+    free(tmp);
+    fclose(fp);
+    return match;
+}
+
+static int write_exact_file(const char *path, const uint8_t *data, size_t len) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        return 0;
+    }
+    if (fwrite(data, 1, len, fp) != len) {
+        fclose(fp);
+        remove(path);
+        return 0;
+    }
+    if (fclose(fp) != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+static int load_manifest(const char *path, ImportedEntry *entries, int max_entries) {
+    FILE *fp = fopen(path, "r");
+    char line[512];
+    int count = 0;
+
+    if (!fp) {
+        return 0;
+    }
+    while (count < max_entries && fgets(line, sizeof(line), fp)) {
+        char *t1, *t2;
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            line[--n] = '\0';
+        }
+        t1 = strchr(line, '\t');
+        if (!t1) {
+            continue;
+        }
+        *t1++ = '\0';
+        t2 = strchr(t1, '\t');
+        if (!t2) {
+            continue;
+        }
+        *t2++ = '\0';
+        if (!line[0] || strlen(line) >= sizeof(entries[0].name)) {
+            continue;
+        }
+        memcpy(entries[count].name, line, strlen(line) + 1);
+        entries[count].size = strtoll(t1, NULL, 10);
+        entries[count].mtime = strtoll(t2, NULL, 10);
+        count++;
+    }
+    fclose(fp);
+    return count;
+}
+
+static void save_manifest(const char *path, const ImportedEntry *entries, int count) {
+    char tmp_path[1500];
+    FILE *fp;
+    int i;
+
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    fp = fopen(tmp_path, "w");
+    if (!fp) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        fprintf(fp, "%s\t%lld\t%lld\n", entries[i].name, entries[i].size, entries[i].mtime);
+    }
+    if (fclose(fp) == 0) {
+        rename(tmp_path, path);
+    } else {
+        remove(tmp_path);
+    }
+}
+
+static int manifest_find(const ImportedEntry *entries, int count, const char *name) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (strcmp(entries[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void manifest_upsert(ImportedEntry *entries, int *count, int max_entries,
+                            const char *name, long long size, long long mtime) {
+    int idx = manifest_find(entries, *count, name);
+    if (idx >= 0) {
+        entries[idx].size = size;
+        entries[idx].mtime = mtime;
+        return;
+    }
+    if (*count >= max_entries) {
+        return;
+    }
+    strncpy(entries[*count].name, name, sizeof(entries[0].name) - 1);
+    entries[*count].name[sizeof(entries[0].name) - 1] = '\0';
+    entries[*count].size = size;
+    entries[*count].mtime = mtime;
+    (*count)++;
+}
+
+static const uint8_t *parse_mcd_image(const uint8_t *raw, size_t len) {
+    if (len == AC_MCD_RAW_SIZE && raw[0] == 'M' && raw[1] == 'C') {
+        return raw;
+    }
+    if (len == AC_MCD_GME_SIZE && memcmp(raw, "123-456-STD", 11) == 0 &&
+        raw[AC_MCD_GME_OFFSET] == 'M' && raw[AC_MCD_GME_OFFSET + 1] == 'C') {
+        return raw + AC_MCD_GME_OFFSET;
+    }
+    if (len == AC_MCD_VMP_SIZE && memcmp(raw, "\0PMV", 4) == 0 &&
+        raw[AC_MCD_VMP_OFFSET] == 'M' && raw[AC_MCD_VMP_OFFSET + 1] == 'C') {
+        return raw + AC_MCD_VMP_OFFSET;
+    }
+    return NULL;
+}
+
+static int import_mcd_file(const char *path, const char *rel_name, int slot) {
+    struct stat st;
+    FILE *fp;
+    uint8_t *raw = NULL;
+    const uint8_t *card;
+    uint8_t chain_buf[AC_MCD_MAX_BLOCKS * AC_MCD_BLOCK_SIZE];
+    char slot_dir[1100];
+    int blk;
+    int imported = 0;
+
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return -1;
+    }
+    if (st.st_size != AC_MCD_RAW_SIZE &&
+        st.st_size != AC_MCD_GME_SIZE &&
+        st.st_size != AC_MCD_VMP_SIZE) {
+        return -1;
+    }
+    fp = fopen(path, "rb");
+    if (!fp) {
+        return -1;
+    }
+    raw = (uint8_t *)malloc((size_t)st.st_size);
+    if (!raw || fread(raw, 1, (size_t)st.st_size, fp) != (size_t)st.st_size) {
+        free(raw);
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+
+    card = parse_mcd_image(raw, (size_t)st.st_size);
+    if (!card) {
+        free(raw);
+        return -1;
+    }
+
+    ensure_slot_dir(slot, slot_dir, sizeof(slot_dir));
+
+    for (blk = 1; blk <= AC_MCD_MAX_BLOCKS; blk++) {
+        const uint8_t *frame = card + blk * 128;
+        uint32_t state = rd_le32(frame);
+        char name[21];
+        char letter;
+        uint16_t visited = 0;
+        int cur = blk;
+        int nblocks = 0;
+        size_t total_bytes;
+        uint32_t stored_sum;
+        char dst_name[20];
+        char dst_path[1200];
+
+        if (state != 0x51u) {
+            continue;
+        }
+        memcpy(name, frame + 10, 20);
+        name[20] = '\0';
+        if (strlen(name) != 13 || strncmp(name, "BASCUS-94182", 12) != 0) {
+            continue;
+        }
+        letter = name[12];
+        if (!((letter >= 'A' && letter <= 'O') || letter == 'Z')) {
+            continue;
+        }
+
+        while (cur >= 1 && cur <= AC_MCD_MAX_BLOCKS) {
+            const uint8_t *cframe = card + cur * 128;
+            uint32_t cstate = rd_le32(cframe);
+            uint16_t nxt = rd_le16(cframe + 8);
+
+            if (visited & (uint16_t)(1u << cur)) {
+                nblocks = 0;
+                break;
+            }
+            if (cur == blk) {
+                if (cstate != 0x51u) {
+                    nblocks = 0;
+                    break;
+                }
+            } else if (cstate != 0x52u && cstate != 0x53u) {
+                nblocks = 0;
+                break;
+            }
+            visited |= (uint16_t)(1u << cur);
+            memcpy(chain_buf + nblocks * AC_MCD_BLOCK_SIZE,
+                   card + cur * AC_MCD_BLOCK_SIZE, AC_MCD_BLOCK_SIZE);
+            nblocks++;
+
+            if (nxt == 0xFFFFu) {
+                break;
+            }
+            cur = (int)nxt + 1;
+            if (cur < 1 || cur > AC_MCD_MAX_BLOCKS) {
+                nblocks = 0;
+                break;
+            }
+        }
+
+        if (nblocks == 0 || chain_buf[0] != 'S' || chain_buf[1] != 'C') {
+            continue;
+        }
+        total_bytes = (size_t)nblocks * AC_MCD_BLOCK_SIZE;
+        stored_sum = rd_le32(chain_buf + 0x200);
+
+        if (letter == 'Z') {
+            if (total_bytes < AC_EMBLEM_SIZE) {
+                continue;
+            }
+            if (sum_bytes(chain_buf + 0x204, 0x38E2) != stored_sum) {
+                continue;
+            }
+            snprintf(dst_path, sizeof(dst_path), "%s/BASCUS-94182Z", slot_dir);
+            if (file_exists_regular(dst_path)) {
+                continue;
+            }
+            if (write_exact_file(dst_path, chain_buf, AC_EMBLEM_SIZE)) {
+                printf("[card] imported %s -> slot%d/BASCUS-94182Z (from %s)\n",
+                       name, slot, rel_name);
+                fflush(stdout);
+                imported++;
+            }
+        } else {
+            char ch;
+            int dup = 0;
+            int placed = 0;
+
+            if (total_bytes < AC_SAVE_SIZE) {
+                continue;
+            }
+            if (sum_bytes(chain_buf + 0x230, 0xBE4) != stored_sum) {
+                continue;
+            }
+            for (ch = 'A'; ch <= 'O'; ch++) {
+                snprintf(dst_path, sizeof(dst_path), "%s/BASCUS-94182%c", slot_dir, ch);
+                if (file_matches_bytes(dst_path, chain_buf, AC_SAVE_SIZE)) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup) {
+                continue;
+            }
+            snprintf(dst_name, sizeof(dst_name), "BASCUS-94182%c", letter);
+            snprintf(dst_path, sizeof(dst_path), "%s/%s", slot_dir, dst_name);
+            if (!file_exists_regular(dst_path)) {
+                placed = 1;
+            } else {
+                for (ch = 'A'; ch <= 'O'; ch++) {
+                    snprintf(dst_name, sizeof(dst_name), "BASCUS-94182%c", ch);
+                    snprintf(dst_path, sizeof(dst_path), "%s/%s", slot_dir, dst_name);
+                    if (!file_exists_regular(dst_path)) {
+                        placed = 1;
+                        break;
+                    }
+                }
+            }
+            if (placed && write_exact_file(dst_path, chain_buf, AC_SAVE_SIZE)) {
+                printf("[card] imported %s -> slot%d/%s (from %s)\n",
+                       name, slot, dst_name, rel_name);
+                fflush(stdout);
+                imported++;
+            }
+        }
+    }
+
+    free(raw);
+    return imported;
+}
+
+static int scan_mcd_dir(const char *dir, const char *rel_prefix, int slot,
+                        ImportedEntry *entries, int *entry_count,
+                        int *manifest_dirty) {
+    DIR *dp = opendir(dir);
+    struct dirent *de;
+    int total = 0;
+
+    if (!dp) {
+        return 0;
+    }
+    while ((de = readdir(dp)) != NULL) {
+        char full[1400];
+        char rel[320];
+        struct stat st;
+        int idx;
+        int n;
+
+        if (de->d_name[0] == '.') {
+            continue;
+        }
+        if (snprintf(full, sizeof(full), "%s/%s", dir, de->d_name) >= (int)sizeof(full)) {
+            continue;
+        }
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        if (snprintf(rel, sizeof(rel), "%s%s", rel_prefix, de->d_name) >= (int)sizeof(rel)) {
+            continue;
+        }
+        idx = manifest_find(entries, *entry_count, rel);
+        if (idx >= 0 &&
+            entries[idx].size == (long long)st.st_size &&
+            entries[idx].mtime == (long long)st.st_mtime) {
+            continue;
+        }
+        n = import_mcd_file(full, rel, slot);
+        if (n >= 0) {
+            total += n;
+            manifest_upsert(entries, entry_count, AC_IMPORT_MAX,
+                            rel, (long long)st.st_size, (long long)st.st_mtime);
+            *manifest_dirty = 1;
+        }
+    }
+    closedir(dp);
+    return total;
+}
+
+int Host_CardImportMcds(void) {
+    char mcd_dir[1100];
+    char sub_dir[1200];
+    char manifest_path[1200];
+    ImportedEntry entries[AC_IMPORT_MAX];
+    int entry_count;
+    int dirty = 0;
+    int imported = 0;
+    struct stat st;
+
+    snprintf(mcd_dir, sizeof(mcd_dir), "%smcd", card_base_dir());
+    SDL_CreateDirectory(mcd_dir);
+
+    snprintf(manifest_path, sizeof(manifest_path), "%s/.imported", mcd_dir);
+    entry_count = load_manifest(manifest_path, entries, AC_IMPORT_MAX);
+
+    imported += scan_mcd_dir(mcd_dir, "", 1, entries, &entry_count, &dirty);
+
+    snprintf(sub_dir, sizeof(sub_dir), "%s/slot0", mcd_dir);
+    if (stat(sub_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+        imported += scan_mcd_dir(sub_dir, "slot0/", 0, entries, &entry_count, &dirty);
+    }
+    snprintf(sub_dir, sizeof(sub_dir), "%s/slot1", mcd_dir);
+    if (stat(sub_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+        imported += scan_mcd_dir(sub_dir, "slot1/", 1, entries, &entry_count, &dirty);
+    }
+
+    if (dirty) {
+        save_manifest(manifest_path, entries, entry_count);
+    }
+    return imported;
+}
+
 static int parse_card_path(const char *path, int *slot_out, const char **name_out) {
     int slot;
     const char *name;
@@ -242,6 +669,7 @@ void *Host_CardFirstFile(const char *pattern, void *dir_out) {
     if (!dir_out || parse_card_path(pattern, &slot, &pat) != 0) {
         return NULL;
     }
+    Host_CardImportMcds();
     ensure_slot_dir(slot, slot_dir, sizeof(slot_dir));
     dp = opendir(slot_dir);
     if (!dp) {

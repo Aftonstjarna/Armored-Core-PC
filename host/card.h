@@ -5,6 +5,7 @@
 
 void Host_CardSetDir(const char *dir);
 const char *Host_CardGetDir(void);
+int Host_CardImportMcds(void);
 int Host_CardOpen(const char *path, int flags);
 int Host_CardRead(int fd, void *buf, int len);
 int Host_CardWrite(int fd, const void *buf, int len);

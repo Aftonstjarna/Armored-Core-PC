@@ -905,6 +905,8 @@ int main(int argc, char **argv) {
         }
     }
 
+    Host_CardImportMcds();
+
     if (g_shot_dir) {
         mkdir(g_shot_dir, 0755);
     }
