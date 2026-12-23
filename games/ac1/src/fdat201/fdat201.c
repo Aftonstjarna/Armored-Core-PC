@@ -26517,6 +26517,7 @@ void func_8009B3D8(Obj8004DEB0 *arg0) {
 
 #ifdef AC_NATIVE
 static u8 s_title_opts_touched = 0;
+static u8 s_title_opts_entered = 0;
 #endif
 
 /* The overlay's main: sets up the screen (two full-screen environments, the HUD buffers through func_8009A83C, the ten
@@ -28783,6 +28784,7 @@ void func_800A3564(Obj800A3564 *arg0) {
     } else if (arg0->unk90->unk4C == 0xD0) {
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         s_title_opts_touched = 1;
+        s_title_opts_entered = 1;
         s_title_opt_lbl = NULL;
         func_800506EC(2);
         func_80050804(4, 0);
@@ -28967,12 +28969,18 @@ void func_800A3D90(Obj8004DEB0 *arg0) {
 
 #ifdef AC_NATIVE
 static void ac1_newgame_preset_refresh_desc(u8 sel) {
+    const char *desc = "Control preset: Twin-stick.>";
     if (s_preset_desc_drawn == sel) {
         return;
     }
     s_preset_desc_drawn = sel;
+    if (sel == 1) {
+        desc = "Control preset: Original PS1.>";
+    } else if (sel == 2) {
+        desc = "Keep current Options settings.>";
+    }
     func_800506EC(6);
-    func_8005CB94((u8 *)(sel == 0 ? "Control preset: Twin-stick.>" : "Control preset: Original PS1.>"), 8, 4, 6);
+    func_8005CB94((u8 *)desc, 8, 4, 6);
 }
 
 static void ac1_newgame_preset_cancel(Obj8004DEB0 *arg0) {
@@ -29002,7 +29010,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
             }
         }
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-        m[0x22] = (m[0x22] == 0) ? 1 : 0;
+        m[0x22] = (m[0x22] == 0) ? 2 : (u8)(m[0x22] - 1);
         ac1_newgame_preset_refresh_desc(m[0x22]);
     } else if (D_801A2550_pad.press & 0x4000) {
         D_801A2550 |= 0x4000;
@@ -29018,14 +29026,14 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
             }
         }
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-        m[0x22] = (m[0x22] == 1) ? 0 : 1;
+        m[0x22] = (m[0x22] == 2) ? 0 : (u8)(m[0x22] + 1);
         ac1_newgame_preset_refresh_desc(m[0x22]);
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         if (m[0x22] == 0) {
             D_80048630 = k_ac1_analog_preset;
-        } else {
+        } else if (m[0x22] == 1) {
             D_80048630 = D_800BDDA0;
         }
         func_800AE838();
@@ -29038,7 +29046,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
         func_800506EC(6);
         func_8005015C(3)->unk1 = 1;
         func_8005015C(5)->unk1 = 1;
-        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x5C, 0x54, 0x88, 0x48, 3);
         func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
         arg0->unk74 = func_800A3D90;
     } else if (D_801A2550_pad.press & 0x20) {
@@ -29048,7 +29056,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
         func_800506EC(6);
         func_8005015C(3)->unk1 = 1;
         func_8005015C(5)->unk1 = 1;
-        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x5C, 0x54, 0x88, 0x48, 3);
         func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
         arg0->unk74 = ac1_newgame_preset_cancel;
     }
@@ -29061,9 +29069,11 @@ static void ac1_newgame_preset_draw(Obj8004DEB0 *arg0) {
         DrawSync(0);
         func_8005D754(3, D_800BDC44, 0, 0, 4);
         func_8005D754(3, D_800BDC44, 0, 0x18, 4);
+        func_8005D754(3, D_800BDC44, 0, 0x30, 4);
         func_800A3814((s32)((u8 *)arg0 + 0x9E));
         func_8005CB94("ANALOG>", 0x10, 4, 4)->unk14 = 2;
         func_8005CB94("ORIGINAL>", 0x10, 0x1C, 4)->unk14 = 2;
+        func_8005CB94("CUSTOM>", 0x10, 0x34, 4)->unk14 = 2;
         s_preset_desc_drawn = 0xFF;
         ac1_newgame_preset_refresh_desc(((u8 *)arg0)[0x9E]);
         arg0->unk74 = ac1_newgame_preset_input;
@@ -29072,9 +29082,9 @@ static void ac1_newgame_preset_draw(Obj8004DEB0 *arg0) {
 
 static void ac1_newgame_preset_open(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
-        ((u8 *)arg0)[0x9E] = 0;
+        ((u8 *)arg0)[0x9E] = s_title_opts_entered ? 2 : 0;
         s_preset_desc_drawn = 0xFF;
-        func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+        func_8005BA2C(0x5C, 0x54, 0x88, 0x48, 3, 0, 0);
         func_8005BA2C(0x10, 0xC8, 0x120, 0x18, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_newgame_preset_draw;
