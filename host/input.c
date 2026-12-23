@@ -63,6 +63,25 @@ static int g_pad_stick_y[2][2];
 static unsigned int g_pad_stick_bind[2][2];
 static unsigned int g_pad_lstick[2];
 static unsigned int g_pad_rstick[2];
+static int g_deadzone_pct = 10;
+static int g_analog_curve = 1;
+
+void Host_InputSetDeadzonePct(int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 50) pct = 50;
+    g_deadzone_pct = pct;
+}
+
+void Host_InputSetAnalogCurve(int blended) {
+    g_analog_curve = blended ? 1 : 0;
+}
+
+static int current_deadzone(void) {
+    int dz = (g_deadzone_pct * 32767) / 100;
+    if (dz < 0) dz = 0;
+    if (dz > AC_ANALOG_OUTER - 1000) dz = AC_ANALOG_OUTER - 1000;
+    return dz;
+}
 
 typedef struct {
     unsigned long long start_vb;
@@ -147,21 +166,26 @@ static unsigned short poll_scripted(unsigned long long vb) {
 
 static void rescale_stick_2d(int raw_x, int raw_y, int *out_x, int *out_y) {
     double r = sqrt((double)raw_x * (double)raw_x + (double)raw_y * (double)raw_y);
+    int dz = current_deadzone();
+    int axial_dz = (dz * 7) / 10;
     double norm, ar;
     int scaled, ax, ay, sx, sy;
 
-    if (r <= (double)AC_ANALOG_DEADZONE) {
+    if (r <= (double)dz) {
         *out_x = 0;
         *out_y = 0;
         return;
     }
-    norm = (r - (double)AC_ANALOG_DEADZONE) / (double)(AC_ANALOG_OUTER - AC_ANALOG_DEADZONE);
+    norm = (r - (double)dz) / (double)(AC_ANALOG_OUTER - dz);
     if (norm > 1.0) {
         norm = 1.0;
     }
+    if (g_analog_curve) {
+        norm = norm * (1.0 + norm) * 0.5;
+    }
     scaled = (int)(norm * 4096.0 + 0.5);
-    ax = (abs(raw_x) < AC_AXIAL_DEADZONE) ? 0 : raw_x;
-    ay = (abs(raw_y) < AC_AXIAL_DEADZONE) ? 0 : raw_y;
+    ax = (abs(raw_x) < axial_dz) ? 0 : raw_x;
+    ay = (abs(raw_y) < axial_dz) ? 0 : raw_y;
     if (ax == 0 && ay == 0) {
         ax = raw_x;
         ay = raw_y;
@@ -242,7 +266,10 @@ static void poll_scripted_stick(unsigned long long vb, int stick,
             continue;
         }
         pct = g_presses[i].pct;
-        raw_mag = AC_ANALOG_DEADZONE + ((AC_ANALOG_OUTER - AC_ANALOG_DEADZONE) * pct) / 100;
+        {
+            int dz = current_deadzone();
+            raw_mag = dz + ((AC_ANALOG_OUTER - dz) * pct) / 100;
+        }
         if (stick == 0 && (m & AC_KEY_LS_MASK)) {
             if (m & AC_KEY_LS_UP)    raw_y -= raw_mag;
             if (m & AC_KEY_LS_DOWN)  raw_y += raw_mag;

@@ -4,6 +4,7 @@
 /* Host directory-backed virtual PS1 memory cards for bu00: (slot 0) and bu10: (slot 1). */
 
 void Host_CardSetDir(const char *dir);
+const char *Host_CardGetDir(void);
 int Host_CardOpen(const char *path, int flags);
 int Host_CardRead(int fd, void *buf, int len);
 int Host_CardWrite(int fd, const void *buf, int len);

@@ -6,5 +6,6 @@
 void Host_AudioOpen(int no_window);
 void Host_AudioFeed(void);
 void Host_AudioClose(void);
+void Host_AudioSetMasterVolume(int pct);
 
 #endif /* HOST_AUDIO_H */

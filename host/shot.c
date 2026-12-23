@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "backend/psxgpu.h"
+#include "backend/psxgpu_hd.h"
 #include "host/shot.h"
 
 /* Minimal zero-dependency RGB PNG writer (stored deflate blocks) for headless verification. */
@@ -138,15 +139,30 @@ static uint8_t c5_to_8(uint16_t v) {
 }
 
 void Host_SaveShot(const char *dir, const char *tag) {
-    static uint32_t disp_px[640 * 480];
+    static uint32_t disp_px_1x[640 * 480];
+    uint32_t *disp_px = NULL;
+    uint32_t *disp_alloc = NULL;
     uint8_t *rgb;
     char path[1024];
-    int w = 0, h = 0, i, x, y;
+    int w = 0, h = 0, ok = 0, i, x, y;
 
     if (!dir || !tag) {
         return;
     }
-    if (PsxGpu_ReadDisplay(disp_px, &w, &h) && w > 0 && h > 0) {
+    if (PsxHd_On() && PsxGpu_ReadDisplayHd(NULL, &w, &h) && w > 0 && h > 0) {
+        disp_alloc = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (disp_alloc && PsxGpu_ReadDisplayHd(disp_alloc, &w, &h) && w > 0 && h > 0) {
+            disp_px = disp_alloc;
+            ok = 1;
+        }
+    }
+    if (!ok) {
+        if (PsxGpu_ReadDisplay(disp_px_1x, &w, &h) && w > 0 && h > 0) {
+            disp_px = disp_px_1x;
+            ok = 1;
+        }
+    }
+    if (ok && disp_px) {
         rgb = (uint8_t *)malloc((size_t)w * (size_t)h * 3u);
         if (rgb) {
             for (i = 0; i < w * h; i++) {
@@ -164,6 +180,7 @@ void Host_SaveShot(const char *dir, const char *tag) {
     } else {
         printf("[shot] %s: display off (skipped display PNG)\n", tag);
     }
+    free(disp_alloc);
 
     rgb = (uint8_t *)malloc((size_t)PSXGPU_VRAM_W * (size_t)PSXGPU_VRAM_H * 3u);
     if (rgb) {

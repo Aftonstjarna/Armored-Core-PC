@@ -2,6 +2,9 @@
 #include "fdat201.h"
 #include "psyq_gte.h"
 #include "gte.h"
+#ifdef AC_NATIVE
+#include "backend/psxgpu_hd.h"
+#endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA4);
@@ -26692,6 +26695,9 @@ loop:
             HudBuf201 *hb = &D_801BCE88[D_801EF6C8.id];
 
             PutDrawEnv((DrawEnvPsx *)&hb->f[i]);
+#ifdef AC_NATIVE
+            PsxHd_PillarboxFrame();
+#endif
             DrawOTag((u32 *)D_801BCE88[D_801EF6C8.id].f[i].prim + D_801BCE88[D_801EF6C8.id].f[i].n - 2);
         }
         PutDrawEnv((DrawEnvPsx *)&D_801BCE88[D_801EF6C8.id]);

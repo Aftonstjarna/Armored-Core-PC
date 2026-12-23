@@ -109,6 +109,7 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 add_library(ac_host STATIC
     host/audio.c
     host/card.c
+    host/config.c
     host/host.c
     host/input.c
     host/shot.c

@@ -5,6 +5,7 @@
 #include "render.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include "host/host.h"
 #endif
 
 #ifdef AC_NATIVE
@@ -21558,9 +21559,23 @@ void func_80082E7C(SVECTOR *pos, SVECTOR *rot, s32 *seg, SVECTOR *dir) {
         r.vx = -0x320;
     }
     func_80014774(&r, &v);
+#ifdef AC_NATIVE
+    {
+        static const u16 k_cam_dists[5] = { 650, 813, 975, 1138, 1300 };
+        u16 cam_dist = (u16)D_801987DA;
+        int step = Host_CameraDistanceStep();
+        if (cam_dist == 650 && step > 0 && step <= 4) {
+            cam_dist = k_cam_dists[step];
+        }
+        v.vx = (v.vx * cam_dist) >> 12;
+        v.vy = (v.vy * cam_dist) >> 12;
+        v.vz = (v.vz * cam_dist) >> 12;
+    }
+#else
     v.vx = (v.vx * (u16)D_801987DA) >> 12;
     v.vy = (v.vy * (u16)D_801987DA) >> 12;
     v.vz = (v.vz * (u16)D_801987DA) >> 12;
+#endif
     *(s32 *)((u8 *)seg + 0xC) = seg[0] + (v.vx >> 1);
     *(s32 *)((u8 *)seg + 0x14) = seg[2] + (v.vz >> 1);
     *(s32 *)((u8 *)seg + 0x10) = seg[1] + (v.vy >> 1) - D_801987DC;

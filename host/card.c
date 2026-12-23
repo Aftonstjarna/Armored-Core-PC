@@ -60,6 +60,12 @@ static const char *card_base_dir(void) {
     return g_card_base;
 }
 
+const char *Host_CardGetDir(void) {
+    const char *dir = card_base_dir();
+    SDL_CreateDirectory(dir);
+    return dir;
+}
+
 static void ensure_slot_dir(int slot, char *out, size_t out_sz) {
     snprintf(out, out_sz, "%sslot%d", card_base_dir(), slot);
     SDL_CreateDirectory(out);

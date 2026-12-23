@@ -1,0 +1,52 @@
+#ifndef HOST_CONFIG_H
+#define HOST_CONFIG_H
+
+#define AC_CHEAT_CREDITS (1u << 0)
+#define AC_CHEAT_ARMOR   (1u << 1)
+#define AC_CHEAT_ENERGY  (1u << 2)
+#define AC_CHEAT_AMMO    (1u << 3)
+#define AC_CHEAT_PARTS   (1u << 4)
+#define AC_CHEAT_PLUS    (1u << 5)
+#define AC_CHEAT_TIME    (1u << 6)
+#define AC_CHEAT_WEAK    (1u << 7)
+
+typedef struct {
+    /* Display */
+    int scale;         /* 1..8 (default 1) */
+    int wide;          /* 0 = 4:3, 1 = 16:9 (default 0) */
+    int pgxp;          /* 0/1 (default 1) */
+    int sharpen;       /* 0..100 (default 0) */
+    int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
+    int lock_30fps;    /* 0/1 (default 0) */
+    int fullscreen;    /* 0/1 (default 0) */
+    int vsync;         /* 0/1 (default 1) */
+    int skip_fmvs;     /* 0/1 (default 0) */
+
+    /* Camera & Input */
+    int camera_step;   /* 0..4 -> 100/125/150/175/200% (default 0) */
+    int deadzone_pct;  /* 0..50 (default 10) */
+    int analog_curve;  /* 0 = Linear, 1 = Blended quadratic (default 1) */
+
+    /* Audio & Music */
+    int master_volume; /* 0..100 (default 100) */
+    int custom_music;  /* 0/1 (default 0) */
+    int music_volume;  /* 0..100 (default 100) */
+    int music_shuffle; /* 0/1 (default 0) */
+    int music_loop;    /* 0/1 (default 1) */
+
+    /* Single-player cheats (disabled in VS/LAN) */
+    int cheats_enabled;
+    unsigned int cheat_flags;
+
+    /* Link VS defaults */
+    int lan_port;
+    char lan_host_ip[64];
+} AcConfig;
+
+AcConfig *Host_Config(void);
+void Host_ConfigDefaults(AcConfig *c);
+int Host_ConfigLoad(void);
+int Host_ConfigSave(void);
+void Host_ConfigApply(void);
+
+#endif /* HOST_CONFIG_H */

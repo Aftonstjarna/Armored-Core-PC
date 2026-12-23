@@ -5,12 +5,16 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "backend/pgxp.h"
 #include "backend/psxgpu.h"
+#include "backend/psxgpu_hd.h"
 #include "host/audio.h"
 #include "host/card.h"
+#include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
 #include "host/sio_lan.h"
+#include "psyq/gte_core.h"
 #include "psyq/ps1mem.h"
 #include "psyq/psyq_vblank.h"
 
@@ -41,7 +45,39 @@ static SDL_Window *g_window;
 static SDL_Renderer *g_renderer;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
-static uint32_t g_frame_buf[640 * 480];
+static uint32_t *g_frame_buf;
+static size_t g_frame_cap;
+
+static int ensure_frame_buf(size_t words) {
+    uint32_t *next;
+    if (words <= g_frame_cap && g_frame_buf) {
+        return 1;
+    }
+    next = (uint32_t *)realloc(g_frame_buf, words * sizeof(uint32_t));
+    if (!next) {
+        return 0;
+    }
+    g_frame_buf = next;
+    g_frame_cap = words;
+    return 1;
+}
+
+void Host_ApplyWindowConfig(void) {
+    AcConfig *c = Host_Config();
+    if (g_window) {
+        SDL_SetWindowFullscreen(g_window, c->fullscreen != 0);
+    }
+    if (g_renderer) {
+        SDL_SetRenderVSync(g_renderer, c->vsync ? 1 : 0);
+    }
+}
+
+int Host_CameraDistanceStep(void) {
+    if (Host_SioIsEnabled()) {
+        return 0;
+    }
+    return Host_Config()->camera_step;
+}
 
 void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
@@ -59,6 +95,9 @@ void Host_Quit(const char *why) {
     if (g_window) {
         SDL_DestroyWindow(g_window);
     }
+    free(g_frame_buf);
+    g_frame_buf = NULL;
+    g_frame_cap = 0;
     SDL_Quit();
     exit(0);
 }
@@ -77,7 +116,13 @@ unsigned long long Host_VBlankCount(void) {
 }
 
 int Host_MoviesOn(void) {
-    return g_force_movies ? 1 : (g_no_window ? 0 : 1);
+    if (g_force_movies) {
+        return 1;
+    }
+    if (g_no_window || Host_Config()->skip_fmvs) {
+        return 0;
+    }
+    return 1;
 }
 
 int Host_CardLoad(int port, unsigned char *buf, int size) {
@@ -106,11 +151,33 @@ static void pump_events(void) {
 }
 
 static void present_frame(void) {
-    int w = 0, h = 0;
+    AcConfig *c = Host_Config();
+    int w = 0, h = 0, ok = 0, is_wide = 0;
     if (g_no_window || !g_renderer) {
         return;
     }
-    if (PsxGpu_ReadDisplay(g_frame_buf, &w, &h) && w > 0 && h > 0) {
+    if (c->lock_30fps && (g_vblank_count & 1ULL)) {
+        return;
+    }
+    if (PsxHd_On() && PsxGpu_ReadDisplayHd(NULL, &w, &h) && w > 0 && h > 0) {
+        if (ensure_frame_buf((size_t)w * (size_t)h) &&
+            PsxGpu_ReadDisplayHd(g_frame_buf, &w, &h) && w > 0 && h > 0) {
+            ok = 1;
+            is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
+        }
+    }
+    if (!ok) {
+        if (ensure_frame_buf(640u * 480u) &&
+            PsxGpu_ReadDisplay(g_frame_buf, &w, &h) && w > 0 && h > 0) {
+            ok = 1;
+            is_wide = 0;
+        }
+    }
+    if (ok) {
+        int rw = 0, rh = 0;
+        float target_ar = is_wide ? (16.0f / 9.0f) : (4.0f / 3.0f);
+        SDL_FRect dst;
+
         if (!g_texture || g_tex_w != w || g_tex_h != h) {
             if (g_texture) {
                 SDL_DestroyTexture(g_texture);
@@ -120,10 +187,47 @@ static void present_frame(void) {
             g_tex_w = w;
             g_tex_h = h;
         }
+        SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+        if (rw > 0 && rh > 0) {
+            float win_ar = (float)rw / (float)rh;
+            if (win_ar > target_ar) {
+                dst.h = (float)rh;
+                dst.w = dst.h * target_ar;
+                dst.x = ((float)rw - dst.w) * 0.5f;
+                dst.y = 0.0f;
+            } else {
+                dst.w = (float)rw;
+                dst.h = dst.w / target_ar;
+                dst.x = 0.0f;
+                dst.y = ((float)rh - dst.h) * 0.5f;
+            }
+        } else {
+            dst.x = 0.0f;
+            dst.y = 0.0f;
+            dst.w = (float)w;
+            dst.h = (float)h;
+        }
         if (g_texture) {
             SDL_UpdateTexture(g_texture, NULL, g_frame_buf, w * 4);
+            SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
             SDL_RenderClear(g_renderer);
-            SDL_RenderTexture(g_renderer, g_texture, NULL, NULL);
+            SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
+            if (c->scanlines > 0) {
+                static const Uint8 k_alpha[4] = { 0, 40, 80, 120 };
+                int sl = c->scanlines < 3 ? c->scanlines : 3;
+                float step = dst.h / 240.0f;
+                float y;
+                if (step < 2.0f) {
+                    step = 2.0f;
+                }
+                SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, k_alpha[sl]);
+                for (y = dst.y + 1.0f; y < dst.y + dst.h; y += step) {
+                    SDL_FRect line = { dst.x, y, dst.w, 1.0f };
+                    SDL_RenderFillRect(g_renderer, &line);
+                }
+                SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
+            }
             SDL_RenderPresent(g_renderer);
         }
     } else {
@@ -255,8 +359,19 @@ static int load_boot_exe(const char *assets_dir) {
 
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
+    AcConfig *cfg;
     int split_pads = 0;
     int i, nfiles;
+
+    /* First pass: pick up --save-dir before loading settings.ini so CLI flags override it. */
+    for (i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--save-dir") == 0) {
+            Host_CardSetDir(argv[i + 1]);
+            break;
+        }
+    }
+    Host_ConfigLoad();
+    cfg = Host_Config();
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
@@ -267,6 +382,41 @@ int main(int argc, char **argv) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
             g_force_movies = 1;
+        } else if (strcmp(argv[i], "--skip-movies") == 0) {
+            cfg->skip_fmvs = 1;
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            int s = atoi(argv[++i]);
+            cfg->scale = s < 1 ? 1 : (s > 8 ? 8 : s);
+        } else if (strcmp(argv[i], "--wide") == 0) {
+            cfg->wide = 1;
+        } else if (strcmp(argv[i], "--no-wide") == 0) {
+            cfg->wide = 0;
+        } else if (strcmp(argv[i], "--pgxp") == 0) {
+            cfg->pgxp = 1;
+        } else if (strcmp(argv[i], "--no-pgxp") == 0) {
+            cfg->pgxp = 0;
+        } else if (strcmp(argv[i], "--sharpen") == 0 && i + 1 < argc) {
+            int sh = atoi(argv[++i]);
+            cfg->sharpen = sh < 0 ? 0 : (sh > 100 ? 100 : sh);
+        } else if (strcmp(argv[i], "--scanlines") == 0 && i + 1 < argc) {
+            int sl = atoi(argv[++i]);
+            cfg->scanlines = sl < 0 ? 0 : (sl > 3 ? 3 : sl);
+        } else if (strcmp(argv[i], "--lock-30fps") == 0) {
+            cfg->lock_30fps = 1;
+        } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
+            int v = atoi(argv[++i]);
+            if (v <= 4 && v >= 0) cfg->camera_step = v;
+            else if (v <= 112) cfg->camera_step = 0;
+            else if (v <= 137) cfg->camera_step = 1;
+            else if (v <= 162) cfg->camera_step = 2;
+            else if (v <= 187) cfg->camera_step = 3;
+            else cfg->camera_step = 4;
+        } else if (strcmp(argv[i], "--deadzone") == 0 && i + 1 < argc) {
+            int dz = atoi(argv[++i]);
+            cfg->deadzone_pct = dz < 0 ? 0 : (dz > 50 ? 50 : dz);
+        } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
+            int vol = atoi(argv[++i]);
+            cfg->master_volume = vol < 0 ? 0 : (vol > 100 ? 100 : vol);
         } else if (strcmp(argv[i], "--press") == 0 && i + 1 < argc) {
             if (Host_InputAddPress(argv[++i]) != 0) {
                 fprintf(stderr, "[host] invalid --press spec (expected VBLANK:BTN:LEN): %s\n", argv[i]);
@@ -295,7 +445,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
@@ -336,6 +486,9 @@ int main(int argc, char **argv) {
             g_renderer = SDL_CreateRenderer(g_window, NULL);
         }
     }
+
+    PsxHd_SetThreads(0);
+    Host_ConfigApply();
 
     g_clock_t0 = SDL_GetTicksNS();
     printf("[host] entering Armored Core main (func_80011F28)...\n");

@@ -12,6 +12,8 @@ void Host_DisplayOn(void);
 void Host_VBlank(void);
 unsigned long long Host_VBlankCount(void);
 int Host_MoviesOn(void);
+int Host_CameraDistanceStep(void);
+void Host_ApplyWindowConfig(void);
 
 #define AC_KEY_RS_UP       0x00010000u
 #define AC_KEY_RS_DOWN     0x00020000u

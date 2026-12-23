@@ -15,6 +15,13 @@ static int16_t g_mixbuf[1024 * 2];
 static FILE *g_wav;
 static uint32_t g_wav_bytes;
 static int g_wav_checked;
+static int g_master_vol = 100;
+
+void Host_AudioSetMasterVolume(int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    g_master_vol = pct;
+}
 
 static void wav_header(void) {
     uint32_t h[11];
@@ -36,6 +43,13 @@ static void wav_header(void) {
 
 static void render(int frames) {
     PsxSpu_Render(g_mixbuf, frames);
+    if (g_master_vol < 100) {
+        int i, count = frames * 2;
+        int vol = g_master_vol;
+        for (i = 0; i < count; i++) {
+            g_mixbuf[i] = (int16_t)(((int)g_mixbuf[i] * vol) / 100);
+        }
+    }
     if (!g_wav_checked) {
         const char *path = getenv("AC_WAV");
         g_wav_checked = 1;
