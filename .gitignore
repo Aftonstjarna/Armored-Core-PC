@@ -1,0 +1,16 @@
+build/
+dumps/
+rom/
+assets/
+*.pak
+*.bin
+*.cue
+*.iso
+*.chd
+*.mcd
+*.png
+*.log
+*.o
+*.a
+.cache/
+!tests/gte_ref.bin
