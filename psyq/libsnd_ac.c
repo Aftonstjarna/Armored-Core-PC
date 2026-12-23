@@ -213,6 +213,7 @@ void SsInit(void) {
     PsxSpu_Write16(0x19A, 0);
     PsxSpu_Write16(0x1B0, 0x7FFF);
     PsxSpu_Write16(0x1B2, 0x7FFF);
+    PsxSpu_Write16(0x1A2, (uint16_t)(0x70000u >> 3)); /* keep reverb work area above VAB memory */
     spu_write_cnt(0xC001); /* SPU enable + unmute + CD audio mix */
 }
 
@@ -254,10 +255,12 @@ void SsSetMVol(short voll, short volr) {
 }
 
 void SsSetRVol(short voll, short volr) {
-    uint16_t l = (uint16_t)((clamp_int(voll, 0, 127) * 0x3FFF) / 127);
-    uint16_t r = (uint16_t)((clamp_int(volr, 0, 127) * 0x3FFF) / 127);
-    PsxSpu_Write16(0x184, l);
-    PsxSpu_Write16(0x186, r);
+    /* Reverb preset registers (0x1C0..0x1FE) are not configured, so nonzero reverb output volume
+     * would pass raw SPU RAM through the APF and produce shrill noise on transitions. */
+    g_reverb_l = voll;
+    g_reverb_r = volr;
+    PsxSpu_Write16(0x184, 0);
+    PsxSpu_Write16(0x186, 0);
 }
 
 void SsSetSerialAttr(char s_num, char attr, char mode) {
@@ -468,14 +471,33 @@ short SsVabTransCompleted(short immediateFlag) {
     return 1;
 }
 
+static void silence_voice(int voice) {
+    uint32_t off;
+    if (voice < 0 || voice >= AC_MAX_VOICES) {
+        return;
+    }
+    off = (uint32_t)voice * 16u;
+    PsxSpu_Write16(off + 0, 0);
+    PsxSpu_Write16(off + 2, 0);
+    PsxSpu_Write16(off + 12, 0);
+    if (voice < 16) {
+        PsxSpu_Write16(0x18C, (uint16_t)(1u << voice));
+    } else {
+        PsxSpu_Write16(0x18E, (uint16_t)(1u << (voice - 16)));
+    }
+    g_voices[voice].active = 0;
+    g_voices[voice].seq_id = -1;
+}
+
 void SsVabClose(short vab_id) {
     int i;
     if (vab_id < 0 || vab_id >= AC_MAX_VABS || !g_vabs[vab_id].used) {
         return;
     }
     for (i = 0; i < AC_MAX_VOICES; i++) {
-        if (g_voices[i].active && g_voices[i].vabid == vab_id) {
-            SsUtKeyOffV((short)i);
+        if (g_voices[i].vabid == vab_id) {
+            silence_voice(i);
+            g_voices[i].vabid = -1;
         }
     }
     spu_free(g_vabs[vab_id].spu_base);
@@ -648,11 +670,9 @@ short SsUtChangePitch(short voice, short vabid, short prog, short old_note, shor
 void SsUtAllKeyOff(short mode) {
     int i;
     (void)mode;
-    PsxSpu_Write16(0x18C, 0xFFFF);
-    PsxSpu_Write16(0x18E, 0x00FF);
     for (i = 0; i < AC_MAX_VOICES; i++) {
-        g_voices[i].active = 0;
-        g_voices[i].seq_id = -1;
+        silence_voice(i);
+        g_voices[i].vabid = -1;
     }
 }
 
