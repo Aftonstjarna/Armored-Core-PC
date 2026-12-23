@@ -153,6 +153,7 @@ Obj80013A88 *MulMatrix2(Obj80013A88 *arg0, Obj80013A88 *arg1);
 #ifndef AC_NATIVE
 s32 SquareRoot0(s32 arg0);
 #endif
+s32 func_80014920(s32 arg0, s32 arg1);
 s32 func_80014950(s32 arg0, s32 arg1);
 #ifndef AC_NATIVE
 s32 ratan2(s32 arg0, s32 arg1);

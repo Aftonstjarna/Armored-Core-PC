@@ -1581,4 +1581,29 @@ s32 func_8004FA44(s32 x0, s32 z0, s32 x1, s32 z1, s32 r2, s32 *ox0, s32 *oz0, s3
 extern u32 D_801D8B68[]; /* the map data after the areas: their lists (func_80071E14) */
 extern Elem80073B74 D_8019FAB8[0x100];
 
+#ifdef AC_NATIVE
+struct Obj800138F0;
+struct Obj80013A88;
+void func_80011FD8(u32 *arg0);
+void func_80012298(void);
+void func_80012670(u8 *arg0, s32 arg1, s32 arg2);
+s16 func_800132CC(s16 a, s16 b, s32 step);
+s32 func_80013390(s32 arg0, s32 arg1, s32 arg2);
+void func_80013BE8(struct Obj800138F0 *arg0, struct Obj80013A88 *arg1);
+void func_80013CC0(struct Obj800138F0 *v, struct Obj80013A88 *m);
+s32 func_800143B8(struct Obj800138F0 *arg0, s32 arg1, s32 arg2, struct Obj800138F0 *arg3);
+void func_8001467C(struct Obj800138F0 *arg0, struct Obj800138F0 *arg1, struct Obj800138F0 *arg2, struct Obj800138F0 *arg3);
+void func_80014728(s32 arg0, struct Obj800138F0 *arg1);
+s32 func_80014988(s32 arg0, s32 arg1, s32 arg2);
+void func_80014B74(struct Obj800138F0 *arg0, struct Obj800138F0 *arg1, struct Obj800138F0 *arg2);
+s32 func_80014DAC(s32 arg0);
+void func_80016D64(void);
+void func_80016E64(void);
+void func_8002A4B0(u32 seed);
+s32 func_800537FC(Obj80053908 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4);
+void *func_8006D5BC(Elem80074728 *arg0, uptr arg1, s32 arg2, s32 arg3);
+s32 func_8006F7A0(s32 *arg0, s32 arg1, s32 arg2, s32 arg3);
+s32 func_800745D0(Obj8007618C *arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, ...);
+#endif
+
 #endif /* FDAT202_H */

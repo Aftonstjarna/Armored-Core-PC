@@ -6346,3 +6346,6 @@ s32 func_800B6D84(s32 err, s32 arg);
 /* fork: the 64-bit helpers __adddf3 (func_800B59F4) calls before their bodies */
 DW64 func_800B5D74(DW64 a, DW64 b);
 DW64S func_800B5E24(s32 right, DW64S v, s32 n);
+#ifdef AC_NATIVE
+void func_80012298(void);
+#endif

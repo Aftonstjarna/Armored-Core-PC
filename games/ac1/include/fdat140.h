@@ -271,7 +271,17 @@ extern MsnGun D_8008E530[];
 extern MsnBolt D_8008FB58[];
 extern MsnVolley D_8008FC48[];
 extern MsnMissile D_8008FEE8[];
+#ifdef AC_NATIVE
+s32 func_8004F080(Sub801C5798 *arg0, Sub801C55B4 *arg1);
+void func_80075A90();
+void func_80014AE4(s32 x, s32 y, s32 z, MsnVec *rot);
+s32 func_80014DFC(s32 n, u8 *w, s32 stride);
+#endif
+#ifdef AC_NATIVE
+void func_80077B78(MsnActor *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
+#else
 void func_80077B78();
+#endif
 s32 func_801C7AD4(MsnActor *arg0, MsnAttack *arg1, s32 arg2, s32 arg3);
 #ifdef AC_NATIVE
 void func_800764C4();
@@ -306,7 +316,11 @@ s32 func_801C6AE8(MsnNode *arg0, s32 arg1);
 void func_8004DFF8(MsnMotion *arg0, s32 arg1, MsnVec *arg2);
 s32 func_8004E06C(MsnVec *arg0, MsnVec *arg1, s32 arg2, s32 arg3, s32 arg4);
 void func_8004E98C(MsnMotion *arg0, s32 arg1, s32 arg2, s32 arg3);
+#ifdef AC_NATIVE
+void *func_80074800(MsnActor *arg0, MsnVec *arg1, MsnVec *arg2, s32 arg3);
+#else
 s32 func_80074800(MsnActor *arg0, MsnVec *arg1, MsnVec *arg2, s32 arg3);
+#endif
 void func_800749A0(MsnActor *arg0, MsnVec *arg1, MsnVec *arg2, MsnVec *arg3);
 void func_80076548(MsnActor *arg0, s32 arg1, void (*arg2)());
 void func_801C59A4();

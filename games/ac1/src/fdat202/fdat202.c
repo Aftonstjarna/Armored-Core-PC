@@ -34,6 +34,8 @@ void func_8006466C(long p);
 void func_80064684(u16 idx, s32 otOfs);
 void func_80064C3C(u16 arg0, s32 arg1, s32 arg2, u16 arg3, s32 arg4);
 void func_800659EC(ModelInst *model, ModelInfo *info, s32 otOfs, s32 lights, u16 mask, s32 extra, s32 base);
+s32 func_800674B0(VolObj *obj, s32 n);
+s32 func_80067AB4(SVECTOR *p, s32 rxz, s32 ry);
 void func_80067EBC(u16 idx);
 void func_80068D18(u16 idx, s32 palette);
 void func_80069F04(DivEntry *e);
@@ -85,6 +87,7 @@ Obj80085394 *func_8008915C(s32 arg0, Sub8004DE88 *arg1, SVECTOR *dir, Vec3s *pos
 Obj80085394 *func_80089DE4(uptr pos, SVECTOR *v);
 void func_80089F7C(Obj8007618C *arg0, s32 arg1, ...);
 void func_8008A344(void);
+s32 func_8008A5CC(SVECTOR *pos, SVECTOR *rot);
 void func_8008A778(s16 arg0, s16 arg1, s8 arg2);
 void func_8008AB68(void);
 void func_8008AF2C(void);
@@ -12448,19 +12451,21 @@ s32 func_8006D534(uptr arg0, uptr arg1, uptr arg2, Sub8004DE88 *arg3) {
     return ret;
 }
 
-s32 func_8006D5BC(Elem80074728 *arg0, uptr arg1, s32 arg2, s32 arg3) { /* (fork) s32: retail's callers use its last call's result */
 #ifdef AC_NATIVE
-    s32 r = func_800733D8(arg0, arg1, arg2, arg3, 0);
-    if (r == 0) {
-        r = (s32)func_80074620(arg0, arg1, arg2, arg3, 0);
+void *func_8006D5BC(Elem80074728 *arg0, uptr arg1, s32 arg2, s32 arg3) {
+    void *r = (void *)(uptr)func_800733D8(arg0, arg1, arg2, arg3, 0);
+    if (r == NULL) {
+        r = func_80074620(arg0, arg1, arg2, arg3, 0);
     }
     return r;
+}
 #else
+s32 func_8006D5BC(Elem80074728 *arg0, uptr arg1, s32 arg2, s32 arg3) { /* (fork) s32: retail's callers use its last call's result */
     if (func_800733D8(arg0, arg1, arg2, arg3, 0) == 0) {
         func_80074620(arg0, arg1, arg2, arg3, 0);
     }
-#endif
 }
+#endif
 
 /* (fork) The next object func_8006D8F8's walk takes, with its score in *score: first the actors
    (but D_8009091C and empty slots), tested at their middle; then a list of positions; then the
@@ -16710,7 +16715,11 @@ void func_80077B78(Actor *a, s32 arg1, s32 arg2, s32 arg3, ShotSpec *s, s32 n, .
 #else
     s32 *p;
 #endif
+#ifdef AC_NATIVE
+    s32 snd = 0;
+#else
     s32 snd;
+#endif
     s32 x;
     s32 y;
     s32 k;
@@ -16741,7 +16750,11 @@ void func_80077B78(Actor *a, s32 arg1, s32 arg2, s32 arg3, ShotSpec *s, s32 n, .
         x = *++p;
         y = *++p;
 #endif
+#ifdef AC_NATIVE
+        if (func_800745D0((Obj8007618C *)a, (uptr)seg, s->flags & 0xFF, s->unk2, 2, x, y) == 0) {
+#else
         if (((s32 (*)())func_800745D0)(a, seg, s->flags & 0xFF, s->unk2, 2, x, y) == 0) {
+#endif
             goto next;
         }
         d.vx = seg[1].vx - seg[0].vx;
@@ -16767,7 +16780,7 @@ void func_80077B78(Actor *a, s32 arg1, s32 arg2, s32 arg3, ShotSpec *s, s32 n, .
 #ifdef AC_NATIVE
                 r.vx += va_arg(ap, s32);
                 r.vy += va_arg(ap, s32);
-                func_800862E8((uptr)a, (Vec3s *)&rec, (uptr)seg, &r, &d, s->unkC, s->unkA, s->unkE, (void *)(uptr)(u32)va_arg(ap, u32));
+                func_800862E8((uptr)a, (Vec3s *)&rec, (uptr)seg, &r, &d, s->unkC, s->unkA, s->unkE, va_arg(ap, void *));
 #else
                 r.vx += *++p;
                 r.vy += *++p;
@@ -16814,7 +16827,11 @@ void func_80077B78(Actor *a, s32 arg1, s32 arg2, s32 arg3, ShotSpec *s, s32 n, .
         x = *++p;
         p++;
 #endif
+#ifdef AC_NATIVE
+        if (func_800745D0((Obj8007618C *)a, (uptr)seg, s->flags & 0xFF, s->unk2, 1, x) != 0) {
+#else
         if (((s32 (*)())func_800745D0)(a, seg, s->flags & 0xFF, s->unk2, 1, x) != 0) {
+#endif
             r.vx = -a->motion.unk12.vx;
             if (a->motion.unk12.vz != 0) {
                 r.vy = a->unk10.vy - a->motion.unk12.vz;
@@ -16868,7 +16885,11 @@ void func_80078250(Actor *a, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s
     if (a->model == NULL) {
         return;
     }
+#ifdef AC_NATIVE
+    if (func_800745D0((Obj8007618C *)a, (uptr)&v, arg1, arg2, 1, arg3) == 0) {
+#else
     if (((s32 (*)())func_800745D0)(a, &v, arg1, arg2, 1, arg3) == 0) {
+#endif
         return;
     }
     v.vy = a->unk2E;
@@ -16882,7 +16903,11 @@ void func_8007832C(Obj8007618C *arg0, s32 arg1, s32 arg2) {
     SVECTOR v;
     Spark *obj;
 
+#ifdef AC_NATIVE
+    if (rand() < 0x2000 && func_800745D0((Obj8007618C *)arg0, (uptr)&v, arg1, arg2, 1, 0) != 0) {
+#else
     if (rand() < 0x2000 && ((s32 (*)())func_800745D0)(arg0, &v, arg1, arg2, 1, 0) != 0) {
+#endif
         v.vx += (rand() & 0x1F) - 0x10;
         v.vz += (rand() & 0x1F) - 0x10;
         obj = (Spark *)func_80086854(0, (void *)&v, &D_8008E528);
@@ -17751,7 +17776,11 @@ void func_8007A4F4(Obj8007618C *arg0, s16 *arg1) {
     SVECTOR box[2];
     SVECTOR mid[2];
 
+#ifdef AC_NATIVE
+    if (func_800745D0((Obj8007618C *)arg0, (uptr)box, D_8004124A, D_8004124B, 2, 0, 1) != 0) {
+#else
     if (((s32 (*)())func_800745D0)(arg0, box, D_8004124A, D_8004124B, 2, 0, 1) != 0) {
+#endif
         mid[0].vx = (D_80040FD8 + box[0].vx) >> 1;
         mid[0].vy = (D_80040FDA + box[0].vy) >> 1;
         mid[0].vz = (D_80040FDC + box[0].vz) >> 1;
@@ -17830,7 +17859,11 @@ void func_8007A654(Actor *a) {
             }
         }
     } else if (a->motion.frame == 6) {
+#ifdef AC_NATIVE
+        func_800745D0((Obj8007618C *)a, (uptr)gPlayer.seg, gPlayer.unk2AA, gPlayer.unk2AB, 2, 0, 1);
+#else
         ((s32 (*)())func_800745D0)(a, gPlayer.seg, gPlayer.unk2AA, gPlayer.unk2AB, 2, 0, 1);
+#endif
     } else if (a->motion.frame >= 0xC && a->mode != 0) {
         a->motion.unk2 = 1;
         a->unk36 &= ~0x10;
@@ -17857,7 +17890,11 @@ void func_8007AB04(Obj8007618C *arg0, s16 *arg1) {
     SVECTOR box[2];
     SVECTOR mid[2];
 
+#ifdef AC_NATIVE
+    if (func_800745D0((Obj8007618C *)arg0, (uptr)box, D_8004124A, D_8004124B, 2, 0, 1) != 0) {
+#else
     if (((s32 (*)())func_800745D0)(arg0, box, D_8004124A, D_8004124B, 2, 0, 1) != 0) {
+#endif
         box[0].vy = box[1].vy = arg0->unk8.unk2 - (arg0->unk2A >> 1);
         box[1].vx = box[0].vx + ((box[1].vx - box[0].vx) << 1);
         box[1].vz = box[0].vz + ((box[1].vz - box[0].vz) << 1);
@@ -17978,7 +18015,11 @@ void func_8007ACC0(Actor *a) {
         b.y <<= 2;
         func_8007AB04((void *)a, (s16 *)&b);
     } else if (a->motion.frame == 5) {
+#ifdef AC_NATIVE
+        func_800745D0((Obj8007618C *)a, (uptr)gPlayer.seg, gPlayer.unk2AA, gPlayer.unk2AB, 2, 0, 1);
+#else
         ((s32 (*)())func_800745D0)(a, gPlayer.seg, gPlayer.unk2AA, gPlayer.unk2AB, 2, 0, 1);
+#endif
         gPlayer.seg[0].vy = gPlayer.seg[1].vy = a->unk8.vy - (a->height >> 1);
     }
     if (func_8004F080((void *)&a->motion, (void *)&a->unk8) == 0 && a->unk50 != NULL) {
@@ -18222,7 +18263,11 @@ void func_8007BA98(Actor *a, WeaponSpec *w, s32 arg2, s32 arg3, s32 arg4) {
 
     gPlayer.unk80 = m = gPlayer.marks;
     old = m->pos.pad;
+#ifdef AC_NATIVE
+    if (func_800745D0((Obj8007618C *)a, (uptr)&c, w->parts[0], w->parts[1], 1, 0) != 0) {
+#else
     if (((s32 (*)())func_800745D0)(a, &c, w->parts[0], w->parts[1], 1, 0) != 0) {
+#endif
         n = func_80073F38(&c, a->unk10.vy, gPlayer.unk220, arg4, a->unk36, w->unk14, -w->unk18, w->unk18, -w->unk1A,
                           w->unk1A, buf);
         if (n != 0) {
@@ -18337,7 +18382,11 @@ void func_8007C02C(Actor *a, WeaponSpec *w, WeaponRow *t) {
     s32 turn;
     s32 d;
 
+#ifdef AC_NATIVE
+    if (func_800745D0((Obj8007618C *)a, (uptr)&c, w->parts[0], w->parts[1], 1, 0) != 0
+#else
     if (((s32 (*)())func_800745D0)(a, &c, w->parts[0], w->parts[1], 1, 0) != 0
+#endif
         && (n = func_80073F38(&c, a->unk10.vy, gPlayer.unk220, gPlayer.unk286, a->unk36, w->unk14, -w->unk1C, w->unk1C,
                               -w->unk1E, w->unk1E, buf)) != 0) {
         for (m = gPlayer.marks, i = 8; i != 0; i--) {
@@ -18508,7 +18557,11 @@ void func_8007C7C8(Actor *a, WeaponSpec *w) {
     s32 row;
     s32 idx;
     s32 speed;
+#ifdef AC_NATIVE
+    s32 snd = 0;
+#else
     s32 snd;
+#endif
     s32 p0;
     s32 p1;
     s32 m;
@@ -18574,14 +18627,22 @@ void func_8007C7C8(Actor *a, WeaponSpec *w) {
                     P = gPlayer.marks;
                     m = n & 2;
                     if ((w->unk9 & 4) || (P->target != NULL && (P->pos.pad & 8))) {
+#ifdef AC_NATIVE
+                        if (func_800745D0((Obj8007618C *)a, (uptr)seg, p0, p1, 1, m) == 0) {
+#else
                         if (((s32 (*)())func_800745D0)(a, seg, p0, p1, 1, m) == 0) {
+#endif
                             goto next;
                         }
                         ang.vx = -gPlayer.unk220 - P->rel.vx;
                         ang.vy = a->unk10.vy + P->rel.vy;
                         func_80014774(&ang, &seg[1]);
                     } else {
+#ifdef AC_NATIVE
+                        if (func_800745D0((Obj8007618C *)a, (uptr)seg, p0, p1, 2, m, m + 1) == 0) {
+#else
                         if (((s32 (*)())func_800745D0)(a, seg, p0, p1, 2, m, m + 1) == 0) {
+#endif
                             goto next;
                         }
                         seg[1].vx -= seg[0].vx;
@@ -18659,7 +18720,11 @@ found:
     while (--n != -1) {
         if (w->ammo != 0) {
             w->ammo--;
+#ifdef AC_NATIVE
+            if (func_800745D0((Obj8007618C *)a, (uptr)seg, arg4, arg5, 2, n * 2, n * 2 + 1) != 0) {
+#else
             if (((s32 (*)())func_800745D0)(a, seg, arg4, arg5, 2, n * 2, n * 2 + 1) != 0) {
+#endif
                 func_80014AE4(seg[1].vx - seg[0].vx, seg[1].vy - seg[0].vy, seg[1].vz - seg[0].vz, &r);
                 d.vx = a->unk8.vx - a->prev.vx;
                 d.vy = (a->unk8.vy - a->prev.vy) >> 2;
@@ -18795,7 +18860,11 @@ void func_8007D2F8(Actor *a, WeaponSpec *w) {
                             || (t->trigger == 1 && (gPlayer.unk8 & gPlayer.unk29C)))
                         && func_8007C730((Charge8007B27C *)w) != 0) {
                         w->ammo--;
+#ifdef AC_NATIVE
+                        if (func_800745D0((Obj8007618C *)a, (uptr)seg, w->parts[0], w->parts[1], 2, 0, 1) != 0) {
+#else
                         if (((s32 (*)())func_800745D0)(a, seg, w->parts[0], w->parts[1], 2, 0, 1) != 0) {
+#endif
                             seg[1].vx -= seg[0].vx;
                             seg[1].vy -= seg[0].vy;
                             seg[1].vz -= seg[0].vz;
@@ -19050,7 +19119,11 @@ void func_8007DF98(a) Actor *a; {
 
                 hit = NULL;
                 min = 0x7FFFFFFF;
+#ifdef AC_NATIVE
+                if (func_800745D0((Obj8007618C *)a, (uptr)&u.v.pos, gPlayer.unk2A8, gPlayer.unk2A9, 1, 0) != 0) {
+#else
                 if (((s32 (*)())func_800745D0)(a, &u.v.pos, gPlayer.unk2A8, gPlayer.unk2A9, 1, 0) != 0) {
+#endif
                     SVECTOR *q;
                     s32 lim;
                     s32 i;
@@ -21833,7 +21906,11 @@ s32 func_80084B58(EffHead *o, SVECTOR *move, SVECTOR *step, s32 w, s32 h) {
             r = -1;
             goto hit;
         }
+#ifdef AC_NATIVE
+        r = (s32)(uptr)func_8006D5BC((Elem80074728 *)o->unk8, (uptr)&c, w, h);
+#else
         r = func_8006D5BC((Elem80074728 *)o->unk8, (uptr)&c, w, h);
+#endif
         if (r != 0) {
         hit:
             o->pos = c;
