@@ -460,9 +460,21 @@ static void draw_scanlines(const SDL_FRect *dst, int scanlines) {
     SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
 }
 
+static void apply_texture_scale_mode(SDL_Texture *tex, int scale_filter) {
+    SDL_ScaleMode mode = SDL_SCALEMODE_NEAREST;
+    if (scale_filter == 1) {
+        mode = SDL_SCALEMODE_PIXELART;
+    } else if (scale_filter == 2) {
+        mode = SDL_SCALEMODE_LINEAR;
+    }
+    if (!SDL_SetTextureScaleMode(tex, mode)) {
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+}
+
 static void present_frame(void) {
     AcConfig *c = Host_Config();
-    int w = 0, h = 0, ok = 0, ok_hd = 0, is_wide = 0;
+    int w = 0, h = 0, ok = 0, is_wide = 0;
 
     if (g_no_window) {
         if (PsxHd_Gpu()) {
@@ -506,7 +518,7 @@ static void present_frame(void) {
                     SDL_DestroyProperties(props);
                     if (g_gpu_wrap) {
                         SDL_SetTextureBlendMode(g_gpu_wrap, SDL_BLENDMODE_NONE);
-                        SDL_SetTextureScaleMode(g_gpu_wrap, SDL_SCALEMODE_LINEAR);
+                        apply_texture_scale_mode(g_gpu_wrap, c->scale_filter);
                     }
                 }
             }
@@ -521,6 +533,7 @@ static void present_frame(void) {
                 compute_dst_rect(sw, sh, is_wide, &dst);
                 SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
                 SDL_RenderClear(g_renderer);
+                apply_texture_scale_mode(g_gpu_wrap, c->scale_filter);
                 SDL_RenderTexture(g_renderer, g_gpu_wrap, NULL, &dst);
                 draw_scanlines(&dst, c->scanlines);
                 if (Host_OverlayIsVisible()) {
@@ -548,7 +561,6 @@ static void present_frame(void) {
         if (ensure_frame_buf((size_t)w * (size_t)h) &&
             PsxGpu_ReadDisplayHd(g_frame_buf, &w, &h) && w > 0 && h > 0) {
             ok = 1;
-            ok_hd = 1;
             is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
         }
     }
@@ -573,7 +585,7 @@ static void present_frame(void) {
         }
         compute_dst_rect(w, h, is_wide, &dst);
         if (g_texture) {
-            SDL_SetTextureScaleMode(g_texture, (ok_hd || h > 256) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+            apply_texture_scale_mode(g_texture, c->scale_filter);
             Host_OverlayComposite(g_frame_buf, w, h);
             SDL_UpdateTexture(g_texture, NULL, g_frame_buf, w * 4);
             SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
@@ -821,6 +833,18 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             int s = atoi(argv[++i]);
             cfg->scale = s < 1 ? 1 : (s > 8 ? 8 : s);
+        } else if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
+            const char *f = argv[++i];
+            if (strcmp(f, "nearest") == 0 || strcmp(f, "0") == 0) {
+                cfg->scale_filter = 0;
+            } else if (strcmp(f, "pixelart") == 0 || strcmp(f, "1") == 0) {
+                cfg->scale_filter = 1;
+            } else if (strcmp(f, "linear") == 0 || strcmp(f, "2") == 0) {
+                cfg->scale_filter = 2;
+            } else {
+                fprintf(stderr, "[host] invalid --filter value (expected nearest, pixelart, or linear): %s\n", f);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--wide") == 0) {
             cfg->wide = 1;
         } else if (strcmp(argv[i], "--no-wide") == 0) {
@@ -891,7 +915,7 @@ int main(int argc, char **argv) {
                 g_overlay_at_tab = tab;
             }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--sharpen 0..100] [--scanlines 0..3] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

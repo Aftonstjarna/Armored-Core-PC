@@ -33192,7 +33192,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_GFX_COUNT 10
+#define AC1_OPT_GFX_COUNT 11
 #define AC1_OPT_GAME_COUNT 16
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
@@ -33251,6 +33251,7 @@ static const char *ac1_opt_row_label(int row) {
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
         "RESOLUTION",
+        "FILTERING",
         "ASPECT RATIO",
         "PGXP GEOMETRY",
         "SHARPENING",
@@ -33288,6 +33289,7 @@ static const char *ac1_opt_row_desc(int row) {
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
         "Internal 3D resolution scale.>",
+        "Output scaling filter mode.>",
         "Standard 4:3 or wide 16:9.>",
         "Reduce 3D wobble and jitter.>",
         "3D unsharp mask strength.>",
@@ -33325,6 +33327,7 @@ static const char *ac1_opt_row_desc(int row) {
 }
 
 static void ac1_opt_row_value(int row, char *out, int out_sz) {
+    static const char *const k_filter[3] = { "NEAREST", "PIXEL ART", "LINEAR" };
     static const char *const k_scan[4] = { "OFF", "LIGHT", "MEDIUM", "STRONG" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
@@ -33337,27 +33340,30 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
             return;
         case 2:
-            ac1_opt_copy_str(out, out_sz, c->wide ? "16:9" : "4:3");
+            ac1_opt_copy_str(out, out_sz, k_filter[(c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0]);
             return;
         case 3:
-            ac1_opt_copy_str(out, out_sz, c->pgxp ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->wide ? "16:9" : "4:3");
             return;
         case 4:
-            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
+            ac1_opt_copy_str(out, out_sz, c->pgxp ? "ON" : "OFF");
             return;
         case 5:
-            ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
+            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
             return;
         case 6:
-            ac1_opt_copy_str(out, out_sz, c->smooth_60fps ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
             return;
         case 7:
-            ac1_opt_copy_str(out, out_sz, c->lock_30fps ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->smooth_60fps ? "ON" : "OFF");
             return;
         case 8:
-            ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->lock_30fps ? "ON" : "OFF");
             return;
         case 9:
+            ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
+            return;
+        case 10:
             ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
             return;
         }
@@ -33474,18 +33480,19 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->scale = k_scales[idx];
             break;
         }
-        case 2: c->wide = !c->wide; break;
-        case 3: c->pgxp = !c->pgxp; break;
-        case 4:
+        case 2: c->scale_filter = (c->scale_filter + delta + 3) % 3; break;
+        case 3: c->wide = !c->wide; break;
+        case 4: c->pgxp = !c->pgxp; break;
+        case 5:
             c->sharpen += delta * 10;
             if (c->sharpen < 0) c->sharpen = 0;
             if (c->sharpen > 100) c->sharpen = 100;
             break;
-        case 5: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 6: c->smooth_60fps = !c->smooth_60fps; break;
-        case 7: c->lock_30fps = !c->lock_30fps; break;
-        case 8: c->fullscreen = !c->fullscreen; break;
-        case 9: c->vsync = !c->vsync; break;
+        case 6: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case 7: c->smooth_60fps = !c->smooth_60fps; break;
+        case 8: c->lock_30fps = !c->lock_30fps; break;
+        case 9: c->fullscreen = !c->fullscreen; break;
+        case 10: c->vsync = !c->vsync; break;
         default: return 0;
         }
         s_opt_dirty = 1;

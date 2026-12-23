@@ -23,6 +23,7 @@ enum {
     CFG_KEY_AUTOSAVE,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
+    CFG_KEY_SCALE_FILTER,
     CFG_KEY_WIDE,
     CFG_KEY_PGXP,
     CFG_KEY_SHARPEN,
@@ -87,6 +88,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->autosave = 0;
     c->gpu_renderer = 1;
     c->scale = 1;
+    c->scale_filter = 0;
     c->wide = 0;
     c->pgxp = 1;
     c->sharpen = 0;
@@ -182,6 +184,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "scale") == 0) {
             c->scale = clamp_int(atoi(val), 1, 8);
             seen |= 1ULL << CFG_KEY_SCALE;
+        } else if (strcmp(key, "scale_filter") == 0) {
+            c->scale_filter = clamp_int(atoi(val), 0, 2);
+            seen |= 1ULL << CFG_KEY_SCALE_FILTER;
         } else if (strcmp(key, "wide") == 0) {
             c->wide = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_WIDE;
@@ -316,6 +321,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "gpu_renderer=%d\n", c->gpu_renderer ? 1 : 0);
     fprintf(fp, "# Resolution scale (1, 2, 3, 4, 6, 8)\n");
     fprintf(fp, "scale=%d\n", clamp_int(c->scale, 1, 8));
+    fprintf(fp, "# Output scaling filter: 0 = Nearest, 1 = Pixel Art, 2 = Linear\n");
+    fprintf(fp, "scale_filter=%d\n", clamp_int(c->scale_filter, 0, 2));
     fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9\n");
     fprintf(fp, "wide=%d\n", c->wide ? 1 : 0);
     fprintf(fp, "# PGXP geometry precision (0/1)\n");

@@ -17,6 +17,7 @@ typedef struct {
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */
     int scale;         /* 1..8 (default 1) */
+    int scale_filter;  /* 0 = Nearest, 1 = Pixel Art, 2 = Linear (default 0) */
     int wide;          /* 0 = 4:3, 1 = 16:9 (default 0) */
     int pgxp;          /* 0/1 (default 1) */
     int sharpen;       /* 0..100 (default 0) */
