@@ -858,6 +858,15 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
     }
 
     if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
+        const uint32_t toast_ground = 0x000000u;
+        const uint32_t toast_ink = 0xFFFFFFu;
+        const uint32_t toast_metal_hi = 0x7B7373u;
+        const uint32_t toast_metal_light = 0x736B6Bu;
+        const uint32_t toast_metal_mid = 0x524A4Au;
+        const uint32_t toast_metal_dark = 0x292121u;
+        const uint32_t toast_accent = 0xDE5A00u;
+        const uint32_t toast_accent_hi = 0xBD846Bu;
+        const uint32_t toast_accent_dark = 0x4A1800u;
         int tw = 196 * s;
         int th = 28 * s;
         int tx = w - tw - 8 * s;
@@ -866,10 +875,17 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
             tw = w - 16 * s;
             tx = 8 * s;
         }
-        fill_rect(px, w, h, tx, ty, tw, th, col_panel, 235, argb);
-        stroke_rect(px, w, h, tx, ty, tw, th, s, col_amber, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, col_amber, 22, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 15 * s, s, g_toast_desc, col_text, 22, argb);
+        fill_rect(px, w, h, tx, ty, tw, th, toast_ground, 256, argb);
+        stroke_rect(px, w, h, tx + s, ty + s, tw - 2 * s, th - 2 * s, s, toast_metal_mid, argb);
+        fill_rect(px, w, h, tx, ty, tw, s, toast_metal_light, 256, argb);
+        fill_rect(px, w, h, tx, ty + s, s, th - s, toast_metal_hi, 256, argb);
+        fill_rect(px, w, h, tx, ty + th - s, tw, s, toast_metal_dark, 256, argb);
+        fill_rect(px, w, h, tx + tw - s, ty, s, th, toast_metal_dark, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, 12 * s, toast_accent, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, toast_accent_hi, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, toast_accent_dark, 256, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, toast_ink, 22, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toast_desc, toast_ink, 22, argb);
     }
 }
 
