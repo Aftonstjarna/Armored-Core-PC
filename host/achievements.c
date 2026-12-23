@@ -40,9 +40,11 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "blade_master",     "Blade Master",       "Clear a mission using 0 ammo" },
     { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
+    { "core_pride",       "Core Pride",         "Unlock all other achievements" },
 };
 
 #define AC_ACH_VS_IDX 24
+#define AC_ACH_ALL_IDX 25
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -279,12 +281,26 @@ static int ach_try_unlock_quiet(int idx) {
     return 1;
 }
 
+static int ach_all_others_unlocked(void) {
+    int i;
+    for (i = 0; i < AC_ACH_COUNT; i++) {
+        if (i != AC_ACH_ALL_IDX && !g_unlocked[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void Host_AchUnlock(int idx) {
+    int toast_idx = idx;
     if (!ach_try_unlock_quiet(idx)) {
         return;
     }
+    if (idx != AC_ACH_ALL_IDX && ach_all_others_unlocked() && ach_try_unlock_quiet(AC_ACH_ALL_IDX)) {
+        toast_idx = AC_ACH_ALL_IDX;
+    }
     Host_AchSave();
-    Host_OverlayToast(k_ach[idx].title, k_ach[idx].desc);
+    Host_OverlayToast(k_ach[toast_idx].title, k_ach[toast_idx].desc);
     Host_AudioPlayChime();
 }
 
@@ -324,6 +340,7 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(credits <= -50000, 19);
     CHECK_ACH(human_plus >= 6, 20);
     CHECK_ACH(final_cleared, 23);
+    CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
 
 #undef CHECK_ACH
 
@@ -356,15 +373,19 @@ void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent) {
 
 void Host_AchOnVsStart(void) {
     char path[1200];
+    int toast_idx = AC_ACH_VS_IDX;
     int newly = ach_try_unlock_quiet(AC_ACH_VS_IDX);
     if (!newly) {
         return;
+    }
+    if (ach_all_others_unlocked() && ach_try_unlock_quiet(AC_ACH_ALL_IDX)) {
+        toast_idx = AC_ACH_ALL_IDX;
     }
     ach_global_path(path, sizeof(path));
     save_ach_file(path, 1);
     if (g_slot_mode == ACH_SLOT_BOUND) {
         Host_AchSave();
     }
-    Host_OverlayToast(k_ach[AC_ACH_VS_IDX].title, k_ach[AC_ACH_VS_IDX].desc);
+    Host_OverlayToast(k_ach[toast_idx].title, k_ach[toast_idx].desc);
     Host_AudioPlayChime();
 }
