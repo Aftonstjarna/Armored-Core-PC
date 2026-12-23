@@ -1,3 +1,4 @@
+#include "libapi.h"
 #include "libetc.h"
 #include "psyq_log.h"
 #include "psyq_vblank.h"
@@ -17,6 +18,7 @@ void Psyq_VBlank(void) {
     Psyq_CardVBlank();
     Snd_HwVBlank();
     Psyq_CdVBlank();
+    Psyq_FireVBlankEvents();
     if (vsync_cb != 0) {
         vsync_cb();
     }

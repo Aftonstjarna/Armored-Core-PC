@@ -13,6 +13,12 @@ typedef struct {
     u_char track;
 } CdlLOC;
 
+typedef struct {
+    CdlLOC pos;
+    u_long size;
+    char name[16];
+} CdlFILE;
+
 typedef void (*CdlCB)(u_char status, u_char *result);
 
 /* Command codes the game sends. */
@@ -49,6 +55,9 @@ int CdControl(u_char com, u_char *param, u_char *result);
 int CdControlF(u_char com, u_char *param);
 int CdControlB(u_char com, u_char *param, u_char *result);
 int CdGetSector(void *madr, int size);
+int CdRead(int sectors, u_long *buf, int mode);
+int CdReadSync(int mode, u_char *result);
+CdlFILE *CdSearchFile(CdlFILE *fp, char *name);
 int CdRead2(int mode);
 
 void StSetRing(u_long *ring_addr, u_long ring_size);

@@ -297,3 +297,46 @@ MATRIX *RotMatrixYXZ(SVECTOR *r, MATRIX *m) {
     m->m[2][1] = (short)(c3 + b2);
     return m;
 }
+
+SVECTOR *VectorNormalSS(SVECTOR *v0, SVECTOR *v1) {
+    double x = v0->vx, y = v0->vy, z = v0->vz;
+    double len = sqrt(x * x + y * y + z * z);
+    if (len < 1e-6) {
+        v1->vx = v1->vy = v1->vz = 0;
+    } else {
+        v1->vx = (short)floor((x * 4096.0) / len + 0.5);
+        v1->vy = (short)floor((y * 4096.0) / len + 0.5);
+        v1->vz = (short)floor((z * 4096.0) / len + 0.5);
+    }
+    return v1;
+}
+
+int SquareRoot0(int a) {
+    if (a <= 0) {
+        return 0;
+    }
+    return (int)floor(sqrt((double)a));
+}
+
+MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2) {
+    MATRIX tmp;
+    int r, c;
+    for (r = 0; r < 3; r++) {
+        for (c = 0; c < 3; c++) {
+            int acc = (int)m0->m[r][0] * (int)m1->m[0][c]
+                    + (int)m0->m[r][1] * (int)m1->m[1][c]
+                    + (int)m0->m[r][2] * (int)m1->m[2][c];
+            tmp.m[r][c] = (short)(acc >> 12);
+        }
+    }
+    memcpy(m2->m, tmp.m, sizeof(tmp.m));
+    return m2;
+}
+
+MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1) {
+    return MulMatrix0(m0, m1, m0);
+}
+
+MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1) {
+    return MulMatrix0(m0, m1, m1);
+}

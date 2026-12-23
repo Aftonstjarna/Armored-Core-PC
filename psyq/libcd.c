@@ -360,6 +360,50 @@ int CdControlB(u_char com, u_char *param, u_char *result) {
     return 1;
 }
 
+int CdRead(int sectors, u_long *buf, int mode) {
+    static u_char body[2336];
+    u_char *dst = (u_char *)buf;
+    int i;
+
+    (void)mode;
+    PSYQ_LOG("%d, %p, 0x%X", sectors, (void *)buf, mode);
+    if (!buf || sectors < 0) {
+        return 0;
+    }
+    for (i = 0; i < sectors; i++) {
+        Host_PakSector(d_loc + i, body);
+        memcpy(dst + (size_t)i * 2048u, body + 8, 2048u);
+    }
+    d_pos = d_loc + sectors;
+    return 1;
+}
+
+int CdReadSync(int mode, u_char *result) {
+    (void)mode;
+    if (result != 0) {
+        memset(result, 0, 8);
+        result[0] = 0x02;
+    }
+    return 0;
+}
+
+CdlFILE *CdSearchFile(CdlFILE *fp, char *name) {
+    int lba = 0, size = 0;
+
+    PSYQ_LOG("%p, %s", (void *)fp, name ? name : "(null)");
+    if (!fp || !name) {
+        return 0;
+    }
+    if (Host_PakFind(name, &lba, &size) < 0) {
+        return 0;
+    }
+    CdIntToPos(lba, &fp->pos);
+    fp->pos.track = 0;
+    fp->size = (u_long)size;
+    memset(fp->name, 0, sizeof(fp->name));
+    return fp;
+}
+
 int CdGetSector(void *madr, int size) {
     u_char *d = madr;
     int n = size * 4;

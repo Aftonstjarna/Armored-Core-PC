@@ -8,6 +8,7 @@
 #include <string.h> /* libc2: memcpy, memset, strcpy */
 
 #include "psyq_types.h"
+#include "libapi.h"
 #include "libgpu.h"
 #include "libgte.h"
 #include "libgs.h"

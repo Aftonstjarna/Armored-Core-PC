@@ -226,3 +226,58 @@ void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw) {
     p->code[0] = draw_mode(dfe, dtd, tpage);
     p->code[1] = tex_window(tw);
 }
+
+void DrawPrim(void *p) {
+    u_long *tag = (u_long *)p;
+    int len = (int)((*tag >> 24) & 0xFFu);
+
+    PSYQ_LOG("%p (len=%d)", p, len);
+    if (len > 0) {
+        PsxGpu_Gp0((const uint32_t *)(tag + 1), len);
+    }
+}
+
+static u_long *tim_ptr;
+
+int OpenTIM(u_long *addr) {
+    PSYQ_LOG("%p", (void *)addr);
+    tim_ptr = addr;
+    if (!addr || addr[0] != 0x10u) {
+        tim_ptr = 0;
+        return -1;
+    }
+    return (int)addr[1];
+}
+
+TIM_IMAGE *ReadTIM(TIM_IMAGE *tim) {
+    u_long *p = tim_ptr;
+    u_long flags;
+
+    if (!p || !tim || p[0] != 0x10u) {
+        tim_ptr = 0;
+        return 0;
+    }
+    flags = p[1];
+    tim->mode = flags;
+    p += 2;
+    if (flags & 0x8u) {
+        u_long bnum = p[0];
+        tim->crect = (RECT *)(p + 1);
+        tim->caddr = p + 3;
+        p += (bnum / 4u);
+    } else {
+        tim->crect = 0;
+        tim->caddr = 0;
+    }
+    if (p[0] >= 12u) {
+        u_long bnum = p[0];
+        tim->prect = (RECT *)(p + 1);
+        tim->paddr = p + 3;
+        p += (bnum / 4u);
+    } else {
+        tim->prect = 0;
+        tim->paddr = 0;
+    }
+    tim_ptr = (p[0] == 0x10u) ? p : 0;
+    return tim;
+}

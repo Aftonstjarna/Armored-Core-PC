@@ -60,6 +60,14 @@ typedef struct {
     u_long code[5];
 } DR_MOVE;
 
+typedef struct {
+    u_long mode;    /* pixel mode */
+    RECT *crect;    /* CLUT rect */
+    u_long *caddr;  /* CLUT data */
+    RECT *prect;    /* pixel rect */
+    u_long *paddr;  /* pixel data */
+} TIM_IMAGE;
+
 int ResetGraph(int mode);
 int SetGraphDebug(int level);
 void SetDispMask(int mask);
@@ -72,6 +80,9 @@ int StoreImage(RECT *rect, u_long *p);
 int MoveImage(RECT *rect, int x, int y);
 u_long *ClearOTagR(u_long *ot, int n);
 void DrawOTag(u_long *p);
+void DrawPrim(void *p);
+int OpenTIM(u_long *addr);
+TIM_IMAGE *ReadTIM(TIM_IMAGE *tim);
 DRAWENV *PutDrawEnv(DRAWENV *env);
 DISPENV *PutDispEnv(DISPENV *env);
 DRAWENV *SetDefDrawEnv(DRAWENV *env, int x, int y, int w, int h);

@@ -36,5 +36,10 @@ void SetGeomOffset(int ofx, int ofy);
 int RotTransPers(SVECTOR *v0, int *sxy, int *p, int *flag);
 MATRIX *RotMatrixYXZ(SVECTOR *r, MATRIX *m);
 int ratan2(int y, int x);
+SVECTOR *VectorNormalSS(SVECTOR *v0, SVECTOR *v1);
+int SquareRoot0(int a);
+MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2);
+MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1);
+MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1);
 
 #endif /* PSYQ_LIBGTE_H */
