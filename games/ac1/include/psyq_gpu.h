@@ -24,7 +24,12 @@ typedef struct P_TAG {
 #define getaddr(_p) (unsigned int)(((P_TAG *)(_p))->addr)
 #define setlen(_p, _len) (((P_TAG *)(_p))->len = (unsigned char)(_len))
 #define setcode(_p, _code) (((P_TAG *)(_p))->code = (unsigned char)(_code))
+#ifdef AC_NATIVE
+void Pgxp_TagPacket(const void *p);
+#define addPrim(ot, p) (setaddr(p, getaddr(ot)), setaddr(ot, p), Pgxp_TagPacket(p))
+#else
 #define addPrim(ot, p) setaddr(p, getaddr(ot)), setaddr(ot, p)
+#endif
 
 typedef struct POLY_FT3 {
     P_TAG_ULONG tag;

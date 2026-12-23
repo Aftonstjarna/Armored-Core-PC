@@ -204,6 +204,7 @@ void AddPrim(void *ot, void *p) {
     PSYQ_LOG("%p, %p", ot, p);
     *t = (*t & 0xFF000000) | (*o & 0xFFFFFF);
     *o = (*o & 0xFF000000) | ((u_long)(uintptr_t)t & 0xFFFFFF);
+    Pgxp_TagPacket(p);
 }
 
 void AddPrims(void *ot, void *p0, void *p1) {

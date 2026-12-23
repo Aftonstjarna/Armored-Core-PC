@@ -39,10 +39,14 @@
  * PR.34: the battle camera says each frame whether it moved smoothly (wider jump limits) or was
  * set at once (a cut: nothing blends), Pgxp_Camera. */
 
-#define PG_BITS 15
+#define PG_BITS 16
 #define PG_SIZE (1 << PG_BITS)
-#define PG_PROBE 16
-#define PG_CAND 16
+#define PG_PROBE 32
+#define PG_CAND 8
+
+#define PKT_BITS 15
+#define PKT_SIZE (1 << PKT_BITS)
+#define PKT_PROBE 32
 
 #define MAX_INST 32768
 #define MAX_SRC (1 << 18)
@@ -85,13 +89,20 @@ typedef struct {
 enum { CAM_NONE, CAM_STILL, CAM_MOVED, CAM_CUT };
 
 typedef struct {
-    uint32_t key, gen;
+    uint32_t key, batch, gen;
     int n;
     Cand c[PG_CAND];
 } Entry;
 
+typedef struct {
+    uintptr_t pkt;
+    uint32_t batch, gen;
+} PktEntry;
+
 static Entry tab[PG_SIZE];
+static PktEntry pkt_tab[PKT_SIZE];
 static uint32_t gen = 1;
+static uint32_t last_rec_batch;
 
 /* PR.34: the frame being recorded, the frame drawn last and the one before it */
 static int sources;
@@ -109,8 +120,12 @@ static int cam_prev[CAM_VALUES], cam_nprev = -1;
 static Ord ords[ORD_SIZE];
 static uint32_t ord_gen = 1;
 
-static uint32_t slot(uint32_t key) {
-    return (key * 2654435761u) >> (32 - PG_BITS);
+static uint32_t slot(uint32_t key, uint32_t batch) {
+    return ((key * 2654435761u) ^ (batch * 2246822519u)) >> (32 - PG_BITS);
+}
+
+static uint32_t pkt_slot(uintptr_t pkt) {
+    return (uint32_t)(((uintptr_t)pkt * 2654435761u) >> (32 - PKT_BITS));
 }
 
 static uint32_t make_key(int x, int y) {
@@ -246,29 +261,36 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     int sx = (int16_t)(sxy & 0xFFFF);
     int sy = (int16_t)((uint32_t)sxy >> 16);
     int i, j, src = -1;
-    uint32_t key, k;
+    uint32_t key, batch, k;
+    int sxy_clamped;
     float fx, fy;
 
     if (sources) {
         src = add_src(v0, 0, 0);
     }
+    batch = Gte_MatSerial;
+    last_rec_batch = batch;
     if (flags & GTE_PRECISE_NEAR) {
         return; /* only the source counts */
     }
-    /* the float must describe the same point as the hardware result; when the GTE saturated
-     * the integer one, the float is the true position of that packet vertex (PG.10) */
-    if (!(flags & GTE_PRECISE_CLAMPED) && !(x > sx - 2.0 && x < sx + 2.0 && y > sy - 2.0 && y < sy + 2.0)) {
+    sxy_clamped = (sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023);
+    if (sxy_clamped) {
+        if (fabs(x) > 8192.0 || fabs(y) > 8192.0) {
+            return;
+        }
+    } else if (!(x > sx - 2.0 && x < sx + 2.0 && y > sy - 2.0 && y < sy + 2.0)) {
         return;
     }
     fx = (float)(x - 0.5);
     fy = (float)(y - 0.5);
     key = make_key(sx, sy);
-    k = slot(key);
+    k = slot(key, batch);
     for (i = 0; i < PG_PROBE; i++) {
         Entry *e = &tab[(k + i) & (PG_SIZE - 1)];
         if (e->gen != gen) {
             e->gen = gen;
             e->key = key;
+            e->batch = batch;
             e->n = 1;
             e->c[0].x = fx;
             e->c[0].y = fy;
@@ -276,7 +298,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
             e->c[0].src = src;
             return;
         }
-        if (e->key == key) {
+        if (e->key == key && e->batch == batch) {
             /* the same point again (shared vertex projected twice) */
             for (j = 0; j < e->n; j++) {
                 float dx = e->c[j].x - fx, dy = e->c[j].y - fy;
@@ -298,9 +320,46 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     }
 }
 
-static const Entry *find(int x, int y) {
+void Pgxp_TagPacket(const void *p) {
+    uintptr_t pkt = (uintptr_t)p;
+    uint32_t k;
+    int i;
+
+    if (Gte_PreciseHook == NULL || p == NULL || last_rec_batch == 0) {
+        return;
+    }
+    k = pkt_slot(pkt);
+    for (i = 0; i < PKT_PROBE; i++) {
+        PktEntry *e = &pkt_tab[(k + i) & (PKT_SIZE - 1)];
+        if (e->gen != gen || e->pkt == pkt) {
+            e->gen = gen;
+            e->pkt = pkt;
+            e->batch = last_rec_batch;
+            return;
+        }
+    }
+}
+
+static int find_pkt_batch(uintptr_t pkt, uint32_t *out_batch) {
+    uint32_t k = pkt_slot(pkt);
+    int i;
+
+    for (i = 0; i < PKT_PROBE; i++) {
+        const PktEntry *e = &pkt_tab[(k + i) & (PKT_SIZE - 1)];
+        if (e->gen != gen) {
+            return 0;
+        }
+        if (e->pkt == pkt) {
+            *out_batch = e->batch;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const Entry *find(int x, int y, uint32_t batch) {
     uint32_t key = make_key(x, y);
-    uint32_t k = slot(key);
+    uint32_t k = slot(key, batch);
     int i;
 
     for (i = 0; i < PG_PROBE; i++) {
@@ -308,7 +367,7 @@ static const Entry *find(int x, int y) {
         if (e->gen != gen) {
             return NULL;
         }
-        if (e->key == key) {
+        if (e->key == key && e->batch == batch) {
             return e->n <= PG_CAND ? e : NULL;
         }
     }
@@ -336,14 +395,18 @@ static int nearest(const Entry *e, float z) {
     return best;
 }
 
-int Pgxp_LookupPoly(int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src) {
+int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src) {
     const Entry *e[4];
     int pick[4];
     int i, j, mask = 0, nref = 0, multi = -1;
+    uint32_t batch = 0;
     float zref = 0;
 
+    if (pkt == 0 || !find_pkt_batch(pkt, &batch)) {
+        return 0;
+    }
     for (i = 0; i < n; i++) {
-        e[i] = find(x[i], y[i]);
+        e[i] = find(x[i], y[i], batch);
         pick[i] = 0;
         if (e[i] != NULL) {
             mask |= 1 << i;
@@ -512,8 +575,10 @@ void Pgxp_EndFrame(void) {
             ord_gen = 1;
         }
     }
+    last_rec_batch = 0;
     if (++gen == 0) {
         memset(tab, 0, sizeof(tab));
+        memset(pkt_tab, 0, sizeof(pkt_tab));
         gen = 1;
     }
 }

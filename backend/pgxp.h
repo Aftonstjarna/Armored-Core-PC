@@ -9,11 +9,13 @@
  * space, before the game's halving), z = view depth, flags GTE_PRECISE_* (psyq/gte_core.h), v0 =
  * the input vertex. Installed as Gte_PreciseHook. */
 void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int16_t *v0);
+/* Tags a linked GPU packet with the active GTE projection batch so lookup stays inside that mesh. */
+void Pgxp_TagPacket(const void *p);
 /* The precise positions for the n (3 or 4) packet vertices of one polygon (drawing offset not
  * applied): bit k of the result is set when vertex k is known (fx / fy / fz [k] filled). A vertex
- * with several points in this frame gets the one whose depth fits the polygon's other corners.
+ * with several points in this batch gets the one whose depth fits the polygon's other corners.
  * src[k]: the point's source for Pgxp_PrevPos (PR.34), -1 none. */
-int Pgxp_LookupPoly(int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src);
+int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx, float *fy, float *fz, int *src);
 /* After each DrawOTag: the projections of the frame just drawn are dropped (their sources stay
  * for Pgxp_PrevPos until the next DrawOTag ends). */
 void Pgxp_EndFrame(void);

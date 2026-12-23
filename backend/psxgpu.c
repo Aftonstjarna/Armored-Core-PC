@@ -316,7 +316,7 @@ static void polygon(const uint32_t *w, int op) {
             py[k] = v[k].y - st.ofs_y;
         }
         if (use_geom || use_tex) {
-            hit = Pgxp_LookupPoly(nv, px, py, fx, fy, fz, src);
+            hit = Pgxp_LookupPoly(PsxHd_Packet, nv, px, py, fx, fy, fz, src);
         }
         for (k = 0; k < nv; k++) {
             v[k].src = -1;
@@ -331,11 +331,12 @@ static void polygon(const uint32_t *w, int op) {
                 v[k].pz = 0;
             }
         }
+        int full_hit = (1 << nv) - 1;
         precise = use_geom && hit != 0;
-        if (hit != 0 && textured && sprite_like(&v[0], &v[1], &v[2]) && (!quad || sprite_like(&v[1], &v[2], &v[3]))) {
-            /* a 2D sprite-like mapping keeps its integer corners. Decided for the whole quad: a
-             * floor tile whose side is vertical on screen has one sprite-like triangle, and that
-             * half drawn on integer corners left a gap along the diagonal (PG.10). */
+        if (hit != 0 && hit != full_hit && textured && sprite_like(&v[0], &v[1], &v[2]) &&
+            (!quad || sprite_like(&v[1], &v[2], &v[3]))) {
+            /* Only partial-hit sprite-like quads fall back to integer corners; a full-hit quad in
+             * the packet's batch is a 3D face and must stay precise against adjacent polygons. */
             precise = 0;
             for (k = 0; k < nv; k++) {
                 v[k].pz = 0;
@@ -542,7 +543,7 @@ static void line(const uint32_t *w, int op) {
             int lx = p->x - st.ofs_x, ly = p->y - st.ofs_y, src = -1;
             float fx, fy, fz;
 
-            if (Pgxp_LookupPoly(1, &lx, &ly, &fx, &fy, &fz, &src) & 1) {
+            if (Pgxp_LookupPoly(PsxHd_Packet, 1, &lx, &ly, &fx, &fy, &fz, &src) & 1) {
                 p->px = fx + (float)st.ofs_x;
                 p->py = fy + (float)st.ofs_y;
                 p->pz = fz;
