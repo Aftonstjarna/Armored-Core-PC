@@ -76,6 +76,63 @@ static int file_exists(const char *path) {
     return path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+static int dir_exists_host(const char *path) {
+    struct stat st;
+    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void init_exe_dir(const char *argv0) {
+    char abs[1024];
+    char clean[1024];
+    char *slash;
+    const char *src;
+    size_t out = 0;
+
+    if (!argv0 || !strchr(argv0, '/')) {
+        return;
+    }
+    if (argv0[0] == '/') {
+        snprintf(abs, sizeof(abs), "%s", argv0);
+    } else {
+        char cwd[1024];
+        if (!getcwd(cwd, sizeof(cwd))) {
+            return;
+        }
+        snprintf(abs, sizeof(abs), "%s/%s", cwd, argv0);
+    }
+    slash = strrchr(abs, '/');
+    if (!slash) {
+        return;
+    }
+    slash[1] = '\0';
+
+    src = abs;
+    while (*src && out + 1 < sizeof(clean)) {
+        if (src[0] == '/' && src[1] == '.' && src[2] == '/') {
+            src += 2;
+            continue;
+        }
+        if (src[0] == '/' && src[1] == '/') {
+            src += 1;
+            continue;
+        }
+        clean[out++] = *src++;
+    }
+    clean[out] = '\0';
+    if (out > 0 && clean[out - 1] != '/' && out + 1 < sizeof(clean)) {
+        clean[out++] = '/';
+        clean[out] = '\0';
+    }
+    if (dir_exists_host(clean)) {
+        snprintf(g_exe_dir, sizeof(g_exe_dir), "%s", clean);
+        g_exe_dir_ready = 1;
+    }
+}
+
+void Host_ResetVBlankClock(void) {
+    g_clock_t0 = SDL_GetTicksNS() - g_vblank_count * VBLANK_PERIOD_NS;
+}
+
 const char *Host_ExeDir(void) {
     if (!g_exe_dir_ready) {
         char exe[1024];
@@ -235,6 +292,7 @@ int Host_CameraDistanceStep(void) {
 void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     fflush(stdout);
+    Host_OverlaySaveIfDirty();
     Host_InputShutdown();
     Host_SioShutdown();
     Host_MusicShutdown();
@@ -423,11 +481,14 @@ void Host_VBlank(void) {
     pump_events();
     present_frame();
 
-    while (!g_no_window && Host_OverlayIsOpen()) {
-        pump_events();
-        Host_SioPoll(0);
-        present_frame();
-        SDL_DelayNS(VBLANK_PERIOD_NS);
+    if (!g_no_window && Host_OverlayIsOpen()) {
+        while (!g_no_window && Host_OverlayIsOpen()) {
+            pump_events();
+            Host_SioPoll(0);
+            present_frame();
+            SDL_DelayNS(VBLANK_PERIOD_NS);
+        }
+        Host_ResetVBlankClock();
     }
 
     if (g_shot_dir && g_shot_count > 0) {
@@ -536,7 +597,7 @@ static int load_boot_exe(const char *assets_dir) {
 
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
-    const char *exe_dir = Host_ExeDir();
+    const char *exe_dir;
     char exe_assets[1200];
     char exe_assets_idx[1240];
     char default_assets_idx[1200];
@@ -548,6 +609,9 @@ int main(int argc, char **argv) {
     AcConfig *cfg;
     int split_pads = 0;
     int i, nfiles;
+
+    init_exe_dir(argc > 0 ? argv[0] : NULL);
+    exe_dir = Host_ExeDir();
 
     /* First pass: pick up --save-dir and --portable before loading settings.ini. */
     for (i = 1; i < argc; i++) {

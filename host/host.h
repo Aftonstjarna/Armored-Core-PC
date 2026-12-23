@@ -18,6 +18,7 @@ int Host_PollCutsceneSkip(void);
 
 void Host_DisplayOn(void);
 void Host_VBlank(void);
+void Host_ResetVBlankClock(void);
 unsigned long long Host_VBlankCount(void);
 int Host_MoviesOn(void);
 int Host_CameraDistanceStep(void);

@@ -6,6 +6,7 @@
 
 void Host_OverlayOpen(int tab);
 void Host_OverlayClose(void);
+void Host_OverlaySaveIfDirty(void);
 void Host_OverlayToggle(void);
 int Host_OverlayIsOpen(void);
 int Host_OverlayIsEditing(void);

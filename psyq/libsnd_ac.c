@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "backend/psxspu.h"
+#include "host/music.h"
 #include "psyq/libsnd.h"
 #include "psyq/psyq_log.h"
 
@@ -838,6 +839,10 @@ static void seq_tick(short idx) {
     int events = 0;
 
     if (!s->used || !s->playing || !s->start) {
+        return;
+    }
+    if (Host_MusicIsActive()) {
+        seq_stop_voices(idx);
         return;
     }
     add_ticks = (16667.0 * (double)s->resolution) / (double)(s->tempo ? s->tempo : 500000u);

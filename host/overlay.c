@@ -5,6 +5,7 @@
 #include "host/achievements.h"
 #include "host/config.h"
 #include "host/host.h"
+#include "host/music.h"
 #include "host/overlay.h"
 #include "host/sio_lan.h"
 
@@ -159,11 +160,15 @@ void Host_OverlayOpen(int tab) {
     g_edit_mode = 0;
 }
 
-void Host_OverlayClose(void) {
+void Host_OverlaySaveIfDirty(void) {
     if (g_dirty) {
         Host_ConfigSave();
         g_dirty = 0;
     }
+}
+
+void Host_OverlayClose(void) {
+    Host_OverlaySaveIfDirty();
     g_edit_mode = 0;
     g_open = 0;
 }
@@ -655,7 +660,7 @@ static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, s
         case 5: {
             snprintf(label, lsz, "Music Folder");
             if (!c->music_dir[0]) {
-                snprintf(val, vsz, "Default");
+                snprintf(val, vsz, "%s", Host_MusicIsCompanion() ? "music/" : "Default");
             } else {
                 const char *end = c->music_dir + strlen(c->music_dir);
                 const char *p;

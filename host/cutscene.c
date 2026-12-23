@@ -79,27 +79,41 @@ static int find_in_dir(const char *dir, const char *stem, char *out, size_t out_
     return 0;
 }
 
-int Host_CutsceneFind(const char *stem, char *out, size_t out_sz) {
+static int find_in_dir_stem_or_lba(const char *dir, const char *stem, int lba, char *out, size_t out_sz) {
+    if (stem && stem[0] && find_in_dir(dir, stem, out, out_sz)) {
+        return 1;
+    }
+    if (lba >= 0) {
+        char lba_str[32];
+        snprintf(lba_str, sizeof(lba_str), "%d", lba);
+        if (find_in_dir(dir, lba_str, out, out_sz)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int Host_CutsceneFind(const char *stem, int lba, char *out, size_t out_sz) {
     AcConfig *c = Host_Config();
     char exe_dir_clean[1152];
     char save_cutscenes[1152];
 
-    if (!stem || !stem[0] || !out || out_sz == 0) {
+    if (((!stem || !stem[0]) && lba < 0) || !out || out_sz == 0) {
         return 0;
     }
     out[0] = '\0';
 
-    if (c->cutscenes_dir[0] && find_in_dir(c->cutscenes_dir, stem, out, out_sz)) {
+    if (c->cutscenes_dir[0] && find_in_dir_stem_or_lba(c->cutscenes_dir, stem, lba, out, out_sz)) {
         return 1;
     }
     snprintf(exe_dir_clean, sizeof(exe_dir_clean), "%scutscenes", Host_ExeDir());
     if (Host_IsPortable() || dir_exists(exe_dir_clean)) {
-        if (find_in_dir(exe_dir_clean, stem, out, out_sz)) {
+        if (find_in_dir_stem_or_lba(exe_dir_clean, stem, lba, out, out_sz)) {
             return 1;
         }
     } else {
         snprintf(save_cutscenes, sizeof(save_cutscenes), "%scutscenes", Host_CardGetDir());
-        if (find_in_dir(save_cutscenes, stem, out, out_sz)) {
+        if (find_in_dir_stem_or_lba(save_cutscenes, stem, lba, out, out_sz)) {
             return 1;
         }
     }
@@ -231,6 +245,7 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
     if (pid == 0) {
         char *args[] = {
             "ffmpeg",
+            "-nostdin",
             "-loglevel", "error",
             "-i", (char *)path,
             "-vn",
@@ -304,7 +319,7 @@ static int read_exact(int fd, void *buf, size_t bytes) {
     return 1;
 }
 
-int Host_CutscenePlay(const char *stem) {
+int Host_CutscenePlay(const char *stem, int lba) {
     char path[1200];
     char scale_expr[64];
     CutsceneInfo info;
@@ -321,7 +336,7 @@ int Host_CutscenePlay(const char *stem) {
     if (!Host_Config()->custom_cutscenes) {
         return 0;
     }
-    if (!Host_CutsceneFind(stem, path, sizeof(path))) {
+    if (!Host_CutsceneFind(stem, lba, path, sizeof(path))) {
         return 0;
     }
 
@@ -354,6 +369,7 @@ int Host_CutscenePlay(const char *stem) {
     if (pid == 0) {
         char *args[] = {
             "ffmpeg",
+            "-nostdin",
             "-loglevel", "error",
             "-i", path,
             "-an",
@@ -403,7 +419,7 @@ int Host_CutscenePlay(const char *stem) {
             }
             Host_PresentRgb32(frame, info.width, info.height);
             if (pcm && audio_pos < audio_frames) {
-                size_t want = (size_t)(((double)(vid_frames + 1ULL) * (double)CUTSCENE_AUDIO_RATE) / info.fps);
+                size_t want = (size_t)(((double)(vid_frames + 4ULL) * (double)CUTSCENE_AUDIO_RATE) / info.fps);
                 if (want > audio_frames) {
                     want = audio_frames;
                 }
@@ -425,6 +441,7 @@ int Host_CutscenePlay(const char *stem) {
         close(pfd[0]);
         waitpid(pid, &status, 0);
         Host_AudioClear();
+        Host_ResetVBlankClock();
     }
 
     free(frame);

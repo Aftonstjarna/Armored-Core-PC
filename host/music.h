@@ -12,6 +12,7 @@ void Host_MusicOnXaStop(void);
 void Host_MusicOnNestStart(void);
 void Host_MusicOnNestStop(void);
 int Host_MusicIsActive(void);
+int Host_MusicIsCompanion(void);
 void Host_MusicMix(int16_t *stereo_buf, int frames);
 
 #endif /* HOST_MUSIC_H */

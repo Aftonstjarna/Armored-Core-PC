@@ -505,11 +505,12 @@ static u_long st_header[8];
 int CdRead2(int mode) {
     PSYQ_LOG("0x%X", mode);
     if (Host_MoviesOn() && st_ring != 0) {
+        char stem[128];
         const char *pak_path;
+        stem[0] = '\0';
         st_file = Host_PakFileAt(st_lba, &st_secs);
         pak_path = Host_PakFilePath(st_file);
         if (pak_path && pak_path[0]) {
-            char stem[128];
             const char *base = strrchr(pak_path, '/');
             const char *bslash = strrchr(pak_path, '\\');
             const char *dot;
@@ -525,12 +526,12 @@ int CdRead2(int mode) {
             }
             memcpy(stem, base, len);
             stem[len] = '\0';
-            if (Host_CutscenePlay(stem)) {
-                st_on = 0;
-                st_end = 0x7FFFFFFF;
-                xs_stop("custom cutscene");
-                return 1;
-            }
+        }
+        if (Host_CutscenePlay(stem, st_lba)) {
+            st_on = 0;
+            st_end = 0x7FFFFFFF;
+            xs_stop("custom cutscene");
+            return 1;
         }
         st_on = st_file >= 0;
         st_pos = 0;

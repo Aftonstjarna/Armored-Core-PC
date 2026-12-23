@@ -441,6 +441,9 @@ void Host_MusicRefresh(void) {
 
 void Host_MusicInit(void) {
     ensure_dir_path();
+    printf("[music] dir=%s (custom_music=%d, companion=%d)\n",
+           g_music_dir, Host_Config()->custom_music ? 1 : 0, (!g_custom_dir && g_companion_dir) ? 1 : 0);
+    fflush(stdout);
     srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
     if (Host_Config()->custom_music && !g_custom_dir && !g_companion_dir) {
         char tracks_path[1200];
@@ -507,6 +510,11 @@ void Host_MusicOnNestStop(void) {
 
 int Host_MusicIsActive(void) {
     return g_active && Host_Config()->custom_music;
+}
+
+int Host_MusicIsCompanion(void) {
+    ensure_dir_path();
+    return !g_custom_dir && g_companion_dir;
 }
 
 void Host_MusicMix(int16_t *stereo_buf, int frames) {
