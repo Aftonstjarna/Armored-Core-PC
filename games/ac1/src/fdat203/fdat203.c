@@ -11,7 +11,8 @@
 static int g_fdat203_subframe;
 static int g_fdat203_flush_sfx = 1;
 static int g_fdat203_end_tick = 1;
-static int g_fdat203_vsync_mode = 3;
+static int g_fdat203_vsync_mode = 0;
+static int g_fdat203_compass_preupdated;
 extern u8 Ac1_Scratchpad[];
 void Ac1_RelocateLinkStage(u8 stage_id);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
@@ -2437,7 +2438,7 @@ void func_80050D78(void) {
 
         func_8005DFF8(0x60, 0x10, 0xE0, 0x1E, (CVECTOR *)&D_800896B8, 0xA, 2);
 #ifdef AC_NATIVE
-        if (!g_fdat203_subframe) {
+        if (!g_fdat203_subframe && !g_fdat203_compass_preupdated) {
             D_8008C840 = func_800132CC(D_8008C840, ((Actor *)D_80039D18->unk394)->unk10.vy, 0x20);
         }
 #else
@@ -2462,7 +2463,7 @@ void func_80050D78(void) {
         }
     } else {
 #ifdef AC_NATIVE
-        if (!g_fdat203_subframe) {
+        if (!g_fdat203_subframe && !g_fdat203_compass_preupdated) {
             D_8008C840 = ((Actor *)D_80039D18->unk394)->unk10.vy;
         }
 #else
@@ -4590,10 +4591,10 @@ void func_80056BEC(void) {
     if (g_fdat203_end_tick) {
         func_8004D6E4();
     }
-    if (g_fdat203_vsync_mode >= 0) {
-        VSync(g_fdat203_vsync_mode);
-    } else {
+    if (g_fdat203_vsync_mode < 0) {
         Host_SubframeSync();
+    } else {
+        Host_CombatTickWait();
     }
 #else
     func_8004D6E4();
@@ -8850,10 +8851,11 @@ void func_80062020(CamPose *cam) {
 
     if (!Host_InterpIsEnabled() || cam == NULL) {
         Ac1Interp_Reset(&g_fdat203_interp);
+        g_fdat203_compass_preupdated = 0;
         g_fdat203_subframe = 0;
         g_fdat203_flush_sfx = 1;
         g_fdat203_end_tick = 1;
-        g_fdat203_vsync_mode = 3;
+        g_fdat203_vsync_mode = 0;
         if (cam != NULL) {
             gRenderGlobal.cam = *cam;
         }
@@ -8889,6 +8891,17 @@ void func_80062020(CamPose *cam) {
         base_nvlight = gRenderGlobal.nvlight;
         base_vlnext = gRenderGlobal.vlnext;
 
+        if (D_80039D18 != NULL && D_80039D18->unk394 != NULL) {
+            if (((MissionState *)&D_8019B480)->time >= 0x1F) {
+                D_8008C840 = func_800132CC(D_8008C840, ((Actor *)D_80039D18->unk394)->unk10.vy, 0x20);
+            } else {
+                D_8008C840 = ((Actor *)D_80039D18->unk394)->unk10.vy;
+            }
+            g_fdat203_compass_preupdated = 1;
+        } else {
+            g_fdat203_compass_preupdated = 0;
+        }
+
         fdat203_build_interp_desc(&desc);
         Ac1Interp_Capture(&g_fdat203_interp, &desc, (uint32_t)gRenderGlobal.frame);
 
@@ -8896,70 +8909,41 @@ void func_80062020(CamPose *cam) {
             g_fdat203_subframe = 0;
             g_fdat203_flush_sfx = 1;
             g_fdat203_end_tick = 1;
-            g_fdat203_vsync_mode = 3;
+            g_fdat203_vsync_mode = 0;
             fdat203_draw_pass();
         } else {
             int fps_mode = Host_InterpMode();
-            if (fps_mode == AC_FPS_120 || fps_mode == AC_FPS_UNLOCKED) {
-                int num = 0, den = 1, first = 1;
-                Host_SubframeBegin(fps_mode);
-                while (Host_SubframeNext(&num, &den)) {
-                    Ac1Interp_Apply(&g_fdat203_interp, &desc, num, den);
-                    gRenderGlobal.nvlight = base_nvlight;
-                    gRenderGlobal.vlnext = base_vlnext;
-                    g_fdat203_subframe = 1;
-                    g_fdat203_flush_sfx = first;
-                    g_fdat203_end_tick = 0;
-                    g_fdat203_vsync_mode = -1;
-                    fdat203_draw_pass();
-                    first = 0;
-                }
-                Host_SubframeFinish();
-
-                Ac1Interp_Restore(&g_fdat203_interp, &desc);
+            int num = 0, den = 1, first = 1;
+            Host_SubframeBegin(fps_mode);
+            while (Host_SubframeNext(&num, &den)) {
+                Ac1Interp_Apply(&g_fdat203_interp, &desc, num, den);
                 gRenderGlobal.nvlight = base_nvlight;
                 gRenderGlobal.vlnext = base_vlnext;
-                g_fdat203_subframe = 0;
+                g_fdat203_subframe = first ? 0 : 1;
                 g_fdat203_flush_sfx = first;
-                g_fdat203_end_tick = 1;
-                g_fdat203_vsync_mode = 0;
-                fdat203_draw_pass();
-            } else {
-                g_fdat203_vsync_mode = 0;
-
-                Ac1Interp_Apply(&g_fdat203_interp, &desc, 1, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat203_subframe = 1;
-                g_fdat203_flush_sfx = 1;
                 g_fdat203_end_tick = 0;
+                g_fdat203_vsync_mode = -1;
                 fdat203_draw_pass();
-
-                Ac1Interp_Apply(&g_fdat203_interp, &desc, 2, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat203_subframe = 1;
-                g_fdat203_flush_sfx = 0;
-                g_fdat203_end_tick = 0;
-                fdat203_draw_pass();
-
-                Ac1Interp_Restore(&g_fdat203_interp, &desc);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat203_subframe = 0;
-                g_fdat203_flush_sfx = 0;
-                g_fdat203_end_tick = 1;
-                fdat203_draw_pass();
+                first = 0;
             }
+            Host_SubframeFinish();
 
-            g_fdat203_vsync_mode = 3;
+            Ac1Interp_Restore(&g_fdat203_interp, &desc);
+            if (first) {
+                func_8004DF14();
+                func_800567D0();
+            }
+            func_8004D6E4();
+            func_80056C84();
+
+            g_fdat203_vsync_mode = 0;
             g_fdat203_flush_sfx = 1;
             g_fdat203_end_tick = 1;
             g_fdat203_subframe = 0;
         }
 
+        g_fdat203_compass_preupdated = 0;
         func_80055360();
-        Ac1Interp_CaptureCompass(&g_fdat203_interp, &desc);
         Ac1Interp_Commit(&g_fdat203_interp, (uint32_t)gRenderGlobal.frame);
         gRenderGlobal.frame++;
     }

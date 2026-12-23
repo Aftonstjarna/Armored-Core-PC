@@ -11,7 +11,7 @@
 static int g_fdat204_subframe;
 static int g_fdat204_flush_sfx = 1;
 static int g_fdat204_end_tick = 1;
-static int g_fdat204_vsync_mode = 3;
+static int g_fdat204_vsync_mode = 0;
 void func_8004C7C8(void);
 void func_8004D004(SVECTOR *a, SVECTOR *b);
 void func_8004D09C(s32 arg0, s32 arg1);
@@ -4416,10 +4416,10 @@ void func_8005625C(void) {
     if (g_fdat204_end_tick) {
         func_8004D5C8();
     }
-    if (g_fdat204_vsync_mode >= 0) {
-        VSync(g_fdat204_vsync_mode);
-    } else {
+    if (g_fdat204_vsync_mode < 0) {
         Host_SubframeSync();
+    } else {
+        Host_CombatTickWait();
     }
 #else
     func_8004D5C8();
@@ -8806,7 +8806,7 @@ void func_80061AD4(CamPose *a, CamPose *b) {
         g_fdat204_subframe = 0;
         g_fdat204_flush_sfx = 1;
         g_fdat204_end_tick = 1;
-        g_fdat204_vsync_mode = 3;
+        g_fdat204_vsync_mode = 0;
         if (a != NULL) {
             RG_VIEW[0].pose = *a;
         }
@@ -8853,63 +8853,34 @@ void func_80061AD4(CamPose *a, CamPose *b) {
             g_fdat204_subframe = 0;
             g_fdat204_flush_sfx = 1;
             g_fdat204_end_tick = 1;
-            g_fdat204_vsync_mode = 3;
+            g_fdat204_vsync_mode = 0;
             fdat204_draw_pass();
         } else {
             int fps_mode = Host_InterpMode();
-            if (fps_mode == AC_FPS_120 || fps_mode == AC_FPS_UNLOCKED) {
-                int num = 0, den = 1, first = 1;
-                Host_SubframeBegin(fps_mode);
-                while (Host_SubframeNext(&num, &den)) {
-                    Ac1Interp_Apply(&g_fdat204_interp, &desc, num, den);
-                    gRenderGlobal.nvlight = base_nvlight;
-                    gRenderGlobal.vlnext = base_vlnext;
-                    g_fdat204_subframe = 1;
-                    g_fdat204_flush_sfx = first;
-                    g_fdat204_end_tick = 0;
-                    g_fdat204_vsync_mode = -1;
-                    fdat204_draw_pass();
-                    first = 0;
-                }
-                Host_SubframeFinish();
-
-                Ac1Interp_Restore(&g_fdat204_interp, &desc);
+            int num = 0, den = 1, first = 1;
+            Host_SubframeBegin(fps_mode);
+            while (Host_SubframeNext(&num, &den)) {
+                Ac1Interp_Apply(&g_fdat204_interp, &desc, num, den);
                 gRenderGlobal.nvlight = base_nvlight;
                 gRenderGlobal.vlnext = base_vlnext;
-                g_fdat204_subframe = 0;
+                g_fdat204_subframe = first ? 0 : 1;
                 g_fdat204_flush_sfx = first;
-                g_fdat204_end_tick = 1;
-                g_fdat204_vsync_mode = 0;
-                fdat204_draw_pass();
-            } else {
-                g_fdat204_vsync_mode = 0;
-
-                Ac1Interp_Apply(&g_fdat204_interp, &desc, 1, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat204_subframe = 1;
-                g_fdat204_flush_sfx = 1;
                 g_fdat204_end_tick = 0;
+                g_fdat204_vsync_mode = -1;
                 fdat204_draw_pass();
-
-                Ac1Interp_Apply(&g_fdat204_interp, &desc, 2, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat204_subframe = 1;
-                g_fdat204_flush_sfx = 0;
-                g_fdat204_end_tick = 0;
-                fdat204_draw_pass();
-
-                Ac1Interp_Restore(&g_fdat204_interp, &desc);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat204_subframe = 0;
-                g_fdat204_flush_sfx = 0;
-                g_fdat204_end_tick = 1;
-                fdat204_draw_pass();
+                first = 0;
             }
+            Host_SubframeFinish();
 
-            g_fdat204_vsync_mode = 3;
+            Ac1Interp_Restore(&g_fdat204_interp, &desc);
+            if (first) {
+                func_8004DDF8();
+                func_80055E20();
+            }
+            func_8004D5C8();
+            func_800562FC();
+
+            g_fdat204_vsync_mode = 0;
             g_fdat204_flush_sfx = 1;
             g_fdat204_end_tick = 1;
             g_fdat204_subframe = 0;

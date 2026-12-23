@@ -14,7 +14,8 @@
 static int g_fdat202_subframe;
 static int g_fdat202_flush_sfx = 1;
 static int g_fdat202_end_tick = 1;
-static int g_fdat202_vsync_mode = 3;
+static int g_fdat202_vsync_mode = 0;
+static int g_fdat202_compass_preupdated;
 #endif
 
 #ifdef AC_NATIVE
@@ -2309,7 +2310,7 @@ void func_80050468(void) {
 
         func_8005E7D8(0x60, 0x10, 0xE0, 0x1E, (CVECTOR *)&D_8008DA00, 0xA, 2);
 #ifdef AC_NATIVE
-        if (!g_fdat202_subframe) {
+        if (!g_fdat202_subframe && !g_fdat202_compass_preupdated) {
             D_800908D0 = func_800132CC(D_800908D0, ((Actor *)D_801A26B8)->unk10.vy, 0x20);
         }
 #else
@@ -2334,7 +2335,7 @@ void func_80050468(void) {
         }
     } else {
 #ifdef AC_NATIVE
-        if (!g_fdat202_subframe) {
+        if (!g_fdat202_subframe && !g_fdat202_compass_preupdated) {
             D_800908D0 = ((Actor *)D_801A26B8)->unk10.vy;
         }
 #else
@@ -5127,10 +5128,10 @@ void func_800571F0(void) {
     if (g_fdat202_end_tick) {
         func_8004D4C8();
     }
-    if (g_fdat202_vsync_mode >= 0) {
-        VSync(g_fdat202_vsync_mode);
-    } else {
+    if (g_fdat202_vsync_mode < 0) {
         Host_SubframeSync();
+    } else {
+        Host_CombatTickWait();
     }
 #else
     func_8004D4C8();
@@ -9594,10 +9595,11 @@ static void fdat202_draw_pass(void) {
 void func_80062BD8(CamPose *cam) {
     if (!Host_InterpIsEnabled() || cam == NULL) {
         Ac1Interp_Reset(&g_fdat202_interp);
+        g_fdat202_compass_preupdated = 0;
         g_fdat202_subframe = 0;
         g_fdat202_flush_sfx = 1;
         g_fdat202_end_tick = 1;
-        g_fdat202_vsync_mode = 3;
+        g_fdat202_vsync_mode = 0;
         if (cam != NULL) {
             gRenderGlobal.cam = *cam;
         }
@@ -9634,6 +9636,13 @@ void func_80062BD8(CamPose *cam) {
         base_nvlight = gRenderGlobal.nvlight;
         base_vlnext = gRenderGlobal.vlnext;
 
+        if (((MissionState *)&D_8019F518)->time >= 0x1F) {
+            D_800908D0 = func_800132CC(D_800908D0, ((Actor *)D_801A26B8)->unk10.vy, 0x20);
+        } else {
+            D_800908D0 = ((Actor *)D_801A26B8)->unk10.vy;
+        }
+        g_fdat202_compass_preupdated = 1;
+
         fdat202_build_interp_desc(&desc);
         Ac1Interp_Capture(&g_fdat202_interp, &desc, (uint32_t)gRenderGlobal.frame);
 
@@ -9641,70 +9650,41 @@ void func_80062BD8(CamPose *cam) {
             g_fdat202_subframe = 0;
             g_fdat202_flush_sfx = 1;
             g_fdat202_end_tick = 1;
-            g_fdat202_vsync_mode = 3;
+            g_fdat202_vsync_mode = 0;
             fdat202_draw_pass();
         } else {
             int fps_mode = Host_InterpMode();
-            if (fps_mode == AC_FPS_120 || fps_mode == AC_FPS_UNLOCKED) {
-                int num = 0, den = 1, first = 1;
-                Host_SubframeBegin(fps_mode);
-                while (Host_SubframeNext(&num, &den)) {
-                    Ac1Interp_Apply(&g_fdat202_interp, &desc, num, den);
-                    gRenderGlobal.nvlight = base_nvlight;
-                    gRenderGlobal.vlnext = base_vlnext;
-                    g_fdat202_subframe = 1;
-                    g_fdat202_flush_sfx = first;
-                    g_fdat202_end_tick = 0;
-                    g_fdat202_vsync_mode = -1;
-                    fdat202_draw_pass();
-                    first = 0;
-                }
-                Host_SubframeFinish();
-
-                Ac1Interp_Restore(&g_fdat202_interp, &desc);
+            int num = 0, den = 1, first = 1;
+            Host_SubframeBegin(fps_mode);
+            while (Host_SubframeNext(&num, &den)) {
+                Ac1Interp_Apply(&g_fdat202_interp, &desc, num, den);
                 gRenderGlobal.nvlight = base_nvlight;
                 gRenderGlobal.vlnext = base_vlnext;
-                g_fdat202_subframe = 0;
+                g_fdat202_subframe = first ? 0 : 1;
                 g_fdat202_flush_sfx = first;
-                g_fdat202_end_tick = 1;
-                g_fdat202_vsync_mode = 0;
-                fdat202_draw_pass();
-            } else {
-                g_fdat202_vsync_mode = 0;
-
-                Ac1Interp_Apply(&g_fdat202_interp, &desc, 1, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat202_subframe = 1;
-                g_fdat202_flush_sfx = 1;
                 g_fdat202_end_tick = 0;
+                g_fdat202_vsync_mode = -1;
                 fdat202_draw_pass();
-
-                Ac1Interp_Apply(&g_fdat202_interp, &desc, 2, 3);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat202_subframe = 1;
-                g_fdat202_flush_sfx = 0;
-                g_fdat202_end_tick = 0;
-                fdat202_draw_pass();
-
-                Ac1Interp_Restore(&g_fdat202_interp, &desc);
-                gRenderGlobal.nvlight = base_nvlight;
-                gRenderGlobal.vlnext = base_vlnext;
-                g_fdat202_subframe = 0;
-                g_fdat202_flush_sfx = 0;
-                g_fdat202_end_tick = 1;
-                fdat202_draw_pass();
+                first = 0;
             }
+            Host_SubframeFinish();
 
-            g_fdat202_vsync_mode = 3;
+            Ac1Interp_Restore(&g_fdat202_interp, &desc);
+            if (first) {
+                func_8004DCF8();
+                func_80056DD4();
+            }
+            func_8004D4C8();
+            func_80057288();
+
+            g_fdat202_vsync_mode = 0;
             g_fdat202_flush_sfx = 1;
             g_fdat202_end_tick = 1;
             g_fdat202_subframe = 0;
         }
 
+        g_fdat202_compass_preupdated = 0;
         func_80055964();
-        Ac1Interp_CaptureCompass(&g_fdat202_interp, &desc);
         Ac1Interp_Commit(&g_fdat202_interp, (uint32_t)gRenderGlobal.frame);
         gRenderGlobal.frame++;
     }

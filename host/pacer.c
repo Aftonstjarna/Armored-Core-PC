@@ -1,0 +1,275 @@
+#include <math.h>
+#include <string.h>
+
+#include "host/config.h"
+#include "host/pacer.h"
+
+static uint64_t target_step_ns(int fps_mode, int fast_mode) {
+    switch (fps_mode) {
+    case AC_FPS_30:
+        return 33333333ULL;
+    case AC_FPS_60:
+        return 16666667ULL;
+    case AC_FPS_120:
+        return 8333333ULL;
+    case AC_FPS_UNLOCKED:
+        return fast_mode ? 4166667ULL : 0ULL;
+    default:
+        return 16666667ULL;
+    }
+}
+
+void AcPacer_Init(AcPacer *p) {
+    if (p) {
+        memset(p, 0, sizeof(*p));
+    }
+}
+
+void AcPacer_Invalidate(AcPacer *p) {
+    if (p) {
+        p->active = 0;
+        p->clock_valid = 0;
+    }
+}
+
+int AcPacer_CombatTickWaitBegin(AcPacer *p, uint64_t now_ns, int fast_mode, uint64_t *out_sleep_ns) {
+    if (out_sleep_ns) {
+        *out_sleep_ns = 0;
+    }
+    if (!p) {
+        return 0;
+    }
+    p->active = 0;
+    p->fast_mode = fast_mode ? 1 : 0;
+    if (p->fast_mode) {
+        int vbs = 0;
+        p->hblank_accum += AC_COMBAT_HBLANKS_TICK;
+        while (p->hblank_accum >= AC_PS1_NTSC_SCANLINES) {
+            p->hblank_accum -= AC_PS1_NTSC_SCANLINES;
+            vbs++;
+        }
+        return vbs;
+    }
+    if (!p->clock_valid || now_ns > p->tick_end_ns + 2ULL * AC_COMBAT_TICK_NS) {
+        p->tick_t0_ns = now_ns;
+        p->tick_end_ns = now_ns + AC_COMBAT_TICK_NS;
+        p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
+        p->clock_valid = 1;
+    } else {
+        p->tick_t0_ns = p->tick_end_ns;
+        p->tick_end_ns = p->tick_t0_ns + AC_COMBAT_TICK_NS;
+    }
+    if (out_sleep_ns && p->tick_end_ns > now_ns) {
+        *out_sleep_ns = p->tick_end_ns - now_ns;
+    }
+    return 0;
+}
+
+int AcPacer_DrainVBlanks(AcPacer *p, uint64_t up_to_ns) {
+    int count = 0;
+    if (!p) {
+        return 0;
+    }
+    if (!p->clock_valid || up_to_ns > p->vblank_next_ns + 4ULL * AC_VBLANK_PERIOD_NS) {
+        p->vblank_next_ns = up_to_ns;
+        p->clock_valid = 1;
+    }
+    while (p->vblank_next_ns <= up_to_ns) {
+        p->vblank_next_ns += AC_VBLANK_PERIOD_NS;
+        count++;
+    }
+    return count;
+}
+
+void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on,
+                           float display_hz, uint64_t now_ns) {
+    double disp_hz;
+    uint64_t step_ns;
+    uint64_t disp_period_ns;
+    int vsync_paced;
+    int mode_changed;
+
+    if (!p) {
+        return;
+    }
+    disp_hz = (display_hz > 1.0f) ? (double)display_hz : 60.0;
+    disp_period_ns = (uint64_t)(1000000000.0 / disp_hz + 0.5);
+    step_ns = target_step_ns(fps_mode, fast_mode);
+    vsync_paced = (!fast_mode && vsync_on &&
+                   (fps_mode == AC_FPS_UNLOCKED ||
+                    (step_ns > 0 && (1000000000.0 / (double)step_ns) >= disp_hz - 0.5))) ? 1 : 0;
+    mode_changed = (p->fps_mode != fps_mode || p->step_ns != step_ns ||
+                    p->vsync_paced != vsync_paced || p->fast_mode != (fast_mode ? 1 : 0) ||
+                    p->vsync_on != (vsync_on ? 1 : 0));
+
+    p->active = 1;
+    p->fast_mode = fast_mode ? 1 : 0;
+    p->vsync_on = vsync_on ? 1 : 0;
+    p->vsync_paced = vsync_paced;
+    p->fps_mode = fps_mode;
+    p->sub_count = 0;
+    p->step_ns = step_ns;
+    p->disp_period_ns = disp_period_ns;
+
+    if (!p->clock_valid || (!p->fast_mode && now_ns > p->tick_end_ns + 2ULL * AC_COMBAT_TICK_NS)) {
+        p->tick_t0_ns = now_ns;
+        p->tick_end_ns = now_ns + AC_COMBAT_TICK_NS;
+        p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
+        p->last_present_ns = now_ns;
+        p->est_period_ns = disp_period_ns;
+        p->slot_ns = (step_ns > 0) ? (now_ns + step_ns) : now_ns;
+        p->clock_valid = 1;
+    } else {
+        p->tick_t0_ns = p->tick_end_ns;
+        p->tick_end_ns = p->tick_t0_ns + AC_COMBAT_TICK_NS;
+        if (mode_changed) {
+            p->slot_ns = (step_ns > 0)
+                ? ((p->fast_mode ? p->tick_t0_ns : now_ns) + step_ns)
+                : now_ns;
+            p->est_period_ns = disp_period_ns;
+        }
+        if (p->est_period_ns < disp_period_ns / 2ULL || p->est_period_ns > disp_period_ns * 2ULL) {
+            p->est_period_ns = disp_period_ns;
+        }
+    }
+
+    p->max_subs = (fps_mode == AC_FPS_UNLOCKED && !vsync_paced) ? 64 : 16;
+}
+
+int AcPacer_SubframeNext(AcPacer *p, uint64_t now_ns, int *out_num, int *out_den) {
+    uint64_t dur;
+    uint64_t t_sample;
+    uint64_t rel;
+    int num;
+
+    if (!p || !p->active || p->sub_count >= p->max_subs) {
+        return 0;
+    }
+    dur = p->tick_end_ns - p->tick_t0_ns;
+    if (dur == 0) {
+        return 0;
+    }
+    if (p->fast_mode) {
+        if (p->slot_ns >= p->tick_end_ns) {
+            return 0;
+        }
+        t_sample = p->slot_ns;
+    } else if (p->vsync_paced) {
+        uint64_t t_pred = p->last_present_ns + p->est_period_ns;
+        if (now_ns >= p->tick_end_ns || t_pred >= p->tick_end_ns) {
+            return 0;
+        }
+        t_sample = t_pred;
+    } else if (p->step_ns > 0) {
+        if (p->slot_ns + p->step_ns < now_ns) {
+            p->slot_ns = now_ns;
+        }
+        if (p->slot_ns >= p->tick_end_ns) {
+            return 0;
+        }
+        t_sample = p->slot_ns;
+    } else {
+        if (now_ns >= p->tick_end_ns) {
+            return 0;
+        }
+        t_sample = now_ns;
+    }
+
+    rel = (t_sample > p->tick_t0_ns) ? (t_sample - p->tick_t0_ns) : 0;
+    num = (int)((rel * 1024ULL + dur / 2ULL) / dur);
+    if (num < 0) {
+        num = 0;
+    }
+    if (num > 1024) {
+        num = 1024;
+    }
+    if (out_num) {
+        *out_num = num;
+    }
+    if (out_den) {
+        *out_den = 1024;
+    }
+    p->sub_count++;
+    return 1;
+}
+
+uint64_t AcPacer_SubframePreSleepNs(const AcPacer *p, uint64_t now_ns) {
+    uint64_t target;
+
+    if (!p || p->fast_mode || p->vsync_paced || p->step_ns == 0) {
+        return 0;
+    }
+    target = p->slot_ns;
+    if (p->vsync_on) {
+        uint64_t lead = p->disp_period_ns / 4ULL;
+        target = (p->slot_ns > lead) ? (p->slot_ns - lead) : p->slot_ns;
+    }
+    return (target > now_ns) ? (target - now_ns) : 0;
+}
+
+uint64_t AcPacer_SubframeAfterPresent(AcPacer *p, uint64_t after_ns, int *out_vblanks) {
+    if (out_vblanks) {
+        *out_vblanks = 0;
+    }
+    if (!p) {
+        return 0;
+    }
+    if (p->fast_mode) {
+        p->slot_ns += p->step_ns;
+        if (out_vblanks) {
+            *out_vblanks = AcPacer_DrainVBlanks(p, p->slot_ns);
+        }
+        return 0;
+    }
+    if (p->vsync_paced) {
+        uint64_t dt = (after_ns > p->last_present_ns) ? (after_ns - p->last_present_ns) : 0;
+        if (dt >= (p->disp_period_ns * 3ULL) / 4ULL && dt <= (p->disp_period_ns * 5ULL) / 4ULL) {
+            p->est_period_ns = (p->est_period_ns * 15ULL + dt + 8ULL) / 16ULL;
+        } else if (dt < p->disp_period_ns / 4ULL && p->step_ns > 0) {
+            return p->step_ns - dt;
+        }
+        p->last_present_ns = after_ns;
+        if (out_vblanks) {
+            *out_vblanks = AcPacer_DrainVBlanks(p, after_ns);
+        }
+        return 0;
+    }
+    if (p->step_ns > 0) {
+        if (p->vsync_on && p->disp_period_ns > 0) {
+            double r = (double)p->step_ns / (double)p->disp_period_ns;
+            double near = floor(r + 0.5);
+            if (fabs(r - near) < 0.02) {
+                int64_t diff = (int64_t)after_ns - (int64_t)p->slot_ns;
+                int64_t half = (int64_t)(p->disp_period_ns / 2ULL);
+                if (diff > -half && diff < half) {
+                    p->slot_ns = (uint64_t)((int64_t)p->slot_ns + diff / 4);
+                }
+            }
+        }
+        p->slot_ns += p->step_ns;
+        p->last_present_ns = after_ns;
+        if (out_vblanks) {
+            *out_vblanks = AcPacer_DrainVBlanks(p, after_ns);
+        }
+        return 0;
+    }
+    p->last_present_ns = after_ns;
+    if (out_vblanks) {
+        *out_vblanks = AcPacer_DrainVBlanks(p, after_ns);
+    }
+    return 0;
+}
+
+void AcPacer_SubframeRecordPresent(AcPacer *p, uint64_t after_ns) {
+    if (p) {
+        p->last_present_ns = after_ns;
+    }
+}
+
+int AcPacer_SubframeFinish(AcPacer *p, uint64_t now_ns) {
+    if (!p) {
+        return 0;
+    }
+    p->active = 0;
+    return AcPacer_DrainVBlanks(p, p->fast_mode ? p->tick_end_ns : now_ns);
+}

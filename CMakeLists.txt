@@ -118,6 +118,7 @@ add_library(ac_host STATIC
     host/interp.c
     host/music.c
     host/overlay.c
+    host/pacer.c
     host/shot.c
     host/sio_lan.c
 )
@@ -301,3 +302,10 @@ add_executable(disc_fs_test tests/disc_fs_test.c)
 target_compile_options(disc_fs_test PRIVATE ${AC_ARCH_FLAGS})
 target_link_libraries(disc_fs_test PRIVATE ac_disc_fs)
 target_link_options(disc_fs_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless timing & frame pacer test suite.
+add_executable(pacer_test tests/pacer_test.c host/pacer.c)
+target_compile_options(pacer_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(pacer_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(pacer_test PRIVATE m)
+target_link_options(pacer_test PRIVATE ${AC_LOW_LINK_FLAGS})
