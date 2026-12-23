@@ -27,8 +27,16 @@ later.
   - Added `host/disc_fs.c` implementing `psyq/libcd.c`'s `Host_Pak*` interface over extracted files
     (`2048 B` Form 1 + raw `2336 B` `.XA`/`.STR` sectors). Direct `.bin`/`.chd` reading can plug
     into the same interface later.
-- **Next:** Wire the SDL3 `host/` layer and compile/link AC1's `main` + program overlays + mission
-  overlays natively.
+- **Milestone 1A-2 (boot & loading screen, pending human testing):**
+  - Added the SDL3/headless `host/` runtime (`--assets`, `--no-window`, `--fast`, `--vblanks`,
+    `--shot-dir`, `--shot-at`), BIOS event/pad/card/timer stubs (`psyq/libapi.c`), `libsnd` stubs
+    (`psyq/libsnd_stub.c`), and `TIM`/`CdSearchFile`/`CdRead`/`CdReadSync`/matrix helpers.
+  - Wired AC1's `main` (`games/ac1/src/main/1664.c`) to link and boot natively on Linux x64, mount
+    `COM\RTIM.T`, `COM\FDAT.T`, and the 16 `MS\*.T` archives, load `FDAT_201`, and render the
+    pulsing "Now Loading" screen (verified in headless mode; interactive windowed run pending human
+    testing).
+- **Next:** Compile and link `FDAT_201` (title screen and menus), then `FDAT_202..204` and mission
+  overlays.
 
 ## Extracting your disc
 
@@ -51,11 +59,13 @@ Prerequisites: CMake 3.20+, Ninja, GCC/G++ (x86_64), and SDL3 development header
 cmake -S . -B build/linux64 -G Ninja
 cmake --build build/linux64
 ./build/linux64/gte_test
-./build/linux64/disc_fs_test
+./build/linux64/disc_fs_test --assets assets/ac1
+./build/linux64/ac1 --assets assets/ac1
 ```
 
-Pass `--assets assets/ac1` to `disc_fs_test` to also verify reading `FDAT_201` sectors from your
-extracted AC1 disc. If SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+Pass `--no-window --fast --vblanks 90 --shot-dir /tmp/ac1_shots --shot-at 30` to run a quick
+headless boot test and capture display/VRAM PNGs. If SDL3 is installed in a custom prefix, pass
+`-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ## Credits & Contributors
 

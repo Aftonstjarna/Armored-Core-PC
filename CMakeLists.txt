@@ -14,6 +14,12 @@ endif()
 set(AC_ARCH_FLAGS -m64 -fno-pie -fno-strict-aliasing -fwrapv -fno-common -Wall)
 set(AC_INCLUDES ${CMAKE_SOURCE_DIR})
 
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    set(AC_LOW_LINK_FLAGS -m64 -no-pie -Wl,--image-base=0x01000000)
+else()
+    set(AC_LOW_LINK_FLAGS -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
+endif()
+
 # SDL3 (supports either shared or static packaged SDL3Config.cmake).
 find_package(SDL3 3.2 REQUIRED CONFIG)
 if(TARGET SDL3::SDL3-shared)
@@ -57,22 +63,68 @@ add_library(ac_disc_fs STATIC
 target_compile_options(ac_disc_fs PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(ac_disc_fs PUBLIC ${AC_INCLUDES})
 
+# PsyQ SDK runtime layer (GPU, CD, ETC, PAD, CARD, PRESS, BIOS/API, libsnd stubs).
+add_library(ac_psyq STATIC
+    psyq/libapi.c
+    psyq/libcd.c
+    psyq/libetc.c
+    psyq/libgpu.c
+    psyq/libmcrd.c
+    psyq/libpad.c
+    psyq/libpress.c
+    psyq/libsnd_stub.c
+)
+target_compile_options(ac_psyq PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
+target_include_directories(ac_psyq PUBLIC ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
+
+# SDL3 + headless host runtime.
+add_library(ac_host STATIC
+    host/host.c
+    host/shot.c
+)
+target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(ac_host PUBLIC ${AC_INCLUDES})
+target_link_libraries(ac_host PUBLIC ${AC_SDL3_TARGET} ac_backend ac_disc_fs ac_psyq)
+
+# Auto-generated PS1 RAM symbol bindings for AC1 main (1664.c).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(AC1_RAM_SYMS_LD ${CMAKE_BINARY_DIR}/ac1_main_syms.ld)
+add_custom_command(
+    OUTPUT ${AC1_RAM_SYMS_LD}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
+            --out ${AC1_RAM_SYMS_LD}
+            ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
+            ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
+    DEPENDS ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
+            ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
+            ${CMAKE_SOURCE_DIR}/games/ac1/src/main/1664.c
+    COMMENT "Generating AC1 main RAM symbol map"
+)
+add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_LD})
+
+# AC1 main executable (1664.c) compiled natively against psyq/ + host/.
+add_executable(ac1
+    games/ac1/src/main/1664.c
+    games/ac1/src/main/ovl_stub.c
+)
+add_dependencies(ac1 ac1_ram_syms)
+target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
+target_compile_options(ac1 PRIVATE
+    ${AC_ARCH_FLAGS} -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration
+)
+target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
+target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)
+target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS} -Wl,-T,${AC1_RAM_SYMS_LD})
+
 # Headless GTE model + AC1 macro test suite.
 add_executable(gte_test tests/gte_test.c)
 target_compile_options(gte_test PRIVATE ${AC_ARCH_FLAGS})
 target_link_libraries(gte_test PRIVATE ac_gte m)
-if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-    target_link_options(gte_test PRIVATE -m64 -no-pie -Wl,--image-base=0x01000000)
-else()
-    target_link_options(gte_test PRIVATE -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
-endif()
+target_link_options(gte_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless extracted-disc storage test suite.
 add_executable(disc_fs_test tests/disc_fs_test.c)
 target_compile_options(disc_fs_test PRIVATE ${AC_ARCH_FLAGS})
 target_link_libraries(disc_fs_test PRIVATE ac_disc_fs)
-if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-    target_link_options(disc_fs_test PRIVATE -m64 -no-pie -Wl,--image-base=0x01000000)
-else()
-    target_link_options(disc_fs_test PRIVATE -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
-endif()
+target_link_options(disc_fs_test PRIVATE ${AC_LOW_LINK_FLAGS})
