@@ -185,7 +185,11 @@ void func_800122A8(void) {
                 func_800165E4(2, 0xCC, D_800112C8);
                 break;
             }
+#ifdef AC_NATIVE
+        } while (Ac1_RunModeOverlay(D_80039C5E) != 0);
+#else
         } while (D_8004ADA4() != 0);
+#endif
         func_800309A8(2, 0, 0);
         if ((D_800411F8 == 0x15 || D_800411F8 == 0x16 || D_800411F8 == 0x31) && D_80048610 != 1) {
             continue;

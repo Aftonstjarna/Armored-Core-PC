@@ -71,3 +71,11 @@ void func_80016EF8(s32 chan) {
     (void)chan;
     DeliverEvent(0xF4000001ul, 0x100);
 }
+
+/* Mode overlays FDAT_202..204 are not yet compiled (Milestone 1C). */
+s32 Ac1_RunModeOverlay(s32 mode) {
+    printf("[ac1] mode overlay %d (mission 0x%02X) not yet compiled (Milestone 1C); returning to menu\n",
+           mode, (unsigned)D_800411F8);
+    fflush(stdout);
+    return 0;
+}

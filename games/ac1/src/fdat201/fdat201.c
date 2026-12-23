@@ -308,7 +308,7 @@ void func_8004EC24(Obj8004DEB0 *arg0) {
     if (arg0->unk98->unk74 == func_8004FDEC) {
         for (i = 0; i < 6; i++) {
             if (i != arg0->unkAE) {
-                if (((Obj8004DEB0 **)&arg0->unk80)[i]->unk0 != 0) {
+                if (((Obj8004DEB0 * __ptr32 *)&arg0->unk80)[i]->unk0 != 0) {
                     return;
                 }
                 arg0->unk74 = func_8004ECAC;
@@ -441,7 +441,7 @@ void func_8004F024(Obj8004DEB0 *arg0) {
 
     k = arg0->unkAE;
     for (i = 0; i < 6; i++) {
-        ((Obj8004DEB0 **)&arg0->unk80)[k++]->unk42 = D_800B6DEC[i];
+        ((Obj8004DEB0 * __ptr32 *)&arg0->unk80)[k++]->unk42 = D_800B6DEC[i];
         if (k == 6) {
             k = 0;
         }
@@ -1369,13 +1369,13 @@ void func_80050944(u32 *addr) {
 }
 
 void func_80050A54(s16 arg0, u16 arg1) {
-    u32 **tbl;
-    u32 **slot;
+    u32 * __ptr32 *tbl;
+    u32 * __ptr32 *slot;
     u32 *obj;
     s32 idx;
 
     idx = arg0;
-    tbl = (u32 **)D_801F36D0;
+    tbl = (u32 * __ptr32 *)D_801F36D0;
     slot = &tbl[idx];
     if (*slot != NULL) {
         func_80051078(*slot);
@@ -1388,8 +1388,8 @@ void func_80050A54(s16 arg0, u16 arg1) {
 
 void func_80050AF4(s32 arg0, s32 arg1) {
     Obj800513F0 sp18;
-    u32 **tbl;
-    u32 **slot;
+    u32 * __ptr32 *tbl;
+    u32 * __ptr32 *slot;
     s32 id;
     s32 obj;
     s32 idx;
@@ -12200,7 +12200,7 @@ void func_8007053C(Sub80068A20 *arg0, s16 x, s16 y, s16 z, s32 *col, s32 zoom) {
         p->x0 = x + (s16)(dx + 0x28);
         p->y0 = y + (s16)(dy + 0x30);
         *(CVECTOR *)&p->r0 = *(CVECTOR *)col;
-        addPrim(((u32 **)((u8 *)((Obj80068A20 *)((u8 *)arg0 - 0x7C))->unk98 + 0x18))[D_801EF6C8.id] + z, p);
+        addPrim(((u32 * __ptr32 *)((u8 *)((Obj80068A20 *)((u8 *)arg0 - 0x7C))->unk98 + 0x18))[D_801EF6C8.id] + z, p);
         if (zoom << 16 && x >= ox && y >= oy) {
             n = 0x40 / (cell >> 1);
             cs = (s16)cell;
@@ -12217,7 +12217,7 @@ void func_8007053C(Sub80068A20 *arg0, s16 x, s16 y, s16 z, s32 *col, s32 zoom) {
                     cs = 0;
                 }
                 *(CVECTOR *)&p->r0 = *(CVECTOR *)col;
-                addPrim(((u32 **)((u8 *)((Obj80068A20 *)((u8 *)arg0 - 0x7C))->unk98 + 0x18))[D_801EF6C8.id] + z, p);
+                addPrim(((u32 * __ptr32 *)((u8 *)((Obj80068A20 *)((u8 *)arg0 - 0x7C))->unk98 + 0x18))[D_801EF6C8.id] + z, p);
             }
         }
         if ((u8)cell & 0x100) {
@@ -13065,7 +13065,7 @@ Obj8004DEB0 *func_80072C80(owner, kind, a, b, var)
     } else {
         task->unk80 = a;
     }
-    *(Obj8004DEB0 **)((u8 *)sub + 8) = b;
+    *(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 8) = b;
     z = 0;
     y = 0;
     x = 0;
@@ -16525,10 +16525,10 @@ void func_8007D934(Obj8004DEB0 *arg0) {
         func_800506EC(4);
         func_8005015C(3)->unk1 = 1;
         func_8005C2D0(0x20, 0x28, 0x88, 0x90, 3);
-        if (*(Obj8004DEB0 **)sub == &D_801BC4F8) {
+        if (*(Obj8004DEB0 * __ptr32 *)sub == &D_801BC4F8) {
             arg0->unk74 = func_8007DE1C;
         } else {
-            (*(Obj8004DEB0 **)sub)->unk74 = *(void (**)())(sub + 4);
+            (*(Obj8004DEB0 * __ptr32 *)sub)->unk74 = *(void (* __ptr32 *)())(sub + 4);
             arg0->unk1 = 1;
         }
     }
@@ -16633,7 +16633,7 @@ void func_8007DFF0(Obj8007DFF0 *arg0) {
             *(Blk3 *)D_801BCDE8[i][2] = *(Blk3 *)D_80031A64[i][2];
             *(Blk3 *)D_801BCDE8[i][3] = *(Blk3 *)D_80031A64[i][3];
         }
-        *(Obj8004DEB0 **)(sub + 0x30) = func_8007F2A8(arg0);
+        *(Obj8004DEB0 * __ptr32 *)(sub + 0x30) = func_8007F2A8(arg0);
         arg0->unk74 = func_8007E450;
     }
 }
@@ -19139,10 +19139,10 @@ void func_80084474(Obj80084474 *arg0) {
 
 /* Lets go of the ten objects held at unk7C[5..9] and unk7C[11..15] (unk1 = 1, slot back to D_801BC4F8), then func_80084474. */
 void func_800845F8(Obj8004DEB0 *arg0) {
-    Obj8004DEB0 **list;
+    Obj8004DEB0 * __ptr32 *list;
     s16 i;
 
-    list = (Obj8004DEB0 **)&arg0->unk7C;
+    list = (Obj8004DEB0 * __ptr32 *)&arg0->unk7C;
     for (i = 0; i < 5; i++) {
         list[i + 5]->unk1 = 1;
         list[i + 11]->unk1 = 1;
@@ -19438,7 +19438,7 @@ void func_80084AE4(Obj8004DEB0 *arg0) {
         func_8005C2D0(0xA8, 0x9E, 0x80, 0x28, 7);
         func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 9);
         D_801A2574 = 2;
-        (*(Obj8004DEB0 **)m)->unk74 = ((void (**)())m)[1];
+        (*(Obj8004DEB0 * __ptr32 *)m)->unk74 = ((void (* __ptr32 *)())m)[1];
         arg0->unk1 = 1;
     }
 }
@@ -20356,7 +20356,7 @@ void func_80088040(Obj8004DEB0 *arg0) {
     D_800B9044[8] = 0x60;
     for (i = ((Win88040 *)D_801F5094[0])->unk1; --i != -1;) {
         func_80087F58(D_801F37D4[(u8)((i + *(s8 *)((u8 *)D_801F37CA + 0)) % ((Win88040 *)D_801F5094[0])->unk0)], i);
-        ((Win88040 *)D_801F5094[0])->unk28[i] = (Obj8004DEB0 *)func_8005CB94(*(u8 **)((u8 *)D_801F37CA + 0x18CA) + 0x23F + i * 0x22, 8, (s16)(i * 0x18 + 5), 4);
+        ((Win88040 *)D_801F5094[0])->unk28[i] = (Obj8004DEB0 *)func_8005CB94(*(u8 * __ptr32 *)((u8 *)D_801F37CA + 0x18CA) + 0x23F + i * 0x22, 8, (s16)(i * 0x18 + 5), 4);
         ((Win88040 *)D_801F5094[0])->unk28[i]->unk16 = 0xC;
     }
     D_800B8F44[0] = 0x40;
@@ -24990,7 +24990,7 @@ void func_800972A0(Obj8004DEB0 *arg0) {
         for (i = ((Win88040 *)D_80180860[0])->unk1; --i != -1;) {
             k = (i + *(s8 *)((u8 *)D_8017F796 + 0)) % ((Win88040 *)D_80180860[0])->unk0;
             func_8009720C(D_8017F7A0[k], i);
-            ((Win88040 *)D_80180860[0])->unk28[i] = (Obj8004DEB0 *)func_8005CB94(*(u8 **)((u8 *)D_8017F796 + 0x10CA) + 0x447 + i * 0x22, 8, (s16)(i * 0x18 + 5), 4);
+            ((Win88040 *)D_80180860[0])->unk28[i] = (Obj8004DEB0 *)func_8005CB94(*(u8 * __ptr32 *)((u8 *)D_8017F796 + 0x10CA) + 0x447 + i * 0x22, 8, (s16)(i * 0x18 + 5), 4);
             if (D_8017F6D0[D_8017F7A0[k]] & 2) {
                 ((Win88040 *)D_80180860[0])->unk28[i]->unk16 = 0x14;
             } else {
@@ -28408,9 +28408,9 @@ void func_800A3334(Obj800A3334 *arg0) {
         sub->unk14->unk4C += 0x10;
     } else if (D_801A2568 & 0x840) {
         D_801A2550 |= D_801A2568;
-        if ((*(Obj8004DEB0 **)((u8 *)sub + 0x14))->unk4C == 0xB0) {
+        if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xB0) {
             sub->unk18->unk16 = 0x10;
-        } else if ((*(Obj8004DEB0 **)((u8 *)sub + 0x14))->unk4C == 0xC0) {
+        } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xC0) {
             sub->unk1C->unk16 = 0x10;
         }
         arg0->unk74 = func_800A3554;
@@ -31427,7 +31427,7 @@ void func_800AC0B8(Obj8004DEB0 *arg0) {
         func_800505F0(4, 0x15);
         D_801A2570 = 0;
         D_801A2550 |= 0x200020;
-        *(void (**)())((u8 *)arg0 + 0x74) = func_800A9AFC;
+        *(void (* __ptr32 *)())((u8 *)arg0 + 0x74) = func_800A9AFC;
     }
 }
 
