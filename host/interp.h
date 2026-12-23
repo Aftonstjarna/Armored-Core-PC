@@ -24,8 +24,9 @@ typedef struct Ac1InterpVec3s {
 } Ac1InterpVec3s;
 
 typedef struct Ac1InterpCamRef {
-    int16_t *pos; /* vx, vy, vz */
-    int16_t *ang; /* vx, vy, vz */
+    int16_t *pos;         /* vx, vy, vz */
+    int16_t *ang;         /* world-space look-at target (vx, vy, vz) */
+    int16_t *sight_pitch; /* optional per-camera sight pitch */
 } Ac1InterpCamRef;
 
 typedef struct Ac1InterpActorRef {
@@ -105,13 +106,14 @@ typedef struct Ac1InterpDesc {
     int mark_count;
     Ac1InterpMarkRef marks[AC1_INTERP_MAX_MARKS];
 
-    int16_t *sight_pitch; /* optional */
     int16_t *compass;     /* optional */
 } Ac1InterpDesc;
 
 typedef struct Ac1InterpCamSnap {
     Ac1InterpVec3s pos;
     Ac1InterpVec3s ang;
+    int16_t sight_pitch;
+    uint8_t has_sight_pitch;
 } Ac1InterpCamSnap;
 
 typedef struct Ac1InterpActorSnap {
@@ -182,9 +184,7 @@ typedef struct Ac1InterpSnap {
     Ac1InterpSprSnap sprs[AC1_INTERP_MAX_SPRS];
     int mark_count;
     Ac1InterpMarkSnap marks[AC1_INTERP_MAX_MARKS];
-    int16_t sight_pitch;
     int16_t compass;
-    uint8_t has_sight_pitch;
     uint8_t has_compass;
 } Ac1InterpSnap;
 

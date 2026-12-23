@@ -8602,8 +8602,10 @@ static void fdat204_build_interp_desc(Ac1InterpDesc *d) {
     d->cam_count = 2;
     d->cams[0].pos = &RG_VIEW[0].pose.pos.vx;
     d->cams[0].ang = &RG_VIEW[0].pose.ang.vx;
+    d->cams[0].sight_pitch = &((Player80039D18 *)D_80040FA0)[0].unk220;
     d->cams[1].pos = &RG_VIEW[1].pose.pos.vx;
     d->cams[1].ang = &RG_VIEW[1].pose.ang.vx;
+    d->cams[1].sight_pitch = &((Player80039D18 *)D_80040FA0)[1].unk220;
 
     d->actor_count = 2;
     a = (Actor *)D_801AB748;
@@ -8674,7 +8676,6 @@ static void fdat204_build_interp_desc(Ac1InterpDesc *d) {
     }
 
     d->mark_count = 0;
-    d->sight_pitch = NULL;
     d->compass = NULL;
 }
 

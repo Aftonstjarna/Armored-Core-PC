@@ -8671,6 +8671,7 @@ static void fdat203_build_interp_desc(Ac1InterpDesc *d) {
     d->cam_count = 1;
     d->cams[0].pos = &gRenderGlobal.cam.pos.vx;
     d->cams[0].ang = &gRenderGlobal.cam.ang.vx;
+    d->cams[0].sight_pitch = &PLAYER->unk220;
 
     d->actor_count = 2;
     a = (Actor *)D_8019B550;
@@ -8746,7 +8747,6 @@ static void fdat203_build_interp_desc(Ac1InterpDesc *d) {
         d->marks[i].pos = &PLAYER->marks[i].pos.vx;
     }
 
-    d->sight_pitch = &PLAYER->unk220;
     d->compass = &D_8008C840;
 }
 

@@ -91,6 +91,12 @@ void Ac1Interp_Capture(Ac1InterpState *st, const Ac1InterpDesc *desc, uint32_t f
             copy_vec3s_from_ptr(&c->cams[i].pos, desc->cams[i].pos);
             copy_vec3s_from_ptr(&c->cams[i].ang, desc->cams[i].ang);
         }
+        if (desc->cams[i].sight_pitch) {
+            c->cams[i].has_sight_pitch = 1;
+            c->cams[i].sight_pitch = *desc->cams[i].sight_pitch;
+        } else {
+            c->cams[i].has_sight_pitch = 0;
+        }
     }
 
     c->actor_count = desc->actor_count < AC1_INTERP_MAX_ACTORS ? desc->actor_count : AC1_INTERP_MAX_ACTORS;
@@ -181,12 +187,6 @@ void Ac1Interp_Capture(Ac1InterpState *st, const Ac1InterpDesc *desc, uint32_t f
         }
     }
 
-    if (desc->sight_pitch) {
-        c->has_sight_pitch = 1;
-        c->sight_pitch = *desc->sight_pitch;
-    } else {
-        c->has_sight_pitch = 0;
-    }
     if (desc->compass) {
         c->has_compass = 1;
         c->compass = *desc->compass;
@@ -209,15 +209,25 @@ void Ac1Interp_Apply(Ac1InterpState *st, const Ac1InterpDesc *desc, int num, int
     c = &st->curr;
 
     for (i = 0; i < c->cam_count && i < p->cam_count; i++) {
+        int cut = 0;
         if (!desc->cams[i].pos || !desc->cams[i].ang) {
             continue;
         }
-        if (vec3s_jump(&p->cams[i].pos, &c->cams[i].pos, AC1_INTERP_CUT_CAM)) {
+        if (vec3s_jump(&p->cams[i].pos, &c->cams[i].pos, AC1_INTERP_CUT_CAM) ||
+            vec3s_jump(&p->cams[i].ang, &c->cams[i].ang, AC1_INTERP_CUT_CAM)) {
             copy_vec3s_to_ptr(desc->cams[i].pos, &c->cams[i].pos);
             copy_vec3s_to_ptr(desc->cams[i].ang, &c->cams[i].ang);
+            cut = 1;
         } else {
             lerp_vec3s_to_ptr(desc->cams[i].pos, &p->cams[i].pos, &c->cams[i].pos, num, den);
-            lerp_angle3s_to_ptr(desc->cams[i].ang, &p->cams[i].ang, &c->cams[i].ang, num, den);
+            lerp_vec3s_to_ptr(desc->cams[i].ang, &p->cams[i].ang, &c->cams[i].ang, num, den);
+        }
+        if (desc->cams[i].sight_pitch && c->cams[i].has_sight_pitch) {
+            if (cut || !p->cams[i].has_sight_pitch) {
+                *desc->cams[i].sight_pitch = c->cams[i].sight_pitch;
+            } else {
+                *desc->cams[i].sight_pitch = Ac1Interp_LerpAngle12(p->cams[i].sight_pitch, c->cams[i].sight_pitch, num, den);
+            }
         }
     }
 
@@ -352,9 +362,6 @@ void Ac1Interp_Apply(Ac1InterpState *st, const Ac1InterpDesc *desc, int num, int
         }
     }
 
-    if (desc->sight_pitch && c->has_sight_pitch && p->has_sight_pitch) {
-        *desc->sight_pitch = Ac1Interp_LerpAngle12(p->sight_pitch, c->sight_pitch, num, den);
-    }
     if (desc->compass && c->has_compass && p->has_compass) {
         *desc->compass = Ac1Interp_LerpAngle12(p->compass, c->compass, num, den);
     }
@@ -373,6 +380,9 @@ void Ac1Interp_Restore(Ac1InterpState *st, const Ac1InterpDesc *desc) {
         if (desc->cams[i].pos && desc->cams[i].ang) {
             copy_vec3s_to_ptr(desc->cams[i].pos, &c->cams[i].pos);
             copy_vec3s_to_ptr(desc->cams[i].ang, &c->cams[i].ang);
+        }
+        if (desc->cams[i].sight_pitch && c->cams[i].has_sight_pitch) {
+            *desc->cams[i].sight_pitch = c->cams[i].sight_pitch;
         }
     }
 
@@ -446,9 +456,6 @@ void Ac1Interp_Restore(Ac1InterpState *st, const Ac1InterpDesc *desc) {
         }
     }
 
-    if (desc->sight_pitch && c->has_sight_pitch) {
-        *desc->sight_pitch = c->sight_pitch;
-    }
     if (desc->compass && c->has_compass) {
         *desc->compass = c->compass;
     }
