@@ -93,6 +93,55 @@ void func_80016EF8(s32 chan) {
     DeliverEvent(0xF4000001ul, 4);
 }
 
+/* Forward declarations for compiled mission overlays (fdat000 and fdat140 are in main.h). */
+void Ac1_RelocateFdat002(void);
+void Ac1_RelocateFdat004(void);
+void Ac1_RelocateFdat006(void);
+void Ac1_RelocateFdat008(void);
+void Ac1_RelocateFdat010(void);
+void Ac1_RelocateFdat012(void);
+void Ac1_RelocateFdat014(void);
+void Ac1_RelocateFdat016(void);
+void Ac1_RelocateFdat018(void);
+void Ac1_RelocateFdat020(void);
+void Ac1_RelocateFdat022(void);
+void Ac1_RelocateFdat024(void);
+void Ac1_RelocateFdat026(void);
+void Ac1_RelocateFdat028(void);
+void Ac1_RelocateFdat030(void);
+void Ac1_RelocateFdat034(void);
+void Ac1_RelocateFdat036(void);
+void Ac1_RelocateFdat038(void);
+void Ac1_RelocateFdat040(void);
+void Ac1_RelocateFdat042(void);
+void Ac1_RelocateFdat044(void);
+void Ac1_RelocateFdat046(void);
+void Ac1_RelocateFdat048(void);
+void Ac1_RelocateFdat050(void);
+void Ac1_RelocateFdat052(void);
+void Ac1_RelocateFdat054(void);
+void Ac1_RelocateFdat056(void);
+void Ac1_RelocateFdat060(void);
+void Ac1_RelocateFdat062(void);
+void Ac1_RelocateFdat064(void);
+void Ac1_RelocateFdat066(void);
+void Ac1_RelocateFdat068(void);
+void Ac1_RelocateFdat070(void);
+void Ac1_RelocateFdat072(void);
+void Ac1_RelocateFdat074(void);
+void Ac1_RelocateFdat076(void);
+void Ac1_RelocateFdat080(void);
+void Ac1_RelocateFdat082(void);
+void Ac1_RelocateFdat084(void);
+void Ac1_RelocateFdat086(void);
+void Ac1_RelocateFdat088(void);
+void Ac1_RelocateFdat090(void);
+void Ac1_RelocateFdat092(void);
+void Ac1_RelocateFdat094(void);
+void Ac1_RelocateFdat096(void);
+void Ac1_RelocateFdat098(void);
+void Ac1_RelocateFdat120(void);
+
 /* Forward declarations for compiled VS overlays. */
 void Ac1_RelocateFdat204(void);
 void Ac1_RelocateFdat160(void);
@@ -101,12 +150,78 @@ void Ac1_RelocateFdat164(void);
 void Ac1_RelocateFdat166(void);
 s32 func_8004BF3C(void);
 
-/* Mission overlay relocations for compiled mission scripts. */
+typedef struct {
+    u8 mission_id;
+    void (*relocate)(void);
+} Ac1MissionEntry;
+
+static const Ac1MissionEntry k_mission_overlays[] = {
+    { 0x00, Ac1_RelocateFdat000 },
+    { 0x01, Ac1_RelocateFdat002 },
+    { 0x02, Ac1_RelocateFdat004 },
+    { 0x03, Ac1_RelocateFdat006 },
+    { 0x04, Ac1_RelocateFdat008 },
+    { 0x05, Ac1_RelocateFdat010 },
+    { 0x06, Ac1_RelocateFdat012 },
+    { 0x07, Ac1_RelocateFdat014 },
+    { 0x08, Ac1_RelocateFdat016 },
+    { 0x09, Ac1_RelocateFdat018 },
+    { 0x0A, Ac1_RelocateFdat020 },
+    { 0x0B, Ac1_RelocateFdat022 },
+    { 0x0C, Ac1_RelocateFdat024 },
+    { 0x0D, Ac1_RelocateFdat026 },
+    { 0x0E, Ac1_RelocateFdat028 },
+    { 0x0F, Ac1_RelocateFdat030 },
+    { 0x11, Ac1_RelocateFdat034 },
+    { 0x12, Ac1_RelocateFdat036 },
+    { 0x13, Ac1_RelocateFdat038 },
+    { 0x14, Ac1_RelocateFdat040 },
+    { 0x15, Ac1_RelocateFdat042 },
+    { 0x16, Ac1_RelocateFdat044 },
+    { 0x17, Ac1_RelocateFdat046 },
+    { 0x18, Ac1_RelocateFdat048 },
+    { 0x19, Ac1_RelocateFdat050 },
+    { 0x1A, Ac1_RelocateFdat052 },
+    { 0x1B, Ac1_RelocateFdat054 },
+    { 0x1C, Ac1_RelocateFdat056 },
+    { 0x1E, Ac1_RelocateFdat060 },
+    { 0x1F, Ac1_RelocateFdat062 },
+    { 0x20, Ac1_RelocateFdat064 },
+    { 0x21, Ac1_RelocateFdat066 },
+    { 0x22, Ac1_RelocateFdat068 },
+    { 0x23, Ac1_RelocateFdat070 },
+    { 0x24, Ac1_RelocateFdat072 },
+    { 0x25, Ac1_RelocateFdat074 },
+    { 0x26, Ac1_RelocateFdat076 },
+    { 0x28, Ac1_RelocateFdat080 },
+    { 0x29, Ac1_RelocateFdat082 },
+    { 0x2A, Ac1_RelocateFdat084 },
+    { 0x2B, Ac1_RelocateFdat086 },
+    { 0x2C, Ac1_RelocateFdat088 },
+    { 0x2D, Ac1_RelocateFdat090 },
+    { 0x2E, Ac1_RelocateFdat092 },
+    { 0x2F, Ac1_RelocateFdat094 },
+    { 0x30, Ac1_RelocateFdat096 },
+    { 0x31, Ac1_RelocateFdat098 },
+    { 0x3C, Ac1_RelocateFdat120 },
+    { 0x46, Ac1_RelocateFdat140 },
+};
+
+static const Ac1MissionEntry *ac1_find_mission_overlay(u8 mission_id) {
+    size_t i;
+    for (i = 0; i < sizeof(k_mission_overlays) / sizeof(k_mission_overlays[0]); i++) {
+        if (k_mission_overlays[i].mission_id == mission_id) {
+            return &k_mission_overlays[i];
+        }
+    }
+    return NULL;
+}
+
+/* Mission overlay relocations for all 49 compiled mission scripts. */
 void Ac1_RelocateMission(u8 mission_id) {
-    if (mission_id == 0) {
-        Ac1_RelocateFdat000();
-    } else if (mission_id == 0x46) {
-        Ac1_RelocateFdat140();
+    const Ac1MissionEntry *entry = ac1_find_mission_overlay(mission_id);
+    if (entry != NULL) {
+        entry->relocate();
     } else {
         printf("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
         fflush(stdout);
@@ -367,9 +482,8 @@ void Ac1_SwapKeymaps(void) {
 /* Mode overlays: FDAT_202 (mode 0) runs missions; FDAT_204 (mode 2) runs split-screen 2P VS. */
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
-    if (mode == 0 && (mission_id == 0 || mission_id == 0x46)) {
-        const char *name = (mission_id == 0x46) ? "AC Test" : "Raven Test";
-        printf("[ac1] launching FDAT_202 (mission 0x%02X: %s)\n", (unsigned)mission_id, name);
+    if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
+        printf("[ac1] launching FDAT_202 (mission 0x%02X)\n", (unsigned)mission_id);
         fflush(stdout);
         Ac1_RelocateFdat202();
         return func_8004C340();

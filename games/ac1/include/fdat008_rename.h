@@ -1,0 +1,76 @@
+#ifndef FDAT008_RENAME_H
+#define FDAT008_RENAME_H
+
+/* Prefix FDAT008 mission functions so they do not collide with other mission overlays. */
+#define func_801C5418 f008_func_801C5418
+#define func_801C5448 f008_func_801C5448
+#define func_801C5528 f008_func_801C5528
+#define func_801C55A0 f008_func_801C55A0
+#define func_801C55F4 f008_func_801C55F4
+#define func_801C5648 f008_func_801C5648
+#define func_801C5798 f008_func_801C5798
+#define func_801C590C f008_func_801C590C
+#define func_801C5BF0 f008_func_801C5BF0
+#define func_801C5D18 f008_func_801C5D18
+#define func_801C5FE8 f008_func_801C5FE8
+#define func_801C604C f008_func_801C604C
+#define func_801C626C f008_func_801C626C
+#define func_801C63FC f008_func_801C63FC
+#define func_801C64D0 f008_func_801C64D0
+#define func_801C64F4 f008_func_801C64F4
+#define func_801C6518 f008_func_801C6518
+#define func_801C65D8 f008_func_801C65D8
+#define func_801C662C f008_func_801C662C
+#define func_801C6710 f008_func_801C6710
+#define func_801C674C f008_func_801C674C
+#define func_801C6870 f008_func_801C6870
+#define func_801C6884 f008_func_801C6884
+#define func_801C6AB0 f008_func_801C6AB0
+#define func_801C6BBC f008_func_801C6BBC
+#define func_801C6D74 f008_func_801C6D74
+#define func_801C6E88 f008_func_801C6E88
+#define func_801C6E90 f008_func_801C6E90
+#define func_801C6EF0 f008_func_801C6EF0
+#define func_801C6F10 f008_func_801C6F10
+#define func_801C6FB4 f008_func_801C6FB4
+#define func_801C7034 f008_func_801C7034
+#define func_801C705C f008_func_801C705C
+#define func_801C70C8 f008_func_801C70C8
+#define func_801C70E4 f008_func_801C70E4
+#define func_801C7104 f008_func_801C7104
+#define func_801C7120 f008_func_801C7120
+#define func_801C713C f008_func_801C713C
+#define func_801C715C f008_func_801C715C
+#define func_801C7178 f008_func_801C7178
+#define func_801C7198 f008_func_801C7198
+#define func_801C7234 f008_func_801C7234
+#define func_801C73EC f008_func_801C73EC
+#define func_801C76B8 f008_func_801C76B8
+#define func_801C79A4 f008_func_801C79A4
+#define func_801C7CA8 f008_func_801C7CA8
+#define func_801C7F98 f008_func_801C7F98
+#define func_801C814C f008_func_801C814C
+#define func_801C8428 f008_func_801C8428
+#define func_801C8530 f008_func_801C8530
+#define func_801C8600 f008_func_801C8600
+#define func_801C8710 f008_func_801C8710
+#define func_801C88D8 f008_func_801C88D8
+#define func_801C8C64 f008_func_801C8C64
+#define func_801C8CC4 f008_func_801C8CC4
+#define func_801C8D20 f008_func_801C8D20
+#define func_801C8D7C f008_func_801C8D7C
+#define func_801C8FBC f008_func_801C8FBC
+#define func_801C951C f008_func_801C951C
+#define func_801C97A8 f008_func_801C97A8
+#define func_801C9F7C f008_func_801C9F7C
+#define func_801CA2EC f008_func_801CA2EC
+#define func_801CA668 f008_func_801CA668
+#define func_801CA6BC f008_func_801CA6BC
+#define func_801CABCC f008_func_801CABCC
+#define func_801CAF18 f008_func_801CAF18
+#define func_801CAFB8 f008_func_801CAFB8
+#define func_801CB03C f008_func_801CB03C
+#define func_801CBDC8 f008_func_801CBDC8
+#define func_801CBE60 f008_func_801CBE60
+
+#endif /* FDAT008_RENAME_H */

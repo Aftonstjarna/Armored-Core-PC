@@ -120,6 +120,17 @@ target_link_libraries(ac_host PUBLIC ${AC_SDL3_TARGET} ac_backend ac_disc_fs ac_
 # Auto-generated PS1 RAM symbol bindings for AC1 main + overlays.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(AC1_RAM_SYMS_LD ${CMAKE_BINARY_DIR}/ac1_syms.ld)
+set(AC1_RENAMED_MISSION_OVERLAYS
+    fdat002 fdat004 fdat006 fdat008 fdat010 fdat012
+    fdat014 fdat016 fdat018 fdat020 fdat022 fdat024
+    fdat026 fdat028 fdat030 fdat034 fdat036 fdat038
+    fdat040 fdat042 fdat044 fdat046 fdat048 fdat050
+    fdat052 fdat054 fdat056 fdat060 fdat062 fdat064
+    fdat066 fdat068 fdat070 fdat072 fdat074 fdat076
+    fdat080 fdat082 fdat084 fdat086 fdat088 fdat090
+    fdat092 fdat094 fdat096 fdat098 fdat120 fdat140
+)
+
 set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/include/main.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/engine.h
@@ -129,7 +140,6 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat000.h
-    ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat140.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat160.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat162.h
     ${CMAKE_SOURCE_DIR}/games/ac1/include/fdat164.h
@@ -139,12 +149,24 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat202/fdat202.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat204/fdat204.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat000/fdat000.c
-    ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat140/fdat140.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat160/fdat160.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat162/fdat162.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat164/fdat164.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat166/fdat166.c
 )
+set(AC1_MISSION_SRCS)
+foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
+    list(APPEND AC1_SYM_INPUTS
+        ${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}.h
+        ${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h
+        ${CMAKE_SOURCE_DIR}/games/ac1/src/${OVL}/${OVL}.c
+    )
+    list(APPEND AC1_MISSION_SRCS
+        games/ac1/src/${OVL}/${OVL}.c
+        games/ac1/src/${OVL}/${OVL}_relocs.c
+    )
+endforeach()
+
 add_custom_command(
     OUTPUT ${AC1_RAM_SYMS_LD}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
@@ -156,7 +178,7 @@ add_custom_command(
 )
 add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_LD})
 
-# AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_204 + FDAT_000 + FDAT_140 + FDAT_160..168) compiled natively against psyq/ + host/.
+# AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_204 + 49 mission overlays + FDAT_160..168 VS stages).
 add_executable(ac1
     games/ac1/src/main/1664.c
     games/ac1/src/main/ovl_stub.c
@@ -168,8 +190,7 @@ add_executable(ac1
     games/ac1/src/fdat204/fdat204_relocs.c
     games/ac1/src/fdat000/fdat000.c
     games/ac1/src/fdat000/fdat000_relocs.c
-    games/ac1/src/fdat140/fdat140.c
-    games/ac1/src/fdat140/fdat140_relocs.c
+    ${AC1_MISSION_SRCS}
     games/ac1/src/fdat160/fdat160.c
     games/ac1/src/fdat160/fdat160_relocs.c
     games/ac1/src/fdat162/fdat162.c
@@ -186,11 +207,13 @@ set_source_files_properties(
     games/ac1/src/fdat000/fdat000_relocs.c
     PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h"
 )
-set_source_files_properties(
-    games/ac1/src/fdat140/fdat140.c
-    games/ac1/src/fdat140/fdat140_relocs.c
-    PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat140_rename.h"
-)
+foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
+    set_source_files_properties(
+        games/ac1/src/${OVL}/${OVL}.c
+        games/ac1/src/${OVL}/${OVL}_relocs.c
+        PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h"
+    )
+endforeach()
 set_source_files_properties(
     games/ac1/src/fdat204/fdat204.c
     games/ac1/src/fdat204/fdat204_relocs.c
