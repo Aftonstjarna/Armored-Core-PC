@@ -28293,6 +28293,19 @@ void func_8009C964(s32 arg0) {
 void func_800A2D04(void) {
 }
 
+#ifdef AC_NATIVE
+static Obj80056EF4 *s_title_opt_lbl = NULL;
+static u8 s_title_opts_touched = 0;
+static u8 s_title_return_to_opt = 0;
+
+static void ac1_title_option_return(Obj8004DEB0 *arg0) {
+    func_80050804(4, 0);
+    ((Obj800A3D30 *)arg0)->unk9F = 1;
+    s_title_return_to_opt = 1;
+    arg0->unk74 = func_800A304C;
+}
+#endif
+
 /* Starts the task for mode arg0 (kept at 0x9F): mode 0 queues the CD read of file 2 of archive 4 (MS\MENU_TIM.T, func_80051450: its TIMs go to VRAM when read) and runs func_800A2DBC, the others func_800A304C. */
 Obj800A2D0C *func_800A2D0C(u8 arg0) {
     Obj800A2D0C *task;
@@ -28421,6 +28434,13 @@ void func_800A310C(Obj800A3088 *arg0) {
         sub->unk18 = func_8005CAE0(D_800BDC08, 0x6C, 0xC0, 2);
         sub->unk1C = func_8005CAE0(D_800BDBFC, 0x6C, 0xB0, 2);
         sub->unk14 = func_8005CAE0(D_800BDC38, 0x60, 0xB0, 2);
+#ifdef AC_NATIVE
+        s_title_opt_lbl = func_8005CAE0((u8 *)D_800BDC14 + 0xC, 0x6C, 0xD0, 2);
+        if (s_title_return_to_opt != 0) {
+            sub->unk14->unk4C = 0xD0;
+            s_title_return_to_opt = 0;
+        }
+#endif
         arg0->unk74 = (void (*)())func_800A3334;
         return;
     }
@@ -28468,15 +28488,34 @@ void func_800A3334(Obj800A3334 *arg0) {
     if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000) && sub->unk14->unk4C >= 0xB1) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         sub->unk14->unk4C -= 0x10;
-    } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000) && sub->unk14->unk4C < 0xC0) {
+    } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000) &&
+#ifdef AC_NATIVE
+               sub->unk14->unk4C < 0xD0
+#else
+               sub->unk14->unk4C < 0xC0
+#endif
+    ) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         sub->unk14->unk4C += 0x10;
     } else if (D_801A2568 & 0x840) {
         D_801A2550 |= D_801A2568;
         if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xB0) {
             sub->unk18->unk16 = 0x10;
+#ifdef AC_NATIVE
+            if (s_title_opt_lbl != NULL) {
+                s_title_opt_lbl->unk16 = 0x10;
+            }
+#endif
         } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xC0) {
             sub->unk1C->unk16 = 0x10;
+#ifdef AC_NATIVE
+            if (s_title_opt_lbl != NULL) {
+                s_title_opt_lbl->unk16 = 0x10;
+            }
+        } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xD0) {
+            sub->unk1C->unk16 = 0x10;
+            sub->unk18->unk16 = 0x10;
+#endif
         }
         arg0->unk74 = func_800A3554;
     }
@@ -28503,7 +28542,14 @@ void func_800A3564(Obj800A3564 *arg0) {
         D_80039C5E = 0;
         func_8005ACF4();
         func_800B1F20();
+#ifdef AC_NATIVE
+        s_title_opt_lbl = NULL;
+        if (!s_title_opts_touched) {
+            func_800AE7A4();
+        }
+#else
         func_800AE7A4();
+#endif
         func_800AE838();
         (&D_80039D20)[0] = 0;
         (&D_80039D20)[1] = 0;
@@ -28522,6 +28568,9 @@ void func_800A3564(Obj800A3564 *arg0) {
         arg0->unk74 = func_800A38CC;
     } else if (arg0->unk90->unk4C == 0xC0) {
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        s_title_opt_lbl = NULL;
+#endif
         if (r != 0) {
             func_800689E0();
             func_8005AE8C();
@@ -28553,6 +28602,18 @@ void func_800A3564(Obj800A3564 *arg0) {
             D_80039C5E = 1;
             func_800A4F44();
         }
+#ifdef AC_NATIVE
+    } else if (arg0->unk90->unk4C == 0xD0) {
+        SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+        s_title_opts_touched = 1;
+        s_title_opt_lbl = NULL;
+        func_800506EC(2);
+        func_80050804(4, 0);
+        func_80050804(4, 1);
+        func_80050804(4, 4);
+        func_800AEB30((Obj8004DEB0 *)arg0, ac1_title_option_return);
+        arg0->unk74 = func_800507FC;
+#endif
     }
 }
 
@@ -32349,7 +32410,11 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
         func_8005D80C(2, D_8004D844, 0x10, 8, 4, 4);
         func_8005D80C(2, D_8004D854, 0x10, 8, 0x1C, 4);
-        if (arg0->unk7C->unk70 != func_80052134) {
+        if (arg0->unk7C->unk70 != func_80052134
+#ifdef AC_NATIVE
+            && arg0->unk7C->unk70 != (void (*)())func_800A2D0C
+#endif
+        ) {
             func_8005D80C(2, D_8004D860, 0x10, 8, 0x34, 4)->unk16 = 0x10;
         } else {
             func_8005D80C(2, D_8004D860, 0x10, 8, 0x34, 4);
@@ -32428,7 +32493,11 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             func_800AFEB4(0x42, arg0, (void (*)())func_800AEF2C);
             break;
         case 2:
-            if (m->unk0->unk70 != (void (*)())func_80052134) {
+            if (m->unk0->unk70 != (void (*)())func_80052134
+#ifdef AC_NATIVE
+                && m->unk0->unk70 != (void (*)())func_800A2D0C
+#endif
+            ) {
                 SsUtKeyOn(D_801A2318, 0, 7, 0x3C, 0, 0x7F, 0x7F);
             } else {
                 SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
