@@ -1,0 +1,10 @@
+#ifndef HOST_AUDIO_H
+#define HOST_AUDIO_H
+
+/* SDL3 44.1 kHz stereo s16 audio stream driven by backend/psxspu.c. */
+
+void Host_AudioOpen(int no_window);
+void Host_AudioFeed(void);
+void Host_AudioClose(void);
+
+#endif /* HOST_AUDIO_H */

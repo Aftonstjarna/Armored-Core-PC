@@ -329,6 +329,9 @@ int CdControl(u_char com, u_char *param, u_char *result) {
             cd_ev_depth++;
             while (cd_ev_pending) {
                 cd_ev_pending = 0;
+                if (sync_cb != 0) {
+                    sync_cb(CdlComplete, d_result);
+                }
                 DeliverEvent(0xF0000003ul, 0x20);
             }
             cd_ev_depth--;
@@ -377,6 +380,9 @@ int CdControlB(u_char com, u_char *param, u_char *result) {
             cd_ev_depth++;
             while (cd_ev_pending) {
                 cd_ev_pending = 0;
+                if (sync_cb != 0) {
+                    sync_cb(CdlComplete, d_result);
+                }
                 DeliverEvent(0xF0000003ul, 0x20);
             }
             cd_ev_depth--;
@@ -480,6 +486,13 @@ int CdRead2(int mode) {
         d_mode = (u_char)mode;
         xs_stop("new read");
         xs_start(st_lba, 1);
+        d_last = CdlReadS;
+    } else if (st_ring == 0 && (mode & 0x40)) {
+        /* Mission XA audio streaming (e.g. fdat202 CdRead2(0xC8)). */
+        int xa_lba = st_lba >= 0 ? st_lba : d_loc;
+        d_mode = (u_char)mode;
+        xs_stop("new read");
+        xs_start(xa_lba, 0);
         d_last = CdlReadS;
     }
     return 1;

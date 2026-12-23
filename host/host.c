@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 
 #include "backend/psxgpu.h"
+#include "host/audio.h"
+#include "host/card.h"
 #include "host/host.h"
 #include "host/input.h"
 #include "psyq/ps1mem.h"
@@ -42,6 +44,7 @@ void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     fflush(stdout);
     Host_InputShutdown();
+    Host_AudioClose();
     Host_PakClose();
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
@@ -137,6 +140,7 @@ void Host_VBlank(void) {
     }
     g_vblank_count++;
     Psyq_VBlank();
+    Host_AudioFeed();
     pump_events();
     present_frame();
 
@@ -210,11 +214,23 @@ static int load_boot_exe(const char *assets_dir) {
     memcpy(Ps1_Ram + (taddr & 0x1FFFFFu), buf + 0x800, tsize);
     free(buf);
 
-    /* Ensure the low-window assumption holds so 32-bit pointer relocations inside Ps1_Ram stay exact. */
-    if ((uintptr_t)Ps1_Ram >= 0x80000000ULL || (uintptr_t)g_sio_mmio >= 0x80000000ULL ||
-        (uintptr_t)&g_sio_word_mmio >= 0x80000000ULL || (uintptr_t)g_irq_mmio >= 0x80000000ULL) {
-        fprintf(stderr, "[host] FATAL: Ps1_Ram=%p or MMIO dummy is above 2 GB\n", (void *)Ps1_Ram);
+    /* Ensure the low-window assumption holds so 32-bit pointer relocations and 24-bit OT links stay exact. */
+    if ((uintptr_t)Ps1_Ram >= 0x80000000ULL || (uintptr_t)Ps1_Heap >= 0x80000000ULL ||
+        (uintptr_t)g_sio_mmio >= 0x80000000ULL || (uintptr_t)&g_sio_word_mmio >= 0x80000000ULL ||
+        (uintptr_t)g_irq_mmio >= 0x80000000ULL) {
+        fprintf(stderr, "[host] FATAL: Ps1_Ram=%p / Ps1_Heap=%p or MMIO dummy is above 2 GB\n",
+                (void *)Ps1_Ram, (void *)Ps1_Heap);
         return -1;
+    }
+    {
+        uintptr_t ot_win = (uintptr_t)Ps1_Ram & ~(uintptr_t)0xFFFFFFULL;
+        if ((((uintptr_t)Ps1_Ram + PS1_RAM_SIZE - 1u) & ~(uintptr_t)0xFFFFFFULL) != ot_win ||
+            ((uintptr_t)Ps1_Heap & ~(uintptr_t)0xFFFFFFULL) != ot_win ||
+            (((uintptr_t)Ps1_Heap + PS1_HEAP_SIZE - 1u) & ~(uintptr_t)0xFFFFFFULL) != ot_win) {
+            fprintf(stderr, "[host] FATAL: Ps1_Ram=%p and Ps1_Heap=%p do not share one 16 MB OT window\n",
+                    (void *)Ps1_Ram, (void *)Ps1_Heap);
+            return -1;
+        }
     }
 
     /* Relocate known PS1 RAM pointer words inside main's .rodata / .sdata.
@@ -240,6 +256,8 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
             assets_dir = argv[++i];
+        } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
+            Host_CardSetDir(argv[++i]);
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--movies") == 0) {
@@ -260,7 +278,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--no-window] [--movies] [--press V:BTN:L] [--fast] [--split-pads] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
@@ -294,6 +312,7 @@ int main(int argc, char **argv) {
         }
         Host_InputInit(split_pads);
     }
+    Host_AudioOpen(g_no_window);
     if (!g_no_window) {
         g_window = SDL_CreateWindow("Armored Core PC", 960, 720, SDL_WINDOW_RESIZABLE);
         if (g_window) {
