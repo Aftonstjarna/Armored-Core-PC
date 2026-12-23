@@ -32,7 +32,7 @@ static void ac1_eval_nest_achievements(int in_nest) {
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
                       hidden, parts, func_800867C4(), final_cleared,
-                      D_80039D20 != 0, in_nest);
+                      (int)D_80039D20, in_nest);
 }
 #endif
 

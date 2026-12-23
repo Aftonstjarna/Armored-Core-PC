@@ -36,13 +36,14 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "credits_500k",     "Corporate Favorite", "Hold 500,000 C or more" },
     { "in_the_red",       "Drowning in Debt",   "Drop to -50,000 C or lower" },
     { "human_plus",       "Human Plus",         "Awaken Human Plus enhancements" },
+    { "human_plus_max",   "Full Human Plus",    "Reach max Human Plus (level 6)" },
     { "untouchable",      "Untouchable",        "Clear a mission with 95%+ AP" },
     { "blade_master",     "Blade Master",       "Clear a mission using 0 ammo" },
     { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
 };
 
-#define AC_ACH_VS_IDX 24
+#define AC_ACH_VS_IDX 25
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -322,8 +323,9 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(credits >= 100000, 17);
     CHECK_ACH(credits >= 500000, 18);
     CHECK_ACH(credits <= -50000, 19);
-    CHECK_ACH(human_plus, 20);
-    CHECK_ACH(final_cleared, 23);
+    CHECK_ACH(human_plus >= 1, 20);
+    CHECK_ACH(human_plus >= 6, 21);
+    CHECK_ACH(final_cleared, 24);
 
 #undef CHECK_ACH
 
@@ -344,13 +346,13 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
 void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent) {
     Host_AchUnlock(1);
     if (max_hp > 0 && hp * 100 >= max_hp * 95) {
-        Host_AchUnlock(21);
-    }
-    if (ammo_spent == 0) {
         Host_AchUnlock(22);
     }
-    if (mission_id == 0x30 || mission_id == 0x31) {
+    if (ammo_spent == 0) {
         Host_AchUnlock(23);
+    }
+    if (mission_id == 0x30 || mission_id == 0x31) {
+        Host_AchUnlock(24);
     }
 }
 
