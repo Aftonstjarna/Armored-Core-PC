@@ -79,6 +79,31 @@ static void ac_fill(const char *code, int kind, int run, int level) {
     }
 }
 
+/* Indexed by the next 8 bits for STR version 3 DC difference codes. */
+typedef struct {
+    unsigned char clen, dlen;
+} DcLutEntry;
+
+static DcLutEntry dc_luma_lut[256];
+static DcLutEntry dc_chroma_lut[256];
+
+static void dc_fill(DcLutEntry *lut, const char *code, int dlen) {
+    int clen = (int)strlen(code);
+    unsigned int prefix = 0;
+    unsigned int i, n;
+    int b;
+
+    for (b = 0; b < clen; b++) {
+        prefix = prefix << 1 | (unsigned int)(code[b] - '0');
+    }
+    n = 1u << (8 - clen);
+    for (i = 0; i < n; i++) {
+        unsigned int k = prefix << (8 - clen) | i;
+        lut[k].clen = (unsigned char)clen;
+        lut[k].dlen = (unsigned char)dlen;
+    }
+}
+
 static void ac_init(void) {
     size_t i;
 
@@ -87,6 +112,28 @@ static void ac_init(void) {
     }
     ac_fill("10", AC_EOB, 0, 0);
     ac_fill("000001", AC_ESCAPE, 0, 0);
+
+    /* PS1 STR v3 DC difference tables (JPEG-style luminance and chrominance Huffman prefixes). */
+    dc_fill(dc_luma_lut, "00", 1);
+    dc_fill(dc_luma_lut, "01", 2);
+    dc_fill(dc_luma_lut, "100", 0);
+    dc_fill(dc_luma_lut, "101", 3);
+    dc_fill(dc_luma_lut, "110", 4);
+    dc_fill(dc_luma_lut, "1110", 5);
+    dc_fill(dc_luma_lut, "11110", 6);
+    dc_fill(dc_luma_lut, "111110", 7);
+    dc_fill(dc_luma_lut, "1111110", 8);
+
+    dc_fill(dc_chroma_lut, "00", 0);
+    dc_fill(dc_chroma_lut, "01", 1);
+    dc_fill(dc_chroma_lut, "10", 2);
+    dc_fill(dc_chroma_lut, "110", 3);
+    dc_fill(dc_chroma_lut, "1110", 4);
+    dc_fill(dc_chroma_lut, "11110", 5);
+    dc_fill(dc_chroma_lut, "111110", 6);
+    dc_fill(dc_chroma_lut, "1111110", 7);
+    dc_fill(dc_chroma_lut, "11111110", 8);
+
     ac_ready = 1;
 }
 
@@ -127,22 +174,60 @@ int Mdec_Vlc(const uint8_t *bs, uint32_t *out, int out_words) {
     unsigned int version = bs[6] | bs[7] << 8;
     uint16_t *o = (uint16_t *)(out + 1);
     unsigned int want = words * 2, n = 0;
+    int block = (version >= 3) ? 1 : 0;
+    int dc_cr = 0, dc_cb = 0, dc_y = 0;
     Bits b = { bs + 8, 0, 0 };
 
     out[0] = 0x38000000;
     if (!ac_ready) {
         ac_init();
     }
-    if (magic != 0x3800 || (version != 1 && version != 2) || q > 63 || (int)words + 1 > out_words) {
+    if (magic != 0x3800 || (version != 1 && version != 2 && version != 3) || q > 63 ||
+        (int)words + 1 > out_words) {
         return -1;
     }
     while (n < want) {
-        int dc = (int)bits_get(&b, 10);
+        int dc;
 
-        if (dc == 0x1FF) {
-            break; /* end of frame */
+        if (version >= 3) {
+            const DcLutEntry *lut;
+            unsigned int top8;
+            int clen, dlen, diff = 0;
+
+            if ((bits_peek16(&b) >> 6) == 0x3FF) {
+                break; /* end of frame (VLC_END_V3) */
+            }
+            lut = (block <= 2) ? dc_chroma_lut : dc_luma_lut;
+            top8 = bits_peek16(&b) >> 8;
+            clen = lut[top8].clen;
+            dlen = lut[top8].dlen;
+            if (clen == 0) {
+                return -1;
+            }
+            bits_get(&b, clen);
+            if (dlen > 0) {
+                unsigned int raw = bits_get(&b, dlen);
+                diff = (raw < (1u << (dlen - 1))) ? (int)raw - ((1 << dlen) - 1) : (int)raw;
+            }
+            if (block == 1) {
+                dc_cr += diff;
+                dc = dc_cr;
+            } else if (block == 2) {
+                dc_cb += diff;
+                dc = dc_cb;
+            } else {
+                dc_y += diff;
+                dc = dc_y;
+            }
+            o[n++] = (uint16_t)(q << 10 | (((unsigned int)(dc << 2)) & 0x3FFu));
+            block = (block == 6) ? 1 : block + 1;
+        } else {
+            dc = (int)bits_get(&b, 10);
+            if (dc == 0x1FF) {
+                break; /* end of frame */
+            }
+            o[n++] = (uint16_t)(q << 10 | (unsigned int)dc);
         }
-        o[n++] = (uint16_t)(q << 10 | (unsigned int)dc);
         for (;;) {
             unsigned int k = bits_peek16(&b);
             int run, level;
