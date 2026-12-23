@@ -51,6 +51,7 @@ AcConfig *Host_Config(void);
 void Host_ConfigDefaults(AcConfig *c);
 int Host_ConfigLoad(void);
 int Host_ConfigSave(void);
+int Host_ConfigNeedsWrite(void);
 void Host_ConfigApply(void);
 
 #endif /* HOST_CONFIG_H */

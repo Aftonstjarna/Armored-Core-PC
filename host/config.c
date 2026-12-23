@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,58 @@
 
 static AcConfig g_cfg;
 static int g_cfg_init;
+static int g_needs_write;
+
+enum {
+    CFG_KEY_PORTABLE = 0,
+    CFG_KEY_SCALE,
+    CFG_KEY_WIDE,
+    CFG_KEY_PGXP,
+    CFG_KEY_SHARPEN,
+    CFG_KEY_SCANLINES,
+    CFG_KEY_SMOOTH_60FPS,
+    CFG_KEY_LOCK_30FPS,
+    CFG_KEY_FULLSCREEN,
+    CFG_KEY_VSYNC,
+    CFG_KEY_SKIP_FMVS,
+    CFG_KEY_CUSTOM_CUTSCENES,
+    CFG_KEY_CUTSCENES_DIR,
+    CFG_KEY_CAMERA_STEP,
+    CFG_KEY_DEADZONE_PCT,
+    CFG_KEY_ANALOG_CURVE,
+    CFG_KEY_MASTER_VOLUME,
+    CFG_KEY_CUSTOM_MUSIC,
+    CFG_KEY_MUSIC_VOLUME,
+    CFG_KEY_MUSIC_SHUFFLE,
+    CFG_KEY_MUSIC_LOOP,
+    CFG_KEY_MUSIC_DIR,
+    CFG_KEY_CHEATS_ENABLED,
+    CFG_KEY_CHEAT_CREDITS,
+    CFG_KEY_CHEAT_ARMOR,
+    CFG_KEY_CHEAT_ENERGY,
+    CFG_KEY_CHEAT_AMMO,
+    CFG_KEY_CHEAT_PARTS,
+    CFG_KEY_CHEAT_PLUS,
+    CFG_KEY_CHEAT_TIME,
+    CFG_KEY_CHEAT_WEAK,
+    CFG_KEY_LAN_PORT,
+    CFG_KEY_LAN_HOST_IP,
+    CFG_KEY_COUNT
+};
+
+#define CFG_ALL_KEYS_MASK ((1ULL << CFG_KEY_COUNT) - 1ULL)
+
+static void set_cheat_bit(AcConfig *c, unsigned int bit, int on) {
+    if (on) {
+        c->cheat_flags |= bit;
+    } else {
+        c->cheat_flags &= ~bit;
+    }
+}
+
+int Host_ConfigNeedsWrite(void) {
+    return g_needs_write;
+}
 
 static int clamp_int(int v, int lo, int hi) {
     if (v < lo) return lo;
@@ -81,11 +134,13 @@ int Host_ConfigLoad(void) {
     char path[1200];
     char line[1024];
     FILE *fp;
+    uint64_t seen = 0;
 
     Host_ConfigDefaults(c);
     config_path(path, sizeof(path));
     fp = fopen(path, "r");
     if (!fp) {
+        g_needs_write = 1;
         return 0;
     }
     while (fgets(line, sizeof(line), fp)) {
@@ -108,41 +163,111 @@ int Host_ConfigLoad(void) {
         trim_line(key);
         while (*val == ' ' || *val == '\t') val++;
 
-        if (strcmp(key, "scale") == 0)              c->scale = clamp_int(atoi(val), 1, 8);
-        else if (strcmp(key, "wide") == 0)          c->wide = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "pgxp") == 0)          c->pgxp = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "sharpen") == 0)       c->sharpen = clamp_int(atoi(val), 0, 100);
-        else if (strcmp(key, "scanlines") == 0)     c->scanlines = clamp_int(atoi(val), 0, 3);
-        else if (strcmp(key, "lock_30fps") == 0)    c->lock_30fps = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "smooth_60fps") == 0)  c->smooth_60fps = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "fullscreen") == 0)    c->fullscreen = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "vsync") == 0)         c->vsync = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "skip_fmvs") == 0)     c->skip_fmvs = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "custom_cutscenes") == 0) c->custom_cutscenes = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "cutscenes_dir") == 0) {
+        if (strcmp(key, "portable") == 0) {
+            seen |= 1ULL << CFG_KEY_PORTABLE;
+        } else if (strcmp(key, "scale") == 0) {
+            c->scale = clamp_int(atoi(val), 1, 8);
+            seen |= 1ULL << CFG_KEY_SCALE;
+        } else if (strcmp(key, "wide") == 0) {
+            c->wide = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_WIDE;
+        } else if (strcmp(key, "pgxp") == 0) {
+            c->pgxp = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_PGXP;
+        } else if (strcmp(key, "sharpen") == 0) {
+            c->sharpen = clamp_int(atoi(val), 0, 100);
+            seen |= 1ULL << CFG_KEY_SHARPEN;
+        } else if (strcmp(key, "scanlines") == 0) {
+            c->scanlines = clamp_int(atoi(val), 0, 3);
+            seen |= 1ULL << CFG_KEY_SCANLINES;
+        } else if (strcmp(key, "smooth_60fps") == 0) {
+            c->smooth_60fps = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_SMOOTH_60FPS;
+        } else if (strcmp(key, "lock_30fps") == 0) {
+            c->lock_30fps = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_LOCK_30FPS;
+        } else if (strcmp(key, "fullscreen") == 0) {
+            c->fullscreen = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_FULLSCREEN;
+        } else if (strcmp(key, "vsync") == 0) {
+            c->vsync = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_VSYNC;
+        } else if (strcmp(key, "skip_fmvs") == 0) {
+            c->skip_fmvs = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_SKIP_FMVS;
+        } else if (strcmp(key, "custom_cutscenes") == 0) {
+            c->custom_cutscenes = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_CUSTOM_CUTSCENES;
+        } else if (strcmp(key, "cutscenes_dir") == 0) {
             snprintf(c->cutscenes_dir, sizeof(c->cutscenes_dir), "%s", val);
-        }
-        else if (strcmp(key, "camera_step") == 0)   c->camera_step = clamp_int(atoi(val), 0, 4);
-        else if (strcmp(key, "deadzone_pct") == 0)  c->deadzone_pct = clamp_int(atoi(val), 0, 50);
-        else if (strcmp(key, "analog_curve") == 0)  c->analog_curve = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "master_volume") == 0) c->master_volume = clamp_int(atoi(val), 0, 100);
-        else if (strcmp(key, "custom_music") == 0)  c->custom_music = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "music_volume") == 0)  c->music_volume = clamp_int(atoi(val), 0, 100);
-        else if (strcmp(key, "music_shuffle") == 0) c->music_shuffle = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "music_loop") == 0)    c->music_loop = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "music_dir") == 0) {
+            seen |= 1ULL << CFG_KEY_CUTSCENES_DIR;
+        } else if (strcmp(key, "camera_step") == 0) {
+            c->camera_step = clamp_int(atoi(val), 0, 4);
+            seen |= 1ULL << CFG_KEY_CAMERA_STEP;
+        } else if (strcmp(key, "deadzone_pct") == 0) {
+            c->deadzone_pct = clamp_int(atoi(val), 0, 50);
+            seen |= 1ULL << CFG_KEY_DEADZONE_PCT;
+        } else if (strcmp(key, "analog_curve") == 0) {
+            c->analog_curve = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_ANALOG_CURVE;
+        } else if (strcmp(key, "master_volume") == 0) {
+            c->master_volume = clamp_int(atoi(val), 0, 100);
+            seen |= 1ULL << CFG_KEY_MASTER_VOLUME;
+        } else if (strcmp(key, "custom_music") == 0) {
+            c->custom_music = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_CUSTOM_MUSIC;
+        } else if (strcmp(key, "music_volume") == 0) {
+            c->music_volume = clamp_int(atoi(val), 0, 100);
+            seen |= 1ULL << CFG_KEY_MUSIC_VOLUME;
+        } else if (strcmp(key, "music_shuffle") == 0) {
+            c->music_shuffle = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_MUSIC_SHUFFLE;
+        } else if (strcmp(key, "music_loop") == 0) {
+            c->music_loop = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_MUSIC_LOOP;
+        } else if (strcmp(key, "music_dir") == 0) {
             snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
-        }
-        else if (strcmp(key, "cheats_enabled") == 0) c->cheats_enabled = clamp_int(atoi(val), 0, 1);
-        else if (strcmp(key, "cheat_flags") == 0)   c->cheat_flags = (unsigned int)strtoul(val, NULL, 0);
-        else if (strcmp(key, "lan_port") == 0) {
+            seen |= 1ULL << CFG_KEY_MUSIC_DIR;
+        } else if (strcmp(key, "cheats_enabled") == 0) {
+            c->cheats_enabled = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_CHEATS_ENABLED;
+        } else if (strcmp(key, "cheat_flags") == 0) {
+            c->cheat_flags = (unsigned int)strtoul(val, NULL, 0);
+        } else if (strcmp(key, "cheat_max_credits") == 0) {
+            set_cheat_bit(c, AC_CHEAT_CREDITS, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_CREDITS;
+        } else if (strcmp(key, "cheat_infinite_ap") == 0) {
+            set_cheat_bit(c, AC_CHEAT_ARMOR, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_ARMOR;
+        } else if (strcmp(key, "cheat_infinite_energy") == 0) {
+            set_cheat_bit(c, AC_CHEAT_ENERGY, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_ENERGY;
+        } else if (strcmp(key, "cheat_infinite_ammo") == 0) {
+            set_cheat_bit(c, AC_CHEAT_AMMO, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_AMMO;
+        } else if (strcmp(key, "cheat_unlock_all_parts") == 0) {
+            set_cheat_bit(c, AC_CHEAT_PARTS, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_PARTS;
+        } else if (strcmp(key, "cheat_human_plus") == 0) {
+            set_cheat_bit(c, AC_CHEAT_PLUS, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_PLUS;
+        } else if (strcmp(key, "cheat_unlimited_time") == 0) {
+            set_cheat_bit(c, AC_CHEAT_TIME, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_TIME;
+        } else if (strcmp(key, "cheat_weak_enemies") == 0) {
+            set_cheat_bit(c, AC_CHEAT_WEAK, atoi(val) != 0);
+            seen |= 1ULL << CFG_KEY_CHEAT_WEAK;
+        } else if (strcmp(key, "lan_port") == 0) {
             int p = atoi(val);
             c->lan_port = (p > 0 && p <= 65535) ? p : HOST_SIO_DEFAULT_PORT;
+            seen |= 1ULL << CFG_KEY_LAN_PORT;
         } else if (strcmp(key, "lan_host_ip") == 0) {
             snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", val[0] ? val : "127.0.0.1");
+            seen |= 1ULL << CFG_KEY_LAN_HOST_IP;
         }
     }
     fclose(fp);
+    g_needs_write = ((seen & CFG_ALL_KEYS_MASK) != CFG_ALL_KEYS_MASK);
     printf("[config] loaded %s (scale=%d wide=%d pgxp=%d cam=%d dz=%d)\n",
            path, c->scale, c->wide, c->pgxp, c->camera_step, c->deadzone_pct);
     fflush(stdout);
@@ -160,32 +285,78 @@ int Host_ConfigSave(void) {
         return -1;
     }
     fprintf(fp, "# Armored Core PC settings\n");
+    fprintf(fp, "\n[System]\n");
+    fprintf(fp, "# Store settings, achievements, and saves next to the binary\n");
+    fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
+
+    fprintf(fp, "\n[Display]\n");
+    fprintf(fp, "# Resolution scale (1, 2, 3, 4, 6, 8)\n");
     fprintf(fp, "scale=%d\n", clamp_int(c->scale, 1, 8));
+    fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9\n");
     fprintf(fp, "wide=%d\n", c->wide ? 1 : 0);
+    fprintf(fp, "# PGXP geometry precision (0/1)\n");
     fprintf(fp, "pgxp=%d\n", c->pgxp ? 1 : 0);
+    fprintf(fp, "# Sharpening (0..100)\n");
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
+    fprintf(fp, "# Scanlines: 0 = Off, 1 = Light, 2 = Medium, 3 = Strong\n");
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
-    fprintf(fp, "lock_30fps=%d\n", c->lock_30fps ? 1 : 0);
+    fprintf(fp, "# 60 FPS transform interpolation (0/1)\n");
     fprintf(fp, "smooth_60fps=%d\n", c->smooth_60fps ? 1 : 0);
+    fprintf(fp, "# Lock output to 30 FPS when smooth_60fps is 0 (0/1)\n");
+    fprintf(fp, "lock_30fps=%d\n", c->lock_30fps ? 1 : 0);
+    fprintf(fp, "# Fullscreen window (0/1)\n");
     fprintf(fp, "fullscreen=%d\n", c->fullscreen ? 1 : 0);
+    fprintf(fp, "# VSync (0/1)\n");
     fprintf(fp, "vsync=%d\n", c->vsync ? 1 : 0);
+    fprintf(fp, "# Skip FMVs (0/1)\n");
     fprintf(fp, "skip_fmvs=%d\n", c->skip_fmvs ? 1 : 0);
+    fprintf(fp, "# Load replacement cutscenes from cutscenes_dir or companion cutscenes/ (0/1)\n");
     fprintf(fp, "custom_cutscenes=%d\n", c->custom_cutscenes ? 1 : 0);
+    fprintf(fp, "# Optional override folder for custom cutscenes (empty = companion cutscenes/)\n");
     fprintf(fp, "cutscenes_dir=%s\n", c->cutscenes_dir);
+    fprintf(fp, "# Chase camera distance step: 0 = 100%%, 1 = 125%%, 2 = 150%%, 3 = 175%%, 4 = 200%%\n");
     fprintf(fp, "camera_step=%d\n", clamp_int(c->camera_step, 0, 4));
+
+    fprintf(fp, "\n[Controls]\n");
+    fprintf(fp, "# Stick deadzone percent (0..50)\n");
     fprintf(fp, "deadzone_pct=%d\n", clamp_int(c->deadzone_pct, 0, 50));
+    fprintf(fp, "# Analog response curve: 0 = Linear, 1 = Blended quadratic\n");
     fprintf(fp, "analog_curve=%d\n", c->analog_curve ? 1 : 0);
+
+    fprintf(fp, "\n[Audio]\n");
+    fprintf(fp, "# Master volume (0..100)\n");
     fprintf(fp, "master_volume=%d\n", clamp_int(c->master_volume, 0, 100));
+    fprintf(fp, "# Load replacement music from music_dir or companion music/ (0/1)\n");
     fprintf(fp, "custom_music=%d\n", c->custom_music ? 1 : 0);
+    fprintf(fp, "# Custom music volume (0..100)\n");
     fprintf(fp, "music_volume=%d\n", clamp_int(c->music_volume, 0, 100));
+    fprintf(fp, "# Shuffle multi-track music pools (0/1)\n");
     fprintf(fp, "music_shuffle=%d\n", c->music_shuffle ? 1 : 0);
+    fprintf(fp, "# Loop custom music tracks (0/1)\n");
     fprintf(fp, "music_loop=%d\n", c->music_loop ? 1 : 0);
+    fprintf(fp, "# Optional override folder for custom music (empty = companion music/)\n");
     fprintf(fp, "music_dir=%s\n", c->music_dir);
+
+    fprintf(fp, "\n[Cheats]\n");
+    fprintf(fp, "# Single-player cheats master toggle, disabled in VS/LAN (0/1)\n");
     fprintf(fp, "cheats_enabled=%d\n", c->cheats_enabled ? 1 : 0);
-    fprintf(fp, "cheat_flags=0x%X\n", c->cheat_flags);
+    fprintf(fp, "cheat_max_credits=%d\n", (c->cheat_flags & AC_CHEAT_CREDITS) ? 1 : 0);
+    fprintf(fp, "cheat_infinite_ap=%d\n", (c->cheat_flags & AC_CHEAT_ARMOR) ? 1 : 0);
+    fprintf(fp, "cheat_infinite_energy=%d\n", (c->cheat_flags & AC_CHEAT_ENERGY) ? 1 : 0);
+    fprintf(fp, "cheat_infinite_ammo=%d\n", (c->cheat_flags & AC_CHEAT_AMMO) ? 1 : 0);
+    fprintf(fp, "cheat_unlock_all_parts=%d\n", (c->cheat_flags & AC_CHEAT_PARTS) ? 1 : 0);
+    fprintf(fp, "cheat_human_plus=%d\n", (c->cheat_flags & AC_CHEAT_PLUS) ? 1 : 0);
+    fprintf(fp, "cheat_unlimited_time=%d\n", (c->cheat_flags & AC_CHEAT_TIME) ? 1 : 0);
+    fprintf(fp, "cheat_weak_enemies=%d\n", (c->cheat_flags & AC_CHEAT_WEAK) ? 1 : 0);
+
+    fprintf(fp, "\n[LinkVS]\n");
+    fprintf(fp, "# Default TCP port for LAN VS (1..65535)\n");
     fprintf(fp, "lan_port=%d\n", (c->lan_port > 0 && c->lan_port <= 65535) ? c->lan_port : HOST_SIO_DEFAULT_PORT);
+    fprintf(fp, "# Default host IP address for joining LAN VS\n");
     fprintf(fp, "lan_host_ip=%s\n", c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1");
+
     fclose(fp);
+    g_needs_write = 0;
     return 0;
 }
 

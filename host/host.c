@@ -613,13 +613,15 @@ int main(int argc, char **argv) {
     init_exe_dir(argc > 0 ? argv[0] : NULL);
     exe_dir = Host_ExeDir();
 
-    /* First pass: pick up --save-dir and --portable before loading settings.ini. */
+    /* First pass: pick up --save-dir, --portable, and --no-window before loading settings.ini. */
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
             has_save_dir = 1;
         } else if (strcmp(argv[i], "--portable") == 0) {
             force_portable = 1;
+        } else if (strcmp(argv[i], "--no-window") == 0) {
+            g_no_window = 1;
         }
     }
     snprintf(portable_marker, sizeof(portable_marker), "%sportable.txt", exe_dir);
@@ -636,6 +638,9 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
     Host_ConfigLoad();
+    if (!g_no_window && Host_ConfigNeedsWrite()) {
+        Host_ConfigSave();
+    }
     cfg = Host_Config();
 
     for (i = 1; i < argc; i++) {
