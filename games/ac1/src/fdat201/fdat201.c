@@ -26373,6 +26373,10 @@ void func_8009B3D8(Obj8004DEB0 *arg0) {
     } while (i < 0x1FE);
 }
 
+#ifdef AC_NATIVE
+static u8 s_title_opts_touched = 0;
+#endif
+
 /* The overlay's main: sets up the screen (two full-screen environments, the HUD buffers through func_8009A83C, the ten
    object matrices at 0xE00 deep), the tasks and the pad, then starts the right screen: the link (D_80039CAB), the
    garage's model view (D_80039CAD, its VRAM blocks moved), back from a mission (the result, the credits held within
@@ -26435,7 +26439,13 @@ void func_8009B414(void) {
         D_80039CA9 = 1;
     }
     if (D_80039CAB == 0 && D_80039CAD == 0 && D_80039CA9 != 0) {
+#ifdef AC_NATIVE
+        if (!s_title_opts_touched) {
+            func_800AE7A4();
+        }
+#else
         func_800AE7A4();
+#endif
     }
     func_800AE838();
     if (D_80039CAA == 0) {
@@ -28295,7 +28305,6 @@ void func_800A2D04(void) {
 
 #ifdef AC_NATIVE
 static Obj80056EF4 *s_title_opt_lbl = NULL;
-static u8 s_title_opts_touched = 0;
 static u8 s_title_return_to_opt = 0;
 
 static void ac1_title_option_return(Obj8004DEB0 *arg0) {
@@ -29194,7 +29203,13 @@ void func_800A4F44(void) {
     func_80051450(4, 6);
     func_8005CC48();
     if (D_80039CAD == 0) {
+#ifdef AC_NATIVE
+        if (!s_title_opts_touched) {
+            func_800AE7A4();
+        }
+#else
         func_800AE7A4();
+#endif
         func_800AE838();
         func_8005B2CC();
         func_8005AE8C();
@@ -30504,7 +30519,13 @@ void func_800A89C0(Obj8004DEB0 *arg0) {
         if (D_80039CAB == 0) {
             func_8005AE8C();
             D_80039CA0 = 0;
+#ifdef AC_NATIVE
+            if (!s_title_opts_touched) {
+                func_800AE7A4();
+            }
+#else
             func_800AE7A4();
+#endif
             func_8005B2CC();
             p = D_80048538_2;
             q = p + 1;
