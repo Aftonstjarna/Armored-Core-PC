@@ -8630,12 +8630,26 @@ void func_80066454(DrawEnv201 *env) {
 
     kind = env->unk10[0];
     s = (u8 *)env->desc;
+#ifdef AC_NATIVE
+    adv = (kind == 16 || kind == 17) ? 8 : kind;
+#else
     adv = kind == 16 ? 8 : kind;
+#endif
     x = env->x;
     y = env->y;
     while ((c = *s) != 0) {
+#ifdef AC_NATIVE
+        if (kind == 17 && c == ' ') {
+            s++;
+            x += 3;
+            continue;
+        }
+#endif
         u = ((c - 0x20) & 0x1F) * 8;
         switch (kind) {
+#ifdef AC_NATIVE
+        case 17:
+#endif
         case 16:
             v = ((c - 0x20) / 32) * 16;
             h = 16;
@@ -33387,8 +33401,13 @@ void func_800B0598(Obj8004DEB0 *arg0) {
         D_8017F508[1] = (DrawEnv201 *)func_8005D80C(3, "GO BACK", 0x10, 0x8, 0x20, 8);
         D_8017F508[2] = (DrawEnv201 *)func_8005D80C(3, "TURN LEFT", 0x10, 0x8, 0x30, 8);
         D_8017F508[3] = (DrawEnv201 *)func_8005D80C(3, "TURN RIGHT", 0x10, 0x8, 0x40, 8);
+#ifdef AC_NATIVE
+        D_8017F508[4] = (DrawEnv201 *)func_8005D80C(3, "ANALOG STRAFE L", 17, 0x8, 0x50, 8);
+        D_8017F508[5] = (DrawEnv201 *)func_8005D80C(3, "ANALOG STRAFE R", 17, 0x8, 0x60, 8);
+#else
         D_8017F508[4] = (DrawEnv201 *)func_8005D80C(3, "MOVE LEFT", 0x10, 0x8, 0x50, 8);
         D_8017F508[5] = (DrawEnv201 *)func_8005D80C(3, "MOVE RIGHT", 0x10, 0x8, 0x60, 8);
+#endif
         D_8017F508[6] = (DrawEnv201 *)func_8005D80C(3, "LOOK UP", 0x10, 0x8, 0x70, 8);
         D_8017F508[7] = (DrawEnv201 *)func_8005D80C(3, "LOOK DOWN", 0x10, 0x8, 0x80, 8);
         D_8017F508[8] = (DrawEnv201 *)func_8005D80C(3, "ACTION/SWORD", 0x10, 0x98, 0x10, 8);
@@ -33396,8 +33415,8 @@ void func_800B0598(Obj8004DEB0 *arg0) {
         D_8017F508[10] = (DrawEnv201 *)func_8005D80C(3, "CHANGE WEAPON", 0x10, 0x98, 0x30, 8);
         D_8017F508[11] = (DrawEnv201 *)func_8005D80C(3, "FIRE WEAPON", 0x10, 0x98, 0x40, 8);
 #ifdef AC_NATIVE
-        s_alt_label[0] = (DrawEnv201 *)func_8005D80C(3, "MOVE LEFT 2", 0x10, 0x98, 0x50, 8);
-        s_alt_label[1] = (DrawEnv201 *)func_8005D80C(3, "MOVE RIGHT 2", 0x10, 0x98, 0x60, 8);
+        s_alt_label[0] = (DrawEnv201 *)func_8005D80C(3, "DIGITAL STRAFE L", 17, 0x98, 0x50, 8);
+        s_alt_label[1] = (DrawEnv201 *)func_8005D80C(3, "DIGITAL STRAFE R", 17, 0x98, 0x60, 8);
 #endif
         func_8005D80C(3, "DEFAULT", 0x10, 0x98, 0x70, 8);
         func_8005D80C(3, "EXIT", 0x10, 0x98, 0x80, 8);
