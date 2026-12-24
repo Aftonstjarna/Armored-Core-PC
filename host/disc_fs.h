@@ -2,7 +2,7 @@
 #define HOST_DISC_FS_H
 
 /* Extracted-disc backend implementing the Host_Pak* interface used by psyq/libcd.c.
- * Reads files produced by ac-installer (<assets_dir>/disc_index.txt + disc/). */
+ * Reads files produced by the built-in ac1 installer (<assets_dir>/disc_index.txt + disc/). */
 
 int Host_PakOpenDir(const char *assets_dir);
 void Host_PakClose(void);

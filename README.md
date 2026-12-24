@@ -41,15 +41,17 @@ runtime later.
 
 Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352).
 
-Open `ac-installer` (no Python or `chdman` required), pick your disc image (or drag and drop it onto
-the window), choose an output folder if you want somewhere other than `assets/<game>/`, and click
-**Extract**. Use **Verify Only** to check a disc image against the built-in hash-only manifest
-without extracting files.
+Launch `ac1` directly — on a first-time run (when no extracted assets are found), the built-in
+setup window opens automatically (no Python or `chdman` required). Pick your disc image (or drag
+and drop it onto the window) and click **Extract**; files are written into `./assets/ac1/` in the
+same folder as `ac1` (gitignored) and verified against the embedded manifests for *Armored Core*,
+*Project Phantasma*, and *Master of Arena*. Click **Launch Game** when extraction finishes.
 
-Files are extracted into `assets/ac1/` (gitignored) and verified automatically against the embedded
-manifests for *Armored Core*, *Project Phantasma*, and *Master of Arena*. To convert a `.chd`
-image directly into `.cue` and `.bin` files (like `chdman extractcd`), switch to the
-**Extract CHD to CUE/BIN** mode in the GUI or pass `--extract-cd` on the CLI.
+To open the setup tool anytime, pass `--installer`. CLI modes are also built into `ac1`:
+
+- `./ac1 --install "/path/to/Armored Core (USA).chd"` (optional `--out DIR`)
+- `./ac1 --verify-disc "/path/to/Armored Core (USA).chd"`
+- `./ac1 --extract-cd "/path/to/Armored Core (USA).chd"` (converts `.chd` to `.cue`/`.bin`, like `chdman extractcd`; optional `--out DIR|FILE.cue`)
 
 ### Saves, settings, and companion folders
 
@@ -84,31 +86,25 @@ and `Custom` (preserving changes made in Title Screen `Options`).
 
 ### Prerequisites
 
-Linux x86_64 with CMake 3.20+, Ninja, Clang (for `-fms-extensions` / `__ptr32`), and `lld`.
-Python 3 is only needed when building the C game binary from source (end users extracting a disc
-with `ac-installer` do not need Python or `chdman`). Rust/Cargo is needed if building
-`ac-installer` from source. SDL3 is linked statically into the binary; if no SDL3 package is found,
-CMake fetches and builds SDL3 3.4.0 automatically (pass `-DAC_FETCH_SDL3=ON` to force building from
-source, or `-DAC_SDL3_SHARED=ON` to use a shared system SDL3 package). If SDL3 is installed in a
-custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+Linux x86_64 with CMake 3.20+, Ninja, Clang (for `-fms-extensions` / `__ptr32`), `lld`, and
+Rust/Cargo (used automatically by CMake to embed the disc installer into `ac1`; pass
+`-DAC_EMBED_INSTALLER=OFF` to skip Cargo). Python 3 is only needed when building the C game binary
+from source (end users running `ac1` do not need Python or `chdman`). SDL3 is linked statically into
+the binary; if no SDL3 package is found, CMake fetches and builds SDL3 3.4.0 automatically (pass
+`-DAC_FETCH_SDL3=ON` to force building from source, or `-DAC_SDL3_SHARED=ON` to use a shared system
+SDL3 package). If SDL3 is installed in a custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ### Build, test, and run
 
 ```bash
-# Build the self-contained disc installer (GUI + CLI)
-cargo build --release --manifest-path installer/Cargo.toml
+# Run installer unit tests (CMake builds and links libac_installer.a into ac1 automatically)
 cargo test --manifest-path installer/Cargo.toml
 
-# Extract a disc via CLI (omit all arguments to open the GUI)
-./installer/target/release/ac-installer "/path/to/Armored Core (USA).chd"
-# Optional flags: --out DIR  --game <ac1|pp|moa>  --verify-only  --write-manifest PATH  --gui
-
-# Convert a .chd directly to .cue/.bin (like chdman extractcd)
-./installer/target/release/ac-installer --extract-cd "/path/to/Armored Core (USA).chd"
-
-# Build and run the game
+# Build and run the game (pass -DAC_CARGO_OFFLINE=ON for offline Cargo builds, or
+# -DAC_EMBED_INSTALLER=OFF to build without the embedded installer)
 cmake -S . -B build/linux64 -G Ninja
 cmake --build build/linux64
+./build/linux64/ac1 --installer
 ./build/linux64/gte_test
 ./build/linux64/disc_fs_test --assets assets/ac1
 ./build/linux64/pacer_test

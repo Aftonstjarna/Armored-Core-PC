@@ -1,13 +1,9 @@
-mod disc;
-mod extract;
-mod gui;
-mod manifest;
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 
+use ac_installer::{disc, extract, gui};
 use extract::{run_extract, ExtractOptions};
 
 #[derive(Parser, Debug)]

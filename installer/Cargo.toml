@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 license = "CC0-1.0"
 
+[lib]
+name = "ac_installer"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
 [[bin]]
 name = "ac-installer"
 path = "src/main.rs"

@@ -283,13 +283,54 @@ set_source_files_properties(
     games/ac1/src/fdat166/fdat166_relocs.c
     PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h;-include;${CMAKE_SOURCE_DIR}/games/ac1/include/fdat166_rename.h"
 )
+# Embedded Rust disc installer (first-time setup GUI + CLI flags in ac1).
+option(AC_EMBED_INSTALLER "Embed the Rust disc installer into ac1" ON)
+option(AC_CARGO_OFFLINE "Pass --offline to Cargo when building the embedded installer" OFF)
+
+if(AC_EMBED_INSTALLER)
+    find_program(CARGO_EXECUTABLE cargo)
+    if(NOT CARGO_EXECUTABLE)
+        message(FATAL_ERROR "cargo not found (install Rust/Cargo or configure with -DAC_EMBED_INSTALLER=OFF)")
+    endif()
+    set(AC_INSTALLER_LIB ${CMAKE_SOURCE_DIR}/installer/target/release/libac_installer.a)
+    set(AC_CARGO_FLAGS build --release --lib --locked)
+    if(AC_CARGO_OFFLINE)
+        list(APPEND AC_CARGO_FLAGS --offline)
+    endif()
+    list(APPEND AC_CARGO_FLAGS --manifest-path ${CMAKE_SOURCE_DIR}/installer/Cargo.toml)
+    add_custom_command(
+        OUTPUT ${AC_INSTALLER_LIB}
+        COMMAND ${CARGO_EXECUTABLE} ${AC_CARGO_FLAGS}
+        DEPENDS ${CMAKE_SOURCE_DIR}/installer/Cargo.toml
+                ${CMAKE_SOURCE_DIR}/installer/Cargo.lock
+                ${CMAKE_SOURCE_DIR}/installer/src/lib.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/disc.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/extract.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/ffi.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/main.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
+                ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
+                ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
+                ${CMAKE_SOURCE_DIR}/configs/moa/manifest.txt
+        COMMENT "Building embedded Rust disc installer (libac_installer.a)"
+    )
+    add_custom_target(ac_installer_build DEPENDS ${AC_INSTALLER_LIB})
+    target_compile_definitions(ac_host PRIVATE AC_HAVE_INSTALLER)
+endif()
+
 add_dependencies(ac1 ac1_ram_syms)
 target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
 target_compile_options(ac1 PRIVATE
     ${AC_ARCH_FLAGS} -fms-extensions -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-return-mismatch
 )
 target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
-target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)
+if(AC_EMBED_INSTALLER)
+    add_dependencies(ac1 ac_installer_build)
+    target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} pthread dl m)
+else()
+    target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)
+endif()
 target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS} -Wl,-T,${AC1_RAM_SYMS_LD})
 
 # Headless GTE model + AC1 macro test suite.

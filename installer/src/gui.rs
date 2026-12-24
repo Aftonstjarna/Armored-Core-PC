@@ -45,7 +45,22 @@ impl Default for WorkerState {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct GuiConfig {
+    pub default_out_dir: Option<PathBuf>,
+    pub first_run: bool,
+    pub embedded: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiExit {
+    pub launch_game: bool,
+    pub extracted_dir: Option<PathBuf>,
+}
+
 struct InstallerApp {
+    config: GuiConfig,
+    exit_state: Arc<Mutex<GuiExit>>,
     mode: Mode,
     image_path: String,
     out_dir: String,
@@ -54,20 +69,39 @@ struct InstallerApp {
     worker: Arc<Mutex<WorkerState>>,
 }
 
-impl Default for InstallerApp {
-    fn default() -> Self {
+impl InstallerApp {
+    fn new(config: GuiConfig, exit_state: Arc<Mutex<GuiExit>>) -> Self {
+        let initial_out = config
+            .default_out_dir
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(|| default_out_dir("ac1"));
         Self {
+            config,
+            exit_state,
             mode: Mode::InstallAssets,
             image_path: String::new(),
-            out_dir: default_out_dir("ac1").display().to_string(),
+            out_dir: initial_out.display().to_string(),
             out_dir_edited: false,
             detected: None,
             worker: Arc::new(Mutex::new(WorkerState::default())),
         }
     }
-}
 
-impl InstallerApp {
+    fn default_assets_dir_for(&self, game: &str) -> PathBuf {
+        if let Some(ref base) = self.config.default_out_dir {
+            if game == "ac1" {
+                return base.clone();
+            }
+            if let Some(parent) = base.parent() {
+                if !parent.as_os_str().is_empty() {
+                    return parent.join(game);
+                }
+            }
+        }
+        default_out_dir(game)
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         if self.mode == mode {
             return;
@@ -81,7 +115,7 @@ impl InstallerApp {
         }
         if !self.out_dir_edited {
             self.out_dir = match mode {
-                Mode::InstallAssets => default_out_dir("ac1").display().to_string(),
+                Mode::InstallAssets => self.default_assets_dir_for("ac1").display().to_string(),
                 Mode::ExtractChd => String::new(),
             };
         }
@@ -101,7 +135,10 @@ impl InstallerApp {
                 let res = inspect_disc(&path).map(ProbeResult::Assets);
                 if let Ok(ProbeResult::Assets(ref summary)) = res {
                     if !self.out_dir_edited {
-                        self.out_dir = default_out_dir(&summary.game).display().to_string();
+                        self.out_dir = self
+                            .default_assets_dir_for(&summary.game)
+                            .display()
+                            .to_string();
                     }
                 }
                 res
@@ -293,8 +330,13 @@ impl eframe::App for InstallerApp {
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
+                let heading = if self.config.first_run {
+                    "Armored Core — First-Time Setup"
+                } else {
+                    "Armored Core Disc Installer"
+                };
                 ui.heading(
-                    egui::RichText::new("Armored Core Disc Installer")
+                    egui::RichText::new(heading)
                         .size(20.0)
                         .color(text_col),
                 );
@@ -341,6 +383,9 @@ impl eframe::App for InstallerApp {
                 });
                 ui.add_space(8.0);
                 let subtitle = match self.mode {
+                    Mode::InstallAssets if self.config.first_run => {
+                        "No extracted assets found. Select your USA PlayStation disc image (.chd, .cue, or .bin) to extract into assets/ac1/."
+                    }
                     Mode::InstallAssets => {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
@@ -521,7 +566,42 @@ impl eframe::App for InstallerApp {
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
                     ui.horizontal(|ui| {
+                        let launch_dir: Option<PathBuf> = if self.config.embedded && !running && !was_verify_only {
+                            match self.worker.lock().unwrap().result {
+                                Some(Ok(JobOutcome::Assets(ref ok))) if ok.summary.game == "ac1" => {
+                                    ok.out_dir.clone()
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let has_ok = !running && matches!(self.worker.lock().unwrap().result, Some(Ok(_)));
                         let can_run = !running && !self.image_path.trim().is_empty();
+
+                        if let Some(dir) = launch_dir {
+                            let launch_btn = egui::Button::new(
+                                egui::RichText::new("Launch Game").color(text_col),
+                            )
+                            .fill(accent)
+                            .stroke(egui::Stroke::new(1.0_f32, accent_hover))
+                            .min_size(egui::vec2(116.0, 30.0));
+                            if ui.add(launch_btn).clicked() {
+                                if let Ok(mut ex) = self.exit_state.lock() {
+                                    ex.launch_game = true;
+                                    ex.extracted_dir = Some(dir);
+                                }
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            if ui
+                                .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
+                                .clicked()
+                            {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            return;
+                        }
+
                         let primary_label = match self.mode {
                             Mode::InstallAssets => "Extract",
                             Mode::ExtractChd => "Extract CUE/BIN",
@@ -550,7 +630,7 @@ impl eframe::App for InstallerApp {
                                 self.start_job(ctx, true);
                             }
                         }
-                        if !running && matches!(self.worker.lock().unwrap().result, Some(Ok(_))) {
+                        if has_ok {
                             if ui
                                 .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
                                 .clicked()
@@ -564,22 +644,35 @@ impl eframe::App for InstallerApp {
     }
 }
 
-pub fn run_gui() -> Result<(), String> {
+pub fn run_gui_with_config(config: GuiConfig) -> Result<GuiExit, String> {
+    let title = if config.first_run {
+        "Armored Core — First-Time Setup"
+    } else {
+        "Armored Core Disc Installer"
+    };
+    let exit_state = Arc::new(Mutex::new(GuiExit::default()));
+    let exit_clone = Arc::clone(&exit_state);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Armored Core Disc Installer")
-            .with_inner_size([560.0, 385.0])
+            .with_title(title)
+            .with_inner_size([560.0, 395.0])
             .with_min_inner_size([460.0, 330.0]),
         centered: true,
         ..Default::default()
     };
     eframe::run_native(
-        "Armored Core Disc Installer",
+        title,
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             apply_theme(&cc.egui_ctx);
-            Ok(Box::new(InstallerApp::default()))
+            Ok(Box::new(InstallerApp::new(config, exit_clone)))
         }),
     )
-    .map_err(|e| format!("Failed to launch GUI: {e}"))
+    .map_err(|e| format!("Failed to launch GUI: {e}"))?;
+    let out = exit_state.lock().map(|g| g.clone()).unwrap_or_default();
+    Ok(out)
+}
+
+pub fn run_gui() -> Result<(), String> {
+    run_gui_with_config(GuiConfig::default()).map(|_| ())
 }

@@ -16,6 +16,9 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
+#ifdef AC_HAVE_INSTALLER
+#include "host/installer.h"
+#endif
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/pacer.h"
@@ -879,6 +882,12 @@ int main(int argc, char **argv) {
     int has_save_dir = 0;
     int force_portable = 0;
     int assets_explicit = 0;
+    int open_installer = 0;
+    const char *install_image = NULL;
+    const char *verify_image = NULL;
+    const char *extract_chd_image = NULL;
+    const char *installer_out = NULL;
+    char installed_dir[1200];
     AcConfig *cfg;
     int split_pads = 0;
     int i, nfiles;
@@ -927,6 +936,16 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
             assets_dir = argv[++i];
             assets_explicit = 1;
+        } else if (strcmp(argv[i], "--installer") == 0) {
+            open_installer = 1;
+        } else if (strcmp(argv[i], "--install") == 0 && i + 1 < argc) {
+            install_image = argv[++i];
+        } else if (strcmp(argv[i], "--verify-disc") == 0 && i + 1 < argc) {
+            verify_image = argv[++i];
+        } else if (strcmp(argv[i], "--extract-cd") == 0 && i + 1 < argc) {
+            extract_chd_image = argv[++i];
+        } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
+            installer_out = argv[++i];
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
         } else if (strcmp(argv[i], "--portable") == 0) {
@@ -1076,18 +1095,55 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
 
+    snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
     if (!assets_explicit) {
         snprintf(default_assets_idx, sizeof(default_assets_idx), "%s/disc_index.txt", assets_dir);
-        snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
         snprintf(exe_assets_idx, sizeof(exe_assets_idx), "%s/disc_index.txt", exe_assets);
-        if (!file_exists(default_assets_idx) && file_exists(exe_assets_idx)) {
+        if (file_exists(exe_assets_idx)) {
+            assets_dir = exe_assets;
+        } else if (!file_exists(default_assets_idx)) {
             assets_dir = exe_assets;
         }
+    }
+
+    if (install_image || verify_image || extract_chd_image) {
+#ifdef AC_HAVE_INSTALLER
+        if (install_image) {
+            return ac_installer_extract_cli(install_image, installer_out ? installer_out : assets_dir, 0);
+        }
+        if (verify_image) {
+            return ac_installer_extract_cli(verify_image, NULL, 1);
+        }
+        return ac_installer_extract_chd_cli(extract_chd_image, installer_out ? installer_out : (assets_explicit ? assets_dir : NULL));
+#else
+        fprintf(stderr, "[host] built without embedded installer (reconfigure with -DAC_EMBED_INSTALLER=ON)\n");
+        return 1;
+#endif
+    }
+
+    if (open_installer) {
+#ifdef AC_HAVE_INSTALLER
+        int irc;
+        installed_dir[0] = '\0';
+        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0, installed_dir, sizeof(installed_dir));
+        if (irc == AC_INSTALLER_LAUNCH) {
+            if (installed_dir[0]) {
+                assets_dir = installed_dir;
+            }
+        } else if (irc == AC_INSTALLER_CANCELLED) {
+            return 0;
+        } else {
+            return 1;
+        }
+#else
+        fprintf(stderr, "[host] built without embedded installer (reconfigure with -DAC_EMBED_INSTALLER=ON)\n");
+        return 1;
+#endif
     }
 
     Host_CardImportMcds();
@@ -1097,8 +1153,25 @@ int main(int argc, char **argv) {
     }
 
     nfiles = Host_PakOpenDir(assets_dir);
+#ifdef AC_HAVE_INSTALLER
+    if (nfiles <= 0 && !g_no_window) {
+        int irc;
+        installed_dir[0] = '\0';
+        irc = ac_installer_run_gui(assets_dir, 1, installed_dir, sizeof(installed_dir));
+        if (irc == AC_INSTALLER_LAUNCH) {
+            if (installed_dir[0]) {
+                assets_dir = installed_dir;
+            }
+            nfiles = Host_PakOpenDir(assets_dir);
+        } else if (irc == AC_INSTALLER_CANCELLED) {
+            return 0;
+        } else {
+            return 1;
+        }
+    }
+#endif
     if (nfiles <= 0) {
-        fprintf(stderr, "[host] failed to open extracted disc at %s (run ac-installer first)\n", assets_dir);
+        fprintf(stderr, "[host] failed to open extracted disc at %s (run without --no-window for first-time setup, or pass --install <disc>)\n", assets_dir);
         return 1;
     }
     printf("[host] opened %s (%d files)\n", assets_dir, nfiles);
