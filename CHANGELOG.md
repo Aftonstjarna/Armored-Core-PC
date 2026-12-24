@@ -2,6 +2,14 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.1.1] - 2026-12-24
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Windows x86_64 native build:** Added a standalone Windows x86_64 (`ac1.exe`) build with static SDL3 and static C++ runtime (no external DLLs required; pending human testing on Windows hardware).
+- **Soft-reset shortcut:** Added PlayStation-style soft-reset chord (`L1 + L2 + R1 + R2 + Start + Select`) to reboot cleanly back to the Title Screen from gameplay or menus while skipping startup splashes/FMVs once (pending human controller testing).
+
 ## [0.1.0] - 2026-12-24
 
 First public Linux x86_64 release (early release; playtesting ongoing).

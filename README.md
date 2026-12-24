@@ -1,10 +1,10 @@
 # Armored Core PC
 
-Native Linux x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94182` / `SLUS-01323`), running the
+Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94182` / `SLUS-01323`), running the
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.1.0`** (early release — playtesting ongoing).
+Current version: **`v0.1.1`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -14,8 +14,8 @@ Current version: **`v0.1.0`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.1.0-linux-x86_64.tar.gz` from the Releases page and extract it to a folder of
-   your choice.
+1. Download `ac1-v0.1.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.1.1-windows-x86_64.zip` (Windows)
+   from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
 3. Run `ac1` directly (no Python, `chdman`, or Proton required). On Linux and Steam Deck, you can
@@ -82,6 +82,7 @@ assign the second controller to Player 2.
 | L2 / R2 | `1` or `Tab` / `3` or `Left Shift` |
 | Start / Select | `Enter` / `Space` or `Backspace` |
 | Exit prompt | `Esc` |
+| Soft reset (to Title Screen) | Hold `L1 + L2 + R1 + R2 + Start + Select` |
 
 ## Advanced Install
 
