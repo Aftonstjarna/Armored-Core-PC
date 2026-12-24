@@ -63,6 +63,8 @@ typedef struct {
     /* Link VS defaults */
     int lan_port;
     char lan_host_ip[64];
+    int lan_rollback;    /* 0 = TCP lockstep, 1 = UDP rollback (default 1) */
+    int lan_input_delay; /* 0..4 combat ticks (default 0) */
 
     /* Diagnostics */
     int diag_log;       /* 0/1: write ac1.log file (default 0) */

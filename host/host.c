@@ -1000,6 +1000,16 @@ void Host_SubframeFinish(void) {
     host_fire_vblanks(vbs);
 }
 
+void Host_PacerSetNudgeNs(int64_t nudge_ns) {
+    AcPacer_SetNudgeNs(&g_pacer, nudge_ns);
+}
+
+void Host_PumpNetworkTick(void) {
+    pump_events();
+    Host_SioPoll(0);
+    Host_AudioFeed();
+}
+
 void Host_VBlank(void) {
     int use_vsync_60 = 0;
 
@@ -1412,6 +1422,13 @@ int main(int argc, char **argv) {
             if (Host_SioConfigureJoin(argv[++i]) != 0) {
                 return 1;
             }
+        } else if (strcmp(argv[i], "--lan-rollback") == 0) {
+            cfg->lan_rollback = 1;
+        } else if (strcmp(argv[i], "--lan-lockstep") == 0) {
+            cfg->lan_rollback = 0;
+        } else if (strcmp(argv[i], "--lan-delay") == 0 && i + 1 < argc) {
+            int d = atoi(argv[++i]);
+            cfg->lan_input_delay = d < 0 ? 0 : (d > 4 ? 4 : d);
         } else if (strcmp(argv[i], "--vblanks") == 0 && i + 1 < argc) {
             g_max_vblanks = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--shot-dir") == 0 && i + 1 < argc) {
@@ -1419,7 +1436,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-lockstep] [--lan-delay 0..4] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }

@@ -137,6 +137,7 @@ add_library(ac_host STATIC
     host/music.c
     host/overlay.c
     host/pacer.c
+    host/rollback.c
     host/save.c
     host/shot.c
     host/sio_lan.c
@@ -450,3 +451,13 @@ target_compile_options(save_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(save_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(save_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(save_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless rollback state machine test suite.
+add_executable(rollback_test tests/rollback_test.c host/rollback.c)
+target_compile_options(rollback_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(rollback_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(rollback_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+if(WIN32)
+    target_link_libraries(rollback_test PRIVATE ws2_32)
+endif()
+target_link_options(rollback_test PRIVATE ${AC_LOW_LINK_FLAGS})

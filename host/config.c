@@ -59,6 +59,8 @@ enum {
     CFG_KEY_CHEAT_WEAK,
     CFG_KEY_LAN_PORT,
     CFG_KEY_LAN_HOST_IP,
+    CFG_KEY_LAN_ROLLBACK,
+    CFG_KEY_LAN_INPUT_DELAY,
     CFG_KEY_DIAG_LOG,
     CFG_KEY_DIAG_INPUT,
     CFG_KEY_DIAG_COLLISION,
@@ -123,6 +125,8 @@ void Host_ConfigDefaults(AcConfig *c) {
 
     c->lan_port = HOST_SIO_DEFAULT_PORT;
     snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "127.0.0.1");
+    c->lan_rollback = 1;
+    c->lan_input_delay = 0;
 
     c->diag_log = 0;
     c->diag_input = 0;
@@ -311,6 +315,12 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "lan_host_ip") == 0) {
             snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", val[0] ? val : "127.0.0.1");
             seen |= 1ULL << CFG_KEY_LAN_HOST_IP;
+        } else if (strcmp(key, "lan_rollback") == 0) {
+            c->lan_rollback = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_LAN_ROLLBACK;
+        } else if (strcmp(key, "lan_input_delay") == 0) {
+            c->lan_input_delay = clamp_int(atoi(val), 0, 4);
+            seen |= 1ULL << CFG_KEY_LAN_INPUT_DELAY;
         } else if (strcmp(key, "diag_log") == 0) {
             c->diag_log = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_DIAG_LOG;
@@ -427,10 +437,14 @@ int Host_ConfigSave(void) {
     fprintf(fp, "cheat_weak_enemies=%d\n", (c->cheat_flags & AC_CHEAT_WEAK) ? 1 : 0);
 
     fprintf(fp, "\n[LinkVS]\n");
-    fprintf(fp, "# Default TCP port for LAN VS (1..65535)\n");
+    fprintf(fp, "# Default TCP port for LAN VS (1..65535); UDP rollback uses the same port when free\n");
     fprintf(fp, "lan_port=%d\n", (c->lan_port > 0 && c->lan_port <= 65535) ? c->lan_port : HOST_SIO_DEFAULT_PORT);
     fprintf(fp, "# Default host IP address for joining LAN VS\n");
     fprintf(fp, "lan_host_ip=%s\n", c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1");
+    fprintf(fp, "# Netcode mode: 1 = UDP rollback (falls back to TCP lockstep), 0 = TCP lockstep\n");
+    fprintf(fp, "lan_rollback=%d\n", c->lan_rollback ? 1 : 0);
+    fprintf(fp, "# Local input delay in combat ticks for rollback (0..4, ~45 ms each)\n");
+    fprintf(fp, "lan_input_delay=%d\n", clamp_int(c->lan_input_delay, 0, 4));
 
     fprintf(fp, "\n[Diagnostics]\n");
     fprintf(fp, "# Write diagnostic log file ac1.log next to the binary or data dir (0/1)\n");

@@ -1,0 +1,263 @@
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "host/config.h"
+#include "host/host.h"
+#include "host/rollback.h"
+#include "host/sio_lan.h"
+
+/* Minimal stubs so tests/rollback_test.c links host/rollback.c without the full runtime. */
+static AcConfig g_test_cfg;
+static int g_test_desync_logs;
+
+AcConfig *Host_Config(void) { return &g_test_cfg; }
+void Host_Log(const char *fmt, ...) {
+    if (fmt && strstr(fmt, "DESYNC")) {
+        g_test_desync_logs++;
+    }
+}
+void Host_PumpNetworkTick(void) {}
+int Host_SioIsConnected(void) { return 0; }
+int Host_SioGetPort(void) { return HOST_SIO_DEFAULT_PORT; }
+int Host_SioGetPeerIp(char *out, size_t out_sz) {
+    if (out && out_sz > 0) out[0] = '\0';
+    return -1;
+}
+int Host_SioSendRbFrame(uint8_t msg_type, const uint8_t *payload, uint8_t len) {
+    (void)msg_type; (void)payload; (void)len;
+    return -1;
+}
+int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len) {
+    (void)msg_type; (void)out; (void)max_len;
+    return -1;
+}
+
+/* Deterministic toy 2-player combat state for rollback verification. */
+typedef struct {
+    int32_t x[2];
+    int32_t vx[2];
+    int32_t hp[2];
+    uint32_t rng;
+} ToyState;
+
+static void toy_init(ToyState *s) {
+    s->x[0] = 0;
+    s->x[1] = 1000;
+    s->vx[0] = 0;
+    s->vx[1] = 0;
+    s->hp[0] = 5000;
+    s->hp[1] = 5000;
+    s->rng = 1u;
+}
+
+static void toy_step(ToyState *s, uint16_t p0, uint16_t p1) {
+    uint16_t pads[2] = { p0, p1 };
+    int i;
+    s->rng = s->rng * 1103515245u + 12345u;
+    for (i = 0; i < 2; i++) {
+        if (pads[i] & 1u) s->vx[i] += 3;
+        if (pads[i] & 2u) s->vx[i] -= 3;
+        if (pads[i] & 4u) s->hp[1 - i] -= (int32_t)((s->rng >> 16) & 7u) + 1;
+        s->x[i] += s->vx[i];
+        s->vx[i] -= s->vx[i] / 8;
+    }
+}
+
+static uint32_t toy_hash(const ToyState *s) {
+    const uint8_t *b = (const uint8_t *)s;
+    uint32_t h = 2166136261u;
+    size_t i;
+    for (i = 0; i < sizeof(*s); i++) {
+        h ^= b[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static uint32_t xorshift(uint32_t *st) {
+    uint32_t x = *st ? *st : 0x12345678u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x;
+}
+
+typedef struct {
+    int used;
+    int deliver_at;
+    int to_peer;
+    int32_t newest;
+    int32_t ack;
+    int32_t sync_f;
+    uint32_t sync_h;
+    int8_t adv;
+    int count;
+    uint16_t inputs[RB_REDUNDANCY];
+} NetPkt;
+
+#define NET_Q_SIZE 256
+
+static uint16_t gen_input(uint32_t tick, int player) {
+    uint16_t p = 0;
+    if (((tick + (uint32_t)player * 3u) % 7u) < 3u) p |= 1u;
+    if (((tick + (uint32_t)player * 5u) % 11u) < 2u) p |= 2u;
+    if (((tick + (uint32_t)player * 2u) % 5u) == 0u) p |= 4u;
+    return p;
+}
+
+static void run_sim_scenario(const char *name, int total_frames, int delay, int max_rb,
+                             int base_lat, int jitter, int loss_pct, int inject_desync_frame) {
+    AcRollbackCore peers[2];
+    ToyState state[2];
+    ToyState truth;
+    NetPkt netq[NET_Q_SIZE];
+    uint32_t rng = 0xC0DEC0DEu ^ (uint32_t)(base_lat * 31 + loss_pct * 7 + delay * 13);
+    int tick;
+    int finished_all = 0;
+
+    memset(netq, 0, sizeof(netq));
+    g_test_desync_logs = 0;
+    toy_init(&truth);
+    for (int p = 0; p < 2; p++) {
+        assert(AcRollbackCore_Init(&peers[p], sizeof(ToyState), delay, max_rb) == 0);
+        toy_init(&state[p]);
+    }
+
+    for (tick = 0; tick < total_frames * (base_lat + 2) + 80; tick++) {
+        /* Deliver due packets. */
+        for (int i = 0; i < NET_Q_SIZE; i++) {
+            if (netq[i].used && netq[i].deliver_at <= tick) {
+                NetPkt *k = &netq[i];
+                AcRollbackCore_OnRemotePacket(&peers[k->to_peer], k->newest, k->ack,
+                                              k->sync_f, k->sync_h, k->adv,
+                                              k->inputs, k->count);
+                k->used = 0;
+            }
+        }
+
+        for (int p = 0; p < 2; p++) {
+            int32_t rb_from;
+            /* Handle rollbacks. */
+            while ((rb_from = AcRollbackCore_NeedsRollback(&peers[p])) >= 0) {
+                const ToyState *snap = (const ToyState *)AcRollbackCore_GetSnapshot(&peers[p], rb_from);
+                int32_t cur_f = peers[p].current_frame;
+                assert(snap != NULL);
+                state[p] = *snap;
+                for (int32_t rf = rb_from; rf < cur_f; rf++) {
+                    ToyState *ws = (ToyState *)AcRollbackCore_AllocSnapshot(&peers[p], rf);
+                    uint16_t lp = 0, rp = 0;
+                    *ws = state[p];
+                    AcRollbackCore_PrepareResimFrame(&peers[p], rf, &lp, &rp);
+                    if (p == 0) toy_step(&state[p], lp, rp);
+                    else        toy_step(&state[p], rp, lp);
+                    if (inject_desync_frame >= 0 && p == 1 && rf == inject_desync_frame) {
+                        state[p].hp[0] -= 1;
+                    }
+                    AcRollbackCore_RecordHash(&peers[p], rf, toy_hash(&state[p]));
+                }
+                AcRollbackCore_FinishResim(&peers[p], rb_from);
+            }
+
+            /* Advance if under total_frames and within rollback window. */
+            if (peers[p].current_frame < total_frames) {
+                if (!AcRollbackCore_CanAdvance(&peers[p])) {
+                    peers[p].stall_count++;
+                } else {
+                    int32_t f = peers[p].current_frame;
+                    ToyState *ws = (ToyState *)AcRollbackCore_AllocSnapshot(&peers[p], f);
+                    uint16_t raw = gen_input((uint32_t)f, p);
+                    uint16_t lp = 0, rp = 0;
+                    *ws = state[p];
+                    AcRollbackCore_AdvanceInput(&peers[p], raw, &lp, &rp);
+                    if (p == 0) toy_step(&state[p], lp, rp);
+                    else        toy_step(&state[p], rp, lp);
+                    if (inject_desync_frame >= 0 && p == 1 && f == inject_desync_frame) {
+                        state[p].hp[0] -= 1;
+                    }
+                    AcRollbackCore_RecordHash(&peers[p], f, toy_hash(&state[p]));
+                }
+            }
+
+            /* Emit redundant input packet (even while stalled or draining). */
+            if (loss_pct == 0 || (int)(xorshift(&rng) % 100u) >= loss_pct) {
+                for (int i = 0; i < NET_Q_SIZE; i++) {
+                    if (!netq[i].used) {
+                        int d = base_lat;
+                        if (jitter > 0) {
+                            d += (int)(xorshift(&rng) % (uint32_t)(jitter * 2 + 1)) - jitter;
+                            if (d < 0) d = 0;
+                        }
+                        netq[i].used = 1;
+                        netq[i].deliver_at = tick + d;
+                        netq[i].to_peer = 1 - p;
+                        netq[i].count = AcRollbackCore_BuildInputPacket(
+                            &peers[p], &netq[i].newest, &netq[i].ack,
+                            &netq[i].sync_f, &netq[i].sync_h, &netq[i].adv,
+                            netq[i].inputs, RB_REDUNDANCY);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (peers[0].confirmed_frame >= total_frames - 1 &&
+            peers[1].confirmed_frame >= total_frames - 1) {
+            finished_all = 1;
+            break;
+        }
+    }
+
+    assert(finished_all);
+
+    /* Compute ground truth using the exact delayed input streams. */
+    for (int f = 0; f < total_frames; f++) {
+        uint16_t p0 = (f < delay) ? 0u : gen_input((uint32_t)(f - delay), 0);
+        uint16_t p1 = (f < delay) ? 0u : gen_input((uint32_t)(f - delay), 1);
+        toy_step(&truth, p0, p1);
+    }
+
+    if (inject_desync_frame >= 0) {
+        assert(peers[0].desync_count > 0 || peers[1].desync_count > 0);
+        assert(g_test_desync_logs > 0);
+        printf("[PASS] %-28s desync detected (p0=%u@%d p1=%u@%d)\n",
+               name, peers[0].desync_count, peers[0].first_desync_frame,
+               peers[1].desync_count, peers[1].first_desync_frame);
+    } else {
+        assert(memcmp(&state[0], &truth, sizeof(truth)) == 0);
+        assert(memcmp(&state[1], &truth, sizeof(truth)) == 0);
+        assert(peers[0].desync_count == 0);
+        assert(peers[1].desync_count == 0);
+        if (base_lat > 0 || loss_pct > 0) {
+            assert(peers[0].rollback_count + peers[1].rollback_count > 0);
+        } else if (delay >= 1) {
+            assert(peers[0].rollback_count == 0 && peers[1].rollback_count == 0);
+        }
+        printf("[PASS] %-28s frames=%d rb=%u/%u max=%d/%d stalls=%u/%u desyncs=0\n",
+               name, total_frames,
+               peers[0].rollback_count, peers[1].rollback_count,
+               peers[0].max_rollback_depth, peers[1].max_rollback_depth,
+               peers[0].stall_count, peers[1].stall_count);
+    }
+
+    AcRollbackCore_Destroy(&peers[0]);
+    AcRollbackCore_Destroy(&peers[1]);
+}
+
+int main(void) {
+    run_sim_scenario("zero_latency",       120, 0, 6, 0, 0,  0, -1);
+    run_sim_scenario("zero_lat_delay1",    120, 1, 6, 0, 0,  0, -1);
+    run_sim_scenario("latency_2t",         120, 0, 6, 2, 0,  0, -1);
+    run_sim_scenario("latency_5t",         120, 0, 6, 5, 0,  0, -1);
+    run_sim_scenario("loss_15pct_jitter",  160, 0, 6, 2, 2, 15, -1);
+    run_sim_scenario("delay_1f_loss",      140, 1, 6, 2, 1, 10, -1);
+    run_sim_scenario("delay_2f_loss",      140, 2, 6, 3, 1, 10, -1);
+    run_sim_scenario("max_rb_stall",       120, 0, 3, 5, 0,  0, -1);
+    run_sim_scenario("desync_detection",    80, 0, 6, 2, 0,  0, 25);
+    printf("All rollback unit tests passed.\n");
+    return 0;
+}

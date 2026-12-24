@@ -5,11 +5,19 @@
 #include <stdint.h>
 
 #define HOST_SIO_DEFAULT_PORT 19970
+#define SIO_MSG_RB_SETUP      0x05u
+#define SIO_MSG_RB_READY      0x06u
 
 int Host_SioConfigureHost(int port);
 int Host_SioConfigureJoin(const char *host_port);
 int Host_SioIsEnabled(void);
 int Host_SioIsConnected(void);
+int Host_SioIsHost(void);
+int Host_SioGetPort(void);
+int Host_SioGetPeerIp(char *out, size_t out_sz);
+void Host_SioClearRbFrames(void);
+int Host_SioSendRbFrame(uint8_t msg_type, const uint8_t *payload, uint8_t len);
+int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len);
 void Host_SioGetStatus(char *out, size_t out_sz);
 void Host_SioGetLocalIp(char *out, size_t out_sz);
 

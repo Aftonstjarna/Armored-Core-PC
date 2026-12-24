@@ -23,6 +23,8 @@ void Host_SubframeBegin(int fps_mode);
 int Host_SubframeNext(int *out_num, int *out_den);
 void Host_SubframeSync(void);
 void Host_SubframeFinish(void);
+void Host_PacerSetNudgeNs(int64_t nudge_ns);
+void Host_PumpNetworkTick(void);
 void Host_ResetVBlankClock(void);
 unsigned long long Host_VBlankCount(void);
 int Host_MoviesOn(void);

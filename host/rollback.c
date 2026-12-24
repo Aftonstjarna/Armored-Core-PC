@@ -1,0 +1,1090 @@
+#include "host/rollback.h"
+
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "host/config.h"
+#include "host/host.h"
+#include "host/sio_lan.h"
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET rb_sock_t;
+#define RB_INVALID_SOCK INVALID_SOCKET
+#define rb_close(s) closesocket(s)
+static int rb_net_init(void) {
+    static int ready = 0;
+    if (!ready) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+            return -1;
+        }
+        ready = 1;
+    }
+    return 0;
+}
+static int rb_would_block(void) {
+    int err = WSAGetLastError();
+    return err == WSAEWOULDBLOCK || err == WSAEINTR;
+}
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int rb_sock_t;
+#define RB_INVALID_SOCK (-1)
+#define rb_close(s) close(s)
+static int rb_net_init(void) { return 0; }
+static int rb_would_block(void) {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+#endif
+
+static void rb_set_nonblock(rb_sock_t fd) {
+#ifdef _WIN32
+    u_long one = 1;
+    (void)ioctlsocket(fd, FIONBIO, &one);
+#else
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+#endif
+}
+
+static void put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void put_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint16_t get_le16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t get_le32(const uint8_t *p) {
+    return (uint32_t)p[0] |
+           ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/* ---------- Pure socket-agnostic rollback state machine ---------- */
+
+static void rb_verify_sync_frame(AcRollbackCore *c, int32_t frame) {
+    uint32_t idx;
+    if (frame < 0 || frame > c->confirmed_frame) {
+        return;
+    }
+    idx = (uint32_t)frame & RB_HISTORY_MASK;
+    if (c->local_hash_frame[idx] != frame || c->peer_hash_frame[idx] != frame) {
+        return;
+    }
+    if (c->peer_hash_checked[idx] == frame) {
+        return;
+    }
+    c->peer_hash_checked[idx] = frame;
+    if (c->local_hash[idx] != c->peer_hash[idx]) {
+        c->desync_count++;
+        if (c->first_desync_frame < 0) {
+            c->first_desync_frame = frame;
+        }
+        Host_Log("[rollback] DESYNC at frame %d: local=%08X peer=%08X\n",
+                 frame, c->local_hash[idx], c->peer_hash[idx]);
+    } else if (frame > c->last_verified_frame) {
+        c->last_verified_frame = frame;
+    }
+}
+
+int AcRollbackCore_Init(AcRollbackCore *c, size_t state_size, int input_delay, int max_rollback) {
+    int i;
+    if (!c) {
+        return -1;
+    }
+    memset(c, 0, sizeof(*c));
+    if (input_delay < 0) input_delay = 0;
+    if (input_delay > 4) input_delay = 4;
+    if (max_rollback < 1) max_rollback = 1;
+    if (max_rollback > RB_MAX_WINDOW) max_rollback = RB_MAX_WINDOW;
+
+    c->input_delay = input_delay;
+    c->max_rollback = max_rollback;
+    c->state_size = state_size;
+    c->confirmed_frame = -1;
+    c->remote_recv_frame = -1;
+    c->peer_ack_frame = -1;
+    c->last_verified_frame = -1;
+    c->first_desync_frame = -1;
+
+    for (i = 0; i < RB_SNAPSHOT_SLOTS; i++) {
+        c->snap_frame[i] = -1;
+        if (state_size > 0) {
+            c->snapshots[i] = (uint8_t *)malloc(state_size);
+            if (!c->snapshots[i]) {
+                AcRollbackCore_Destroy(c);
+                return -1;
+            }
+        }
+    }
+    for (i = 0; i < RB_HISTORY_SIZE; i++) {
+        c->local_in_frame[i] = -1;
+        c->remote_in_frame[i] = -1;
+        c->pred_in_frame[i] = -1;
+        c->local_hash_frame[i] = -1;
+        c->peer_hash_frame[i] = -1;
+        c->peer_hash_checked[i] = -1;
+    }
+    /* Pre-seed initial delay ticks with neutral input. */
+    for (i = 0; i < input_delay; i++) {
+        c->local_in[i & RB_HISTORY_MASK] = 0u;
+        c->local_in_frame[i & RB_HISTORY_MASK] = i;
+    }
+    return 0;
+}
+
+void AcRollbackCore_Destroy(AcRollbackCore *c) {
+    int i;
+    if (!c) {
+        return;
+    }
+    for (i = 0; i < RB_SNAPSHOT_SLOTS; i++) {
+        free(c->snapshots[i]);
+        c->snapshots[i] = NULL;
+        c->snap_frame[i] = -1;
+    }
+    c->state_size = 0;
+}
+
+void *AcRollbackCore_AllocSnapshot(AcRollbackCore *c, int32_t frame) {
+    uint32_t slot;
+    if (!c || frame < 0 || c->state_size == 0) {
+        return NULL;
+    }
+    slot = (uint32_t)frame % RB_SNAPSHOT_SLOTS;
+    c->snap_frame[slot] = frame;
+    return c->snapshots[slot];
+}
+
+void *AcRollbackCore_GetSnapshot(AcRollbackCore *c, int32_t frame) {
+    uint32_t slot;
+    if (!c || frame < 0 || c->state_size == 0) {
+        return NULL;
+    }
+    slot = (uint32_t)frame % RB_SNAPSHOT_SLOTS;
+    if (c->snap_frame[slot] != frame) {
+        return NULL;
+    }
+    return c->snapshots[slot];
+}
+
+void AcRollbackCore_OnRemotePacket(AcRollbackCore *c, int32_t newest_frame, int32_t peer_ack,
+                                   int32_t sync_frame, uint32_t sync_hash, int8_t peer_adv,
+                                   const uint16_t *inputs, int count) {
+    int i;
+    if (!c) {
+        return;
+    }
+    if (peer_ack > c->peer_ack_frame) {
+        c->peer_ack_frame = peer_ack;
+    }
+    if (inputs && count > 0) {
+        for (i = 0; i < count; i++) {
+            int32_t f = newest_frame - i;
+            uint32_t idx;
+            if (f < 0 || f <= c->confirmed_frame) {
+                continue;
+            }
+            if ((f - c->confirmed_frame) >= RB_HISTORY_SIZE) {
+                continue;
+            }
+            idx = (uint32_t)f & RB_HISTORY_MASK;
+            if (c->remote_in_frame[idx] != f) {
+                c->remote_in[idx] = inputs[i];
+                c->remote_in_frame[idx] = f;
+            }
+        }
+    }
+    while (c->remote_in_frame[(uint32_t)(c->remote_recv_frame + 1) & RB_HISTORY_MASK] ==
+           (c->remote_recv_frame + 1)) {
+        c->remote_recv_frame++;
+    }
+    if (sync_frame >= 0 && sync_frame >= c->last_verified_frame &&
+        (c->confirmed_frame < 0 || sync_frame <= c->confirmed_frame + RB_HISTORY_SIZE - 1) &&
+        (c->last_verified_frame < 0 || (sync_frame - c->last_verified_frame) < RB_HISTORY_SIZE)) {
+        uint32_t idx = (uint32_t)sync_frame & RB_HISTORY_MASK;
+        if (c->peer_hash_frame[idx] != sync_frame) {
+            c->peer_hash[idx] = sync_hash;
+            c->peer_hash_frame[idx] = sync_frame;
+            c->peer_hash_checked[idx] = -1;
+        }
+        rb_verify_sync_frame(c, sync_frame);
+    }
+    {
+        int32_t adv_q8 = (int32_t)peer_adv * 256;
+        if (!c->have_remote_adv) {
+            c->remote_frame_adv_q8 = adv_q8;
+            c->have_remote_adv = 1;
+        } else {
+            c->remote_frame_adv_q8 = (c->remote_frame_adv_q8 * 7 + adv_q8) / 8;
+        }
+    }
+}
+
+int32_t AcRollbackCore_NeedsRollback(AcRollbackCore *c) {
+    int32_t limit;
+    int32_t f;
+    if (!c) {
+        return -1;
+    }
+    limit = c->remote_recv_frame;
+    if (limit > c->current_frame - 1) {
+        limit = c->current_frame - 1;
+    }
+    for (f = c->confirmed_frame + 1; f <= limit; f++) {
+        uint32_t idx = (uint32_t)f & RB_HISTORY_MASK;
+        if (c->pred_in_frame[idx] == f && c->pred_in[idx] != c->remote_in[idx]) {
+            return f;
+        }
+        c->last_known_remote = c->remote_in[idx];
+        c->confirmed_frame = f;
+        rb_verify_sync_frame(c, f);
+    }
+    return -1;
+}
+
+void AcRollbackCore_PrepareResimFrame(AcRollbackCore *c, int32_t frame,
+                                      uint16_t *out_local, uint16_t *out_remote) {
+    uint32_t idx;
+    uint16_t rpad;
+    if (!c) {
+        if (out_local) *out_local = 0;
+        if (out_remote) *out_remote = 0;
+        return;
+    }
+    idx = (uint32_t)frame & RB_HISTORY_MASK;
+    if (out_local) {
+        *out_local = (c->local_in_frame[idx] == frame) ? c->local_in[idx] : 0u;
+    }
+    if (c->remote_in_frame[idx] == frame) {
+        rpad = c->remote_in[idx];
+        c->last_known_remote = rpad;
+        c->pred_in_frame[idx] = -1;
+    } else {
+        rpad = (uint16_t)(c->last_known_remote & ~RB_START_BTN_MASK);
+        c->pred_in[idx] = rpad;
+        c->pred_in_frame[idx] = frame;
+    }
+    if (out_remote) {
+        *out_remote = rpad;
+    }
+}
+
+void AcRollbackCore_FinishResim(AcRollbackCore *c, int32_t rollback_from) {
+    int32_t limit;
+    int32_t f;
+    int32_t depth;
+    if (!c) {
+        return;
+    }
+    depth = c->current_frame - rollback_from;
+    if (depth > 0) {
+        c->rollback_count++;
+        if (depth > c->max_rollback_depth) {
+            c->max_rollback_depth = depth;
+        }
+    }
+    limit = c->remote_recv_frame;
+    if (limit > c->current_frame - 1) {
+        limit = c->current_frame - 1;
+    }
+    for (f = c->confirmed_frame + 1; f <= limit; f++) {
+        uint32_t idx = (uint32_t)f & RB_HISTORY_MASK;
+        c->last_known_remote = c->remote_in[idx];
+        c->pred_in_frame[idx] = -1;
+        c->confirmed_frame = f;
+        rb_verify_sync_frame(c, f);
+    }
+}
+
+int AcRollbackCore_CanAdvance(const AcRollbackCore *c) {
+    if (!c) {
+        return 0;
+    }
+    return (c->current_frame - (c->remote_recv_frame + 1)) < c->max_rollback;
+}
+
+void AcRollbackCore_AdvanceInput(AcRollbackCore *c, uint16_t raw_local_pad,
+                                 uint16_t *out_local, uint16_t *out_remote) {
+    int32_t f;
+    int32_t send_f;
+    uint32_t idx;
+    uint32_t send_idx;
+    uint16_t lpad;
+    uint16_t rpad;
+
+    if (!c) {
+        if (out_local) *out_local = 0;
+        if (out_remote) *out_remote = 0;
+        return;
+    }
+    f = c->current_frame;
+    send_f = f + c->input_delay;
+    send_idx = (uint32_t)send_f & RB_HISTORY_MASK;
+    c->local_in[send_idx] = raw_local_pad;
+    c->local_in_frame[send_idx] = send_f;
+
+    idx = (uint32_t)f & RB_HISTORY_MASK;
+    lpad = (c->local_in_frame[idx] == f) ? c->local_in[idx] : 0u;
+    if (c->remote_in_frame[idx] == f) {
+        rpad = c->remote_in[idx];
+        c->last_known_remote = rpad;
+        c->pred_in_frame[idx] = -1;
+        if (c->confirmed_frame == f - 1) {
+            c->confirmed_frame = f;
+            rb_verify_sync_frame(c, f);
+        }
+    } else {
+        rpad = (uint16_t)(c->last_known_remote & ~RB_START_BTN_MASK);
+        c->pred_in[idx] = rpad;
+        c->pred_in_frame[idx] = f;
+    }
+    c->current_frame = f + 1;
+    if (out_local) *out_local = lpad;
+    if (out_remote) *out_remote = rpad;
+}
+
+void AcRollbackCore_RecordHash(AcRollbackCore *c, int32_t frame, uint32_t hash) {
+    uint32_t idx;
+    if (!c || frame < 0) {
+        return;
+    }
+    idx = (uint32_t)frame & RB_HISTORY_MASK;
+    c->local_hash[idx] = hash;
+    c->local_hash_frame[idx] = frame;
+    rb_verify_sync_frame(c, frame);
+}
+
+int AcRollbackCore_BuildInputPacket(const AcRollbackCore *c, int32_t *out_newest,
+                                    int32_t *out_ack, int32_t *out_sync_frame,
+                                    uint32_t *out_sync_hash, int8_t *out_adv,
+                                    uint16_t *out_inputs, int max_inputs) {
+    int32_t newest;
+    int32_t sync_f = -1;
+    uint32_t sync_h = 0;
+    int32_t local_adv;
+    int count = 0;
+    int limit;
+    int i;
+
+    if (!c) {
+        return 0;
+    }
+    newest = (c->current_frame - 1) + c->input_delay;
+    if (out_ack) {
+        *out_ack = c->remote_recv_frame;
+    }
+    if (c->confirmed_frame >= 0) {
+        uint32_t sidx = (uint32_t)c->confirmed_frame & RB_HISTORY_MASK;
+        if (c->local_hash_frame[sidx] == c->confirmed_frame) {
+            sync_f = c->confirmed_frame;
+            sync_h = c->local_hash[sidx];
+        }
+    }
+    if (out_sync_frame) *out_sync_frame = sync_f;
+    if (out_sync_hash) *out_sync_hash = sync_h;
+
+    local_adv = (c->current_frame - 1) - c->remote_recv_frame;
+    if (out_adv) {
+        *out_adv = (int8_t)clamp_i32(local_adv, -16, 16);
+    }
+
+    limit = max_inputs;
+    if (limit > RB_REDUNDANCY) limit = RB_REDUNDANCY;
+    if (newest >= 0 && out_inputs && limit > 0) {
+        for (i = 0; i < limit; i++) {
+            int32_t f = newest - i;
+            uint32_t idx;
+            if (f < 0) {
+                break;
+            }
+            idx = (uint32_t)f & RB_HISTORY_MASK;
+            if (c->local_in_frame[idx] != f) {
+                break;
+            }
+            out_inputs[count++] = c->local_in[idx];
+        }
+    }
+    if (out_newest) {
+        *out_newest = newest;
+    }
+    return count;
+}
+
+int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c) {
+    int32_t local_adv_q8;
+    int32_t diff_q8;
+    int64_t nudge;
+    if (!c || !c->have_remote_adv) {
+        return 0;
+    }
+    local_adv_q8 = clamp_i32((c->current_frame - 1) - c->remote_recv_frame, -16, 16) * 256;
+    diff_q8 = local_adv_q8 - c->remote_frame_adv_q8;
+    if (diff_q8 < 512) {
+        return 0;
+    }
+    nudge = 2000000LL + ((int64_t)(diff_q8 - 512) * 3000000LL) / 512LL;
+    if (nudge > 5000000LL) {
+        nudge = 5000000LL;
+    }
+    return nudge;
+}
+
+/* ---------- UDP Match Session Wrapper ---------- */
+
+#define RB_PKT_PING     1u
+#define RB_PKT_PONG     2u
+#define RB_PKT_PONG_ACK 3u
+#define RB_PKT_INPUT    4u
+#define RB_PKT_END      5u
+
+#define RB_HDR_SIZE     8
+#define RB_INPUT_HDR    17
+#define RB_SETUP_SIZE   10
+#define RB_READY_SIZE   1
+#define RB_DELAY_SLOTS  64
+#define RB_PKT_MAX      64
+#define RB_PROBE_MS     1500u
+#define RB_SETUP_MS     2000u
+#define RB_TIMEOUT_MS   5000u
+
+typedef struct {
+    int used;
+    uint64_t release_ms;
+    uint8_t len;
+    uint8_t data[RB_PKT_MAX];
+} RbDelayedPkt;
+
+static struct {
+    int active;
+    int is_master;
+    int has_peer_addr;
+    int peer_ended;
+    int udp_port;
+    uint32_t session_id;
+    rb_sock_t sock;
+    struct sockaddr_in peer_addr;
+    uint64_t last_rx_ms;
+    uint64_t last_tx_ms;
+    int32_t last_log_frame;
+    AcRollbackCore core;
+
+    /* Test-only packet impairment (enabled via env vars). */
+    int sim_latency_ms;
+    int sim_jitter_ms;
+    int sim_loss_pct;
+    uint32_t sim_rng;
+    RbDelayedPkt sim_q[RB_DELAY_SLOTS];
+} g_rb;
+
+static uint64_t rb_now_ms(void) {
+    return (uint64_t)SDL_GetTicks();
+}
+
+static uint32_t rb_xorshift(uint32_t *st) {
+    uint32_t x = *st ? *st : 0x6D2B79F5u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x;
+}
+
+static void rb_load_impairment_env(void) {
+    const char *e;
+    g_rb.sim_latency_ms = 0;
+    g_rb.sim_jitter_ms = 0;
+    g_rb.sim_loss_pct = 0;
+    memset(g_rb.sim_q, 0, sizeof(g_rb.sim_q));
+    g_rb.sim_rng = (uint32_t)(SDL_GetTicksNS() ^ (uint64_t)g_rb.session_id ^ 0xA5A55A5Au);
+    if ((e = getenv("AC_RB_SIM_LATENCY_MS")) != NULL) {
+        g_rb.sim_latency_ms = clamp_i32(atoi(e), 0, 500);
+    }
+    if ((e = getenv("AC_RB_SIM_JITTER_MS")) != NULL) {
+        g_rb.sim_jitter_ms = clamp_i32(atoi(e), 0, 200);
+    }
+    if ((e = getenv("AC_RB_SIM_LOSS_PCT")) != NULL) {
+        g_rb.sim_loss_pct = clamp_i32(atoi(e), 0, 50);
+    }
+}
+
+static void rb_send_immediate(const uint8_t *pkt, int len) {
+    if (g_rb.sock == RB_INVALID_SOCK || !g_rb.has_peer_addr || len <= 0) {
+        return;
+    }
+    (void)sendto(g_rb.sock, (const char *)pkt, len, 0,
+                 (const struct sockaddr *)&g_rb.peer_addr, (int)sizeof(g_rb.peer_addr));
+}
+
+static void rb_flush_delayed_tx(uint64_t now_ms) {
+    int i;
+    if (g_rb.sim_latency_ms == 0 && g_rb.sim_jitter_ms == 0) {
+        return;
+    }
+    for (i = 0; i < RB_DELAY_SLOTS; i++) {
+        if (g_rb.sim_q[i].used && now_ms >= g_rb.sim_q[i].release_ms) {
+            rb_send_immediate(g_rb.sim_q[i].data, (int)g_rb.sim_q[i].len);
+            g_rb.sim_q[i].used = 0;
+        }
+    }
+}
+
+static void rb_send_packet(const uint8_t *pkt, int len, int impairable) {
+    uint64_t now;
+    if (g_rb.sock == RB_INVALID_SOCK || !g_rb.has_peer_addr || len <= 0 || len > RB_PKT_MAX) {
+        return;
+    }
+    now = rb_now_ms();
+    if (impairable && (g_rb.sim_loss_pct > 0 || g_rb.sim_latency_ms > 0 || g_rb.sim_jitter_ms > 0)) {
+        int i;
+        int delay = g_rb.sim_latency_ms;
+        if (g_rb.sim_loss_pct > 0 && (int)(rb_xorshift(&g_rb.sim_rng) % 100u) < g_rb.sim_loss_pct) {
+            return;
+        }
+        if (g_rb.sim_jitter_ms > 0) {
+            int span = g_rb.sim_jitter_ms * 2 + 1;
+            int j = (int)(rb_xorshift(&g_rb.sim_rng) % (uint32_t)span) - g_rb.sim_jitter_ms;
+            delay += j;
+            if (delay < 0) delay = 0;
+        }
+        if (delay > 0) {
+            for (i = 0; i < RB_DELAY_SLOTS; i++) {
+                if (!g_rb.sim_q[i].used) {
+                    g_rb.sim_q[i].used = 1;
+                    g_rb.sim_q[i].release_ms = now + (uint64_t)delay;
+                    g_rb.sim_q[i].len = (uint8_t)len;
+                    memcpy(g_rb.sim_q[i].data, pkt, (size_t)len);
+                    return;
+                }
+            }
+        }
+    }
+    rb_send_immediate(pkt, len);
+}
+
+static void rb_build_hdr(uint8_t *pkt, uint8_t type, uint8_t count) {
+    pkt[0] = 'A';
+    pkt[1] = 'R';
+    pkt[2] = type;
+    pkt[3] = count;
+    put_le32(pkt + 4, g_rb.session_id);
+}
+
+static void rb_send_ctrl_pkt(uint8_t type) {
+    uint8_t pkt[RB_HDR_SIZE];
+    rb_build_hdr(pkt, type, 0);
+    rb_send_packet(pkt, RB_HDR_SIZE, type == RB_PKT_END);
+}
+
+static void rb_close_socket(void) {
+    if (g_rb.sock != RB_INVALID_SOCK) {
+        rb_close(g_rb.sock);
+        g_rb.sock = RB_INVALID_SOCK;
+    }
+    g_rb.has_peer_addr = 0;
+    g_rb.udp_port = 0;
+}
+
+static int rb_bind_udp(int prefer_port, int *out_port) {
+    struct sockaddr_in addr;
+    socklen_t alen = (socklen_t)sizeof(addr);
+    rb_sock_t fd;
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd == RB_INVALID_SOCK) {
+        return -1;
+    }
+    rb_set_nonblock(fd);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons((uint16_t)(prefer_port > 0 && prefer_port <= 65535 ? prefer_port : 0));
+    if (bind(fd, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0) {
+        if (prefer_port == 0) {
+            rb_close(fd);
+            return -1;
+        }
+        addr.sin_port = htons(0);
+        if (bind(fd, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0) {
+            rb_close(fd);
+            return -1;
+        }
+    }
+    if (getsockname(fd, (struct sockaddr *)&addr, &alen) != 0) {
+        rb_close(fd);
+        return -1;
+    }
+    g_rb.sock = fd;
+    *out_port = (int)ntohs(addr.sin_port);
+    g_rb.udp_port = *out_port;
+    return 0;
+}
+
+static int rb_recv_one(uint8_t *buf, int max_len, struct sockaddr_in *from) {
+    socklen_t flen = (socklen_t)sizeof(*from);
+    int n;
+    if (g_rb.sock == RB_INVALID_SOCK) {
+        return -1;
+    }
+    n = (int)recvfrom(g_rb.sock, (char *)buf, max_len, 0, (struct sockaddr *)from, &flen);
+    if (n <= 0) {
+        if (n < 0 && rb_would_block()) {
+            return 0;
+        }
+        return -1;
+    }
+    if (n < RB_HDR_SIZE || buf[0] != 'A' || buf[1] != 'R') {
+        return 0;
+    }
+    if (get_le32(buf + 4) != g_rb.session_id) {
+        return 0;
+    }
+    return n;
+}
+
+static int rb_wait_tcp_frame(uint8_t msg_type, uint8_t *out, uint8_t max_len, uint32_t timeout_ms) {
+    uint64_t t0 = rb_now_ms();
+    while (rb_now_ms() - t0 < timeout_ms) {
+        int n;
+        Host_PumpNetworkTick();
+        if (!Host_SioIsConnected()) {
+            return -1;
+        }
+        n = Host_SioPopRbFrame(msg_type, out, max_len);
+        if (n >= 0) {
+            return n;
+        }
+        SDL_Delay(1);
+    }
+    return -1;
+}
+
+static void rb_handle_input_pkt(const uint8_t *buf, int n) {
+    uint8_t count = buf[3];
+    int32_t newest;
+    int32_t peer_ack;
+    int32_t sync_f;
+    uint32_t sync_h;
+    int8_t peer_adv;
+    uint16_t inputs[RB_REDUNDANCY];
+    int i;
+
+    if (n < RB_HDR_SIZE + RB_INPUT_HDR) {
+        return;
+    }
+    if (count > RB_REDUNDANCY) {
+        count = RB_REDUNDANCY;
+    }
+    if (n < RB_HDR_SIZE + RB_INPUT_HDR + (int)count * 2) {
+        return;
+    }
+    newest = (int32_t)get_le32(buf + RB_HDR_SIZE + 0);
+    peer_ack = (int32_t)get_le32(buf + RB_HDR_SIZE + 4);
+    sync_f = (int32_t)get_le32(buf + RB_HDR_SIZE + 8);
+    sync_h = get_le32(buf + RB_HDR_SIZE + 12);
+    peer_adv = (int8_t)buf[RB_HDR_SIZE + 16];
+    for (i = 0; i < (int)count; i++) {
+        inputs[i] = get_le16(buf + RB_HDR_SIZE + RB_INPUT_HDR + i * 2);
+    }
+    AcRollbackCore_OnRemotePacket(&g_rb.core, newest, peer_ack, sync_f, sync_h,
+                                  peer_adv, inputs, (int)count);
+}
+
+int Host_RollbackBeginMatch(int is_master, size_t state_size) {
+    AcConfig *cfg = Host_Config();
+    uint8_t setup_tx[RB_SETUP_SIZE];
+    uint8_t setup_rx[RB_SETUP_SIZE];
+    uint8_t ready_tx = 0;
+    uint8_t ready_rx = 0;
+    uint8_t local_enabled = cfg->lan_rollback ? 1u : 0u;
+    uint8_t max_rb = RB_DEFAULT_MAX_RB;
+    int local_udp_port = 0;
+    int host_udp_port = 0;
+    int udp_ok = 0;
+    int n;
+
+    Host_RollbackEndMatch(-1);
+    memset(&g_rb, 0, sizeof(g_rb));
+    g_rb.sock = RB_INVALID_SOCK;
+    g_rb.is_master = is_master ? 1 : 0;
+
+    if (!Host_SioIsConnected()) {
+        return 0;
+    }
+    if (rb_net_init() != 0) {
+        Host_Log("[rollback] fallback to TCP lockstep (network init failed)\n");
+        return 0;
+    }
+
+    if (g_rb.is_master) {
+        g_rb.session_id = (uint32_t)(SDL_GetTicksNS() ^ ((uint64_t)SDL_GetTicks() << 16) ^ 0x41433937u);
+        if (g_rb.session_id == 0) g_rb.session_id = 0x19970710u;
+        if (local_enabled && rb_bind_udp(Host_SioGetPort(), &local_udp_port) != 0) {
+            local_enabled = 0;
+        }
+    }
+
+    setup_tx[0] = 1u; /* protocol version */
+    setup_tx[1] = local_enabled;
+    setup_tx[2] = max_rb;
+    setup_tx[3] = 0u;
+    put_le32(setup_tx + 4, g_rb.session_id);
+    put_le16(setup_tx + 8, (uint16_t)local_udp_port);
+
+    if (Host_SioSendRbFrame(SIO_MSG_RB_SETUP, setup_tx, RB_SETUP_SIZE) != 0) {
+        rb_close_socket();
+        Host_Log("[rollback] fallback to TCP lockstep (setup send failed)\n");
+        return 0;
+    }
+    n = rb_wait_tcp_frame(SIO_MSG_RB_SETUP, setup_rx, RB_SETUP_SIZE, RB_SETUP_MS);
+    if (n != RB_SETUP_SIZE) {
+        rb_close_socket();
+        Host_Log("[rollback] fallback to TCP lockstep (setup timeout)\n");
+        return 0;
+    }
+    if (setup_rx[0] != 1u || !local_enabled || !setup_rx[1]) {
+        rb_close_socket();
+        Host_Log("[rollback] fallback to TCP lockstep (local=%u peer=%u ver=%u)\n",
+                 (unsigned)local_enabled, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
+        return 0;
+    }
+    if (setup_rx[2] > 0 && setup_rx[2] < max_rb) {
+        max_rb = setup_rx[2];
+    }
+
+    if (!g_rb.is_master) {
+        char peer_ip[64];
+        g_rb.session_id = get_le32(setup_rx + 4);
+        host_udp_port = (int)get_le16(setup_rx + 8);
+        if (host_udp_port <= 0 || host_udp_port > 65535 ||
+            Host_SioGetPeerIp(peer_ip, sizeof(peer_ip)) != 0 ||
+            rb_bind_udp(0, &local_udp_port) != 0) {
+            rb_close_socket();
+            Host_Log("[rollback] fallback to TCP lockstep (slave UDP bind/peer IP failed)\n");
+            goto send_ready;
+        }
+        memset(&g_rb.peer_addr, 0, sizeof(g_rb.peer_addr));
+        g_rb.peer_addr.sin_family = AF_INET;
+        g_rb.peer_addr.sin_port = htons((uint16_t)host_udp_port);
+        if (inet_pton(AF_INET, peer_ip, &g_rb.peer_addr.sin_addr) != 1) {
+            rb_close_socket();
+            Host_Log("[rollback] fallback to TCP lockstep (invalid peer IP '%s')\n", peer_ip);
+            goto send_ready;
+        }
+        g_rb.has_peer_addr = 1;
+    }
+
+    /* UDP reachability probe: Slave sends PING -> Master replies PONG -> Slave sends PONG_ACK. */
+    {
+        uint64_t t0 = rb_now_ms();
+        uint64_t last_send = 0;
+        while (rb_now_ms() - t0 < RB_PROBE_MS) {
+            uint8_t buf[RB_PKT_MAX];
+            struct sockaddr_in from;
+            uint64_t now = rb_now_ms();
+
+            Host_PumpNetworkTick();
+            if (!Host_SioIsConnected()) {
+                udp_ok = 0;
+                break;
+            }
+            if (!g_rb.is_master && now - last_send >= 40u) {
+                rb_send_ctrl_pkt(udp_ok ? RB_PKT_PONG_ACK : RB_PKT_PING);
+                last_send = now;
+            } else if (g_rb.is_master && g_rb.has_peer_addr && !udp_ok && now - last_send >= 40u) {
+                rb_send_ctrl_pkt(RB_PKT_PONG);
+                last_send = now;
+            }
+            while ((n = rb_recv_one(buf, sizeof(buf), &from)) > 0) {
+                uint8_t type = buf[2];
+                if (g_rb.is_master) {
+                    if (type == RB_PKT_PING) {
+                        g_rb.peer_addr = from;
+                        g_rb.has_peer_addr = 1;
+                        rb_send_ctrl_pkt(RB_PKT_PONG);
+                        last_send = now;
+                    } else if (type == RB_PKT_PONG_ACK) {
+                        g_rb.peer_addr = from;
+                        g_rb.has_peer_addr = 1;
+                        udp_ok = 1;
+                    }
+                } else {
+                    if (type == RB_PKT_PONG) {
+                        udp_ok = 1;
+                        rb_send_ctrl_pkt(RB_PKT_PONG_ACK);
+                        rb_send_ctrl_pkt(RB_PKT_PONG_ACK);
+                        last_send = now;
+                    }
+                }
+            }
+            if (udp_ok) {
+                break;
+            }
+            SDL_Delay(2);
+        }
+    }
+
+send_ready:
+    ready_tx = udp_ok ? 1u : 0u;
+    if (Host_SioSendRbFrame(SIO_MSG_RB_READY, &ready_tx, RB_READY_SIZE) != 0 ||
+        rb_wait_tcp_frame(SIO_MSG_RB_READY, &ready_rx, RB_READY_SIZE, RB_SETUP_MS) != RB_READY_SIZE ||
+        !udp_ok || !ready_rx) {
+        rb_close_socket();
+        Host_Log("[rollback] fallback to TCP lockstep (udp_ok=%d peer_ready=%u)\n",
+                 udp_ok, (unsigned)ready_rx);
+        return 0;
+    }
+
+    if (AcRollbackCore_Init(&g_rb.core, state_size, cfg->lan_input_delay, (int)max_rb) != 0) {
+        rb_close_socket();
+        Host_Log("[rollback] fallback to TCP lockstep (snapshot alloc failed)\n");
+        return 0;
+    }
+
+    rb_load_impairment_env();
+    g_rb.active = 1;
+    g_rb.peer_ended = 0;
+    g_rb.last_rx_ms = rb_now_ms();
+    g_rb.last_tx_ms = g_rb.last_rx_ms;
+    g_rb.last_log_frame = -1;
+    Host_Log("[rollback] active (UDP port=%d, delay=%d, max_rb=%d, role=%s, sid=%08X, sim=%d/%d/%d%%)\n",
+             g_rb.udp_port, g_rb.core.input_delay, g_rb.core.max_rollback,
+             g_rb.is_master ? "master" : "slave", g_rb.session_id,
+             g_rb.sim_latency_ms, g_rb.sim_jitter_ms, g_rb.sim_loss_pct);
+    return 1;
+}
+
+int Host_RollbackIsActive(void) {
+    return g_rb.active;
+}
+
+int Host_RollbackPoll(void) {
+    uint8_t buf[RB_PKT_MAX];
+    struct sockaddr_in from;
+    uint64_t now;
+    int n;
+
+    if (!g_rb.active) {
+        return 0;
+    }
+    now = rb_now_ms();
+    rb_flush_delayed_tx(now);
+
+    while ((n = rb_recv_one(buf, sizeof(buf), &from)) > 0) {
+        uint8_t type = buf[2];
+        g_rb.last_rx_ms = now;
+        if (type == RB_PKT_INPUT) {
+            rb_handle_input_pkt(buf, n);
+        } else if (type == RB_PKT_PING) {
+            rb_send_ctrl_pkt(RB_PKT_PONG);
+        } else if (type == RB_PKT_END) {
+            g_rb.peer_ended = 1;
+        }
+    }
+    if (!Host_SioIsConnected() && !g_rb.peer_ended) {
+        Host_Log("[rollback] peer TCP disconnected\n");
+        return -1;
+    }
+    if (!g_rb.peer_ended && now - g_rb.last_rx_ms >= RB_TIMEOUT_MS) {
+        Host_Log("[rollback] peer UDP timeout (%llu ms)\n",
+                 (unsigned long long)(now - g_rb.last_rx_ms));
+        return -1;
+    }
+    return 0;
+}
+
+int32_t Host_RollbackNeedsResim(void) {
+    return g_rb.active ? AcRollbackCore_NeedsRollback(&g_rb.core) : -1;
+}
+
+int32_t Host_RollbackCurrentFrame(void) {
+    return g_rb.active ? g_rb.core.current_frame : 0;
+}
+
+void *Host_RollbackAllocSnapshot(int32_t frame) {
+    return g_rb.active ? AcRollbackCore_AllocSnapshot(&g_rb.core, frame) : NULL;
+}
+
+void *Host_RollbackGetSnapshot(int32_t frame) {
+    return g_rb.active ? AcRollbackCore_GetSnapshot(&g_rb.core, frame) : NULL;
+}
+
+void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t *out_remote) {
+    if (g_rb.active) {
+        AcRollbackCore_PrepareResimFrame(&g_rb.core, frame, out_local, out_remote);
+    }
+}
+
+void Host_RollbackFinishResim(int32_t rollback_from) {
+    if (g_rb.active) {
+        AcRollbackCore_FinishResim(&g_rb.core, rollback_from);
+    }
+}
+
+int Host_RollbackCanAdvance(void) {
+    return g_rb.active ? AcRollbackCore_CanAdvance(&g_rb.core) : 1;
+}
+
+int Host_RollbackWaitToAdvance(void) {
+    if (!g_rb.active) {
+        return 0;
+    }
+    if (!AcRollbackCore_CanAdvance(&g_rb.core)) {
+        g_rb.core.stall_count++;
+    }
+    while (!AcRollbackCore_CanAdvance(&g_rb.core)) {
+        uint64_t now;
+        if (Host_RollbackPoll() < 0) {
+            return -1;
+        }
+        if (AcRollbackCore_NeedsRollback(&g_rb.core) >= 0) {
+            return 0;
+        }
+        now = rb_now_ms();
+        if (now - g_rb.last_tx_ms >= 16u) {
+            Host_RollbackSendInputs();
+        }
+        Host_PumpNetworkTick();
+        SDL_Delay(1);
+    }
+    return 0;
+}
+
+void Host_RollbackAdvanceInput(uint16_t raw_local_pad, uint16_t *out_local, uint16_t *out_remote) {
+    if (g_rb.active) {
+        AcRollbackCore_AdvanceInput(&g_rb.core, raw_local_pad, out_local, out_remote);
+    }
+}
+
+void Host_RollbackRecordHash(int32_t frame, uint32_t hash) {
+    if (g_rb.active) {
+        AcRollbackCore_RecordHash(&g_rb.core, frame, hash);
+    }
+}
+
+void Host_RollbackSendInputs(void) {
+    uint8_t pkt[RB_PKT_MAX];
+    int32_t newest = -1;
+    int32_t ack = -1;
+    int32_t sync_f = -1;
+    uint32_t sync_h = 0;
+    int8_t adv = 0;
+    uint16_t inputs[RB_REDUNDANCY];
+    int count;
+    int i;
+
+    if (!g_rb.active) {
+        return;
+    }
+    count = AcRollbackCore_BuildInputPacket(&g_rb.core, &newest, &ack, &sync_f, &sync_h,
+                                            &adv, inputs, RB_REDUNDANCY);
+    rb_build_hdr(pkt, RB_PKT_INPUT, (uint8_t)count);
+    put_le32(pkt + RB_HDR_SIZE + 0, (uint32_t)newest);
+    put_le32(pkt + RB_HDR_SIZE + 4, (uint32_t)ack);
+    put_le32(pkt + RB_HDR_SIZE + 8, (uint32_t)sync_f);
+    put_le32(pkt + RB_HDR_SIZE + 12, sync_h);
+    pkt[RB_HDR_SIZE + 16] = (uint8_t)adv;
+    for (i = 0; i < count; i++) {
+        put_le16(pkt + RB_HDR_SIZE + RB_INPUT_HDR + i * 2, inputs[i]);
+    }
+    g_rb.last_tx_ms = rb_now_ms();
+    rb_send_packet(pkt, RB_HDR_SIZE + RB_INPUT_HDR + count * 2, 1);
+    if (g_rb.core.confirmed_frame >= g_rb.last_log_frame + 50) {
+        g_rb.last_log_frame = g_rb.core.confirmed_frame;
+        Host_Log("[rollback] stats: frames=%d confirmed=%d rollbacks=%u max_depth=%d stalls=%u desyncs=%u verified=%d\n",
+                 g_rb.core.current_frame, g_rb.core.confirmed_frame,
+                 g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
+                 g_rb.core.stall_count, g_rb.core.desync_count,
+                 g_rb.core.last_verified_frame);
+    }
+}
+
+int64_t Host_RollbackSuggestedNudgeNs(void) {
+    return g_rb.active ? AcRollbackCore_SuggestedNudgeNs(&g_rb.core) : 0;
+}
+
+int Host_RollbackConfirmFrame(int32_t frame) {
+    if (!g_rb.active) {
+        return 0;
+    }
+    while (g_rb.core.remote_recv_frame < frame) {
+        uint64_t now;
+        if (Host_RollbackPoll() < 0) {
+            return -1;
+        }
+        now = rb_now_ms();
+        if (now - g_rb.last_tx_ms >= 16u) {
+            Host_RollbackSendInputs();
+        }
+        Host_PumpNetworkTick();
+        SDL_Delay(1);
+    }
+    return 0;
+}
+
+void Host_RollbackEndMatch(int32_t final_frame) {
+    if (!g_rb.active) {
+        rb_close_socket();
+        AcRollbackCore_Destroy(&g_rb.core);
+        return;
+    }
+    if (final_frame >= 0 && Host_SioIsConnected()) {
+        uint64_t t0 = rb_now_ms();
+        while (rb_now_ms() - t0 < 300u) {
+            uint8_t buf[RB_PKT_MAX];
+            struct sockaddr_in from;
+            int n;
+            Host_RollbackSendInputs();
+            rb_send_ctrl_pkt(RB_PKT_END);
+            rb_flush_delayed_tx(rb_now_ms());
+            while ((n = rb_recv_one(buf, sizeof(buf), &from)) > 0) {
+                if (buf[2] == RB_PKT_INPUT) {
+                    rb_handle_input_pkt(buf, n);
+                } else if (buf[2] == RB_PKT_END) {
+                    g_rb.peer_ended = 1;
+                }
+            }
+            if (g_rb.core.peer_ack_frame >= final_frame && g_rb.peer_ended) {
+                break;
+            }
+            Host_PumpNetworkTick();
+            SDL_Delay(10);
+        }
+    }
+    Host_Log("[rollback] match end: frames=%d confirmed=%d rollbacks=%u max_depth=%d stalls=%u desyncs=%u first_desync=%d verified=%d\n",
+             g_rb.core.current_frame, g_rb.core.confirmed_frame,
+             g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
+             g_rb.core.stall_count, g_rb.core.desync_count,
+             g_rb.core.first_desync_frame, g_rb.core.last_verified_frame);
+    g_rb.active = 0;
+    rb_close_socket();
+    AcRollbackCore_Destroy(&g_rb.core);
+}
