@@ -34562,10 +34562,48 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 15
+#define AC1_OPT_MENU_COUNT 5
+#define AC1_OPT_MENU_X 0x18
+#define AC1_OPT_MENU_Y 0x28
+#define AC1_OPT_MENU_W 0x88
+#define AC1_OPT_MENU_H (AC1_OPT_MENU_COUNT * 0x18)
+#define AC1_OPT_HELP_X 0x10
+#define AC1_OPT_HELP_Y 0xCA
+#define AC1_OPT_HELP_W 0x120
+#define AC1_OPT_HELP_H 0x18
 
-static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
+enum {
+    AC1_OPT_PAGE_VOLUME = 0,
+    AC1_OPT_PAGE_VS = 1,
+    AC1_OPT_PAGE_GRAPHICS = 2,
+    AC1_OPT_PAGE_GAMEPLAY = 3,
+};
+
+#define AC1_OPT_VOL_COUNT 2
+#define AC1_OPT_VS_COUNT 2
+#define AC1_OPT_GFX_COUNT 12
+#define AC1_OPT_GAME_COUNT 16
+
+enum {
+    AC1_GAME_TEXT_MSG = 0,
+    AC1_GAME_CAMERA = 1,
+    AC1_GAME_DEADZONE = 2,
+    AC1_GAME_CURVE = 3,
+    AC1_GAME_SKIP_INTRO = 4,
+    AC1_GAME_SKIP_STARTUP = 5,
+    AC1_GAME_SKIP_ALL = 6,
+    AC1_GAME_CUSTOM_MOVIES = 7,
+    AC1_GAME_CUSTOM_MUSIC = 8,
+    AC1_GAME_MUSIC_SHUFFLE = 9,
+    AC1_GAME_MUSIC_LOOP = 10,
+    AC1_GAME_PORTABLE = 11,
+    AC1_GAME_AUTOSAVE = 12,
+    AC1_GAME_HPLUS = 13,
+    AC1_GAME_PRESET_ANALOG = 14,
+    AC1_GAME_PRESET_ORIG = 15,
+};
+
+static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
 static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
@@ -34613,11 +34651,38 @@ static void ac1_opt_fmt_uint(char *dst, int dst_sz, int v, const char *suffix) {
     dst[i] = '\0';
 }
 
+static int ac1_opt_can_edit_text_msg(void) {
+    return !s_opt_parent || !s_opt_parent->unk7C ||
+           s_opt_parent->unk7C->unk70 == func_80052134 ||
+           s_opt_parent->unk7C->unk70 == (void (*)())func_800A2D0C;
+}
+
 static int ac1_opt_page_count(void) {
-    return s_opt_page_kind ? AC1_OPT_GAME_COUNT : AC1_OPT_GFX_COUNT;
+    switch (s_opt_page_kind) {
+    case AC1_OPT_PAGE_VOLUME:   return AC1_OPT_VOL_COUNT;
+    case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
+    case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
+    default:                    return AC1_OPT_GAME_COUNT;
+    }
+}
+
+static void ac1_opt_page_rect(s16 *out_y, s16 *out_h) {
+    int total = ac1_opt_page_count();
+    int vis = total < AC1_OPT_VIS_ROWS ? total : AC1_OPT_VIS_ROWS;
+    s16 h = (s16)(vis * 0x18);
+    *out_h = h;
+    *out_y = (vis >= AC1_OPT_VIS_ROWS) ? 0x06 : (s16)((AC1_OPT_HELP_Y - h) / 2);
 }
 
 static const char *ac1_opt_row_label(int row) {
+    static const char *const k_vol_lbl[AC1_OPT_VOL_COUNT] = {
+        "MASTER VOLUME",
+        "BGM VOLUME",
+    };
+    static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
+        "VS STAGE",
+        "VS TIME LIMIT",
+    };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
         "RESOLUTION",
@@ -34633,6 +34698,7 @@ static const char *ac1_opt_row_label(int row) {
         "VSYNC",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
+        "TEXT MESSAGE",
         "CHASE CAMERA",
         "STICK DEADZONE",
         "ANALOG CURVE",
@@ -34649,13 +34715,27 @@ static const char *ac1_opt_row_label(int row) {
         "PRESET ANALOG",
         "PRESET ORIGINAL",
     };
-    if (s_opt_page_kind == 0) {
+    switch (s_opt_page_kind) {
+    case AC1_OPT_PAGE_VOLUME:
+        return (row >= 0 && row < AC1_OPT_VOL_COUNT) ? k_vol_lbl[row] : "";
+    case AC1_OPT_PAGE_VS:
+        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_lbl[row] : "";
+    case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_lbl[row] : "";
+    default:
+        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_lbl[row] : "";
     }
-    return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_lbl[row] : "";
 }
 
 static const char *ac1_opt_row_desc(int row) {
+    static const char *const k_vol_desc[AC1_OPT_VOL_COUNT] = {
+        "Adjust overall sound volume.>",
+        "Adjust background music volume.>",
+    };
+    static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
+        "Change map selection method.>",
+        "Change VS battle time limit.>",
+    };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
         "Internal 3D resolution scale.>",
@@ -34671,6 +34751,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Sync frames with display.>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
+        "Mission message display.>",
         "Camera follow distance.>",
         "Analog stick inner deadzone.>",
         "Analog stick response curve.>",
@@ -34687,22 +34768,51 @@ static const char *ac1_opt_row_desc(int row) {
         "Apply twin-stick analog preset.>",
         "Apply original PS1 preset.>",
     };
-    if (s_opt_page_kind == 0) {
+    switch (s_opt_page_kind) {
+    case AC1_OPT_PAGE_VOLUME:
+        return (row >= 0 && row < AC1_OPT_VOL_COUNT) ? k_vol_desc[row] : ">";
+    case AC1_OPT_PAGE_VS:
+        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
+    case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
+    default:
+        if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
+            return "Available in single-player.>";
+        }
+        if (row == AC1_GAME_HPLUS && !Host_AchHasActiveSave()) {
+            return "Load or start a save first.>";
+        }
+        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
     }
-    if (row == 12 && !Host_AchHasActiveSave()) {
-        return "Load or start a save first.>";
-    }
-    return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
 }
 
 static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_filter[3] = { "NEAREST", "PIXEL ART", "LINEAR" };
     static const char *const k_fps[5] = { "ORIGINAL", "30 FPS", "60 FPS", "120 FPS", "UNLOCKED" };
     static const char *const k_scan[4] = { "OFF", "LIGHT", "MEDIUM", "STRONG" };
+    static const char *const k_vs_stage[3] = { "SELECT", "RANDOM", "TURN" };
+    static const char *const k_vs_time[3] = { "2:00", "5:00", "NO LIMIT" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
-    if (s_opt_page_kind == 0) {
+    if (s_opt_page_kind == AC1_OPT_PAGE_VOLUME) {
+        switch (row) {
+        case 0:
+            ac1_opt_fmt_uint(out, out_sz, c->master_volume, "%");
+            return;
+        case 1:
+            ac1_opt_fmt_uint(out, out_sz, c->music_volume, "%");
+            return;
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
+        switch (row) {
+        case 0:
+            ac1_opt_copy_str(out, out_sz, k_vs_stage[D_80048663 % 3]);
+            return;
+        case 1:
+            ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
+            return;
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
         switch (row) {
         case 0:
             ac1_opt_copy_str(out, out_sz, PsxHd_Gpu() ? "VULKAN" : (c->gpu_renderer ? "SOFT N/A" : "SOFTWARE"));
@@ -34743,51 +34853,58 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         }
     } else {
         switch (row) {
-        case 0:
+        case AC1_GAME_TEXT_MSG:
+            if (!ac1_opt_can_edit_text_msg()) {
+                ac1_opt_copy_str(out, out_sz, "N/A");
+            } else {
+                ac1_opt_copy_str(out, out_sz, D_80048660 ? "ON" : "OFF");
+            }
+            return;
+        case AC1_GAME_CAMERA:
             ac1_opt_fmt_uint(out, out_sz, k_cam_pct[c->camera_step % 5], "%");
             return;
-        case 1:
+        case AC1_GAME_DEADZONE:
             ac1_opt_fmt_uint(out, out_sz, c->deadzone_pct, "%");
             return;
-        case 2:
+        case AC1_GAME_CURVE:
             ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : "LINEAR");
             return;
-        case 3:
+        case AC1_GAME_SKIP_INTRO:
             ac1_opt_copy_str(out, out_sz, c->skip_startup_fmvs ? "ON" : "OFF");
             return;
-        case 4:
+        case AC1_GAME_SKIP_STARTUP:
             ac1_opt_copy_str(out, out_sz, c->skip_startup_all ? "ON" : "OFF");
             return;
-        case 5:
+        case AC1_GAME_SKIP_ALL:
             ac1_opt_copy_str(out, out_sz, c->skip_fmvs ? "ON" : "OFF");
             return;
-        case 6:
+        case AC1_GAME_CUSTOM_MOVIES:
             ac1_opt_copy_str(out, out_sz, c->custom_cutscenes ? "ON" : "OFF");
             return;
-        case 7:
+        case AC1_GAME_CUSTOM_MUSIC:
             ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
             return;
-        case 8:
+        case AC1_GAME_MUSIC_SHUFFLE:
             ac1_opt_copy_str(out, out_sz, c->music_shuffle ? "ON" : "OFF");
             return;
-        case 9:
+        case AC1_GAME_MUSIC_LOOP:
             ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
             return;
-        case 10:
+        case AC1_GAME_PORTABLE:
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
             return;
-        case 11:
+        case AC1_GAME_AUTOSAVE:
             ac1_opt_copy_str(out, out_sz, c->autosave ? "ON" : "OFF");
             return;
-        case 12:
+        case AC1_GAME_HPLUS:
             if (!Host_AchHasActiveSave()) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
             }
             return;
-        case 13:
-        case 14:
+        case AC1_GAME_PRESET_ANALOG:
+        case AC1_GAME_PRESET_ORIG:
             ac1_opt_copy_str(out, out_sz, "APPLY");
             return;
         }
@@ -34834,7 +34951,51 @@ static void ac1_opt_page_refresh(int update_desc) {
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     static const int k_scales[6] = { 1, 2, 3, 4, 6, 8 };
     AcConfig *c = Host_Config();
-    if (s_opt_page_kind == 0) {
+    if (s_opt_page_kind == AC1_OPT_PAGE_VOLUME) {
+        int nv;
+        switch (row) {
+        case 0:
+            nv = c->master_volume + delta * 5;
+            if (nv < 0) nv = 0;
+            if (nv > 100) nv = 100;
+            if (nv == c->master_volume) return 0;
+            c->master_volume = nv;
+            ac1_sync_audio_from_config();
+            SsSetMVol(D_80048661 * 2, D_80048661 * 2);
+            break;
+        case 1:
+            nv = c->music_volume + delta * 5;
+            if (nv < 0) nv = 0;
+            if (nv > 100) nv = 100;
+            if (nv == c->music_volume) return 0;
+            c->music_volume = nv;
+            ac1_sync_audio_from_config();
+            Host_MusicSetGameBgmVol(D_80048662 * 2);
+            if (D_801BC44C != 0) {
+                int sv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
+                SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
+            }
+            break;
+        default:
+            return 0;
+        }
+        s_opt_dirty = 1;
+        Host_ConfigApply();
+        return 1;
+    }
+    if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
+        switch (row) {
+        case 0:
+            D_80048663 = (u8)((D_80048663 + delta + 3) % 3);
+            return 1;
+        case 1:
+            D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
         switch (row) {
         case 0:
             c->gpu_renderer = !c->gpu_renderer;
@@ -34884,38 +35045,43 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         return 1;
     }
     switch (row) {
-    case 0: c->camera_step = (c->camera_step + delta + 5) % 5; break;
-    case 1:
+    case AC1_GAME_TEXT_MSG:
+        if (!ac1_opt_can_edit_text_msg()) return 0;
+        D_80048660 = !D_80048660;
+        D_80039D10 = D_80048660;
+        return 1;
+    case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
+    case AC1_GAME_DEADZONE:
         c->deadzone_pct += delta * 5;
         if (c->deadzone_pct < 0) c->deadzone_pct = 0;
         if (c->deadzone_pct > 50) c->deadzone_pct = 50;
         break;
-    case 2: c->analog_curve = !c->analog_curve; break;
-    case 3: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
-    case 4: c->skip_startup_all = !c->skip_startup_all; break;
-    case 5: c->skip_fmvs = !c->skip_fmvs; break;
-    case 6: c->custom_cutscenes = !c->custom_cutscenes; break;
-    case 7: c->custom_music = !c->custom_music; break;
-    case 8: c->music_shuffle = !c->music_shuffle; break;
-    case 9: c->music_loop = !c->music_loop; break;
-    case 10:
+    case AC1_GAME_CURVE: c->analog_curve = !c->analog_curve; break;
+    case AC1_GAME_SKIP_INTRO: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
+    case AC1_GAME_SKIP_STARTUP: c->skip_startup_all = !c->skip_startup_all; break;
+    case AC1_GAME_SKIP_ALL: c->skip_fmvs = !c->skip_fmvs; break;
+    case AC1_GAME_CUSTOM_MOVIES: c->custom_cutscenes = !c->custom_cutscenes; break;
+    case AC1_GAME_CUSTOM_MUSIC: c->custom_music = !c->custom_music; break;
+    case AC1_GAME_MUSIC_SHUFFLE: c->music_shuffle = !c->music_shuffle; break;
+    case AC1_GAME_MUSIC_LOOP: c->music_loop = !c->music_loop; break;
+    case AC1_GAME_PORTABLE:
         Host_SetPortable(!Host_IsPortable());
         s_opt_dirty = 0;
         return 1;
-    case 11:
+    case AC1_GAME_AUTOSAVE:
         c->autosave = !c->autosave;
         break;
-    case 12:
+    case AC1_GAME_HPLUS:
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
-    case 13:
+    case AC1_GAME_PRESET_ANALOG:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(1);
         s_title_opts_touched = 1;
         ac1_opt_set_desc("Analog preset applied.>");
         return 2;
-    case 14:
+    case AC1_GAME_PRESET_ORIG:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(0);
         s_title_opts_touched = 1;
@@ -34935,18 +35101,20 @@ static void ac1_opt_close_to_page(Obj8004DEB0 *arg0) {
     func_800506EC(6);
     func_8005015C(3)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
-    func_8005C2D0(0x18, 0x06, 0x88, 0xC0, 3);
-    func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+    func_8005C2D0(AC1_OPT_MENU_X, AC1_OPT_MENU_Y, AC1_OPT_MENU_W, AC1_OPT_MENU_H, 3);
+    func_8005C2D0(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5);
     arg0->unk74 = ac1_opt_page_open;
 }
 
 static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        s16 box_y, box_h;
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
-        func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
-        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        ac1_opt_page_rect(&box_y, &box_h);
+        func_8005BA2C(0x20, box_y, 0x100, box_h, 7, 0, 0);
+        func_8005BA2C(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_opt_page_draw;
     }
@@ -34975,8 +35143,13 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
             s_opt_val_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_opt_val_buf[i], 0x10, 0xB8, txt_y, 8);
         }
         s_opt_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
-        s_opt_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x120, 0x06);
-        s_opt_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x120, 0xB6);
+        if (total > AC1_OPT_VIS_ROWS) {
+            s_opt_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x120, 0x06);
+            s_opt_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x120, 0xB6);
+        } else {
+            s_opt_up_arrow = NULL;
+            s_opt_dn_arrow = NULL;
+        }
         ac1_opt_page_refresh(1);
         arg0->unk74 = ac1_opt_page_input;
     }
@@ -35072,6 +35245,7 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
+    s16 box_y, box_h;
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
         s_opt_up_arrow = NULL;
@@ -35085,15 +35259,17 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     func_8005015C(7)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
     s_opt_cur_env = NULL;
-    func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
-    func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+    ac1_opt_page_rect(&box_y, &box_h);
+    func_8005C2D0(0x20, box_y, 0x100, box_h, 7);
+    func_8005C2D0(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5);
     arg0->unk74 = ac1_opt_page_return;
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
+    static const u8 k_page_to_row[4] = { 0, 1, 3, 4 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
-        arg0->unk88 = s_opt_page_kind ? 7 : 6;
+        arg0->unk88 = k_page_to_row[s_opt_page_kind & 3];
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -35127,8 +35303,8 @@ Obj8004DEB0 *func_800AEB30(Obj8004DEB0 *arg0, void (*arg1)()) {
 void func_800AEBF4(Obj8004DEB0 *arg0) {
     arg0->unk88 = 0;
 #ifdef AC_NATIVE
-    func_8005BA2C(0x18, 0x06, 0x88, 0xC0, 3, 0, 0);
-    func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+    func_8005BA2C(AC1_OPT_MENU_X, AC1_OPT_MENU_Y, AC1_OPT_MENU_W, AC1_OPT_MENU_H, 3, 0, 0);
+    func_8005BA2C(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5, 1, 0);
 #else
     func_8005BA2C(0x18, 0x28, 0x88, 0x90, 3, 0, 0);
     func_8005BA2C(0x10, 0xC8, 0x120, 0x18, 5, 1, 0);
@@ -35150,23 +35326,27 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005DE08(0x3C0, 0x98, 0xF);
         func_8005DE08(0x3C0, 0xB0, 0x11);
         DrawSync(0);
+#ifdef AC_NATIVE
+        func_8005D754(3, D_800BDDDC, 0, 0, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x30, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
+        func_8005D80C(2, (u8 *)"VOLUME", 0x10, 8, 4, 4);
+        func_8005D80C(2, (u8 *)"VS SETTINGS", 0x10, 8, 0x1C, 4);
+        func_8005D80C(2, D_8004D87C, 0x10, 8, 0x34, 4);
+        func_8005D80C(2, (u8 *)"GRAPHICS", 0x10, 8, 0x4C, 4);
+        func_8005D80C(2, (u8 *)"GAMEPLAY", 0x10, 8, 0x64, 4);
+#else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x30, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
-#ifdef AC_NATIVE
-        func_8005D754(3, D_800BDDDC, 0, 0x90, 4);
-        func_8005D754(3, D_800BDDDC, 0, 0xA8, 4);
-#endif
         func_8005D80C(2, D_8004D844, 0x10, 8, 4, 4);
         func_8005D80C(2, D_8004D854, 0x10, 8, 0x1C, 4);
-        if (arg0->unk7C->unk70 != func_80052134
-#ifdef AC_NATIVE
-            && arg0->unk7C->unk70 != (void (*)())func_800A2D0C
-#endif
-        ) {
+        if (arg0->unk7C->unk70 != func_80052134) {
             func_8005D80C(2, D_8004D860, 0x10, 8, 0x34, 4)->unk16 = 0x10;
         } else {
             func_8005D80C(2, D_8004D860, 0x10, 8, 0x34, 4);
@@ -35174,9 +35354,6 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D80C(2, D_8004D870, 0x10, 8, 0x4C, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x64, 4);
         func_8005D80C(2, D_8004D88C, 0x10, 8, 0x7C, 4);
-#ifdef AC_NATIVE
-        func_8005D80C(2, (u8 *)"GRAPHICS", 0x10, 8, 0x94, 4);
-        func_8005D80C(2, (u8 *)"GAMEPLAY", 0x10, 8, 0xAC, 4);
 #endif
         func_800AEEDC(arg0);
         func_800AE99C(&arg0->unk88);
@@ -35187,12 +35364,25 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
 void func_800AEEDC(Obj8004DEB0 *arg0) {
     func_800506EC(6);
 #ifdef AC_NATIVE
-    if (arg0->unk88 == 6) {
+    switch (arg0->unk88) {
+    case 0:
+        func_8005CB94((u8 *)"Adjust master and BGM volume.>", 8, 4, 6);
+        break;
+    case 1:
+        func_8005CB94((u8 *)"Change VS stage and time limit.>", 8, 4, 6);
+        break;
+    case 2:
+        func_8005CB94(D_800BDEA8[4], 8, 4, 6);
+        break;
+    case 3:
         func_8005CB94((u8 *)"Display and renderer settings.>", 8, 4, 6);
-    } else if (arg0->unk88 == 7) {
-        func_8005CB94((u8 *)"Camera, input, and media.>", 8, 4, 6);
-    } else {
-        func_8005CB94(D_800BDEA8[arg0->unk88], 8, 4, 6);
+        break;
+    case 4:
+        func_8005CB94((u8 *)"Gameplay, messages, and media.>", 8, 4, 6);
+        break;
+    default:
+        func_8005CB94((u8 *)">", 8, 4, 6);
+        break;
     }
 #else
     func_8005CB94(D_800BDEA8[arg0->unk88], 8, 4, 6);
@@ -35225,7 +35415,7 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             m->unkC--;
         } else {
 #ifdef AC_NATIVE
-            m->unkC = 7;
+            m->unkC = AC1_OPT_MENU_COUNT - 1;
 #else
             m->unkC = 5;
 #endif
@@ -35245,7 +35435,7 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             }
         }
 #ifdef AC_NATIVE
-        if (m->unkC != 7) {
+        if (m->unkC != AC1_OPT_MENU_COUNT - 1) {
 #else
         if (m->unkC != 5) {
 #endif
@@ -35255,6 +35445,34 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
         }
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
+#ifdef AC_NATIVE
+        switch (m->unkC) {
+        case 0:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_VOLUME;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 1:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_VS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 2:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            arg0->unk74 = func_800AF374;
+            break;
+        case 3:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_GRAPHICS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 4:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_GAMEPLAY;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        }
+#else
         switch (m->unkC) {
         case 0:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -35267,11 +35485,7 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             func_800AFEB4(0x42, arg0, (void (*)())func_800AEF2C);
             break;
         case 2:
-            if (m->unk0->unk70 != (void (*)())func_80052134
-#ifdef AC_NATIVE
-                && m->unk0->unk70 != (void (*)())func_800A2D0C
-#endif
-            ) {
+            if (m->unk0->unk70 != (void (*)())func_80052134) {
                 SsUtKeyOn(D_801A2318, 0, 7, 0x3C, 0, 0x7F, 0x7F);
             } else {
                 SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -35290,19 +35504,8 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             arg0->unk74 = func_800B1A80;
             break;
-#ifdef AC_NATIVE
-        case 6:
-            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = 0;
-            arg0->unk74 = ac1_opt_close_to_page;
-            break;
-        case 7:
-            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = 1;
-            arg0->unk74 = ac1_opt_close_to_page;
-            break;
-#endif
         }
+#endif
     } else if (D_801A2550_pad.press & 0x20) {
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         D_801A2550 |= 0x20;
@@ -35317,8 +35520,8 @@ void func_800AF374(Obj8004DEB0 *arg0) {
     func_8005015C(3)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
 #ifdef AC_NATIVE
-    func_8005C2D0(0x18, 0x06, 0x88, 0xC0, 3);
-    func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+    func_8005C2D0(AC1_OPT_MENU_X, AC1_OPT_MENU_Y, AC1_OPT_MENU_W, AC1_OPT_MENU_H, 3);
+    func_8005C2D0(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5);
 #else
     func_8005C2D0(0x18, 0x28, 0x88, 0x90, 3);
     func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
@@ -35335,7 +35538,11 @@ void func_800AF410(Obj8004DEB0 *arg0) {
 
 void func_800AF470(Obj8004DEB0 *arg0) {
     func_800AEBF4(arg0);
+#ifdef AC_NATIVE
+    arg0->unk88 = 2;
+#else
     arg0->unk88 = 4;
+#endif
     arg0->unk74 = func_800AEC84;
 }
 
@@ -35345,8 +35552,8 @@ void func_800AF4AC(Obj8004DEB0 *arg0) {
     func_8005015C(3)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
 #ifdef AC_NATIVE
-    func_8005C2D0(0x18, 0x06, 0x88, 0xC0, 3);
-    func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+    func_8005C2D0(AC1_OPT_MENU_X, AC1_OPT_MENU_Y, AC1_OPT_MENU_W, AC1_OPT_MENU_H, 3);
+    func_8005C2D0(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5);
 #else
     func_8005C2D0(0x18, 0x28, 0x88, 0x90, 3);
     func_8005C2D0(0x10, 0xC8, 0x120, 0x18, 5);
