@@ -11,10 +11,56 @@
 #define RB_SNAPSHOT_SLOTS      12
 #define RB_REDUNDANCY          10
 #define RB_START_BTN_MASK      0x0800u
+#define HOST_NETGRAPH_SAMPLES  64
+
+typedef enum {
+    HOST_NET_NONE = 0,
+    HOST_NET_ORIGINAL,
+    HOST_NET_ORIGINAL_FALLBACK,
+    HOST_NET_ROLLBACK,
+    HOST_NET_RB_FAST,
+} HostNetMode;
+
+#define HOST_NET_FLAG_STALL  (1u << 0)
+#define HOST_NET_FLAG_LOSS   (1u << 1)
+#define HOST_NET_FLAG_DESYNC (1u << 2)
+
+typedef struct {
+    uint16_t rtt_ms;
+    uint8_t rb_depth;
+    uint8_t flags;
+} HostNetSample;
+
+typedef struct {
+    int in_match;
+    HostNetMode mode;
+    int rtt_ms;       /* -1 if not yet measured */
+    int jitter_ms;
+    int loss_pct;     /* -1 for TCP lockstep */
+    int input_delay;
+    int delay_auto;
+    int last_rb_depth;
+    int max_rb_depth;
+    uint32_t rollbacks;
+    uint32_t stalls;
+    uint32_t desyncs;
+    int32_t first_desync_frame;
+    int sample_count;
+    HostNetSample samples[HOST_NETGRAPH_SAMPLES]; /* oldest -> newest */
+} HostNetTelemetry;
+
+typedef struct {
+    int init;
+    uint16_t max_seq;
+    uint64_t mask;
+    int window;
+    int loss_pct;
+} AcLossTracker;
 
 typedef struct {
     int input_delay;
     int max_rollback;
+    int fast_mode;
     size_t state_size;
 
     uint8_t *snapshots[RB_SNAPSHOT_SLOTS];
@@ -53,7 +99,12 @@ typedef struct {
     int32_t first_desync_frame;
 } AcRollbackCore;
 
+int AcRollback_AutoDelayFromRtt(int rtt_ms);
+void AcLossTracker_Reset(AcLossTracker *t);
+void AcLossTracker_OnSeq(AcLossTracker *t, uint16_t seq);
+
 int AcRollbackCore_Init(AcRollbackCore *c, size_t state_size, int input_delay, int max_rollback);
+int AcRollbackCore_InitEx(AcRollbackCore *c, size_t state_size, int input_delay, int max_rollback, int fast_mode);
 void AcRollbackCore_Destroy(AcRollbackCore *c);
 void *AcRollbackCore_AllocSnapshot(AcRollbackCore *c, int32_t frame);
 void *AcRollbackCore_GetSnapshot(AcRollbackCore *c, int32_t frame);
@@ -92,5 +143,11 @@ void Host_RollbackSendInputs(void);
 int64_t Host_RollbackSuggestedNudgeNs(void);
 int Host_RollbackConfirmFrame(int32_t frame);
 void Host_RollbackEndMatch(int32_t final_frame);
+
+/* Shared Link VS telemetry (both UDP rollback and TCP lockstep). */
+void Host_NetBeginLockstep(int was_fallback);
+void Host_NetLockstepTick(void);
+void Host_NetEndLockstep(void);
+void Host_NetGetTelemetry(HostNetTelemetry *out);
 
 #endif /* HOST_ROLLBACK_H */

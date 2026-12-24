@@ -27,6 +27,11 @@ int Host_SioGetPeerIp(char *out, size_t out_sz) {
     if (out && out_sz > 0) out[0] = '\0';
     return -1;
 }
+int Host_SioGetLatencyStats(int *out_rtt_ms, int *out_jitter_ms) {
+    if (out_rtt_ms) *out_rtt_ms = -1;
+    if (out_jitter_ms) *out_jitter_ms = 0;
+    return 0;
+}
 int Host_SioSendRbFrame(uint8_t msg_type, const uint8_t *payload, uint8_t len) {
     (void)msg_type; (void)payload; (void)len;
     return -1;
@@ -248,7 +253,71 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
     AcRollbackCore_Destroy(&peers[1]);
 }
 
+static void test_helpers(void) {
+    /* Auto delay thresholds from probe RTT. */
+    assert(AcRollback_AutoDelayFromRtt(0) == 0);
+    assert(AcRollback_AutoDelayFromRtt(45) == 0);
+    assert(AcRollback_AutoDelayFromRtt(89) == 0);
+    assert(AcRollback_AutoDelayFromRtt(90) == 1);
+    assert(AcRollback_AutoDelayFromRtt(179) == 1);
+    assert(AcRollback_AutoDelayFromRtt(180) == 2);
+    assert(AcRollback_AutoDelayFromRtt(250) == 2);
+    printf("[PASS] auto_delay_thresholds\n");
+
+    /* Loss tracker: clean, 10% drops, out-of-order recovery, 16-bit wraparound. */
+    {
+        AcLossTracker lt;
+        uint16_t s;
+        AcLossTracker_Reset(&lt);
+        for (s = 0; s < 40; s++) {
+            AcLossTracker_OnSeq(&lt, s);
+        }
+        assert(lt.loss_pct == 0);
+
+        AcLossTracker_Reset(&lt);
+        for (s = 0; s < 60; s++) {
+            if ((s % 10) == 5) continue;
+            AcLossTracker_OnSeq(&lt, s);
+        }
+        assert(lt.loss_pct >= 9 && lt.loss_pct <= 11);
+
+        /* Recover dropped seqs out-of-order -> back to 0% loss. */
+        for (s = 5; s < 60; s += 10) {
+            AcLossTracker_OnSeq(&lt, s);
+        }
+        assert(lt.loss_pct == 0);
+
+        /* Wrap across 65535 -> 0 cleanly. */
+        AcLossTracker_Reset(&lt);
+        for (s = 65520; s != 20; s++) {
+            AcLossTracker_OnSeq(&lt, s);
+        }
+        assert(lt.loss_pct == 0);
+        printf("[PASS] loss_tracker\n");
+    }
+
+    /* Fast rollback disables pacing nudge even when ahead. */
+    {
+        AcRollbackCore bal, fast;
+        uint16_t lp, rp;
+        assert(AcRollbackCore_InitEx(&bal, 16, 0, 6, 0) == 0);
+        assert(AcRollbackCore_InitEx(&fast, 16, 0, 6, 1) == 0);
+        AcRollbackCore_OnRemotePacket(&bal, -1, -1, -1, 0, -4, NULL, 0);
+        AcRollbackCore_OnRemotePacket(&fast, -1, -1, -1, 0, -4, NULL, 0);
+        for (int i = 0; i < 4; i++) {
+            AcRollbackCore_AdvanceInput(&bal, 0, &lp, &rp);
+            AcRollbackCore_AdvanceInput(&fast, 0, &lp, &rp);
+        }
+        assert(AcRollbackCore_SuggestedNudgeNs(&bal) > 0);
+        assert(AcRollbackCore_SuggestedNudgeNs(&fast) == 0);
+        AcRollbackCore_Destroy(&bal);
+        AcRollbackCore_Destroy(&fast);
+        printf("[PASS] fast_rollback_no_nudge\n");
+    }
+}
+
 int main(void) {
+    test_helpers();
     run_sim_scenario("zero_latency",       120, 0, 6, 0, 0,  0, -1);
     run_sim_scenario("zero_lat_delay1",    120, 1, 6, 0, 0,  0, -1);
     run_sim_scenario("latency_2t",         120, 0, 6, 2, 0,  0, -1);

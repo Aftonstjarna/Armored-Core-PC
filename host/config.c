@@ -1,3 +1,4 @@
+#include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +62,7 @@ enum {
     CFG_KEY_LAN_HOST_IP,
     CFG_KEY_LAN_ROLLBACK,
     CFG_KEY_LAN_INPUT_DELAY,
+    CFG_KEY_LAN_NETGRAPH,
     CFG_KEY_DIAG_LOG,
     CFG_KEY_DIAG_INPUT,
     CFG_KEY_DIAG_COLLISION,
@@ -125,8 +127,9 @@ void Host_ConfigDefaults(AcConfig *c) {
 
     c->lan_port = HOST_SIO_DEFAULT_PORT;
     snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "127.0.0.1");
-    c->lan_rollback = 1;
-    c->lan_input_delay = 0;
+    c->lan_rollback = AC_NETCODE_ROLLBACK;
+    c->lan_input_delay = -1;
+    c->lan_netgraph = AC_NETGRAPH_OFF;
 
     c->diag_log = 0;
     c->diag_input = 0;
@@ -316,11 +319,18 @@ int Host_ConfigLoad(void) {
             snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", val[0] ? val : "127.0.0.1");
             seen |= 1ULL << CFG_KEY_LAN_HOST_IP;
         } else if (strcmp(key, "lan_rollback") == 0) {
-            c->lan_rollback = clamp_int(atoi(val), 0, 1);
+            c->lan_rollback = clamp_int(atoi(val), 0, AC_NETCODE_COUNT - 1);
             seen |= 1ULL << CFG_KEY_LAN_ROLLBACK;
         } else if (strcmp(key, "lan_input_delay") == 0) {
-            c->lan_input_delay = clamp_int(atoi(val), 0, 4);
+            if (SDL_strcasecmp(val, "auto") == 0) {
+                c->lan_input_delay = -1;
+            } else {
+                c->lan_input_delay = clamp_int(atoi(val), -1, 4);
+            }
             seen |= 1ULL << CFG_KEY_LAN_INPUT_DELAY;
+        } else if (strcmp(key, "lan_netgraph") == 0) {
+            c->lan_netgraph = clamp_int(atoi(val), 0, AC_NETGRAPH_COUNT - 1);
+            seen |= 1ULL << CFG_KEY_LAN_NETGRAPH;
         } else if (strcmp(key, "diag_log") == 0) {
             c->diag_log = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_DIAG_LOG;
@@ -441,10 +451,12 @@ int Host_ConfigSave(void) {
     fprintf(fp, "lan_port=%d\n", (c->lan_port > 0 && c->lan_port <= 65535) ? c->lan_port : HOST_SIO_DEFAULT_PORT);
     fprintf(fp, "# Default host IP address for joining LAN VS\n");
     fprintf(fp, "lan_host_ip=%s\n", c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1");
-    fprintf(fp, "# Netcode mode: 1 = UDP rollback (falls back to TCP lockstep), 0 = TCP lockstep\n");
-    fprintf(fp, "lan_rollback=%d\n", c->lan_rollback ? 1 : 0);
-    fprintf(fp, "# Local input delay in combat ticks for rollback (0..4, ~45 ms each)\n");
-    fprintf(fp, "lan_input_delay=%d\n", clamp_int(c->lan_input_delay, 0, 4));
+    fprintf(fp, "# Netcode mode: 0 = Original TCP lockstep, 1 = Rollback (UDP), 2 = Fast Rollback (no pacing nudge)\n");
+    fprintf(fp, "lan_rollback=%d\n", clamp_int(c->lan_rollback, 0, AC_NETCODE_COUNT - 1));
+    fprintf(fp, "# Local input delay in combat ticks: -1 = Auto (from probe RTT), 0..4 = Fixed (~45 ms each)\n");
+    fprintf(fp, "lan_input_delay=%d\n", clamp_int(c->lan_input_delay, -1, 4));
+    fprintf(fp, "# Link VS netgraph overlay: 0 = Off, 1 = Compact, 2 = Graph (F3 cycles in-game)\n");
+    fprintf(fp, "lan_netgraph=%d\n", clamp_int(c->lan_netgraph, 0, AC_NETGRAPH_COUNT - 1));
 
     fprintf(fp, "\n[Diagnostics]\n");
     fprintf(fp, "# Write diagnostic log file ac1.log next to the binary or data dir (0/1)\n");

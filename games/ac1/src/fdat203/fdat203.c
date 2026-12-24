@@ -596,7 +596,8 @@ s32 func_8004BF94(void) {
             Host_PacerSetNudgeNs(0);
             g_fdat203_rb_active = 0;
             g_fdat203_resim = 0;
-        } else
+        } else {
+            Host_NetBeginLockstep(Host_Config()->lan_rollback != 0);
 #endif
         while (1) {
             PL_FLAGS(0) &= 0xFFF8;
@@ -734,9 +735,19 @@ s32 func_8004BF94(void) {
             if (gMission.time < 0x4000) {
                 gMission.time++;
             }
+#ifdef AC_NATIVE
+            Host_NetLockstepTick();
+#endif
         }
+#ifdef AC_NATIVE
+            Host_NetEndLockstep();
+        }
+#endif
     }
 out:
+#ifdef AC_NATIVE
+    Host_NetEndLockstep();
+#endif
     if (gCdSyncCb != 0) {
         CdSyncCallback(gCdSyncCb);
     }

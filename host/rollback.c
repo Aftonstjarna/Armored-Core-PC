@@ -88,6 +88,69 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
     return v;
 }
 
+/* ---------- Pure socket-agnostic rollback helpers ---------- */
+
+int AcRollback_AutoDelayFromRtt(int rtt_ms) {
+    if (rtt_ms < 90) {
+        return 0;
+    }
+    if (rtt_ms < 180) {
+        return 1;
+    }
+    return 2;
+}
+
+void AcLossTracker_Reset(AcLossTracker *t) {
+    if (t) {
+        memset(t, 0, sizeof(*t));
+    }
+}
+
+void AcLossTracker_OnSeq(AcLossTracker *t, uint16_t seq) {
+    int32_t diff;
+    int received = 0;
+    int i;
+
+    if (!t) {
+        return;
+    }
+    if (!t->init) {
+        t->init = 1;
+        t->max_seq = seq;
+        t->mask = 1ULL;
+        t->window = 1;
+        t->loss_pct = 0;
+        return;
+    }
+    diff = (int32_t)(int16_t)(seq - t->max_seq);
+    if (diff > 0) {
+        if (diff >= 64) {
+            t->mask = 1ULL;
+            t->window = 64;
+        } else {
+            t->mask = (t->mask << diff) | 1ULL;
+            t->window += diff;
+            if (t->window > 64) {
+                t->window = 64;
+            }
+        }
+        t->max_seq = seq;
+    } else if (-diff < 64) {
+        t->mask |= (1ULL << (-diff));
+    }
+    for (i = 0; i < t->window; i++) {
+        if (t->mask & (1ULL << i)) {
+            received++;
+        }
+    }
+    if (t->window > 0) {
+        int lost = t->window - received;
+        t->loss_pct = (lost * 100 + t->window / 2) / t->window;
+    } else {
+        t->loss_pct = 0;
+    }
+}
+
 /* ---------- Pure socket-agnostic rollback state machine ---------- */
 
 static void rb_verify_sync_frame(AcRollbackCore *c, int32_t frame) {
@@ -116,6 +179,10 @@ static void rb_verify_sync_frame(AcRollbackCore *c, int32_t frame) {
 }
 
 int AcRollbackCore_Init(AcRollbackCore *c, size_t state_size, int input_delay, int max_rollback) {
+    return AcRollbackCore_InitEx(c, state_size, input_delay, max_rollback, 0);
+}
+
+int AcRollbackCore_InitEx(AcRollbackCore *c, size_t state_size, int input_delay, int max_rollback, int fast_mode) {
     int i;
     if (!c) {
         return -1;
@@ -128,6 +195,7 @@ int AcRollbackCore_Init(AcRollbackCore *c, size_t state_size, int input_delay, i
 
     c->input_delay = input_delay;
     c->max_rollback = max_rollback;
+    c->fast_mode = fast_mode ? 1 : 0;
     c->state_size = state_size;
     c->confirmed_frame = -1;
     c->remote_recv_frame = -1;
@@ -443,7 +511,7 @@ int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c) {
     int32_t local_adv_q8;
     int32_t diff_q8;
     int64_t nudge;
-    if (!c || !c->have_remote_adv) {
+    if (!c || c->fast_mode || !c->have_remote_adv) {
         return 0;
     }
     local_adv_q8 = clamp_i32((c->current_frame - 1) - c->remote_recv_frame, -16, 16) * 256;
@@ -467,7 +535,8 @@ int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c) {
 #define RB_PKT_END      5u
 
 #define RB_HDR_SIZE     8
-#define RB_INPUT_HDR    17
+#define RB_PROBE_SIZE   12
+#define RB_INPUT_HDR    23
 #define RB_SETUP_SIZE   10
 #define RB_READY_SIZE   1
 #define RB_DELAY_SLOTS  64
@@ -485,6 +554,9 @@ typedef struct {
 
 static struct {
     int active;
+    int in_match;
+    HostNetMode net_mode;
+    int delay_auto;
     int is_master;
     int has_peer_addr;
     int peer_ended;
@@ -495,18 +567,93 @@ static struct {
     uint64_t last_rx_ms;
     uint64_t last_tx_ms;
     int32_t last_log_frame;
+    int32_t last_sample_frame;
+    int tick_rb_depth;
+    uint32_t prev_sample_stalls;
+    int prev_sample_loss_pct;
+
+    /* Live RTT/jitter/loss telemetry. */
+    uint16_t tx_seq;
+    int have_peer_ts;
+    uint16_t peer_tx_ms_lo;
+    uint64_t peer_rx_ms;
+    int rtt_valid;
+    int rtt_q4;
+    int jitter_q4;
+    AcLossTracker loss;
+
+    /* Netgraph scrolling sample buffer. */
+    HostNetSample hist[HOST_NETGRAPH_SAMPLES];
+    int hist_head;
+    int hist_count;
+
     AcRollbackCore core;
 
     /* Test-only packet impairment (enabled via env vars). */
     int sim_latency_ms;
     int sim_jitter_ms;
     int sim_loss_pct;
+    int sim_probe;
     uint32_t sim_rng;
     RbDelayedPkt sim_q[RB_DELAY_SLOTS];
 } g_rb;
 
 static uint64_t rb_now_ms(void) {
     return (uint64_t)SDL_GetTicks();
+}
+
+static uint16_t rb_ts_now(uint64_t now_ms) {
+    uint16_t t = (uint16_t)(now_ms & 0xFFFFu);
+    return (t == 0xFFFFu) ? 0xFFFEu : t;
+}
+
+static void rb_record_rtt_sample(int rtt_ms) {
+    int sample_q4;
+    if (rtt_ms < 0 || rtt_ms > 2000) {
+        return;
+    }
+    sample_q4 = rtt_ms << 4;
+    if (!g_rb.rtt_valid) {
+        g_rb.rtt_q4 = sample_q4;
+        g_rb.jitter_q4 = 0;
+        g_rb.rtt_valid = 1;
+    } else {
+        int delta = sample_q4 - g_rb.rtt_q4;
+        int ad = delta < 0 ? -delta : delta;
+        g_rb.rtt_q4 += delta / 8;
+        g_rb.jitter_q4 += (ad - g_rb.jitter_q4) / 8;
+    }
+}
+
+static void rb_push_hist(uint16_t rtt_ms, uint8_t rb_depth, uint8_t flags) {
+    g_rb.hist[g_rb.hist_head].rtt_ms = rtt_ms;
+    g_rb.hist[g_rb.hist_head].rb_depth = rb_depth;
+    g_rb.hist[g_rb.hist_head].flags = flags;
+    g_rb.hist_head = (g_rb.hist_head + 1) % HOST_NETGRAPH_SAMPLES;
+    if (g_rb.hist_count < HOST_NETGRAPH_SAMPLES) {
+        g_rb.hist_count++;
+    }
+}
+
+static void rb_reset_telemetry(HostNetMode mode) {
+    g_rb.in_match = (mode != HOST_NET_NONE) ? 1 : 0;
+    g_rb.net_mode = mode;
+    g_rb.delay_auto = 0;
+    g_rb.rtt_valid = 0;
+    g_rb.rtt_q4 = 0;
+    g_rb.jitter_q4 = 0;
+    g_rb.tx_seq = 0;
+    g_rb.have_peer_ts = 0;
+    g_rb.peer_tx_ms_lo = 0;
+    g_rb.peer_rx_ms = 0;
+    g_rb.last_sample_frame = -1;
+    g_rb.tick_rb_depth = 0;
+    g_rb.prev_sample_stalls = 0;
+    g_rb.prev_sample_loss_pct = 0;
+    g_rb.hist_head = 0;
+    g_rb.hist_count = 0;
+    memset(g_rb.hist, 0, sizeof(g_rb.hist));
+    AcLossTracker_Reset(&g_rb.loss);
 }
 
 static uint32_t rb_xorshift(uint32_t *st) {
@@ -523,6 +670,7 @@ static void rb_load_impairment_env(void) {
     g_rb.sim_latency_ms = 0;
     g_rb.sim_jitter_ms = 0;
     g_rb.sim_loss_pct = 0;
+    g_rb.sim_probe = 0;
     memset(g_rb.sim_q, 0, sizeof(g_rb.sim_q));
     g_rb.sim_rng = (uint32_t)(SDL_GetTicksNS() ^ (uint64_t)g_rb.session_id ^ 0xA5A55A5Au);
     if ((e = getenv("AC_RB_SIM_LATENCY_MS")) != NULL) {
@@ -533,6 +681,9 @@ static void rb_load_impairment_env(void) {
     }
     if ((e = getenv("AC_RB_SIM_LOSS_PCT")) != NULL) {
         g_rb.sim_loss_pct = clamp_i32(atoi(e), 0, 50);
+    }
+    if ((e = getenv("AC_RB_SIM_PROBE")) != NULL && e[0] && e[0] != '0') {
+        g_rb.sim_probe = 1;
     }
 }
 
@@ -596,6 +747,14 @@ static void rb_build_hdr(uint8_t *pkt, uint8_t type, uint8_t count) {
     pkt[2] = type;
     pkt[3] = count;
     put_le32(pkt + 4, g_rb.session_id);
+}
+
+static void rb_send_probe_pkt(uint8_t type, uint16_t slave_ts, uint16_t master_ts) {
+    uint8_t pkt[RB_PROBE_SIZE];
+    rb_build_hdr(pkt, type, 0);
+    put_le16(pkt + RB_HDR_SIZE + 0, slave_ts);
+    put_le16(pkt + RB_HDR_SIZE + 2, master_ts);
+    rb_send_packet(pkt, RB_PROBE_SIZE, g_rb.sim_probe);
 }
 
 static void rb_send_ctrl_pkt(uint8_t type) {
@@ -670,10 +829,20 @@ static int rb_recv_one(uint8_t *buf, int max_len, struct sockaddr_in *from) {
     return n;
 }
 
-static int rb_wait_tcp_frame(uint8_t msg_type, uint8_t *out, uint8_t max_len, uint32_t timeout_ms) {
+static int rb_wait_tcp_frame_ex(uint8_t msg_type, uint8_t *out, uint8_t max_len, uint32_t timeout_ms,
+                                int resend_pong_ack, uint16_t slave_ts, uint16_t master_ts) {
     uint64_t t0 = rb_now_ms();
+    uint64_t last_resend = t0;
     while (rb_now_ms() - t0 < timeout_ms) {
         int n;
+        uint64_t now = rb_now_ms();
+        if (g_rb.sim_probe) {
+            rb_flush_delayed_tx(now);
+        }
+        if (resend_pong_ack && now - last_resend >= 40u) {
+            rb_send_probe_pkt(RB_PKT_PONG_ACK, slave_ts, master_ts);
+            last_resend = now;
+        }
         Host_PumpNetworkTick();
         if (!Host_SioIsConnected()) {
             return -1;
@@ -687,13 +856,20 @@ static int rb_wait_tcp_frame(uint8_t msg_type, uint8_t *out, uint8_t max_len, ui
     return -1;
 }
 
-static void rb_handle_input_pkt(const uint8_t *buf, int n) {
+static int rb_wait_tcp_frame(uint8_t msg_type, uint8_t *out, uint8_t max_len, uint32_t timeout_ms) {
+    return rb_wait_tcp_frame_ex(msg_type, out, max_len, timeout_ms, 0, 0u, 0u);
+}
+
+static void rb_handle_input_pkt(const uint8_t *buf, int n, uint64_t now) {
     uint8_t count = buf[3];
     int32_t newest;
     int32_t peer_ack;
     int32_t sync_f;
     uint32_t sync_h;
     int8_t peer_adv;
+    uint16_t seq;
+    uint16_t tx_ts;
+    uint16_t echo_ts;
     uint16_t inputs[RB_REDUNDANCY];
     int i;
 
@@ -711,6 +887,22 @@ static void rb_handle_input_pkt(const uint8_t *buf, int n) {
     sync_f = (int32_t)get_le32(buf + RB_HDR_SIZE + 8);
     sync_h = get_le32(buf + RB_HDR_SIZE + 12);
     peer_adv = (int8_t)buf[RB_HDR_SIZE + 16];
+    seq = get_le16(buf + RB_HDR_SIZE + 17);
+    tx_ts = get_le16(buf + RB_HDR_SIZE + 19);
+    echo_ts = get_le16(buf + RB_HDR_SIZE + 21);
+
+    AcLossTracker_OnSeq(&g_rb.loss, seq);
+    g_rb.peer_tx_ms_lo = tx_ts;
+    g_rb.peer_rx_ms = now;
+    g_rb.have_peer_ts = 1;
+    if (echo_ts != 0xFFFFu) {
+        uint16_t now_lo = rb_ts_now(now);
+        uint16_t rtt = (uint16_t)(now_lo - echo_ts);
+        if (rtt <= 2000u) {
+            rb_record_rtt_sample((int)rtt);
+        }
+    }
+
     for (i = 0; i < (int)count; i++) {
         inputs[i] = get_le16(buf + RB_HDR_SIZE + RB_INPUT_HDR + i * 2);
     }
@@ -724,11 +916,17 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
     uint8_t setup_rx[RB_SETUP_SIZE];
     uint8_t ready_tx = 0;
     uint8_t ready_rx = 0;
-    uint8_t local_enabled = cfg->lan_rollback ? 1u : 0u;
+    uint8_t local_mode = (uint8_t)clamp_i32(cfg->lan_rollback, 0, AC_NETCODE_COUNT - 1);
     uint8_t max_rb = RB_DEFAULT_MAX_RB;
+    int fast_mode = (local_mode == AC_NETCODE_RB_FAST);
     int local_udp_port = 0;
     int host_udp_port = 0;
     int udp_ok = 0;
+    int probe_rtt_ms = -1;
+    uint16_t probe_slave_ts = 0;
+    uint16_t probe_master_ts = 0;
+    int delay;
+    int delay_auto = 0;
     int n;
 
     Host_RollbackEndMatch(-1);
@@ -747,13 +945,14 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
     if (g_rb.is_master) {
         g_rb.session_id = (uint32_t)(SDL_GetTicksNS() ^ ((uint64_t)SDL_GetTicks() << 16) ^ 0x41433937u);
         if (g_rb.session_id == 0) g_rb.session_id = 0x19970710u;
-        if (local_enabled && rb_bind_udp(Host_SioGetPort(), &local_udp_port) != 0) {
-            local_enabled = 0;
+        if (local_mode > 0 && rb_bind_udp(Host_SioGetPort(), &local_udp_port) != 0) {
+            local_mode = 0;
+            fast_mode = 0;
         }
     }
 
     setup_tx[0] = 1u; /* protocol version */
-    setup_tx[1] = local_enabled;
+    setup_tx[1] = local_mode;
     setup_tx[2] = max_rb;
     setup_tx[3] = 0u;
     put_le32(setup_tx + 4, g_rb.session_id);
@@ -770,15 +969,17 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
         Host_Log("[rollback] fallback to TCP lockstep (setup timeout)\n");
         return 0;
     }
-    if (setup_rx[0] != 1u || !local_enabled || !setup_rx[1]) {
+    if (setup_rx[0] != 1u || local_mode == 0 || setup_rx[1] == 0) {
         rb_close_socket();
         Host_Log("[rollback] fallback to TCP lockstep (local=%u peer=%u ver=%u)\n",
-                 (unsigned)local_enabled, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
+                 (unsigned)local_mode, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
         return 0;
     }
     if (setup_rx[2] > 0 && setup_rx[2] < max_rb) {
         max_rb = setup_rx[2];
     }
+
+    rb_load_impairment_env();
 
     if (!g_rb.is_master) {
         char peer_ip[64];
@@ -802,45 +1003,71 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
         g_rb.has_peer_addr = 1;
     }
 
-    /* UDP reachability probe: Slave sends PING -> Master replies PONG -> Slave sends PONG_ACK. */
+    /* UDP reachability + RTT probe: Slave PING -> Master PONG -> Slave PONG_ACK. */
     {
         uint64_t t0 = rb_now_ms();
         uint64_t last_send = 0;
+        uint16_t last_slave_ts = 0;
+        uint16_t last_master_ts = 0;
         while (rb_now_ms() - t0 < RB_PROBE_MS) {
             uint8_t buf[RB_PKT_MAX];
             struct sockaddr_in from;
             uint64_t now = rb_now_ms();
 
+            if (g_rb.sim_probe) {
+                rb_flush_delayed_tx(now);
+            }
             Host_PumpNetworkTick();
             if (!Host_SioIsConnected()) {
                 udp_ok = 0;
                 break;
             }
             if (!g_rb.is_master && now - last_send >= 40u) {
-                rb_send_ctrl_pkt(udp_ok ? RB_PKT_PONG_ACK : RB_PKT_PING);
+                if (udp_ok) {
+                    rb_send_probe_pkt(RB_PKT_PONG_ACK, last_slave_ts, last_master_ts);
+                } else {
+                    last_slave_ts = rb_ts_now(now);
+                    rb_send_probe_pkt(RB_PKT_PING, last_slave_ts, 0u);
+                }
                 last_send = now;
             } else if (g_rb.is_master && g_rb.has_peer_addr && !udp_ok && now - last_send >= 40u) {
-                rb_send_ctrl_pkt(RB_PKT_PONG);
+                last_master_ts = rb_ts_now(now);
+                rb_send_probe_pkt(RB_PKT_PONG, last_slave_ts, last_master_ts);
                 last_send = now;
             }
             while ((n = rb_recv_one(buf, sizeof(buf), &from)) > 0) {
                 uint8_t type = buf[2];
+                uint16_t s_ts = (n >= RB_PROBE_SIZE) ? get_le16(buf + RB_HDR_SIZE + 0) : 0u;
+                uint16_t m_ts = (n >= RB_PROBE_SIZE) ? get_le16(buf + RB_HDR_SIZE + 2) : 0u;
                 if (g_rb.is_master) {
                     if (type == RB_PKT_PING) {
                         g_rb.peer_addr = from;
                         g_rb.has_peer_addr = 1;
-                        rb_send_ctrl_pkt(RB_PKT_PONG);
+                        last_slave_ts = s_ts;
+                        last_master_ts = rb_ts_now(now);
+                        rb_send_probe_pkt(RB_PKT_PONG, last_slave_ts, last_master_ts);
                         last_send = now;
                     } else if (type == RB_PKT_PONG_ACK) {
+                        uint16_t rtt = (uint16_t)(rb_ts_now(now) - m_ts);
                         g_rb.peer_addr = from;
                         g_rb.has_peer_addr = 1;
+                        if (n >= RB_PROBE_SIZE && rtt <= 2000u) {
+                            probe_rtt_ms = (int)rtt;
+                        }
                         udp_ok = 1;
                     }
                 } else {
                     if (type == RB_PKT_PONG) {
+                        uint16_t rtt = (uint16_t)(rb_ts_now(now) - s_ts);
+                        last_master_ts = m_ts;
+                        probe_slave_ts = s_ts;
+                        probe_master_ts = m_ts;
+                        if (n >= RB_PROBE_SIZE && rtt <= 2000u) {
+                            probe_rtt_ms = (int)rtt;
+                        }
                         udp_ok = 1;
-                        rb_send_ctrl_pkt(RB_PKT_PONG_ACK);
-                        rb_send_ctrl_pkt(RB_PKT_PONG_ACK);
+                        rb_send_probe_pkt(RB_PKT_PONG_ACK, s_ts, m_ts);
+                        rb_send_probe_pkt(RB_PKT_PONG_ACK, s_ts, m_ts);
                         last_send = now;
                     }
                 }
@@ -855,7 +1082,8 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
 send_ready:
     ready_tx = udp_ok ? 1u : 0u;
     if (Host_SioSendRbFrame(SIO_MSG_RB_READY, &ready_tx, RB_READY_SIZE) != 0 ||
-        rb_wait_tcp_frame(SIO_MSG_RB_READY, &ready_rx, RB_READY_SIZE, RB_SETUP_MS) != RB_READY_SIZE ||
+        rb_wait_tcp_frame_ex(SIO_MSG_RB_READY, &ready_rx, RB_READY_SIZE, RB_SETUP_MS,
+                             (!g_rb.is_master && udp_ok), probe_slave_ts, probe_master_ts) != RB_READY_SIZE ||
         !udp_ok || !ready_rx) {
         rb_close_socket();
         Host_Log("[rollback] fallback to TCP lockstep (udp_ok=%d peer_ready=%u)\n",
@@ -863,20 +1091,34 @@ send_ready:
         return 0;
     }
 
-    if (AcRollbackCore_Init(&g_rb.core, state_size, cfg->lan_input_delay, (int)max_rb) != 0) {
+    if (cfg->lan_input_delay < 0) {
+        delay = AcRollback_AutoDelayFromRtt(probe_rtt_ms >= 0 ? probe_rtt_ms : 0);
+        delay_auto = 1;
+    } else {
+        delay = clamp_i32(cfg->lan_input_delay, 0, 4);
+        delay_auto = 0;
+    }
+
+    if (AcRollbackCore_InitEx(&g_rb.core, state_size, delay, (int)max_rb, fast_mode) != 0) {
         rb_close_socket();
         Host_Log("[rollback] fallback to TCP lockstep (snapshot alloc failed)\n");
         return 0;
     }
 
-    rb_load_impairment_env();
+    rb_reset_telemetry(fast_mode ? HOST_NET_RB_FAST : HOST_NET_ROLLBACK);
+    g_rb.delay_auto = delay_auto;
+    if (probe_rtt_ms >= 0) {
+        rb_record_rtt_sample(probe_rtt_ms);
+    }
     g_rb.active = 1;
     g_rb.peer_ended = 0;
     g_rb.last_rx_ms = rb_now_ms();
     g_rb.last_tx_ms = g_rb.last_rx_ms;
     g_rb.last_log_frame = -1;
-    Host_Log("[rollback] active (UDP port=%d, delay=%d, max_rb=%d, role=%s, sid=%08X, sim=%d/%d/%d%%)\n",
-             g_rb.udp_port, g_rb.core.input_delay, g_rb.core.max_rollback,
+    Host_Log("[rollback] active (mode=%s, UDP port=%d, delay=%d%s, probe_rtt=%dms, max_rb=%d, role=%s, sid=%08X, sim=%d/%d/%d%%)\n",
+             fast_mode ? "rb-fast" : "rollback",
+             g_rb.udp_port, g_rb.core.input_delay, delay_auto ? "(auto)" : "",
+             probe_rtt_ms, g_rb.core.max_rollback,
              g_rb.is_master ? "master" : "slave", g_rb.session_id,
              g_rb.sim_latency_ms, g_rb.sim_jitter_ms, g_rb.sim_loss_pct);
     return 1;
@@ -902,9 +1144,10 @@ int Host_RollbackPoll(void) {
         uint8_t type = buf[2];
         g_rb.last_rx_ms = now;
         if (type == RB_PKT_INPUT) {
-            rb_handle_input_pkt(buf, n);
+            rb_handle_input_pkt(buf, n, now);
         } else if (type == RB_PKT_PING) {
-            rb_send_ctrl_pkt(RB_PKT_PONG);
+            uint16_t s_ts = (n >= RB_PROBE_SIZE) ? get_le16(buf + RB_HDR_SIZE + 0) : 0u;
+            rb_send_probe_pkt(RB_PKT_PONG, s_ts, rb_ts_now(now));
         } else if (type == RB_PKT_END) {
             g_rb.peer_ended = 1;
         }
@@ -945,6 +1188,10 @@ void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t
 
 void Host_RollbackFinishResim(int32_t rollback_from) {
     if (g_rb.active) {
+        int32_t depth = g_rb.core.current_frame - rollback_from;
+        if (depth > g_rb.tick_rb_depth) {
+            g_rb.tick_rb_depth = depth;
+        }
         AcRollbackCore_FinishResim(&g_rb.core, rollback_from);
     }
 }
@@ -998,11 +1245,26 @@ void Host_RollbackSendInputs(void) {
     uint32_t sync_h = 0;
     int8_t adv = 0;
     uint16_t inputs[RB_REDUNDANCY];
+    uint64_t now;
+    uint16_t tx_ts;
+    uint16_t echo_ts = 0xFFFFu;
     int count;
     int i;
 
     if (!g_rb.active) {
         return;
+    }
+    now = rb_now_ms();
+    tx_ts = rb_ts_now(now);
+    if (g_rb.have_peer_ts) {
+        uint64_t hold = (now >= g_rb.peer_rx_ms) ? (now - g_rb.peer_rx_ms) : 0u;
+        if (hold > 5000u) {
+            hold = 5000u;
+        }
+        echo_ts = (uint16_t)((g_rb.peer_tx_ms_lo + (uint16_t)hold) & 0xFFFFu);
+        if (echo_ts == 0xFFFFu) {
+            echo_ts = 0xFFFEu;
+        }
     }
     count = AcRollbackCore_BuildInputPacket(&g_rb.core, &newest, &ack, &sync_f, &sync_h,
                                             &adv, inputs, RB_REDUNDANCY);
@@ -1012,15 +1274,44 @@ void Host_RollbackSendInputs(void) {
     put_le32(pkt + RB_HDR_SIZE + 8, (uint32_t)sync_f);
     put_le32(pkt + RB_HDR_SIZE + 12, sync_h);
     pkt[RB_HDR_SIZE + 16] = (uint8_t)adv;
+    put_le16(pkt + RB_HDR_SIZE + 17, g_rb.tx_seq++);
+    put_le16(pkt + RB_HDR_SIZE + 19, tx_ts);
+    put_le16(pkt + RB_HDR_SIZE + 21, echo_ts);
     for (i = 0; i < count; i++) {
         put_le16(pkt + RB_HDR_SIZE + RB_INPUT_HDR + i * 2, inputs[i]);
     }
-    g_rb.last_tx_ms = rb_now_ms();
+    g_rb.last_tx_ms = now;
     rb_send_packet(pkt, RB_HDR_SIZE + RB_INPUT_HDR + count * 2, 1);
+
+    if (g_rb.core.current_frame != g_rb.last_sample_frame) {
+        uint8_t flags = 0u;
+        int cur_rtt = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : 0;
+        int cur_loss = g_rb.loss.loss_pct;
+        if (g_rb.core.stall_count > g_rb.prev_sample_stalls) {
+            flags |= HOST_NET_FLAG_STALL;
+        }
+        if (cur_loss > g_rb.prev_sample_loss_pct || (cur_loss > 0 && g_rb.tick_rb_depth > 0)) {
+            flags |= HOST_NET_FLAG_LOSS;
+        }
+        if (g_rb.core.desync_count > 0) {
+            flags |= HOST_NET_FLAG_DESYNC;
+        }
+        rb_push_hist((uint16_t)(cur_rtt > 65535 ? 65535 : cur_rtt),
+                     (uint8_t)(g_rb.tick_rb_depth > 255 ? 255 : g_rb.tick_rb_depth),
+                     flags);
+        g_rb.prev_sample_stalls = g_rb.core.stall_count;
+        g_rb.prev_sample_loss_pct = cur_loss;
+        g_rb.tick_rb_depth = 0;
+        g_rb.last_sample_frame = g_rb.core.current_frame;
+    }
+
     if (g_rb.core.confirmed_frame >= g_rb.last_log_frame + 50) {
+        int rtt = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : -1;
+        int jit = g_rb.rtt_valid ? ((g_rb.jitter_q4 + 8) >> 4) : 0;
         g_rb.last_log_frame = g_rb.core.confirmed_frame;
-        Host_Log("[rollback] stats: frames=%d confirmed=%d rollbacks=%u max_depth=%d stalls=%u desyncs=%u verified=%d\n",
+        Host_Log("[rollback] stats: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u verified=%d\n",
                  g_rb.core.current_frame, g_rb.core.confirmed_frame,
+                 rtt, jit, g_rb.loss.loss_pct,
                  g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
                  g_rb.core.stall_count, g_rb.core.desync_count,
                  g_rb.core.last_verified_frame);
@@ -1067,7 +1358,7 @@ void Host_RollbackEndMatch(int32_t final_frame) {
             rb_flush_delayed_tx(rb_now_ms());
             while ((n = rb_recv_one(buf, sizeof(buf), &from)) > 0) {
                 if (buf[2] == RB_PKT_INPUT) {
-                    rb_handle_input_pkt(buf, n);
+                    rb_handle_input_pkt(buf, n, rb_now_ms());
                 } else if (buf[2] == RB_PKT_END) {
                     g_rb.peer_ended = 1;
                 }
@@ -1079,12 +1370,79 @@ void Host_RollbackEndMatch(int32_t final_frame) {
             SDL_Delay(10);
         }
     }
-    Host_Log("[rollback] match end: frames=%d confirmed=%d rollbacks=%u max_depth=%d stalls=%u desyncs=%u first_desync=%d verified=%d\n",
-             g_rb.core.current_frame, g_rb.core.confirmed_frame,
-             g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
-             g_rb.core.stall_count, g_rb.core.desync_count,
-             g_rb.core.first_desync_frame, g_rb.core.last_verified_frame);
+    {
+        int rtt = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : -1;
+        int jit = g_rb.rtt_valid ? ((g_rb.jitter_q4 + 8) >> 4) : 0;
+        Host_Log("[rollback] match end: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u first_desync=%d verified=%d\n",
+                 g_rb.core.current_frame, g_rb.core.confirmed_frame,
+                 rtt, jit, g_rb.loss.loss_pct,
+                 g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
+                 g_rb.core.stall_count, g_rb.core.desync_count,
+                 g_rb.core.first_desync_frame, g_rb.core.last_verified_frame);
+    }
     g_rb.active = 0;
+    g_rb.in_match = 0;
+    g_rb.net_mode = HOST_NET_NONE;
     rb_close_socket();
     AcRollbackCore_Destroy(&g_rb.core);
+}
+
+void Host_NetBeginLockstep(int was_fallback) {
+    rb_reset_telemetry(was_fallback ? HOST_NET_ORIGINAL_FALLBACK : HOST_NET_ORIGINAL);
+}
+
+void Host_NetLockstepTick(void) {
+    int rtt = -1;
+    int jit = 0;
+    if (!g_rb.in_match) {
+        return;
+    }
+    if (Host_SioGetLatencyStats(&rtt, &jit) && rtt >= 0) {
+        g_rb.rtt_valid = 1;
+        g_rb.rtt_q4 = rtt << 4;
+        g_rb.jitter_q4 = jit << 4;
+    } else {
+        rtt = 0;
+    }
+    rb_push_hist((uint16_t)(rtt > 65535 ? 65535 : rtt), 0u, 0u);
+}
+
+void Host_NetEndLockstep(void) {
+    if (!g_rb.active) {
+        g_rb.in_match = 0;
+        g_rb.net_mode = HOST_NET_NONE;
+    }
+}
+
+void Host_NetGetTelemetry(HostNetTelemetry *out) {
+    int i;
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->in_match = g_rb.in_match;
+    out->mode = g_rb.net_mode;
+    out->rtt_ms = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : -1;
+    out->jitter_ms = g_rb.rtt_valid ? ((g_rb.jitter_q4 + 8) >> 4) : 0;
+    out->first_desync_frame = -1;
+    if (g_rb.active) {
+        out->loss_pct = g_rb.loss.loss_pct;
+        out->input_delay = g_rb.core.input_delay;
+        out->delay_auto = g_rb.delay_auto;
+        out->max_rb_depth = g_rb.core.max_rollback_depth;
+        out->rollbacks = g_rb.core.rollback_count;
+        out->stalls = g_rb.core.stall_count;
+        out->desyncs = g_rb.core.desync_count;
+        out->first_desync_frame = g_rb.core.first_desync_frame;
+    } else {
+        out->loss_pct = -1;
+    }
+    out->sample_count = g_rb.hist_count;
+    for (i = 0; i < g_rb.hist_count; i++) {
+        int idx = (g_rb.hist_head - g_rb.hist_count + i + HOST_NETGRAPH_SAMPLES) % HOST_NETGRAPH_SAMPLES;
+        out->samples[i] = g_rb.hist[idx];
+    }
+    if (out->sample_count > 0) {
+        out->last_rb_depth = (int)out->samples[out->sample_count - 1].rb_depth;
+    }
 }
