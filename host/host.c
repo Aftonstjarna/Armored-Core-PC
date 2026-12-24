@@ -496,10 +496,13 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
+    host_log_env_if_set("SteamEnv");
+    host_log_env_if_set("SteamOverlayGameId");
     host_log_env_if_set("SDL_GAMECONTROLLERCONFIG");
     host_log_env_if_set("SDL_GAMECONTROLLER_IGNORE_DEVICES");
     host_log_env_if_set("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
     host_log_env_if_set("SDL_JOYSTICK_HIDAPI");
+    host_log_env_if_set("SDL_JOYSTICK_HIDAPI_STEAMDECK");
     host_log_env_if_set("SDL_JOYSTICK_RAWINPUT");
     host_log_env_if_set("SDL_JOYSTICK_GAMEINPUT");
     host_log_env_if_set("SDL_XINPUT_ENABLED");

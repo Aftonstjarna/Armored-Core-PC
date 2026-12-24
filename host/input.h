@@ -12,5 +12,6 @@ void Host_InputPoll(int no_window);
 int Host_InputAddPress(const char *spec);
 void Host_InputSetDeadzonePct(int pct);
 void Host_InputSetAnalogCurve(int blended);
+void Host_InputResetLogBudget(void);
 
 #endif /* HOST_INPUT_H */

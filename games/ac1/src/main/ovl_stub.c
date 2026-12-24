@@ -611,6 +611,7 @@ void Ac1_ApplyControlPreset(int analog) {
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
     if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
+        Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_202 (mission 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat202();
@@ -618,6 +619,7 @@ s32 Ac1_RunModeOverlay(s32 mode) {
     }
     if (mode == 1 && mission_id >= 0x5A && mission_id <= 0x5E) {
         Host_AchOnVsStart();
+        Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_203 (link VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat203();
@@ -625,6 +627,7 @@ s32 Ac1_RunModeOverlay(s32 mode) {
     }
     if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
         Host_AchOnVsStart();
+        Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat204();

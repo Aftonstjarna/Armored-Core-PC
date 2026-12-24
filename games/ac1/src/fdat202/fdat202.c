@@ -24,6 +24,9 @@ static int g_fdat202_compass_preupdated;
 static int s_coll_log_count;
 static s16 s_actor_spawn_y[16];
 static u8 s_actor_spawn_seen[16];
+static int s_pad_log_count;
+static u16 s_prev_pad_raw;
+static u16 s_prev_pad_tr;
 #endif
 
 #ifdef AC_NATIVE
@@ -1711,6 +1714,9 @@ void func_8004F508(void) {
         s_coll_log_count = 0;
         memset(s_actor_spawn_y, 0, sizeof(s_actor_spawn_y));
         memset(s_actor_spawn_seen, 0, sizeof(s_actor_spawn_seen));
+        s_pad_log_count = 0;
+        s_prev_pad_raw = 0;
+        s_prev_pad_tr = 0;
         for (ax = 0; ax < 3; ax++) {
             const u32 *row = (const u32 *)D_801EA790[ax];
             for (wi = 0; wi < 0x400; wi++) {
@@ -1725,6 +1731,14 @@ void func_8004F508(void) {
                  grid_nz[0], grid_nz[1], grid_nz[2],
                  (void *)Ps1_Ram, (void *)Ac1_Scratchpad,
                  (void *)D_80091228, (void *)D_801D0B68);
+        Host_Log("[ac1] gPlayer keymap=290:%04X,292:%04X,294:%04X,296:%04X,298:%04X,29A:%04X,29C:%04X,29E:%04X,2A0:%04X,2A2:%04X,2A4:%04X,2A6:%04X lock=0x%X\n",
+                 (unsigned)gPlayer.unk290, (unsigned)gPlayer.unk292,
+                 (unsigned)gPlayer.unk294, (unsigned)gPlayer.unk296,
+                 (unsigned)gPlayer.unk298, (unsigned)gPlayer.unk29A,
+                 (unsigned)gPlayer.unk29C, (unsigned)gPlayer.unk29E,
+                 (unsigned)gPlayer.unk2A0, (unsigned)gPlayer.unk2A2,
+                 (unsigned)gPlayer.unk2A4, (unsigned)gPlayer.unk2A6,
+                 (unsigned)D_8019F524);
         for (wi = 0; wi < (s32)D_801E8B6C && logged < 4; wi++) {
             const Area *ar = &((const Area *)D_801D0B68)[wi];
             if (ar->unk6 != -1 && ar->tmd != -1) {
@@ -18573,6 +18587,22 @@ void func_80079524(void) {
     } else {
         gPlayer.unk8 = 0;
     }
+#ifdef AC_NATIVE
+    if (s_pad_log_count < 40 &&
+        ((u16)gPlayer.unk0 != s_prev_pad_raw || (u16)gPlayer.unk8 != s_prev_pad_tr)) {
+        const Actor *pa = (const Actor *)D_801A26B8;
+        s_prev_pad_raw = (u16)gPlayer.unk0;
+        s_prev_pad_tr = (u16)gPlayer.unk8;
+        Host_Log("[ac1] pad #%d raw=0x%04X tr=0x%04X mode=%u u3C=0x%X u3D=0x%X mmode=%d munk2=%u pos=(%d,%d,%d) lock=0x%X\n",
+                 s_pad_log_count,
+                 (unsigned)(u16)gPlayer.unk0, (unsigned)(u16)gPlayer.unk8,
+                 (unsigned)pa->mode, (unsigned)pa->unk3C, (unsigned)pa->unk3D,
+                 (int)pa->motion.mode, (unsigned)pa->motion.unk2,
+                 (int)pa->unk8.vx, (int)pa->unk8.vy, (int)pa->unk8.vz,
+                 (unsigned)D_8019F524);
+        s_pad_log_count++;
+    }
+#endif
 }
 
 /* The mission's frame: the visibility, the pad, the pause on Start's press, the units' turns (the player
@@ -26717,6 +26747,9 @@ void Ac1_ResetFdat202State(void) {
     s_coll_log_count = 0;
     memset(s_actor_spawn_y, 0, sizeof(s_actor_spawn_y));
     memset(s_actor_spawn_seen, 0, sizeof(s_actor_spawn_seen));
+    s_pad_log_count = 0;
+    s_prev_pad_raw = 0;
+    s_prev_pad_tr = 0;
     Ac1Interp_Reset(&g_fdat202_interp);
 }
 #endif

@@ -55,6 +55,7 @@ unsigned int Host_PadLeftStick(int port);
 unsigned int Host_PadRightStick(int port);
 unsigned int Host_PadStickBindMask(int port, int stick);
 void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
+void Host_InputResetLogBudget(void);
 
 int Host_CardLoad(int port, unsigned char *buf, int size);
 int Host_CardStore(int port, const unsigned char *buf, int size);

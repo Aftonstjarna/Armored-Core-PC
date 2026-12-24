@@ -66,8 +66,17 @@ static int g_deadzone_pct = 10;
 static int g_analog_curve = 1;
 static int g_log_state_changes;
 static unsigned short g_prev_log_raw;
-static unsigned int g_prev_log_ls_bind;
-static unsigned int g_prev_log_rs_bind;
+static unsigned int g_prev_log_ls_mask;
+static unsigned int g_prev_log_rs_mask;
+static unsigned int g_prev_log_trig_bits;
+
+void Host_InputResetLogBudget(void) {
+    g_log_state_changes = 0;
+    g_prev_log_raw = 0;
+    g_prev_log_ls_mask = 0;
+    g_prev_log_rs_mask = 0;
+    g_prev_log_trig_bits = 0;
+}
 
 void Host_InputSetDeadzonePct(int pct) {
     if (pct < 0) pct = 0;
@@ -391,7 +400,7 @@ static void open_device_by_id(SDL_JoystickID id) {
         g_gamepad_count++;
         joy = SDL_GetGamepadJoystick(pad);
         mapping = SDL_GetGamepadMapping(pad);
-        Host_Log("[input] gamepad added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d steam=0x%llX axes=%d btns=%d hats=%d mapping=\"%.160s\"\n",
+        Host_Log("[input] gamepad added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d steam=0x%llX axes=%d btns=%d hats=%d mapping=\"%s\"\n",
                  (unsigned)id, g_gamepad_count,
                  SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Unknown",
                  (unsigned)SDL_GetGamepadVendor(pad),
@@ -441,10 +450,7 @@ void Host_InputInit(int split_pads) {
     SDL_JoystickID *ids;
 
     g_split_pads = split_pads ? 1 : 0;
-    g_log_state_changes = 0;
-    g_prev_log_raw = 0;
-    g_prev_log_ls_bind = 0;
-    g_prev_log_rs_bind = 0;
+    Host_InputResetLogBudget();
     g_pad_raw_buttons[0] = 0;
     g_pad_raw_buttons[1] = 0;
     g_pad_buttons[0] = 0;
@@ -641,6 +647,10 @@ static unsigned short menu_dpad_from_lstick(unsigned int ls_bind) {
 
 void Host_InputPoll(int no_window) {
     unsigned short raw[2] = { 0, 0 };
+    unsigned short kb_btns = 0;
+    unsigned short pad_btns = 0;
+    int raw_axes[6] = { 0, 0, 0, 0, 0, 0 };
+    unsigned int trig_bits = 0;
     int sx[2][2] = { { 0, 0 }, { 0, 0 } };
     int sy[2][2] = { { 0, 0 }, { 0, 0 } };
     unsigned int bind[2][2] = { { 0, 0 }, { 0, 0 } };
@@ -665,22 +675,39 @@ void Host_InputPoll(int no_window) {
             }
         }
 
-        raw[0] |= poll_keyboard();
+        kb_btns = poll_keyboard();
+        raw[0] |= kb_btns;
         raw[0] |= poll_scripted(vb);
         poll_scripted_stick(vb, 0, &sx[0][0], &sy[0][0], &bind[0][0]);
         poll_scripted_stick(vb, 1, &sx[0][1], &sy[0][1], &bind[0][1]);
 
         for (i = 0; i < g_gamepad_count; i++) {
             SDL_Gamepad *pad = g_gamepads[i].pad;
+            int lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+            int ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+            int rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
+            int ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+            int lt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+            int rt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
             int target = (!g_split_pads || slot_idx == 0) ? 0 : ((slot_idx == 1) ? 1 : -1);
+            if (i == 0) {
+                raw_axes[0] = lx;
+                raw_axes[1] = ly;
+                raw_axes[2] = rx;
+                raw_axes[3] = ry;
+                raw_axes[4] = lt;
+                raw_axes[5] = rt;
+                if (lt > AC_TRIGGER_ON) trig_bits |= 1u;
+                if (rt > AC_TRIGGER_ON) trig_bits |= 2u;
+            }
             if (target >= 0) {
-                raw[target] |= poll_gamepad(pad);
-                merge_stick_sample(&sx[target][0], &sy[target][0], &bind[target][0],
-                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX),
-                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY), 0);
-                merge_stick_sample(&sx[target][1], &sy[target][1], &bind[target][1],
-                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX),
-                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY), 1);
+                unsigned short gp_btns = poll_gamepad(pad);
+                if (target == 0) {
+                    pad_btns |= gp_btns;
+                }
+                raw[target] |= gp_btns;
+                merge_stick_sample(&sx[target][0], &sy[target][0], &bind[target][0], lx, ly, 0);
+                merge_stick_sample(&sx[target][1], &sy[target][1], &bind[target][1], rx, ry, 1);
             }
             slot_idx++;
         }
@@ -688,7 +715,11 @@ void Host_InputPoll(int no_window) {
             SDL_Joystick *joy = g_joysticks[i].joy;
             int target = (!g_split_pads || slot_idx == 0) ? 0 : ((slot_idx == 1) ? 1 : -1);
             if (target >= 0) {
-                raw[target] |= poll_joystick(joy);
+                unsigned short joy_btns = poll_joystick(joy);
+                if (target == 0) {
+                    pad_btns |= joy_btns;
+                }
+                raw[target] |= joy_btns;
                 if (SDL_GetNumJoystickAxes(joy) >= 2) {
                     merge_stick_sample(&sx[target][0], &sy[target][0], &bind[target][0],
                                        SDL_GetJoystickAxis(joy, 0),
@@ -717,17 +748,20 @@ void Host_InputPoll(int no_window) {
         g_pad_lstick[p] = stick_mask_from_axes(sx[p][0], sy[p][0], 0);
         g_pad_rstick[p] = stick_mask_from_axes(sx[p][1], sy[p][1], 1);
     }
-    if (!no_window && g_log_state_changes < 60 &&
+    if (!no_window && g_log_state_changes < 120 &&
         (raw[0] != g_prev_log_raw ||
-         bind[0][0] != g_prev_log_ls_bind ||
-         bind[0][1] != g_prev_log_rs_bind)) {
+         g_pad_lstick[0] != g_prev_log_ls_mask ||
+         g_pad_rstick[0] != g_prev_log_rs_mask ||
+         trig_bits != g_prev_log_trig_bits)) {
         g_prev_log_raw = raw[0];
-        g_prev_log_ls_bind = bind[0][0];
-        g_prev_log_rs_bind = bind[0][1];
+        g_prev_log_ls_mask = g_pad_lstick[0];
+        g_prev_log_rs_mask = g_pad_rstick[0];
+        g_prev_log_trig_bits = trig_bits;
         g_log_state_changes++;
-        Host_Log("[input] state vb=%llu raw=0x%04X btns=0x%04X ls=(%d,%d) rs=(%d,%d) pads=%d joys=%d\n",
-                 (unsigned long long)vb, raw[0], g_pad_buttons[0],
+        Host_Log("[input] state vb=%llu kb=0x%04X pad=0x%04X raw=0x%04X btns=0x%04X ls=(%d,%d) rs=(%d,%d) raw_axes=(%d,%d,%d,%d,%d,%d) pads=%d joys=%d\n",
+                 (unsigned long long)vb, kb_btns, pad_btns, raw[0], g_pad_buttons[0],
                  sx[0][0], sy[0][0], sx[0][1], sy[0][1],
+                 raw_axes[0], raw_axes[1], raw_axes[2], raw_axes[3], raw_axes[4], raw_axes[5],
                  g_gamepad_count, g_joystick_count);
     }
 }
