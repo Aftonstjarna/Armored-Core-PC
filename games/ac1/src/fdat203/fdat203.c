@@ -27,7 +27,7 @@ static int g_fdat203_resim;
 static u16 g_fdat203_rb_local_pad;
 static u16 g_fdat203_rb_remote_pad;
 static void fdat203_reset_interp(void);
-static void fdat203_resim_render_bookkeeping(CamPose *cam);
+static void fdat203_resim_render_bookkeeping(CamPose *cam, int commit_interp);
 extern u8 Ac1_Scratchpad[];
 void Ac1_RelocateLinkStage(u8 stage_id);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
@@ -416,7 +416,7 @@ next:
     D_80039D18 = D_80039D30;
     func_80081C9C(cam);
     if (resim) {
-        fdat203_resim_render_bookkeeping((CamPose *)cam);
+        fdat203_resim_render_bookkeeping((CamPose *)cam, resim == 2);
     } else {
         func_80062020((CamPose *)cam);
     }
@@ -490,6 +490,7 @@ s32 func_8004BF94(void) {
         g_fdat203_resim = 0;
         if (g_fdat203_rb_active) {
             func_8002A4B0(1);
+            fdat203_reset_interp();
             while (1) {
                 int32_t rb_from;
                 int exit_code;
@@ -508,19 +509,21 @@ s32 func_8004BF94(void) {
                     int32_t rf;
                     int resim_exit = 0;
                     if (snap != NULL) {
+                        Host_RollbackBeginResim();
                         fdat203_restore_snapshot(snap, &t, &ret, cam);
                         for (rf = rb_from; rf < cur_f; rf++) {
-                            void *ws = Host_RollbackAllocSnapshot(rf);
-                            fdat203_save_snapshot(ws, t, ret, cam);
+                            if (rf > rb_from) {
+                                void *ws = Host_RollbackAllocSnapshot(rf);
+                                fdat203_save_snapshot(ws, t, ret, cam);
+                            }
                             Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_pad, &g_fdat203_rb_remote_pad);
-                            resim_exit = fdat203_sim_step(cam, &t, &ret, 1);
+                            resim_exit = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
                             Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
                             if (resim_exit != 0) {
                                 break;
                             }
                         }
                         Host_RollbackFinishResim(rb_from);
-                        fdat203_reset_interp();
                         if (resim_exit != 0) {
                             int32_t end_f = (rf < cur_f) ? rf : (cur_f - 1);
                             if (Host_RollbackConfirmFrame(end_f) < 0) {
@@ -542,6 +545,7 @@ s32 func_8004BF94(void) {
                     break;
                 }
                 /* If wait broke early because a packet triggered a rollback, loop and resimulate first. */
+                Host_RollbackPollRx();
                 if (Host_RollbackNeedsResim() >= 0) {
                     continue;
                 }
@@ -551,10 +555,10 @@ s32 func_8004BF94(void) {
                 Host_RollbackAdvanceInput(raw_pad, &lp, &rp);
                 g_fdat203_rb_local_pad = lp;
                 g_fdat203_rb_remote_pad = rp;
+                Host_RollbackSendInputs();
                 Host_PacerSetNudgeNs(Host_RollbackSuggestedNudgeNs());
                 exit_code = fdat203_sim_step(cam, &t, &ret, 0);
                 Host_RollbackRecordHash(sim_frame, fdat203_compute_sync_hash(t));
-                Host_RollbackSendInputs();
                 if (exit_code != 0) {
                     int confirm_ok = (Host_RollbackConfirmFrame(sim_frame) == 0);
                     if (!confirm_ok) {
@@ -568,19 +572,21 @@ s32 func_8004BF94(void) {
                         int32_t rf;
                         exit_code = 0;
                         if (snap != NULL) {
+                            Host_RollbackBeginResim();
                             fdat203_restore_snapshot(snap, &t, &ret, cam);
                             for (rf = rb_from; rf < cur_f; rf++) {
-                                void *ws = Host_RollbackAllocSnapshot(rf);
-                                fdat203_save_snapshot(ws, t, ret, cam);
+                                if (rf > rb_from) {
+                                    void *ws = Host_RollbackAllocSnapshot(rf);
+                                    fdat203_save_snapshot(ws, t, ret, cam);
+                                }
                                 Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_pad, &g_fdat203_rb_remote_pad);
-                                exit_code = fdat203_sim_step(cam, &t, &ret, 1);
+                                exit_code = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
                                 Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
                                 if (exit_code != 0) {
                                     break;
                                 }
                             }
                             Host_RollbackFinishResim(rb_from);
-                            fdat203_reset_interp();
                         }
                     }
                     if (exit_code != 0) {
@@ -9658,7 +9664,7 @@ static void fdat203_reset_interp(void) {
     Ac1Interp_Reset(&g_fdat203_interp);
 }
 
-static void fdat203_resim_render_bookkeeping(CamPose *cam) {
+static void fdat203_resim_render_bookkeeping(CamPose *cam, int commit_interp) {
     AnimObj *o;
     s32 i;
 
@@ -9672,6 +9678,19 @@ static void fdat203_resim_render_bookkeeping(CamPose *cam) {
             func_8005414C(&o->inst, o->model + 0x80, o->anim, o->time, o->blendStep, o->ovl, o->ovlTime,
                           &o->aim);
         }
+    }
+    if (D_80039D18 != NULL && D_80039D18->unk394 != NULL) {
+        if (((MissionState *)&D_8019B480)->time >= 0x1F) {
+            D_8008C840 = func_800132CC(D_8008C840, ((Actor *)D_80039D18->unk394)->unk10.vy, 0x20);
+        } else {
+            D_8008C840 = ((Actor *)D_80039D18->unk394)->unk10.vy;
+        }
+    }
+    if (commit_interp && Host_InterpIsEnabled() && cam != NULL) {
+        Ac1InterpDesc desc;
+        fdat203_build_interp_desc(&desc);
+        Ac1Interp_Capture(&g_fdat203_interp, &desc, (uint32_t)gRenderGlobal.frame);
+        Ac1Interp_Commit(&g_fdat203_interp, (uint32_t)gRenderGlobal.frame);
     }
     func_80055360();
     func_80056C84();

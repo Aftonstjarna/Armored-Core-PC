@@ -128,11 +128,13 @@ int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c);
 /* Match-level UDP rollback session (uses host/sio_lan.h TCP sideband for handshake). */
 int Host_RollbackBeginMatch(int is_master, size_t state_size);
 int Host_RollbackIsActive(void);
+void Host_RollbackPollRx(void);
 int Host_RollbackPoll(void);
 int32_t Host_RollbackNeedsResim(void);
 int32_t Host_RollbackCurrentFrame(void);
 void *Host_RollbackAllocSnapshot(int32_t frame);
 void *Host_RollbackGetSnapshot(int32_t frame);
+void Host_RollbackBeginResim(void);
 void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t *out_remote);
 void Host_RollbackFinishResim(int32_t rollback_from);
 int Host_RollbackCanAdvance(void);

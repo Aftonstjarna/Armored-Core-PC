@@ -475,6 +475,13 @@ int AcRollbackCore_BuildInputPacket(const AcRollbackCore *c, int32_t *out_newest
         if (c->local_hash_frame[sidx] == c->confirmed_frame) {
             sync_f = c->confirmed_frame;
             sync_h = c->local_hash[sidx];
+        } else if (c->confirmed_frame - 1 >= 0) {
+            int32_t pf = c->confirmed_frame - 1;
+            uint32_t pidx = (uint32_t)pf & RB_HISTORY_MASK;
+            if (c->local_hash_frame[pidx] == pf) {
+                sync_f = pf;
+                sync_h = c->local_hash[pidx];
+            }
         }
     }
     if (out_sync_frame) *out_sync_frame = sync_f;
@@ -516,10 +523,10 @@ int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c) {
     }
     local_adv_q8 = clamp_i32((c->current_frame - 1) - c->remote_recv_frame, -16, 16) * 256;
     diff_q8 = local_adv_q8 - c->remote_frame_adv_q8;
-    if (diff_q8 < 512) {
+    if (diff_q8 < 256) {
         return 0;
     }
-    nudge = 2000000LL + ((int64_t)(diff_q8 - 512) * 3000000LL) / 512LL;
+    nudge = 1000000LL + ((int64_t)(diff_q8 - 256) * 4000000LL) / 512LL;
     if (nudge > 5000000LL) {
         nudge = 5000000LL;
     }
@@ -571,6 +578,9 @@ static struct {
     int tick_rb_depth;
     uint32_t prev_sample_stalls;
     int prev_sample_loss_pct;
+    uint64_t resim_t0_ns;
+    uint64_t resim_total_us;
+    uint32_t resim_max_us;
 
     /* Live RTT/jitter/loss telemetry. */
     uint16_t tx_seq;
@@ -1128,14 +1138,14 @@ int Host_RollbackIsActive(void) {
     return g_rb.active;
 }
 
-int Host_RollbackPoll(void) {
+void Host_RollbackPollRx(void) {
     uint8_t buf[RB_PKT_MAX];
     struct sockaddr_in from;
     uint64_t now;
     int n;
 
     if (!g_rb.active) {
-        return 0;
+        return;
     }
     now = rb_now_ms();
     rb_flush_delayed_tx(now);
@@ -1152,6 +1162,16 @@ int Host_RollbackPoll(void) {
             g_rb.peer_ended = 1;
         }
     }
+}
+
+int Host_RollbackPoll(void) {
+    uint64_t now;
+
+    if (!g_rb.active) {
+        return 0;
+    }
+    Host_RollbackPollRx();
+    now = rb_now_ms();
     if (!Host_SioIsConnected() && !g_rb.peer_ended) {
         Host_Log("[rollback] peer TCP disconnected\n");
         return -1;
@@ -1180,6 +1200,12 @@ void *Host_RollbackGetSnapshot(int32_t frame) {
     return g_rb.active ? AcRollbackCore_GetSnapshot(&g_rb.core, frame) : NULL;
 }
 
+void Host_RollbackBeginResim(void) {
+    if (g_rb.active) {
+        g_rb.resim_t0_ns = SDL_GetTicksNS();
+    }
+}
+
 void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t *out_remote) {
     if (g_rb.active) {
         AcRollbackCore_PrepareResimFrame(&g_rb.core, frame, out_local, out_remote);
@@ -1191,6 +1217,15 @@ void Host_RollbackFinishResim(int32_t rollback_from) {
         int32_t depth = g_rb.core.current_frame - rollback_from;
         if (depth > g_rb.tick_rb_depth) {
             g_rb.tick_rb_depth = depth;
+        }
+        if (g_rb.resim_t0_ns != 0) {
+            uint64_t elapsed_ns = SDL_GetTicksNS() - g_rb.resim_t0_ns;
+            uint32_t us = (uint32_t)(elapsed_ns / 1000ULL);
+            g_rb.resim_total_us += (uint64_t)us;
+            if (us > g_rb.resim_max_us) {
+                g_rb.resim_max_us = us;
+            }
+            g_rb.resim_t0_ns = 0;
         }
         AcRollbackCore_FinishResim(&g_rb.core, rollback_from);
     }
@@ -1254,6 +1289,7 @@ void Host_RollbackSendInputs(void) {
     if (!g_rb.active) {
         return;
     }
+    Host_RollbackPollRx();
     now = rb_now_ms();
     tx_ts = rb_ts_now(now);
     if (g_rb.have_peer_ts) {
@@ -1309,12 +1345,12 @@ void Host_RollbackSendInputs(void) {
         int rtt = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : -1;
         int jit = g_rb.rtt_valid ? ((g_rb.jitter_q4 + 8) >> 4) : 0;
         g_rb.last_log_frame = g_rb.core.confirmed_frame;
-        Host_Log("[rollback] stats: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u verified=%d\n",
+        Host_Log("[rollback] stats: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u verified=%d resim_max=%uus\n",
                  g_rb.core.current_frame, g_rb.core.confirmed_frame,
                  rtt, jit, g_rb.loss.loss_pct,
                  g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
                  g_rb.core.stall_count, g_rb.core.desync_count,
-                 g_rb.core.last_verified_frame);
+                 g_rb.core.last_verified_frame, g_rb.resim_max_us);
     }
 }
 
@@ -1373,12 +1409,16 @@ void Host_RollbackEndMatch(int32_t final_frame) {
     {
         int rtt = g_rb.rtt_valid ? ((g_rb.rtt_q4 + 8) >> 4) : -1;
         int jit = g_rb.rtt_valid ? ((g_rb.jitter_q4 + 8) >> 4) : 0;
-        Host_Log("[rollback] match end: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u first_desync=%d verified=%d\n",
+        uint32_t resim_avg = g_rb.core.rollback_count
+            ? (uint32_t)(g_rb.resim_total_us / (uint64_t)g_rb.core.rollback_count)
+            : 0u;
+        Host_Log("[rollback] match end: frames=%d confirmed=%d rtt=%dms jit=%dms loss=%d%% rollbacks=%u max_depth=%d stalls=%u desyncs=%u first_desync=%d verified=%d resim_avg=%uus resim_max=%uus\n",
                  g_rb.core.current_frame, g_rb.core.confirmed_frame,
                  rtt, jit, g_rb.loss.loss_pct,
                  g_rb.core.rollback_count, g_rb.core.max_rollback_depth,
                  g_rb.core.stall_count, g_rb.core.desync_count,
-                 g_rb.core.first_desync_frame, g_rb.core.last_verified_frame);
+                 g_rb.core.first_desync_frame, g_rb.core.last_verified_frame,
+                 resim_avg, g_rb.resim_max_us);
     }
     g_rb.active = 0;
     g_rb.in_match = 0;

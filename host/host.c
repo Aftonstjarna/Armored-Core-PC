@@ -30,6 +30,7 @@
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/pacer.h"
+#include "host/rollback.h"
 #include "host/save.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
@@ -902,6 +903,7 @@ static void host_vblank_tick_core(void) {
     g_vblank_count++;
     Host_OverlayTick();
     Host_SioPoll(0);
+    Host_RollbackPollRx();
     Psyq_VBlank();
     Host_AudioFeed();
 }
@@ -948,6 +950,8 @@ void Host_CombatTickWait(void) {
     host_fire_vblanks(vbs);
     pump_events();
     present_frame();
+    AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
+    Host_RollbackPollRx();
 
     if (!g_no_window && Host_OverlayIsOpen()) {
         while (!g_no_window && Host_OverlayIsOpen()) {
@@ -980,6 +984,7 @@ void Host_SubframeSync(void) {
     }
     pump_events();
     present_frame();
+    Host_RollbackPollRx();
     post_sleep_ns = AcPacer_SubframeAfterPresent(&g_pacer, SDL_GetTicksNS(), &vbs);
     if (post_sleep_ns > 0) {
         SDL_DelayPrecise(post_sleep_ns);

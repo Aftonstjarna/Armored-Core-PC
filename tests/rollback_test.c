@@ -314,6 +314,59 @@ static void test_helpers(void) {
         AcRollbackCore_Destroy(&fast);
         printf("[PASS] fast_rollback_no_nudge\n");
     }
+
+    /* Gentle phase-alignment nudge engages at 1-tick skew (diff_q8 >= 256). */
+    {
+        AcRollbackCore c;
+        uint16_t lp, rp;
+        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        /* Advance frame 0 with no remote input: local_adv = (1 - 1) - (-1) = 1. */
+        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 1, NULL, 0);
+        /* diff_q8 = 256 - 256 = 0 -> no nudge. */
+        assert(AcRollbackCore_SuggestedNudgeNs(&c) == 0);
+        /* Reset smoothed remote_adv to 0 via fresh init: diff_q8 = 256 - 0 = 256 -> nudge > 0. */
+        AcRollbackCore_Destroy(&c);
+        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 0, NULL, 0);
+        assert(AcRollbackCore_SuggestedNudgeNs(&c) > 0);
+        AcRollbackCore_Destroy(&c);
+        printf("[PASS] nudge_1tick_threshold\n");
+    }
+
+    /* Sync-hash fallback emits confirmed_frame - 1 when confirmed_frame hash is not yet recorded. */
+    {
+        AcRollbackCore c;
+        uint16_t lp, rp;
+        uint16_t inputs[RB_REDUNDANCY];
+        uint16_t rin = 0u;
+        int32_t newest = -1, ack = -1, sync_f = -1;
+        uint32_t sync_h = 0u;
+        int8_t adv = 0;
+
+        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        /* Frame 0 simulated, confirmed, and hashed. */
+        AcRollbackCore_OnRemotePacket(&c, 0, -1, -1, 0, 0, &rin, 1);
+        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_RecordHash(&c, 0, 0xCAFEBABEu);
+        /* Frame 1 remote arrives, AdvanceInput confirms frame 1 BEFORE RecordHash(1, ...). */
+        AcRollbackCore_OnRemotePacket(&c, 1, 0, -1, 0, 0, &rin, 1);
+        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        assert(c.confirmed_frame == 1);
+        (void)AcRollbackCore_BuildInputPacket(&c, &newest, &ack, &sync_f, &sync_h,
+                                              &adv, inputs, RB_REDUNDANCY);
+        assert(sync_f == 0);
+        assert(sync_h == 0xCAFEBABEu);
+        /* Once frame 1 hash is recorded, packet emits frame 1. */
+        AcRollbackCore_RecordHash(&c, 1, 0xDEADBEEFu);
+        (void)AcRollbackCore_BuildInputPacket(&c, &newest, &ack, &sync_f, &sync_h,
+                                              &adv, inputs, RB_REDUNDANCY);
+        assert(sync_f == 1);
+        assert(sync_h == 0xDEADBEEFu);
+        AcRollbackCore_Destroy(&c);
+        printf("[PASS] sync_hash_prev_fallback\n");
+    }
 }
 
 int main(void) {
