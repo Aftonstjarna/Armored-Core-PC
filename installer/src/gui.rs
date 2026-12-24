@@ -1,11 +1,14 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
 
 use crate::disc::{extract_chd_to_cue_bin, inspect_chd, ChdExtractResult, ChdSummary};
-use crate::extract::{default_out_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions, ExtractResult};
+use crate::extract::{
+    default_out_dir, find_disc_in_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions,
+    ExtractResult,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -84,7 +87,7 @@ impl InstallerApp {
             .as_ref()
             .cloned()
             .unwrap_or_else(|| default_out_dir("ac1"));
-        Self {
+        let mut app = Self {
             config,
             exit_state,
             mode: Mode::InstallAssets,
@@ -93,7 +96,21 @@ impl InstallerApp {
             out_dir_edited: false,
             detected: None,
             worker: Arc::new(Mutex::new(WorkerState::default())),
+        };
+        if let Some(exe_dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            if let Some((path, summary)) = find_disc_in_dir(&exe_dir) {
+                app.image_path = path.display().to_string();
+                app.out_dir = app
+                    .default_assets_dir_for(&summary.game)
+                    .display()
+                    .to_string();
+                app.detected = Some(Ok(ProbeResult::Assets(summary)));
+            }
         }
+        app
     }
 
     fn default_assets_dir_for(&self, game: &str) -> PathBuf {

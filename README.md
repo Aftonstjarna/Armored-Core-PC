@@ -42,8 +42,9 @@ runtime later.
 Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352).
 
 Launch `ac1` directly — on a first-time run (when no extracted assets are found), the built-in
-setup window opens automatically (no Python or `chdman` required). Pick your disc image (or drag
-and drop it onto the window) and either:
+setup window opens automatically (no Python or `chdman` required). If a disc image is in the same
+folder as `ac1`, its path is filled in automatically. Pick your disc image (or drag and drop it
+onto the window) and either:
 
 - Click **Extract** to unpack files into `./assets/ac1/` in the same folder as `ac1` (gitignored)
   and verify against the embedded manifests for *Armored Core*, *Project Phantasma*, and

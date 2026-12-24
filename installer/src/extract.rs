@@ -69,6 +69,59 @@ pub fn default_out_dir(game: &str) -> PathBuf {
     PathBuf::from("assets").join(game)
 }
 
+pub(crate) fn sorted_disc_candidates(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut cands: Vec<(u8, String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let priority = match ext.to_ascii_lowercase().as_str() {
+            "chd" => 0,
+            "cue" => 1,
+            "bin" => 2,
+            "img" => 3,
+            "iso" => 4,
+            _ => continue,
+        };
+        if priority != 1 && meta.len() < 65536 {
+            continue;
+        }
+        let name_lower = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        cands.push((priority, name_lower, path));
+    }
+    cands.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    cands.into_iter().map(|(_, _, p)| p).collect()
+}
+
+pub fn find_disc_in_dir(dir: &Path) -> Option<(PathBuf, DiscSummary)> {
+    let mut fallback: Option<(PathBuf, DiscSummary)> = None;
+    for path in sorted_disc_candidates(dir) {
+        if let Ok(summary) = inspect_disc(&path) {
+            if summary.game == "ac1" {
+                return Some((path, summary));
+            }
+            if fallback.is_none() {
+                fallback = Some((path, summary));
+            }
+        }
+    }
+    fallback
+}
+
 fn detect_game(
     iso: &mut IsoDisc,
     files: &[DiscFile],
@@ -586,6 +639,36 @@ mod tests {
         assert!(idx.contains("22 1 2048 xa "));
         assert!(idx.contains("GG/COM/FDAT.T\n"));
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sorted_candidates_priority_and_filter() {
+        let tmp = std::env::temp_dir().join(format!("ac_find_disc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let big = vec![0u8; 70_000];
+        fs::write(tmp.join("tiny_helper.bin"), b"small").unwrap();
+        fs::write(tmp.join("settings.ini"), b"scale=1").unwrap();
+        fs::write(tmp.join("README.md"), b"readme").unwrap();
+        fs::write(tmp.join("ac1"), &big).unwrap();
+        fs::write(tmp.join("e_game.iso"), &big).unwrap();
+        fs::write(tmp.join("d_game.img"), &big).unwrap();
+        fs::write(tmp.join("c_game.bin"), &big).unwrap();
+        fs::write(tmp.join("b_game.cue"), b"FILE \"c_game.bin\" BINARY\n").unwrap();
+        fs::write(tmp.join("a_game.chd"), &big).unwrap();
+
+        let names: Vec<String> = sorted_disc_candidates(&tmp)
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["a_game.chd", "b_game.cue", "c_game.bin", "d_game.img", "e_game.iso"]
+        );
+
+        assert!(find_disc_in_dir(&tmp).is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 }
