@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -448,13 +449,13 @@ static void draw_scanlines(const SDL_FRect *dst, int scanlines) {
         return;
     }
     sl = scanlines < 3 ? scanlines : 3;
-    step = dst->h / 240.0f;
+    step = floorf(dst->h / 240.0f);
     if (step < 2.0f) {
         step = 2.0f;
     }
     SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, k_alpha[sl]);
-    for (y = dst->y + 1.0f; y < dst->y + dst->h; y += step) {
+    for (y = floorf(dst->y) + 1.0f; y < dst->y + dst->h; y += step) {
         SDL_FRect line = { dst->x, y, dst->w, 1.0f };
         SDL_RenderFillRect(g_renderer, &line);
     }

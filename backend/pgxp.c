@@ -39,12 +39,12 @@
  * PR.34: the battle camera says each frame whether it moved smoothly (wider jump limits) or was
  * set at once (a cut: nothing blends), Pgxp_Camera. */
 
-#define PG_BITS 16
+#define PG_BITS 17
 #define PG_SIZE (1 << PG_BITS)
 #define PG_PROBE 32
 #define PG_CAND 8
 
-#define PKT_BITS 15
+#define PKT_BITS 16
 #define PKT_SIZE (1 << PKT_BITS)
 #define PKT_PROBE 32
 
@@ -329,8 +329,11 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
         if (fabs(x) > 8192.0 || fabs(y) > 8192.0) {
             return;
         }
-    } else if (!(x > sx - 2.0 && x < sx + 2.0 && y > sy - 2.0 && y < sy + 2.0)) {
-        return;
+    } else {
+        double tol = (flags & GTE_PRECISE_OVERRIDE) ? 16.0 : 2.0;
+        if (!(x > sx - tol && x < sx + tol && y > sy - tol && y < sy + tol)) {
+            return;
+        }
     }
     fx = (float)(x - 0.5);
     fy = (float)(y - 0.5);

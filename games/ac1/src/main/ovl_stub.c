@@ -8,11 +8,16 @@
 #include "host/host.h"
 #include "host/sio_lan.h"
 #include "main.h"
+#include "render.h"
+#include "ac1_pgxp_vtx.h"
 #include "psyq/libapi.h"
 #include "psyq/ps1mem.h"
 
 /* 1 KB PS1 Scratchpad RAM (0x1F800000..0x1F8003FF) backed by low BSS. */
 u8 Ac1_Scratchpad[0x400] __attribute__((aligned(16)));
+Ac1PgxpVtx g_ac1_vtx_pgxp[AC1_PGXP_VTX_MAX];
+Ac1PgxpVtx g_ac1_div_pgxp[AC1_PGXP_DIV_MAX];
+s8 g_ac1_div_zbias;
 
 _Static_assert(sizeof(Elem80015D80) == 12, "Elem80015D80 must match PS1 size (12)");
 _Static_assert(sizeof(Elem80015D80) == sizeof(Elem80015D80b), "Elem80015D80 layout mismatch");

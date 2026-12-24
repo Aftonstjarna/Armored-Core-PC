@@ -855,6 +855,39 @@ typedef struct DivQuad {
 /* One midpoint: average position, project it, average colour and uv, store screen xy and depth.
    A plain block, not do-while(0): a loop wrapper changes flow's ref weights and with them the
    register allocation (retail's subdividers have no such loop). */
+#ifdef AC_NATIVE
+#define DIV_MID(M_, A_, B_)                    \
+    {                                       \
+        (M_).x = ((A_)->x + (B_)->x) >> 1;     \
+        (M_).y = ((A_)->y + (B_)->y) >> 1;     \
+        (M_).z = ((A_)->z + (B_)->z) >> 1;     \
+        gte_ldv0(&(M_));                     \
+        gte_rtps();                         \
+        AC1_DIV_STORE(&(M_));               \
+        (M_).r = ((A_)->r + (B_)->r) >> 1;     \
+        (M_).g = ((A_)->g + (B_)->g) >> 1;     \
+        (M_).b = ((A_)->b + (B_)->b) >> 1;     \
+        (M_).u = ((A_)->u + (B_)->u) >> 1;     \
+        (M_).v = ((A_)->v + (B_)->v) >> 1;     \
+        gte_stsxy(&(M_).sxy);                \
+        gte_stszotz(&(M_).sz);               \
+    }
+
+/* The same without colour, for the flat-shaded subdividers. */
+#define DIV_MID_FLAT(M_, A_, B_)                    \
+    {                                       \
+        (M_).x = ((A_)->x + (B_)->x) >> 1;     \
+        (M_).y = ((A_)->y + (B_)->y) >> 1;     \
+        (M_).z = ((A_)->z + (B_)->z) >> 1;     \
+        gte_ldv0(&(M_));                     \
+        gte_rtps();                         \
+        AC1_DIV_STORE(&(M_));               \
+        (M_).u = ((A_)->u + (B_)->u) >> 1;     \
+        (M_).v = ((A_)->v + (B_)->v) >> 1;     \
+        gte_stsxy(&(M_).sxy);                \
+        gte_stszotz(&(M_).sz);               \
+    }
+#else
 #define DIV_MID(M_, A_, B_)                    \
     {                                       \
         (M_).x = ((A_)->x + (B_)->x) >> 1;     \
@@ -884,6 +917,7 @@ typedef struct DivQuad {
         gte_stsxy(&(M_).sxy);                \
         gte_stszotz(&(M_).sz);               \
     }
+#endif
 
 /* A word written as two halves (the subdividers' clut / tpage words). */
 typedef union U32H {

@@ -12,6 +12,7 @@
 #include "host/interp.h"
 #include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
+#include "ac1_pgxp_vtx.h"
 static inline s32 fdat202_wide_margin(void) {
     return PsxHd_Margin(320);
 }
@@ -5477,6 +5478,7 @@ void func_80057A00(TmdObj *obj, s32 otOfs) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (otz >= 0) {
                 addPrim(sp->ot + otz, prim);
+                AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             }
         }
         pkt += sp->hdr.b.ilen;
@@ -5565,6 +5567,7 @@ void func_80057F74(s32 n) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stdp(&p->p);
@@ -5575,6 +5578,7 @@ void func_80057F74(s32 n) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             p->p = 0;
             gte_stsxy(&p->sxy);
@@ -5636,7 +5640,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_lddp(v0->p);
             gte_ncds();
@@ -5652,6 +5656,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&FT3P->r0);
             FT3P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -5663,7 +5668,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_lddp(v0->p);
             gte_ncds();
@@ -5682,6 +5687,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&FT4P->r0);
             FT4P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -5693,7 +5699,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_lddp(v0->p);
             gte_ncdt();
@@ -5709,6 +5715,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb3(&GT3P->r0, &GT3P->r1, &GT3P->r2);
             GT3P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -5720,7 +5727,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_lddp(v0->p);
             gte_ncdt();
@@ -5745,6 +5752,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -5768,6 +5776,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0xAC: {
@@ -5793,6 +5802,7 @@ void func_8005804C(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         }
@@ -5884,6 +5894,7 @@ void func_80058E04(ColorObj *o, u16 mask, s32 extra) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             f = v->pad & mask;
             if (f != 0) {
                 e = &ramp[f >> shift];
@@ -5914,6 +5925,7 @@ void func_80058E04(ColorObj *o, u16 mask, s32 extra) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             f = v->pad & mask;
             if (f != 0) {
                 k = 4;
@@ -5970,6 +5982,7 @@ void func_80058E04(ColorObj *o, u16 mask, s32 extra) {
         while (--n != -1) {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stszotz(&p->sz);
@@ -6053,7 +6066,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_ncs();
             prim = sp->prim;
@@ -6075,6 +6088,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -6085,7 +6099,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_ncs();
             prim = sp->prim;
@@ -6112,6 +6126,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -6122,7 +6137,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8005911C((SVECTOR *)(sp->normal + k->nv[0].n), &v0->col, v0->p);
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT3);
@@ -6141,6 +6156,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -6151,7 +6167,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8005911C((SVECTOR *)(sp->normal + k->nv[0].n), &v0->col, v0->p);
             v3 = (ProjVtx *)(vbase + k->nv[3].v);
             prim = sp->prim;
@@ -6175,6 +6191,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -6185,7 +6202,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8005911C((SVECTOR *)(sp->normal + k->n), &sp->col, v0->p);
             prim = sp->prim;
             sp->prim += sizeof(POLY_FT3);
@@ -6199,6 +6216,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&FT3P->r0);
             FT3P->code = sp->hdr.b.mode;
             break;
@@ -6210,7 +6228,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8005911C((SVECTOR *)(sp->normal + k->n), &sp->col, v0->p);
             prim = sp->prim;
             v3 = (ProjVtx *)(vbase + k->v[3]);
@@ -6227,6 +6245,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&FT4P->r0);
             FT4P->code = sp->hdr.b.mode;
             break;
@@ -6238,7 +6257,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_80059140((SVECTOR *)(sp->normal + k->nv[0].n), (SVECTOR *)(sp->normal + k->nv[1].n),
                           (SVECTOR *)(sp->normal + k->nv[2].n), &sp->col, v0->p);
             prim = sp->prim;
@@ -6253,6 +6272,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb3(&GT3P->r0, &GT3P->r1, &GT3P->r2);
             GT3P->code = sp->hdr.b.mode;
             break;
@@ -6264,7 +6284,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_800590C4(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_80059140((SVECTOR *)(sp->normal + k->nv[0].n), (SVECTOR *)(sp->normal + k->nv[1].n),
                           (SVECTOR *)(sp->normal + k->nv[2].n), &sp->col, v0->p);
             prim = sp->prim;
@@ -6286,6 +6306,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -6309,6 +6330,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0xAC: {
@@ -6334,6 +6356,7 @@ void func_80059198(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         }
@@ -6360,13 +6383,22 @@ void func_8005A364(s32 n) {
     RenderScratchE *sp = (RenderScratchE *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
     const s32 wide_m = fdat202_wide_margin();
+    Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
     func_8005A330(v, &sp->sxy.w, &sp->dq, &sp->sz);
+#ifdef AC_NATIVE
+    ac1_pgxp_capture_last(&cur_pv);
+#endif
     v++;
     while (--n != 0) {
         gte_ldv0(v);
         gte_rtps();
+#ifdef AC_NATIVE
+        ac1_pgxp_capture_last(&next_pv);
+        AC1_PGXP_PUT(p, cur_pv);
+        cur_pv = next_pv;
+#endif
         p->p = sp->dq;
         p->sz = sp->sz;
         p->sxy = sp->sxy.w;
@@ -6398,6 +6430,9 @@ void func_8005A364(s32 n) {
         gte_stdp(&sp->dq);
         gte_stszotz(&sp->sz);
     }
+#ifdef AC_NATIVE
+    AC1_PGXP_PUT(p, cur_pv);
+#endif
     p->p = sp->dq;
     p->sz = sp->sz;
     p->sxy = sp->sxy.w;
@@ -6467,7 +6502,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
             if (v0->sz == 0 || v1->sz == 0 || v2->sz == 0 || v3->sz == 0) break;
             if (v0->clip & v1->clip & v2->clip & v3->clip) break;
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_nccs();
             prim = sp->prim;
@@ -6494,7 +6529,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
             if (v0->sz == 0 || v1->sz == 0 || v2->sz == 0) break;
             if (v0->clip & v1->clip & v2->clip) break;
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_nccs();
             prim = sp->prim;
@@ -6511,6 +6546,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
         tri:
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0x34: {
@@ -6522,7 +6558,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
             if (v0->sz == 0 || v1->sz == 0 || v2->sz == 0) break;
             if (v0->clip & v1->clip & v2->clip) break;
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_ncct();
             prim = sp->prim;
@@ -6548,7 +6584,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
             if (v0->sz == 0 || v1->sz == 0 || v2->sz == 0 || v3->sz == 0) break;
             if (v0->clip & v1->clip & v2->clip & v3->clip) break;
             func_80058028(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_ncct();
             prim = sp->prim;
@@ -6570,6 +6606,7 @@ void func_8005A57C(u16 idx, s32 otOfs) {
         quad:
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         case 0xA4: {
@@ -6642,8 +6679,20 @@ void func_8005AF90(DrawPart *p) {
         gte_SetLightMatrix(&cur->light[p->mtx]);
         gte_SetRotMatrix(&gRenderGlobal.mats[p->mtx]);
         gte_SetTransMatrix((MATRIX *)((u8 *)p - 0x14));
+#ifdef AC_NATIVE
+        {
+            Area *ta = (Area *)p->model;
+            VECTOR trel = { (ta->unk10 - gRenderGlobal.view.t[0]) << 2,
+                            (ta->unk12 - gRenderGlobal.view.t[1]) << 2,
+                            (ta->unk14 - gRenderGlobal.view.t[2]) << 2 };
+            ac1_set_terrain_precise_transform(&gRenderGlobal.view, &gRenderGlobal.mats[4 + p->mtx], &trel, 0.125);
+        }
+#endif
         e = gRenderGlobal.modelTable[p->model->unk1E];
         func_8005B1D0((u8 *)e + ((s32 *)e)[2] + 0xC, p->model->unk30 >> 28, 120);
+#ifdef AC_NATIVE
+        Gte_ClearPreciseTransform();
+#endif
     }
 }
 
@@ -6654,6 +6703,7 @@ void func_8005B124(SVECTOR *v, s32 n) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stdp(&p->p);
@@ -6664,6 +6714,7 @@ void func_8005B124(SVECTOR *v, s32 n) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stszotz(&p->sz);
@@ -6733,6 +6784,7 @@ void func_8005B1D0(TmdObj *obj, s32 palette, s32 otOfs) {
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&prim->r0);
             prim->code = sp->hdr.b.mode;
             break;
@@ -6762,6 +6814,7 @@ void func_8005B1D0(TmdObj *obj, s32 palette, s32 otOfs) {
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&prim->r0);
             prim->code = sp->hdr.b.mode;
             break;
@@ -6811,6 +6864,7 @@ void func_8005B1D0(TmdObj *obj, s32 palette, s32 otOfs) {
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&prim->r3);
             break;
         }
@@ -6851,6 +6905,7 @@ void func_8005B1D0(TmdObj *obj, s32 palette, s32 otOfs) {
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&prim->r2);
             break;
         }
@@ -6881,6 +6936,7 @@ void func_8005B1D0(TmdObj *obj, s32 palette, s32 otOfs) {
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&prim->r0);
             prim->code = sp->hdr.b.mode & 0xBF;
             break;
@@ -6993,6 +7049,7 @@ void func_8005BE20(u16 idx, s32 otOfs) {
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         case 0x24:
             v0 = (ProjVtx *)(vbase + ((PktFT3 *)pkt)->v[0]);
@@ -7037,6 +7094,7 @@ void func_8005BE20(u16 idx, s32 otOfs) {
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             if (otz < 0) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             break;
         case 0x6C:
             v0 = (ProjVtx *)(vbase + ((PktFT4 *)pkt)->v[0]);
@@ -7274,12 +7332,18 @@ void func_8005C904(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
             ApplyMatrixLV(&gRenderGlobal.mats[4], &rel, &out);
             SetRotMatrix(&gRenderGlobal.mats[4 + m]);
             SetTransMatrix((MATRIX *)((u8 *)&out - 0x14));
+#ifdef AC_NATIVE
+            ac1_set_terrain_precise_transform(&gRenderGlobal.view, &gRenderGlobal.mats[4 + m], &rel, 1.0);
+#endif
             PGXP_SET_ZSCALE(4.0f);
             if (lights != 0) {
                 func_80067EBC((u16)lod);
             } else {
                 func_80068D18((u16)lod, a->flags >> 28);
             }
+#ifdef AC_NATIVE
+            Gte_ClearPreciseTransform();
+#endif
             PGXP_SET_ZSCALE(0.5f);
             return;
         }
@@ -7297,7 +7361,13 @@ void func_8005C904(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
                 gRenderGlobal.depthCue = mat->fog;
                 SetRotMatrix(&gRenderGlobal.mats[m]);
                 SetTransMatrix((MATRIX *)((u8 *)&out - 0x14));
+#ifdef AC_NATIVE
+                ac1_set_terrain_precise_transform(&gRenderGlobal.view, &gRenderGlobal.mats[4 + m], &rel, 0.125);
+#endif
                 func_8005BE20((u16)lod, 0x78);
+#ifdef AC_NATIVE
+                Gte_ClearPreciseTransform();
+#endif
             } else {
                 DrawPart *p = *pA;
 
@@ -7329,7 +7399,13 @@ void func_8005C904(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
                 }
                 gRenderGlobal.depthCue = mat->fog;
                 SetTransMatrix((MATRIX *)((u8 *)&out - 0x14));
+#ifdef AC_NATIVE
+                ac1_set_terrain_precise_transform(&gRenderGlobal.view, &gRenderGlobal.mats[4 + m], &rel, 0.125);
+#endif
                 func_80064684((u16)lod, 0x78);
+#ifdef AC_NATIVE
+                Gte_ClearPreciseTransform();
+#endif
             } else {
                 DrawPart *p = *pB;
 
@@ -7621,6 +7697,7 @@ void func_8005D76C(s32 idx, CVECTOR *col, s32 otOfs) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0xAC: {
@@ -7646,6 +7723,7 @@ void func_8005D76C(s32 idx, CVECTOR *col, s32 otOfs) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         }
@@ -9974,6 +10052,7 @@ void func_80062FFC(SVECTOR *v, s32 n) {
     do {
         gte_ldv0(v);
         gte_rtps();
+        AC1_PGXP_STORE(p);
         v++;
         gte_stsxy(&p->sxy);
         gte_stszotz(&p->sz);
@@ -10030,7 +10109,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + t->v[1]);
             v2 = (ProjVtx *)(vbase + t->v[2]);
             func_80063048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8006306C((SVECTOR *)(sp->normal + t->n), &sp->col);
             prim = sp->prim;
             sp->prim += sizeof(POLY_FT3);
@@ -10044,6 +10123,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             gte_strgb(&FT3P->r0);
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             FT3P->code = (sp->hdr.b.mode & 2) | 0x24;
             break;
         }
@@ -10054,7 +10134,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + q->v[1]);
             v2 = (ProjVtx *)(vbase + q->v[2]);
             func_80063048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8006306C((SVECTOR *)(sp->normal + q->n), &sp->col);
         ft4:
             prim = sp->prim;
@@ -10072,6 +10152,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             gte_strgb(&FT4P->r0);
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             FT4P->code = (sp->hdr.b.mode & 2) | 0x2C;
             break;
         }
@@ -10082,7 +10163,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + t->v[1]);
             v2 = (ProjVtx *)(vbase + t->v[2]);
             func_80063048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + t->n);
             gte_ldrgb(sp->clut + ((SVECTOR *)((u8 *)sp->vert + (t->v[0] >> 1)))->pad);
             gte_lddp(v0->p);
@@ -10107,6 +10188,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             GT3P->code = (sp->hdr.b.mode & 2) | 0x34;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -10117,7 +10199,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + q->v[1]);
             v2 = (ProjVtx *)(vbase + q->v[2]);
             func_80063048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + q->n);
             gte_ldrgb(sp->clut + ((SVECTOR *)((u8 *)sp->vert + (q->v[0] >> 1)))->pad);
             gte_lddp(v0->p);
@@ -10149,6 +10231,7 @@ void func_8006308C(TmdObj *obj, s32 palette, s32 otOfs) {
             GT4P->code = (sp->hdr.b.mode & 2) | 0x3C;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -10186,6 +10269,15 @@ void func_800639D8(DrawPart *p) {
         gte_SetLightMatrix(&cur->light[p->mtx]);
         gte_SetRotMatrix(&gRenderGlobal.mats[p->mtx]);
         gte_SetTransMatrix((MATRIX *)((u8 *)p - 0x14));
+#ifdef AC_NATIVE
+        {
+            Area *ta = (Area *)p->model;
+            VECTOR trel = { (ta->unk10 - gRenderGlobal.view.t[0]) << 2,
+                            (ta->unk12 - gRenderGlobal.view.t[1]) << 2,
+                            (ta->unk14 - gRenderGlobal.view.t[2]) << 2 };
+            ac1_set_terrain_precise_transform(&gRenderGlobal.view, &gRenderGlobal.mats[4 + p->mtx], &trel, 0.125);
+        }
+#endif
         e = gRenderGlobal.modelTable[p->model->unk1E];
         obj = (TmdObj *)((u8 *)e + ((s32 *)e)[2] + p->objOfs);
         if (cur->fog == 0) {
@@ -10193,6 +10285,9 @@ void func_800639D8(DrawPart *p) {
         } else {
             func_80063BE8(obj, p->model->unk30 >> 28, 120);
         }
+#ifdef AC_NATIVE
+        Gte_ClearPreciseTransform();
+#endif
     }
 }
 
@@ -10202,6 +10297,7 @@ void func_80063B94(SVECTOR *v, s32 n) {
     do {
         gte_ldv0(v);
         gte_rtps();
+        AC1_PGXP_STORE(p);
         v++;
         gte_stsxy(&p->sxy);
         gte_stdp(&p->p);
@@ -10247,7 +10343,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + t->v[1]);
             v2 = (ProjVtx *)(vbase + t->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8006464C((SVECTOR *)(sp->normal + t->n), &sp->col);
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT3);
@@ -10268,6 +10364,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             GT3P->code = (sp->hdr.b.mode & 2) | 0x34;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -10278,7 +10375,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + q->v[1]);
             v2 = (ProjVtx *)(vbase + q->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_8006464C((SVECTOR *)(sp->normal + q->n), &sp->col);
         ft4:
             prim = sp->prim;
@@ -10305,6 +10402,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             GT4P->code = (sp->hdr.b.mode & 2) | 0x3C;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -10315,7 +10413,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + t->v[1]);
             v2 = (ProjVtx *)(vbase + t->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + t->n);
             gte_ldrgb(sp->clut + ((SVECTOR *)((u8 *)sp->vert + (t->v[0] >> 1)))->pad);
             gte_lddp(v0->p);
@@ -10340,6 +10438,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             GT3P->code = (sp->hdr.b.mode & 2) | 0x34;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -10350,7 +10449,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + q->v[1]);
             v2 = (ProjVtx *)(vbase + q->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + q->n);
             gte_ldrgb(sp->clut + ((SVECTOR *)((u8 *)sp->vert + (q->v[0] >> 1)))->pad);
             gte_lddp(v0->p);
@@ -10382,6 +10481,7 @@ void func_80063BE8(TmdObj *obj, s32 palette, s32 otOfs) {
             GT4P->code = (sp->hdr.b.mode & 2) | 0x3C;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -10471,7 +10571,7 @@ void func_80064684(u16 idx, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + t->v[1]);
             v2 = (ProjVtx *)(vbase + t->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800645E8((SVECTOR *)(sp->normal + t->n), &v0->col, v0->p);
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT3);
@@ -10489,6 +10589,7 @@ void func_80064684(u16 idx, s32 otOfs) {
             GT3P->code = (sp->hdr.b.mode & 2) | 0x34;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->ot + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -10499,7 +10600,7 @@ void func_80064684(u16 idx, s32 otOfs) {
             v1 = (ProjVtx *)(vbase + q->v[1]);
             v2 = (ProjVtx *)(vbase + q->v[2]);
             func_80064628(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800645E8((SVECTOR *)(sp->normal + q->n), &v0->col, v0->p);
         gt4:
             prim = sp->prim;
@@ -10523,6 +10624,7 @@ void func_80064684(u16 idx, s32 otOfs) {
             GT4P->code = (sp->hdr.b.mode & 2) | 0x3C;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->ot + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -10547,6 +10649,7 @@ void func_80064BE8(SVECTOR *v, s32 n) {
     do {
         gte_ldv0(v);
         gte_rtps();
+        AC1_PGXP_STORE(p);
         v++;
         p->p = 0;
         gte_stsxy(&p->sxy);
@@ -10574,6 +10677,7 @@ void func_80064CB8(s32 n) {
         if (gRenderGlobal.depthCue != 0) {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stdp(&p->p);
@@ -10582,6 +10686,7 @@ void func_80064CB8(s32 n) {
             q = p;
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             q->p = 0;
             gte_stsxy(&p->sxy);
@@ -10666,7 +10771,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80064D64(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_lddp(v0->p);
             gte_ncds();
@@ -10682,6 +10787,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&FT3P->r0);
             FT3P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -10693,7 +10799,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80064D64(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_lddp(v0->p);
             gte_ncds();
@@ -10712,6 +10818,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&FT4P->r0);
             FT4P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -10723,7 +10830,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80064D64(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_lddp(v0->p);
             gte_ncdt();
@@ -10739,6 +10846,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb3(&GT3P->r0, &GT3P->r1, &GT3P->r2);
             GT3P->code = sp->hdr.b.mode & 0xFE;
             break;
@@ -10750,7 +10858,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80064D64(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv3(sp->normal + k->nv[0].n, sp->normal + k->nv[1].n, sp->normal + k->nv[2].n);
             gte_lddp(v0->p);
             gte_ncdt();
@@ -10775,6 +10883,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -10798,6 +10907,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0xAC: {
@@ -10823,6 +10933,7 @@ void func_80064DC8(u16 idx, s32 otOfs, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         }
@@ -10944,6 +11055,7 @@ void func_80065CF8(ColorObj *o, u16 mask, s32 extra) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             f = v->pad & mask;
             if (f != 0) {
                 e = &ramp[f >> shift];
@@ -10990,6 +11102,7 @@ void func_80065CF8(ColorObj *o, u16 mask, s32 extra) {
         do {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             f = v->pad & mask;
             if (f != 0) {
                 ramp = D_80090928;
@@ -11045,6 +11158,7 @@ void func_80065CF8(ColorObj *o, u16 mask, s32 extra) {
         while (--n != -1) {
             gte_ldv0(v);
             gte_rtps();
+            AC1_PGXP_STORE(p);
             v++;
             gte_stsxy(&p->sxy);
             gte_stdp(&p->p);
@@ -11129,7 +11243,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_ncs();
             prim = sp->prim;
@@ -11151,6 +11265,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -11161,7 +11276,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             gte_ldv0(sp->normal + k->n);
             gte_ncs();
             prim = sp->prim;
@@ -11188,6 +11303,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -11198,7 +11314,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660A0((SVECTOR *)(sp->normal + k->nv[0].n), &v0->col, v0->p);
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT3);
@@ -11219,6 +11335,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&GT3P->r2);
             break;
         }
@@ -11229,7 +11346,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660A0((SVECTOR *)(sp->normal + k->nv[0].n), &v0->col, v0->p);
             v3 = (ProjVtx *)(vbase + k->nv[3].v);
             prim = sp->prim;
@@ -11253,6 +11370,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -11263,7 +11381,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660A0((SVECTOR *)(sp->normal + k->n), &sp->acc, v0->p);
             prim = sp->prim;
             sp->prim += sizeof(POLY_FT3);
@@ -11277,6 +11395,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb(&FT3P->r0);
             FT3P->code = sp->hdr.b.mode;
             break;
@@ -11288,7 +11407,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->v[1]);
             v2 = (ProjVtx *)(vbase + k->v[2]);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660A0((SVECTOR *)(sp->normal + k->n), &sp->acc, v0->p);
             prim = sp->prim;
             v3 = (ProjVtx *)(vbase + k->v[3]);
@@ -11305,6 +11424,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&FT4P->r0);
             FT4P->code = sp->hdr.b.mode;
             break;
@@ -11316,7 +11436,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660C4((SVECTOR *)(sp->normal + k->nv[0].n), (SVECTOR *)(sp->normal + k->nv[1].n),
                           (SVECTOR *)(sp->normal + k->nv[2].n), &sp->acc, v0->p);
             prim = sp->prim;
@@ -11331,6 +11451,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             gte_strgb3(&GT3P->r0, &GT3P->r1, &GT3P->r2);
             GT3P->code = sp->hdr.b.mode;
             break;
@@ -11342,7 +11463,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             v1 = (ProjVtx *)(vbase + k->nv[1].v);
             v2 = (ProjVtx *)(vbase + k->nv[2].v);
             func_80066048(&sp->opz, v0->sxy, v1->sxy, v2->sxy);
-            if (sp->opz <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, sp->opz) <= 0) break;
             func_800660C4((SVECTOR *)(sp->normal + k->nv[0].n), (SVECTOR *)(sp->normal + k->nv[1].n),
                           (SVECTOR *)(sp->normal + k->nv[2].n), &sp->acc, v0->p);
             prim = sp->prim;
@@ -11364,6 +11485,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             gte_strgb(&GT4P->r3);
             break;
         }
@@ -11387,6 +11509,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = ((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift3;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG3(sp->ot + otz, prim, v0, v1, v2);
             break;
         }
         case 0xAC: {
@@ -11412,6 +11535,7 @@ void func_8006611C(u16 idx, s32 otOfs, u16 mask, s32 extra) {
             otz = (v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4;
             if (sp->near >= otz) break;
             addPrim(sp->ot + otz, prim);
+            AC1_PGXP_TAG4(sp->ot + otz, prim, v0, v1, v2, v3);
             break;
         }
         }
@@ -11624,14 +11748,23 @@ void func_80067BE0(s32 n) {
     ProjScratch *sc = (ProjScratch *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
     const s32 wide_m = fdat202_wide_margin();
+    Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
     func_80067BAC(v, &sc->s.sxy, &sc->p, &sc->otz);
+#ifdef AC_NATIVE
+    ac1_pgxp_capture_last(&cur_pv);
+#endif
     v++;
     if (--n != 0) {
         do {
             gte_ldv0(v);
             gte_rtps();
+#ifdef AC_NATIVE
+            ac1_pgxp_capture_last(&next_pv);
+            AC1_PGXP_PUT(p, cur_pv);
+            cur_pv = next_pv;
+#endif
             do {
                 p->sz = sc->otz;
                 if (sc->otz < 1000) {
@@ -11677,6 +11810,9 @@ void func_80067BE0(s32 n) {
             gte_stszotz(&sc->otz);
         } while (--n);
     }
+#ifdef AC_NATIVE
+    AC1_PGXP_PUT(p, cur_pv);
+#endif
     do {
         p->sz = sc->otz;
         if (sc->otz < 1000) {
@@ -11801,7 +11937,7 @@ void func_80067EBC(u16 idx) {
             if (z != 0) goto near3;
         ft3:
             if ((v0->clip | v1->clip | v2->clip) == 0x1F) break;
-            if (func_80067E54(v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80067E54(v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             if (v0->col.cd | v1->col.cd | v2->col.cd) goto gt3;
             gte_ldv0(sp->normal + ((PktFT3 *)pkt)->n);
             gte_ldrgb(&sp->r2);
@@ -11819,6 +11955,7 @@ void func_80067EBC(u16 idx) {
             FT3P->code = sp->hdr.b.mode;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->otbase + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             break;
         gt3:
             func_80067E84((SVECTOR *)(sp->normal + ((PktFT3 *)pkt)->n), &v0->col);
@@ -11839,12 +11976,16 @@ void func_80067EBC(u16 idx) {
             gte_strgb(&GT3P->r2);
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->otbase + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             break;
         near3:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft3;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto ft3;
-                if (func_80067E54(v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80067E54(v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto ft3;
@@ -11865,7 +12006,7 @@ void func_80067EBC(u16 idx) {
             if (z != 0) goto near4;
         ft4:
             if ((v0->clip | v1->clip | v2->clip | v3->clip) == 0x1F) break;
-            if (func_80067E54(v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80067E54(v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             if (v0->col.cd | v1->col.cd | v2->col.cd | v3->col.cd) goto gt4;
             gte_ldv0(sp->normal + ((PktFT4 *)pkt)->n);
             gte_ldrgb(&sp->r2);
@@ -11885,6 +12026,7 @@ void func_80067EBC(u16 idx) {
             FT4P->code = sp->hdr.b.mode;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         gt4:
             func_80067E84((SVECTOR *)(sp->normal + ((PktFT4 *)pkt)->n), &v0->col);
@@ -11909,12 +12051,16 @@ void func_80067EBC(u16 idx) {
             gte_strgb(&GT4P->r3);
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         near4:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft4;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto ft4;
-                if (func_80067E54(v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80067E54(v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto ft4;
@@ -11954,9 +12100,13 @@ void func_80067EBC(u16 idx) {
             FT4P->code = sp->hdr.b.mode & 0xBF;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         near6c:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft4b;
+#endif
                 n = sp->hdr.b.flag & 7;
             } else {
                 n = sp->hdr.b.flag >> 3;
@@ -11997,14 +12147,23 @@ void func_80068A44(s32 n) {
     ProjScratch *sc = (ProjScratch *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
     const s32 wide_m = fdat202_wide_margin();
+    Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
     func_80068A10(v, &sc->s.sxy, &sc->p, &sc->otz);
+#ifdef AC_NATIVE
+    ac1_pgxp_capture_last(&cur_pv);
+#endif
     v++;
     if (--n != 0) {
         do {
             gte_ldv0(v);
             gte_rtps();
+#ifdef AC_NATIVE
+            ac1_pgxp_capture_last(&next_pv);
+            AC1_PGXP_PUT(p, cur_pv);
+            cur_pv = next_pv;
+#endif
             do {
                 p->sz = sc->otz;
                 if (sc->otz < 1000) {
@@ -12050,6 +12209,9 @@ void func_80068A44(s32 n) {
             gte_stszotz(&sc->otz);
         } while (--n);
     }
+#ifdef AC_NATIVE
+    AC1_PGXP_PUT(p, cur_pv);
+#endif
     do {
         p->sz = sc->otz;
         if (sc->otz < 1000) {
@@ -12172,7 +12334,7 @@ void func_80068D18(u16 idx, s32 palette) {
             if (z != 0) goto near3;
         ft3:
             if ((v0->clip | v1->clip | v2->clip) == 0x1F) break;
-            if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             gte_ldv0(sp->normal + ((PktFT3 *)pkt)->n);
             gte_ldrgb(&sp->r2);
             gte_nccs();
@@ -12189,12 +12351,16 @@ void func_80068D18(u16 idx, s32 palette) {
             FT3P->code = sp->hdr.b.mode;
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->otbase + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             break;
         near3:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft3;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto ft3;
-                if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto ft3;
@@ -12212,7 +12378,7 @@ void func_80068D18(u16 idx, s32 palette) {
             if (z != 0) goto near4;
         ft4:
             if ((v0->clip | v1->clip | v2->clip | v3->clip) == 0x1F) break;
-            if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             gte_ldv0(sp->normal + ((PktFT4 *)pkt)->n);
             gte_ldrgb(&sp->r2);
             gte_nccs();
@@ -12231,12 +12397,16 @@ void func_80068D18(u16 idx, s32 palette) {
             FT4P->code = sp->hdr.b.mode;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         near4:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft4;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto ft4;
-                if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto ft4;
@@ -12253,7 +12423,7 @@ void func_80068D18(u16 idx, s32 palette) {
             if (z != 0) goto neargt3;
         gt3:
             if ((v0->clip | v1->clip | v2->clip) == 0x1F) break;
-            if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             func_80068CE0((SVECTOR *)(sp->normal + ((PktFT3 *)pkt)->n), DIV_PALCOL(((PktFT3 *)pkt)->v[0]));
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT3);
@@ -12272,12 +12442,16 @@ void func_80068D18(u16 idx, s32 palette) {
             gte_strgb(&GT3P->r2);
             otz = (((v0->sz + v1->sz + v2->sz) * 0x1555) >> sp->shift) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG3_ZB(sp->otbase + otz, prim, v0, v1, v2, (s8)sp->hdr.b.zbias);
             break;
         neargt3:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto gt3;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto gt3;
-                if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto gt3;
@@ -12295,7 +12469,7 @@ void func_80068D18(u16 idx, s32 palette) {
             if (z != 0) goto neargt4;
         gt4:
             if ((v0->clip | v1->clip | v2->clip | v3->clip) == 0x1F) break;
-            if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+            if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             func_80068CE0((SVECTOR *)(sp->normal + ((PktFT4 *)pkt)->n), DIV_PALCOL(((PktFT4 *)pkt)->v[0]));
             prim = sp->prim;
             sp->prim += sizeof(POLY_GT4);
@@ -12318,12 +12492,16 @@ void func_80068D18(u16 idx, s32 palette) {
             gte_strgb(&GT4P->r3);
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         neargt4:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto gt4;
+#endif
                 n = sp->hdr.b.flag & 7;
                 if (n == 0) goto gt4;
-                if (func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy) <= 0) break;
+                if (AC1_PGXP_NCLIP(v0, v1, v2, func_80068CB8(&sp->opz, v0->sxy, v1->sxy, v2->sxy)) <= 0) break;
             } else {
                 n = sp->hdr.b.flag >> 3;
                 if (n == 0) goto gt4;
@@ -12359,9 +12537,13 @@ void func_80068D18(u16 idx, s32 palette) {
             FT4P->code = sp->hdr.b.mode & 0xBF;
             otz = ((v0->sz + v1->sz + v2->sz + v3->sz) >> sp->shift4) + (s8)sp->hdr.b.zbias * 4;
             addPrim(sp->otbase + otz, prim);
+            AC1_PGXP_TAG4_ZB(sp->otbase + otz, prim, v0, v1, v2, v3, (s8)sp->hdr.b.zbias);
             break;
         near6c:
             if (z < 2) {
+#ifdef AC_NATIVE
+                if (PsxHd_PgxpTex()) goto ft4b;
+#endif
                 n = sp->hdr.b.flag & 7;
             } else {
                 n = sp->hdr.b.flag >> 3;
@@ -12408,6 +12590,7 @@ void func_80069A5C(DivTri *t, s32 depth) {
         setlen(prim, 7);
         prim->code = DSCRATCH->code2;
         addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -12415,6 +12598,7 @@ void func_80069A5C(DivTri *t, s32 depth) {
     t->mid[0].z = (t->v[0]->z + t->v[1]->z) >> 1;
     gte_ldv0(&t->mid[0]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[0]);
     t->mid[0].u = (t->v[0]->u + t->v[1]->u) >> 1;
     t->mid[0].v = (t->v[0]->v + t->v[1]->v) >> 1;
     gte_stsxy(&t->mid[0].sxy);
@@ -12424,6 +12608,7 @@ void func_80069A5C(DivTri *t, s32 depth) {
     t->mid[1].z = (t->v[1]->z + t->v[2]->z) >> 1;
     gte_ldv0(&t->mid[1]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[1]);
     t->mid[1].u = (t->v[1]->u + t->v[2]->u) >> 1;
     t->mid[1].v = (t->v[1]->v + t->v[2]->v) >> 1;
     gte_stsxy(&t->mid[1].sxy);
@@ -12433,6 +12618,7 @@ void func_80069A5C(DivTri *t, s32 depth) {
     t->mid[2].z = (t->v[2]->z + t->v[0]->z) >> 1;
     gte_ldv0(&t->mid[2]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[2]);
     t->mid[2].u = (t->v[2]->u + t->v[0]->u) >> 1;
     t->mid[2].v = (t->v[2]->v + t->v[0]->v) >> 1;
     gte_stsxy(&t->mid[2].sxy);
@@ -12493,6 +12679,10 @@ void func_80069F04(DivEntry *e) {
         gte_strgb(&sp->r);
         sp->code2 = (e->mode & 2) | 0x24;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
         func_80069A5C(&sp->root, e->depth);
     }
 }
@@ -12523,6 +12713,8 @@ void func_8006A13C(DivQuad *t, s32 depth) {
         prim->code = DSCRATCH->code2;
         addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
+        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+                     prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
     DIV_MID_FLAT(t->mid[0], t->v[0], t->v[1]);
@@ -12534,6 +12726,7 @@ void func_8006A13C(DivQuad *t, s32 depth) {
     t->mid[4].z = (t->mid[0].z + t->mid[3].z) >> 1;
     gte_ldv0(&t->mid[4]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[4]);
     t->mid[4].u = (t->mid[0].u + t->mid[3].u) >> 1;
     t->mid[4].v = (t->mid[0].v + t->mid[3].v) >> 1;
     gte_stsxy(&t->mid[4].sxy);
@@ -12605,6 +12798,11 @@ void func_8006A7EC(DivEntry *e) {
         gte_strgb(&sp->r);
         sp->code2 = (e->mode & 2) | 0x2C;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
+        AC1_DIV_COPY(&sp->rv[3], p3);
         func_8006A13C(&sp->root, e->depth);
     }
 }
@@ -12645,6 +12843,7 @@ void func_8006AAC8(DivTri *t, s32 depth) {
         setlen(prim, 9);
         prim->code = DSCRATCH->code;
         addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -12652,6 +12851,7 @@ void func_8006AAC8(DivTri *t, s32 depth) {
     t->mid[0].z = (t->v[0]->z + t->v[1]->z) >> 1;
     gte_ldv0(&t->mid[0]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[0]);
     t->mid[0].r = (t->v[0]->r + t->v[1]->r) >> 1;
     t->mid[0].g = (t->v[0]->g + t->v[1]->g) >> 1;
     t->mid[0].b = (t->v[0]->b + t->v[1]->b) >> 1;
@@ -12664,6 +12864,7 @@ void func_8006AAC8(DivTri *t, s32 depth) {
     t->mid[1].z = (t->v[1]->z + t->v[2]->z) >> 1;
     gte_ldv0(&t->mid[1]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[1]);
     t->mid[1].r = (t->v[1]->r + t->v[2]->r) >> 1;
     t->mid[1].g = (t->v[1]->g + t->v[2]->g) >> 1;
     t->mid[1].b = (t->v[1]->b + t->v[2]->b) >> 1;
@@ -12676,6 +12877,7 @@ void func_8006AAC8(DivTri *t, s32 depth) {
     t->mid[2].z = (t->v[2]->z + t->v[0]->z) >> 1;
     gte_ldv0(&t->mid[2]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[2]);
     t->mid[2].r = (t->v[2]->r + t->v[0]->r) >> 1;
     t->mid[2].g = (t->v[2]->g + t->v[0]->g) >> 1;
     t->mid[2].b = (t->v[2]->b + t->v[0]->b) >> 1;
@@ -12747,6 +12949,10 @@ void func_8006B0BC(DivEntry *e) {
         gte_strgb(&sp->rv[2].r);
         sp->code = (e->mode & 2) | 0x34;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
         func_8006AAC8(&sp->root, e->depth);
     }
 }
@@ -12791,6 +12997,8 @@ void func_8006B384(DivQuad *t, s32 depth) {
         prim->code = DSCRATCH->code;
         addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
+        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+                     prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
     DIV_MID(t->mid[0], t->v[0], t->v[1]);
@@ -12802,6 +13010,7 @@ void func_8006B384(DivQuad *t, s32 depth) {
     t->mid[4].z = (t->mid[0].z + t->mid[3].z) >> 1;
     gte_ldv0(&t->mid[4]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[4]);
     t->mid[4].r = (t->mid[0].r + t->mid[3].r) >> 1;
     t->mid[4].g = (t->mid[0].g + t->mid[3].g) >> 1;
     t->mid[4].b = (t->mid[0].b + t->mid[3].b) >> 1;
@@ -12888,6 +13097,11 @@ void func_8006BC30(DivEntry *e) {
         gte_strgb(&sp->rv[3].r);
         sp->code = (e->mode & 2) | 0x3C;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
+        AC1_DIV_COPY(&sp->rv[3], p3);
         func_8006B384(&sp->root, e->depth);
     }
 }
@@ -12928,6 +13142,7 @@ void func_8006BF8C(DivTri *t, s32 depth) {
         setlen(prim, 9);
         prim->code = DSCRATCH->code;
         addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -12935,6 +13150,7 @@ void func_8006BF8C(DivTri *t, s32 depth) {
     t->mid[0].z = (t->v[0]->z + t->v[1]->z) >> 1;
     gte_ldv0(&t->mid[0]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[0]);
     t->mid[0].r = (t->v[0]->r + t->v[1]->r) >> 1;
     t->mid[0].g = (t->v[0]->g + t->v[1]->g) >> 1;
     t->mid[0].b = (t->v[0]->b + t->v[1]->b) >> 1;
@@ -12947,6 +13163,7 @@ void func_8006BF8C(DivTri *t, s32 depth) {
     t->mid[1].z = (t->v[1]->z + t->v[2]->z) >> 1;
     gte_ldv0(&t->mid[1]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[1]);
     t->mid[1].r = (t->v[1]->r + t->v[2]->r) >> 1;
     t->mid[1].g = (t->v[1]->g + t->v[2]->g) >> 1;
     t->mid[1].b = (t->v[1]->b + t->v[2]->b) >> 1;
@@ -12959,6 +13176,7 @@ void func_8006BF8C(DivTri *t, s32 depth) {
     t->mid[2].z = (t->v[2]->z + t->v[0]->z) >> 1;
     gte_ldv0(&t->mid[2]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[2]);
     t->mid[2].r = (t->v[2]->r + t->v[0]->r) >> 1;
     t->mid[2].g = (t->v[2]->g + t->v[0]->g) >> 1;
     t->mid[2].b = (t->v[2]->b + t->v[0]->b) >> 1;
@@ -13024,6 +13242,10 @@ void func_8006C580(DivEntry *e) {
         gte_strgb(&sp->rv[2].r);
         sp->code = (e->mode & 2) | 0x34;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
         func_8006BF8C(&sp->root, e->depth);
     }
 }
@@ -13068,6 +13290,8 @@ void func_8006C814(DivQuad *t, s32 depth) {
         prim->code = DSCRATCH->code;
         addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
+        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+                     prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
     DIV_MID(t->mid[0], t->v[0], t->v[1]);
@@ -13079,6 +13303,7 @@ void func_8006C814(DivQuad *t, s32 depth) {
     t->mid[4].z = (t->mid[0].z + t->mid[3].z) >> 1;
     gte_ldv0(&t->mid[4]);
     gte_rtps();
+    AC1_DIV_STORE(&t->mid[4]);
     t->mid[4].r = (t->mid[0].r + t->mid[3].r) >> 1;
     t->mid[4].g = (t->mid[0].g + t->mid[3].g) >> 1;
     t->mid[4].b = (t->mid[0].b + t->mid[3].b) >> 1;
@@ -13157,6 +13382,11 @@ void func_8006D0C0(DivEntry *e) {
         gte_strgb(&sp->rv[3].r);
         sp->code = (e->mode & 2) | 0x3C;
         sp->ot = sp->otbase + e->zbias * 4;
+        AC1_DIV_SET_ZBIAS(e->zbias);
+        AC1_DIV_COPY(&sp->rv[0], p0);
+        AC1_DIV_COPY(&sp->rv[1], p1);
+        AC1_DIV_COPY(&sp->rv[2], p2);
+        AC1_DIV_COPY(&sp->rv[3], p3);
         func_8006C814(&sp->root, e->depth);
     }
 }

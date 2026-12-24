@@ -64,7 +64,12 @@ void Gte_Command(uint32_t op);
  * NULL by default (gte_test): the hardware view is never changed by it. */
 #define GTE_PRECISE_CLAMPED 1
 #define GTE_PRECISE_NEAR 2
+#define GTE_PRECISE_OVERRIDE 4
 extern void (*Gte_PreciseHook)(int32_t sxy, double x, double y, double z, int flags, const int16_t *v0);
+/* Override the float/double transform used ONLY by Gte_PreciseHook (integer GTE registers stay
+ * unchanged). Automatically cleared on Gte_Reset, SetRotMatrix, and SetTransMatrix. */
+void Gte_SetPreciseTransform(const int16_t rot[3][3], const double trans[3], double scale);
+void Gte_ClearPreciseTransform(void);
 /* PR.34 smooth frames: bumped by every write to RT, TR, OFX, OFY or H (the hook can tell when the
  * projection changed), and called with the source address whenever RT (kind 0) or TR (kind 1)
  * is loaded from a matrix in memory (SetRotMatrix / SetTransMatrix). NULL by default. */

@@ -35,6 +35,27 @@ void (*Gte_PreciseHook)(int32_t sxy, double x, double y, double z, int flags, co
 uint32_t Gte_MatSerial;
 void (*Gte_MatrixHook)(int kind, const void *src);
 
+static int precise_xform_on_;
+static double precise_rot_[3][3];
+static double precise_trans_[3];
+static double precise_scale_;
+
+void Gte_SetPreciseTransform(const int16_t rot[3][3], const double trans[3], double scale) {
+    int i, j;
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            precise_rot_[i][j] = (double)rot[i][j];
+        }
+        precise_trans_[i] = trans[i];
+    }
+    precise_scale_ = scale;
+    precise_xform_on_ = 1;
+}
+
+void Gte_ClearPreciseTransform(void) {
+    precise_xform_on_ = 0;
+}
+
 static int16_t lo16(int32_t v) { return (int16_t)(uint16_t)v; }
 static int16_t hi16(int32_t v) { return (int16_t)(uint16_t)((uint32_t)v >> 16); }
 
@@ -194,21 +215,46 @@ static void op_rtps_v(int vn, int sf, int lm, int depth_cue) {
         push_sxy(x, sat_sxy((int32_t)(s >> 16), F_SY2));
     }
     if (Gte_PreciseHook != NULL) {
-        double z = (double)m[2] / 4096.0;
         double h = (uint16_t)c_[GTE_H];
-        double div = sf ? 4096.0 : 1.0;
         uint32_t sat = (flag_ & ~f0) & (F_IR(1) | F_IR(2) | F_SX2 | F_SY2);
         int16_t v_in[3];
 
         v_in[0] = vx(vn);
         v_in[1] = vy(vn);
         v_in[2] = vz(vn);
-        if (2.0 * z > h) {
-            Gte_PreciseHook(d_[GTE_SXY2], (double)m[0] / div * h / z + c_[GTE_OFX] / 65536.0,
-                            (double)m[1] / div * h / z + c_[GTE_OFY] / 65536.0, z,
-                            sat != 0 ? GTE_PRECISE_CLAMPED : 0, v_in);
+        if (precise_xform_on_ && sf != 0) {
+            double cam_x = (precise_trans_[0] +
+                            (precise_rot_[0][0] * v_in[0] + precise_rot_[0][1] * v_in[1] +
+                             precise_rot_[0][2] * v_in[2]) /
+                                4096.0) *
+                           precise_scale_;
+            double cam_y = (precise_trans_[1] +
+                            (precise_rot_[1][0] * v_in[0] + precise_rot_[1][1] * v_in[1] +
+                             precise_rot_[1][2] * v_in[2]) /
+                                4096.0) *
+                           precise_scale_;
+            double cam_z = (precise_trans_[2] +
+                            (precise_rot_[2][0] * v_in[0] + precise_rot_[2][1] * v_in[1] +
+                             precise_rot_[2][2] * v_in[2]) /
+                                4096.0) *
+                           precise_scale_;
+            if (2.0 * cam_z > h) {
+                Gte_PreciseHook(d_[GTE_SXY2], cam_x * h / cam_z + c_[GTE_OFX] / 65536.0,
+                                cam_y * h / cam_z + c_[GTE_OFY] / 65536.0, cam_z,
+                                (sat != 0 ? GTE_PRECISE_CLAMPED : 0) | GTE_PRECISE_OVERRIDE, v_in);
+            } else {
+                Gte_PreciseHook(d_[GTE_SXY2], 0, 0, cam_z, GTE_PRECISE_NEAR | GTE_PRECISE_OVERRIDE, v_in);
+            }
         } else {
-            Gte_PreciseHook(d_[GTE_SXY2], 0, 0, z, GTE_PRECISE_NEAR, v_in);
+            double z = (double)m[2] / 4096.0;
+            double div = sf ? 4096.0 : 1.0;
+            if (2.0 * z > h) {
+                Gte_PreciseHook(d_[GTE_SXY2], (double)m[0] / div * h / z + c_[GTE_OFX] / 65536.0,
+                                (double)m[1] / div * h / z + c_[GTE_OFY] / 65536.0, z,
+                                sat != 0 ? GTE_PRECISE_CLAMPED : 0, v_in);
+            } else {
+                Gte_PreciseHook(d_[GTE_SXY2], 0, 0, z, GTE_PRECISE_NEAR, v_in);
+            }
         }
     }
     if (depth_cue) {
@@ -407,6 +453,7 @@ void Gte_Reset(void) {
     memset(d_, 0, sizeof(d_));
     memset(c_, 0, sizeof(c_));
     d_[GTE_LZCR] = 32;
+    precise_xform_on_ = 0;
 }
 
 static int32_t lzc(int32_t v) {
@@ -551,6 +598,7 @@ static void set_ctrl_words(int reg, const void *src, int n) {
 }
 
 void GteC_SetRotMatrix(const void *r0) {
+    precise_xform_on_ = 0;
     set_ctrl_words(GTE_RT0, r0, 5);
     if (Gte_MatrixHook != NULL) {
         Gte_MatrixHook(0, r0);
@@ -558,6 +606,7 @@ void GteC_SetRotMatrix(const void *r0) {
 }
 
 void GteC_SetTransMatrix(const void *r0) {
+    precise_xform_on_ = 0;
     set_ctrl_words(GTE_TRX, (const char *)r0 + 20, 3);
     if (Gte_MatrixHook != NULL) {
         Gte_MatrixHook(1, r0);
