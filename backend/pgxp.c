@@ -101,6 +101,10 @@ typedef struct {
     uint32_t batch, gen;
     uint32_t ot_idx, ot_len;
     uint8_t no_zbuf;
+    uint8_t has_exact;
+    uint8_t exact_mask;
+    float ex[4], ey[4], ez[4];
+    int esrc[4];
 } PktEntry;
 
 typedef struct {
@@ -114,6 +118,9 @@ static OtRange ot_ranges[MAX_OT];
 static int num_ot_ranges;
 static uint32_t gen = 1;
 static uint32_t last_rec_batch;
+static float last_x, last_y, last_z;
+static int last_src = -1;
+static int last_valid;
 static float cur_z_scale = 1.0f;
 static int cur_no_zbuf;
 
@@ -308,6 +315,7 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     int sxy_clamped;
     float fx, fy, fz;
 
+    last_valid = 0;
     if (sources) {
         src = add_src(v0, 0, 0);
     }
@@ -327,6 +335,11 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
     fx = (float)(x - 0.5);
     fy = (float)(y - 0.5);
     fz = (float)(z / (double)cur_z_scale);
+    last_x = fx;
+    last_y = fy;
+    last_z = fz;
+    last_src = src;
+    last_valid = 1;
     key = make_key(sx, sy);
     k = slot(key, batch);
     for (i = 0; i < PG_PROBE; i++) {
@@ -386,6 +399,22 @@ void Pgxp_RegisterOT(const void *ot, int n) {
     }
 }
 
+void Pgxp_GetLast(float *fx, float *fy, float *fz, int *src, int *valid) {
+    if (Gte_PreciseHook == NULL || !last_valid) {
+        if (fx != NULL) *fx = 0.0f;
+        if (fy != NULL) *fy = 0.0f;
+        if (fz != NULL) *fz = 0.0f;
+        if (src != NULL) *src = -1;
+        if (valid != NULL) *valid = 0;
+        return;
+    }
+    if (fx != NULL) *fx = last_x;
+    if (fy != NULL) *fy = last_y;
+    if (fz != NULL) *fz = last_z;
+    if (src != NULL) *src = last_src;
+    if (valid != NULL) *valid = 1;
+}
+
 void Pgxp_TagPacket(const void *ot, const void *p) {
     uintptr_t pkt = (uintptr_t)p;
     uint32_t k, ot_idx = 0, ot_len = 0;
@@ -405,30 +434,60 @@ void Pgxp_TagPacket(const void *ot, const void *p) {
             e->ot_idx = ot_idx;
             e->ot_len = ot_len;
             e->no_zbuf = (uint8_t)cur_no_zbuf;
+            e->has_exact = 0;
+            e->exact_mask = 0;
             return;
         }
     }
 }
 
-static int find_pkt_info(uintptr_t pkt, uint32_t *out_batch, uint32_t *out_ot_idx, uint32_t *out_ot_len,
-                         int *out_no_zbuf) {
+void Pgxp_TagPacketExact(const void *ot, const void *p, int n, const float *fx, const float *fy, const float *fz,
+                         const int *src, int valid_mask) {
+    uintptr_t pkt = (uintptr_t)p;
+    uint32_t k, ot_idx = 0, ot_len = 0;
+    int i, j;
+
+    if (Gte_PreciseHook == NULL || p == NULL || last_rec_batch == 0 || n <= 0 || n > 4) {
+        return;
+    }
+    find_ot_slot(ot, &ot_idx, &ot_len);
+    k = pkt_slot(pkt);
+    for (i = 0; i < PKT_PROBE; i++) {
+        PktEntry *e = &pkt_tab[(k + i) & (PKT_SIZE - 1)];
+        if (e->gen != gen || e->pkt == pkt) {
+            e->gen = gen;
+            e->pkt = pkt;
+            e->batch = last_rec_batch;
+            e->ot_idx = ot_idx;
+            e->ot_len = ot_len;
+            e->no_zbuf = (uint8_t)cur_no_zbuf;
+            e->has_exact = 1;
+            e->exact_mask = (uint8_t)(valid_mask & ((1 << n) - 1));
+            for (j = 0; j < n; j++) {
+                e->ex[j] = fx[j];
+                e->ey[j] = fy[j];
+                e->ez[j] = fz[j];
+                e->esrc[j] = src != NULL ? src[j] : -1;
+            }
+            return;
+        }
+    }
+}
+
+static const PktEntry *find_pkt(uintptr_t pkt) {
     uint32_t k = pkt_slot(pkt);
     int i;
 
     for (i = 0; i < PKT_PROBE; i++) {
         const PktEntry *e = &pkt_tab[(k + i) & (PKT_SIZE - 1)];
         if (e->gen != gen) {
-            return 0;
+            return NULL;
         }
         if (e->pkt == pkt) {
-            *out_batch = e->batch;
-            *out_ot_idx = e->ot_idx;
-            *out_ot_len = e->ot_len;
-            *out_no_zbuf = e->no_zbuf;
-            return 1;
+            return e;
         }
     }
-    return 0;
+    return NULL;
 }
 
 static const Entry *find(int x, int y, uint32_t batch) {
@@ -472,12 +531,17 @@ int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx,
     float zref = 0;
     int skip_z = 0, pkt_no_zbuf = 0;
 
+    const PktEntry *pe;
     if (no_zbuf != NULL) {
         *no_zbuf = 0;
     }
-    if (pkt == 0 || !find_pkt_info(pkt, &batch, &ot_idx, &ot_len, &pkt_no_zbuf)) {
+    if (pkt == 0 || (pe = find_pkt(pkt)) == NULL) {
         return 0;
     }
+    batch = pe->batch;
+    ot_idx = pe->ot_idx;
+    ot_len = pe->ot_len;
+    pkt_no_zbuf = pe->no_zbuf;
     if (pkt_no_zbuf ||
         (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10)) ||
         (ot_len == 0x580 && (ot_idx >= 0x57E || ot_idx <= 1))) {
@@ -485,6 +549,19 @@ int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx,
     }
     if (no_zbuf != NULL) {
         *no_zbuf = skip_z;
+    }
+    if (pe->has_exact) {
+        int emask = pe->exact_mask & ((1 << n) - 1);
+        for (i = 0; i < n; i++) {
+            src[i] = -1;
+            if (emask & (1 << i)) {
+                fx[i] = pe->ex[i];
+                fy[i] = pe->ey[i];
+                fz[i] = pe->ez[i];
+                src[i] = pe->esrc[i];
+            }
+        }
+        return emask;
     }
     for (i = 0; i < n; i++) {
         e[i] = find(x[i], y[i], batch);
@@ -657,6 +734,8 @@ void Pgxp_EndFrame(void) {
         }
     }
     last_rec_batch = 0;
+    last_valid = 0;
+    last_src = -1;
     num_ot_ranges = 0;
     cur_z_scale = 1.0f;
     cur_no_zbuf = 0;

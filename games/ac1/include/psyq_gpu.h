@@ -25,7 +25,10 @@ typedef struct P_TAG {
 #define setlen(_p, _len) (((P_TAG *)(_p))->len = (unsigned char)(_len))
 #define setcode(_p, _code) (((P_TAG *)(_p))->code = (unsigned char)(_code))
 #ifdef AC_NATIVE
+void Pgxp_GetLast(float *fx, float *fy, float *fz, int *src, int *valid);
 void Pgxp_TagPacket(const void *ot, const void *p);
+void Pgxp_TagPacketExact(const void *ot, const void *p, int n, const float *fx, const float *fy, const float *fz,
+                         const int *src, int valid_mask);
 void Pgxp_SetZScale(float scale);
 void Pgxp_SetNoZbuf(int on);
 void DrawOTagPart(void *p, int is_first, int is_last);

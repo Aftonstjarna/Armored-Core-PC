@@ -4794,6 +4794,57 @@ void func_80057108(Obj8004DEB0 *arg0) {
     arg0->unk74 = func_80052334;
 }
 
+#ifdef AC_NATIVE
+#define AC1_TMD_PGXP_MAX 4096
+typedef struct {
+    float x, y, z;
+    int src;
+    int valid;
+} Ac1TmdPgxpVert;
+static Ac1TmdPgxpVert s_tmd_pgxp[AC1_TMD_PGXP_MAX];
+static u32 s_tmd_pgxp_count;
+
+static void ac1_tag_tmd_tri(const void *ot, const void *prim, u32 vo0, u32 vo1, u32 vo2) {
+    u32 idx[3] = { vo0 >> 2, vo1 >> 2, vo2 >> 2 };
+    float fx[3] = { 0 }, fy[3] = { 0 }, fz[3] = { 0 };
+    int src[3] = { -1, -1, -1 };
+    int k, mask = 0;
+    for (k = 0; k < 3; k++) {
+        if (idx[k] < s_tmd_pgxp_count && s_tmd_pgxp[idx[k]].valid) {
+            fx[k] = s_tmd_pgxp[idx[k]].x;
+            fy[k] = s_tmd_pgxp[idx[k]].y;
+            fz[k] = s_tmd_pgxp[idx[k]].z;
+            src[k] = s_tmd_pgxp[idx[k]].src;
+            mask |= 1 << k;
+        }
+    }
+    Pgxp_TagPacketExact(ot, prim, 3, fx, fy, fz, src, mask);
+}
+
+static void ac1_tag_tmd_quad(const void *ot, const void *prim, u32 vo0, u32 vo1, u32 vo2, u32 vo3) {
+    u32 idx[4] = { vo0 >> 2, vo1 >> 2, vo2 >> 2, vo3 >> 2 };
+    float fx[4] = { 0 }, fy[4] = { 0 }, fz[4] = { 0 };
+    int src[4] = { -1, -1, -1, -1 };
+    int k, mask = 0;
+    for (k = 0; k < 4; k++) {
+        if (idx[k] < s_tmd_pgxp_count && s_tmd_pgxp[idx[k]].valid) {
+            fx[k] = s_tmd_pgxp[idx[k]].x;
+            fy[k] = s_tmd_pgxp[idx[k]].y;
+            fz[k] = s_tmd_pgxp[idx[k]].z;
+            src[k] = s_tmd_pgxp[idx[k]].src;
+            mask |= 1 << k;
+        }
+    }
+    Pgxp_TagPacketExact(ot, prim, 4, fx, fy, fz, src, mask);
+}
+#define AC1_TAG_TMD_TRI(ot, prim, v0, v1, v2) ac1_tag_tmd_tri((ot), (prim), (u32)(v0), (u32)(v1), (u32)(v2))
+#define AC1_TAG_TMD_QUAD(ot, prim, v0, v1, v2, v3) \
+    ac1_tag_tmd_quad((ot), (prim), (u32)(v0), (u32)(v1), (u32)(v2), (u32)(v3))
+#else
+#define AC1_TAG_TMD_TRI(ot, prim, v0, v1, v2) ((void)0)
+#define AC1_TAG_TMD_QUAD(ot, prim, v0, v1, v2, v3) ((void)0)
+#endif
+
 /*
  * Draws TMD object idx of model slot `model` under m: projects every vertex into D_8019F428 /
  * D_801F07F0, then hands each packet run to the handler its first byte selects (D_800B6FDC: the
@@ -4816,9 +4867,18 @@ void func_80057190(u32 *ot, s32 idx, s32 model, MATRIX *m) {
     sz = D_801F07EC;
     i = obj->nvert;
     v = obj->vert;
+#ifdef AC_NATIVE
+    s_tmd_pgxp_count = 0;
+#endif
     while (i > 0) {
         gte_ldv0(v);
         gte_rtps();
+#ifdef AC_NATIVE
+        if (s_tmd_pgxp_count < AC1_TMD_PGXP_MAX) {
+            Ac1TmdPgxpVert *pv = &s_tmd_pgxp[s_tmd_pgxp_count++];
+            Pgxp_GetLast(&pv->x, &pv->y, &pv->z, &pv->src, &pv->valid);
+        }
+#endif
         v++;
         sxy++;
         sz++;
@@ -4866,6 +4926,7 @@ void func_800572C4(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2]);
                 *pp += sizeof(POLY_F3);
             }
         }
@@ -4899,6 +4960,7 @@ void func_800574C0(u32 *ot, SVECTOR *normals) {
         gte_stotz(&otz);
         if (otz >= 2 && otz < 0x57E) {
             addPrim(ot + otz, prim);
+            AC1_TAG_TMD_TRI(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2]);
             *pp += sizeof(POLY_F3);
         }
         D_8017E500 += sizeof(WirePktF3);
@@ -4937,6 +4999,7 @@ void func_80057664(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2]);
                 *pp += sizeof(POLY_F3);
             }
         }
@@ -4984,6 +5047,7 @@ void func_80057860(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2]);
                 *pp += sizeof(POLY_FT3);
             }
         }
@@ -5028,6 +5092,7 @@ void func_80057A9C(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2]);
                 *pp += sizeof(POLY_FT3);
             }
         }
@@ -5067,6 +5132,7 @@ void func_80057CD8(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v0, pk->v1, pk->v2);
                 *pp += sizeof(POLY_G3);
             }
         }
@@ -5100,6 +5166,7 @@ void func_80057F08(u32 *ot, SVECTOR *normals) {
         gte_stotz(&otz);
         if (otz >= 2 && otz < 0x57E) {
             addPrim(ot + otz, prim);
+            AC1_TAG_TMD_TRI(ot + otz, prim, pk->v0, pk->v1, pk->v2);
             *pp += sizeof(POLY_G3);
         }
         D_8017E500 += sizeof(WirePktG3);
@@ -5150,6 +5217,7 @@ void func_80058100(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v0, pk->v1, pk->v2);
                 *pp += sizeof(POLY_GT3);
             }
         }
@@ -5194,6 +5262,7 @@ void func_8005836C(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v0, pk->v1, pk->v2);
                 *pp += sizeof(POLY_GT3);
             }
         }
@@ -5236,6 +5305,7 @@ void func_800585D8(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_TRI(ot + otz, prim, pk->v0, pk->v1, pk->v2);
                 *pp += sizeof(POLY_G3);
             }
         }
@@ -5279,6 +5349,7 @@ void func_80058808(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2], pk->v[3]);
                 *pp += sizeof(POLY_F4);
             }
         }
@@ -5319,6 +5390,7 @@ void func_80058A18(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2], pk->v[3]);
                 *pp += sizeof(POLY_F4);
             }
         }
@@ -5366,6 +5438,7 @@ void func_80058C28(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v0, pk->v1, pk->v2, pk->v3);
                 *pp += sizeof(POLY_G4);
             }
         }
@@ -5410,6 +5483,7 @@ void func_80058EA0(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v0, pk->v1, pk->v2, pk->v3);
                 *pp += sizeof(POLY_G4);
             }
         }
@@ -5460,6 +5534,7 @@ void func_80059118(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2], pk->v[3]);
                 *pp += sizeof(POLY_FT4);
             }
         }
@@ -5513,6 +5588,7 @@ void func_80059374(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v0, pk->v1, pk->v2, pk->v3);
                 *pp += sizeof(POLY_GT4);
             }
         }
@@ -5559,6 +5635,7 @@ void func_80059634(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v[0], pk->v[1], pk->v[2], pk->v[3]);
                 *pp += sizeof(POLY_FT4);
             }
         }
@@ -5609,6 +5686,7 @@ void func_80059890(u32 *ot, SVECTOR *normals) {
             gte_stotz(&otz);
             if (otz >= 2 && otz < 0x57E) {
                 addPrim(ot + otz, prim);
+                AC1_TAG_TMD_QUAD(ot + otz, prim, pk->v0, pk->v1, pk->v2, pk->v3);
                 *pp += sizeof(POLY_GT4);
             }
         }
@@ -28002,12 +28080,6 @@ loop:
                 CompMatrix(&(*pp)->obj->m, &(*pp)->m, &(*pp)->m);
             }
         }
-#ifdef AC_NATIVE
-        /* Nest/Garage TMD parts interpenetrate at joints (ankles, elbows, boosters) and
-         * rely on PS1 OT painter's order; keep PGXP vertices + perspective textures on,
-         * but skip per-pixel Z-buffer test/write for fdat201 task draws. */
-        PGXP_SET_NO_ZBUF(1);
-#endif
         for (pp = D_801BC5E8_l.list; pp < D_801BC5E8_l.end; pp++) {
             if ((*pp)->unk0 != 0 && (*pp)->unk2 != 0) {
                 if ((*pp)->unk6 != 2) {
@@ -28038,16 +28110,19 @@ loop:
                 } else if (tk->unkA == 7) {
                     func_80066454(tk);
                 } else if (tk->unkA == 1) {
+#ifdef AC_NATIVE
+                    PGXP_SET_NO_ZBUF(1);
+#endif
                     func_8005F5E8(tk);
+#ifdef AC_NATIVE
+                    PGXP_SET_NO_ZBUF(0);
+#endif
                 } else if (tk->unkA == 8) {
                     func_80064EB0(tk);
                 }
                 }
             }
         }
-#ifdef AC_NATIVE
-        PGXP_SET_NO_ZBUF(0);
-#endif
         DrawSync(0);
         n = 10;
         VSync(D_801A2574);

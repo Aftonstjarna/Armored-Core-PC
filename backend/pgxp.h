@@ -15,8 +15,13 @@ void Pgxp_RegisterOT(const void *ot, int n);
 void Pgxp_SetZScale(float scale);
 /* When non-zero, packets tagged via Pgxp_TagPacket skip depth test and write (e.g. floor shadows). */
 void Pgxp_SetNoZbuf(int on);
+/* Returns the precise vertex from the most recent Pgxp_Record call (valid = 0 if near/rejected or PGXP off). */
+void Pgxp_GetLast(float *fx, float *fy, float *fz, int *src, int *valid);
 /* Tags a linked GPU packet with the active GTE projection batch and OT slot. */
 void Pgxp_TagPacket(const void *ot, const void *p);
+/* Tags a linked GPU packet with exact per-corner precise vertices (bypassing (sx, sy) hash lookup). */
+void Pgxp_TagPacketExact(const void *ot, const void *p, int n, const float *fx, const float *fy, const float *fz,
+                         const int *src, int valid_mask);
 /* The precise positions for the n (3 or 4) packet vertices of one polygon (drawing offset not
  * applied): bit k of the result is set when vertex k is known (fx / fy / fz [k] filled). A vertex
  * with several points in this batch gets the one whose depth fits the polygon's other corners.
