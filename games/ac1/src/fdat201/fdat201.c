@@ -28002,6 +28002,12 @@ loop:
                 CompMatrix(&(*pp)->obj->m, &(*pp)->m, &(*pp)->m);
             }
         }
+#ifdef AC_NATIVE
+        /* Nest/Garage TMD parts interpenetrate at joints (ankles, elbows, boosters) and
+         * rely on PS1 OT painter's order; keep PGXP vertices + perspective textures on,
+         * but skip per-pixel Z-buffer test/write for fdat201 task draws. */
+        PGXP_SET_NO_ZBUF(1);
+#endif
         for (pp = D_801BC5E8_l.list; pp < D_801BC5E8_l.end; pp++) {
             if ((*pp)->unk0 != 0 && (*pp)->unk2 != 0) {
                 if ((*pp)->unk6 != 2) {
@@ -28032,19 +28038,16 @@ loop:
                 } else if (tk->unkA == 7) {
                     func_80066454(tk);
                 } else if (tk->unkA == 1) {
-#ifdef AC_NATIVE
-                    PGXP_SET_NO_ZBUF(1);
-#endif
                     func_8005F5E8(tk);
-#ifdef AC_NATIVE
-                    PGXP_SET_NO_ZBUF(0);
-#endif
                 } else if (tk->unkA == 8) {
                     func_80064EB0(tk);
                 }
                 }
             }
         }
+#ifdef AC_NATIVE
+        PGXP_SET_NO_ZBUF(0);
+#endif
         DrawSync(0);
         n = 10;
         VSync(D_801A2574);
