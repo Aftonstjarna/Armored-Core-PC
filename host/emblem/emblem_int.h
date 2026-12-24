@@ -50,7 +50,7 @@ enum { EMB_HINT_UNDO, EMB_HINT_MIRROR, EMB_HINT_PICK, EMB_HINT_PARTS };
 void emb_hint_part(int part, const char *keys, const char *action, int lit);
 typedef struct { const char *keys, *action; int lit; } EmbHintPart;
 const EmbHintPart *emb_hint_parts(void);
-/* a [keys] setting's key, as shown (upper case) */
+/* keyboard binding label, upper case */
 const char *emb_key_name(const char *key, char *buf, int size);
 /* a line the hint shows instead of the parts while it is set again at each frame (the sample picker's page), with a
  * second button and action after it (emb_hint_banner_more, after emb_hint_banner); a notice: the same for that many
@@ -63,8 +63,8 @@ int emb_hint_banner_more_get(const char **keys, const char **action);
 /* the editor's palette (D_8017E5D8: 16 x {r, g, b, 0x60}, the top 5 bits used), NULL before the editor opened */
 uint8_t *emb_palette(void);
 
-/* Saved emblems (emblem_library.c, [Garage] emblem_library): the player's own emblems as PNG files in a folder (emblems/
- * in the data folder, or AC_EMBLEM_LIBRARY), newest first */
+/* Saved emblems (emblem_library.c, [Garage] emblem_library): saved player emblems as PNG files in emblems/
+ * inside the data directory, newest first */
 typedef struct EmbLibItem { char file[128]; uint8_t image[0x800]; uint8_t pal[16][3]; } EmbLibItem;
 int emb_library_scan(void);                 /* the folder read again: how many */
 int emb_library_count(void);                /* as last read (read once first) */

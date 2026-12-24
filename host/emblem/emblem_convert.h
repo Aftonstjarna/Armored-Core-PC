@@ -2,11 +2,10 @@
  * of fifteen colours and clear, for the image import. Pure: no game memory, no files, no drawing, so
  * tests/emblem_convert_test.c runs it alone.
  *
- * The conversion is the standalone browser editor's (its "image import"):
- * the source framed (fill, whole or stretch, moved and zoomed), sampled 8 x 8 a cell (smooth) or once (pixel), the
- * background keyed out before the box filter, brightness / contrast / saturation / sharpen, a palette (k-means in OKLab
- * from a fixed seed, the editor's current palette, or the game's default), then each pixel to its nearest colour in OKLab,
- * with Floyd-Steinberg error diffusion or a 4 x 4 Bayer pattern. */
+ * Steps: frame source (fill, whole, or stretch; pan and zoom), sample 8x8 per cell (smooth) or 1x (pixel),
+ * key out background before box filtering, apply brightness/contrast/saturation/sharpen, quantize palette (k-means
+ * in OKLab with a fixed seed, current editor palette, or default palette), then map each pixel to nearest color
+ * with optional Floyd-Steinberg or 4x4 Bayer dithering. */
 #ifndef HOST_EMBLEM_CONVERT_H
 #define HOST_EMBLEM_CONVERT_H
 

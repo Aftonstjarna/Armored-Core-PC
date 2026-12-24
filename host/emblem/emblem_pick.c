@@ -1,4 +1,4 @@
-/* The emblem tools' colour pick (docs/EMBLEM_TOOLS.md): an L3 tap (the keyboard's [keys] l3, I) with the cursor on the
+/* The emblem tools' colour pick (docs/EMBLEM_TOOLS.md): an L3 tap (keyboard: N) with the cursor on the
  * canvas makes the palette entry of the pixel under it the paint colour (the editor's 0x86, which the game's L2 and R2
  * step). A clear pixel (entry 0) leaves the colour as it is, with the game's back sound: L3 picks colours. (The game's
  * own Triangle, func_8006D6E8, picks entry 0 too, which paints clear.) */

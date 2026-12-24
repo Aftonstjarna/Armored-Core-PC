@@ -6,6 +6,7 @@
  * The dialog's picture and a dropped one are decoded on a thread of their own and handed over through one slot
  * (Emblem_ImageTake). The picture browser's go through Emblem_ImageRequest: the latest request wins, so scrolling past
  * pictures reads only the one the cursor stops on. */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,8 @@
 #include "host/emblem/emblem_host.h"
 
 #define MAX_SIDE 2048
+#define MAX_DECODE_DIM 16384u
+#define MAX_DECODE_BYTES (32u << 20)
 #define MAX_PATH_U8 1024
 
 static SDL_Mutex *lock;                 /* made on the game's thread, before any other thread is */
@@ -53,6 +56,12 @@ static void base_name(const char *path, char *out, size_t size) {
         if (Emblem_IsSep(*s))
             b = s + 1;
     snprintf(out, size, "%s", b);
+}
+
+static int check_image_file(const char *path) {
+    SDL_PathInfo info;
+    return path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE &&
+           info.size > 0 && info.size <= MAX_DECODE_BYTES;
 }
 
 /* ---- decoding ------------------------------------------------------------------------------------------------------ */
@@ -131,6 +140,8 @@ static int decode(const char *utf8, EmblemImage *out, int max_side, int quiet) {
     HRESULT co, hr;
     memset(out, 0, sizeof *out);
     base_name(utf8, out->name, sizeof out->name);
+    if (!check_image_file(utf8))
+        return -1;
     if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, path, MAX_PATH * 2))
         return -1;
     co = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -141,18 +152,22 @@ static int decode(const char *utf8, EmblemImage *out, int max_side, int quiet) {
     }
     hr = IWICImagingFactory_CreateDecoderFromFilename(f, path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec);
     if (FAILED(hr)) {
-        Host_Log("image: %s: not an image Windows can read (0x%08lX)\n", out->name, (unsigned long)hr);
+        Host_Log("image: %s: unsupported or unreadable image (0x%08lX)\n", out->name, (unsigned long)hr);
         goto out;
     }
     if (FAILED(IWICBitmapDecoder_GetFrame(dec, 0, &fr)) || FAILED(IWICBitmapFrameDecode_GetSize(fr, &w, &h)) || !w || !h) {
-        Host_Log("image: %s: no picture in it\n", out->name);
+        Host_Log("image: %s: invalid image frame\n", out->name);
+        goto out;
+    }
+    if (w > MAX_DECODE_DIM || h > MAX_DECODE_DIM) {
+        Host_Log("image: %s: invalid or oversized dimensions (%ux%u)\n", out->name, w, h);
         goto out;
     }
     o = orientation(fr);
     src = (IWICBitmapSource *)fr;
     nw = (int)w;
     nh = (int)h;
-    if ((int)w > max_side || (int)h > max_side) {   /* large photos: scaled down first (the import frames 512 samples) */
+    if (w > (UINT)max_side || h > (UINT)max_side) {
         double k = (double)max_side / (w > h ? w : h);
         nw = (int)(w * k + 0.5);
         nh = (int)(h * k + 0.5);
@@ -160,26 +175,32 @@ static int decode(const char *utf8, EmblemImage *out, int max_side, int quiet) {
             nw = 1;
         if (nh < 1)
             nh = 1;
-        if (SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(f, &sc)) &&
-            SUCCEEDED(IWICBitmapScaler_Initialize(sc, src, (UINT)nw, (UINT)nh, WICBitmapInterpolationModeFant)))
-            src = (IWICBitmapSource *)sc, scaled = 1;
-        else {
-            nw = (int)w;
-            nh = (int)h;
+        if (FAILED(IWICImagingFactory_CreateBitmapScaler(f, &sc)) ||
+            FAILED(IWICBitmapScaler_Initialize(sc, src, (UINT)nw, (UINT)nh, WICBitmapInterpolationModeFant))) {
+            Host_Log("image: %s: failed to scale image\n", out->name);
+            goto out;
         }
+        src = (IWICBitmapSource *)sc, scaled = 1;
     }
     if (FAILED(IWICImagingFactory_CreateFormatConverter(f, &cv)) ||
         FAILED(IWICFormatConverter_Initialize(cv, src, &fmt_rgba, WICBitmapDitherTypeNone, NULL, 0.0,
                                               WICBitmapPaletteTypeCustom))) {
-        Host_Log("image: %s: cannot convert it to RGBA\n", out->name);
+        Host_Log("image: %s: failed to convert to RGBA\n", out->name);
         goto out;
     }
-    out->rgba = malloc((size_t)nw * nh * 4);
-    if (!out->rgba || FAILED(IWICFormatConverter_CopyPixels(cv, NULL, (UINT)nw * 4, (UINT)nw * nh * 4, out->rgba))) {
-        Host_Log("image: %s: reading its pixels failed\n", out->name);
-        free(out->rgba);
-        out->rgba = NULL;
+    if (nw <= 0 || nh <= 0 || (size_t)nw > (size_t)(UINT_MAX / 4u) / (size_t)nh) {
+        Host_Log("image: %s: invalid decoded size (%dx%d)\n", out->name, nw, nh);
         goto out;
+    }
+    {
+        size_t bytes = (size_t)nw * (size_t)nh * 4u;
+        out->rgba = malloc(bytes);
+        if (!out->rgba || FAILED(IWICFormatConverter_CopyPixels(cv, NULL, (UINT)nw * 4u, (UINT)bytes, out->rgba))) {
+            Host_Log("image: %s: failed to read pixels\n", out->name);
+            free(out->rgba);
+            out->rgba = NULL;
+            goto out;
+        }
     }
     out->rgba = upright(out->rgba, &nw, &nh, o);
     out->w = nw;
@@ -245,6 +266,8 @@ static int decode(const char *path, EmblemImage *out, int max_side, int quiet) {
     uint8_t *p;
     memset(out, 0, sizeof *out);
     base_name(path, out->name, sizeof out->name);
+    if (!check_image_file(path))
+        return -1;
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     s = SDL_LoadSurface(path);
 #else
@@ -254,9 +277,15 @@ static int decode(const char *path, EmblemImage *out, int max_side, int quiet) {
         Host_Log("image: %s: %s\n", out->name, SDL_GetError());
         return -1;
     }
+    if (s->w <= 0 || s->h <= 0 || (unsigned)s->w > MAX_DECODE_DIM || (unsigned)s->h > MAX_DECODE_DIM) {
+        Host_Log("image: %s: invalid or oversized dimensions (%dx%d)\n", out->name, s->w, s->h);
+        SDL_DestroySurface(s);
+        return -1;
+    }
     c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGBA32);
     SDL_DestroySurface(s);
-    if (!c || c->w <= 0 || c->h <= 0 || !(p = malloc((size_t)c->w * c->h * 4))) {
+    if (!c || c->w <= 0 || c->h <= 0 || (unsigned)c->w > MAX_DECODE_DIM || (unsigned)c->h > MAX_DECODE_DIM ||
+        !(p = malloc((size_t)c->w * (size_t)c->h * 4))) {
         SDL_DestroySurface(c);
         return -1;
     }
@@ -335,7 +364,7 @@ static void SDLCALL dialog_done(void *user, const char *const *files, int filter
         start_decode(files[0], 0);
         return;
     }
-    Host_Log("image: %s\n", files ? "the open dialog was closed without a file" : SDL_GetError());
+    Host_Log("image: %s\n", files ? "open dialog cancelled" : SDL_GetError());
     SDL_SetAtomicInt(&busy, 0);
 }
 
@@ -362,7 +391,7 @@ int Emblem_ImageTake(EmblemImage *out, int *dropped) {
         return 0;
     SDL_LockMutex(lock);
     if (ready_set && ready_dropped && SDL_GetTicks() - ready_time > 3000) {
-        Host_Log("image: %s was dropped where nothing took it: let go\n", ready.name);
+        Host_Log("image: dropped file %s expired before import\n", ready.name);
         Emblem_ImageFree(&ready);
         ready_set = 0;
     }
@@ -382,7 +411,7 @@ void Emblem_ImageDrop(const char *path) {
     if (!Host_Config()->emblem_tools || !Host_Config()->emblem_import || !init_lock())
         return;
     if (!SDL_CompareAndSwapAtomicInt(&busy, 0, 1)) {
-        Host_Log("image: a file was dropped while another image is still being read: ignored\n");
+        Host_Log("image: ignored dropped file while another decode is in progress\n");
         return;
     }
     start_decode(path, 1);
@@ -471,11 +500,14 @@ int Emblem_FileTrash(const char *path) {
 #ifdef _WIN32
     wchar_t w[MAX_PATH * 2], full[MAX_PATH * 2 + 2];
     SHFILEOPSTRUCTW op;
-    DWORD n;
+    DWORD n, attr;
     if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH * 2))
         return -1;
-    n = GetFullPathNameW(w, MAX_PATH * 2, full, NULL);   /* the Recycle Bin wants a full path (else it deletes) */
-    if (!n || n >= MAX_PATH * 2 || GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES)
+    n = GetFullPathNameW(w, MAX_PATH * 2, full, NULL);   /* SHFileOperation requires a full path for the Recycle Bin */
+    if (!n || n >= MAX_PATH * 2)
+        return -1;
+    attr = GetFileAttributesW(full);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) != 0)
         return -1;
     full[n + 1] = 0;                                      /* the list's second terminator */
     memset(&op, 0, sizeof op);
@@ -485,20 +517,29 @@ int Emblem_FileTrash(const char *path) {
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted &&
            GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES ? 0 : -1;
 #else
-    char dir[MAX_PATH_U8], to[MAX_PATH_U8 + 160], name[128];
-    int n, i;
-    if (!path || strlen(path) >= sizeof dir)
+    char dir[MAX_PATH_U8], to[MAX_PATH_U8 + 160];
+    const char *slash, *name;
+    SDL_PathInfo info;
+    int dir_len, dn, tn, i;
+    if (!path || !SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)
         return -1;
-    base_name(path, name, sizeof name);
-    n = (int)(strlen(path) - strlen(name));
-    snprintf(dir, sizeof dir, "%.*sdeleted", n, path);
+    slash = strrchr(path, '/');
+    name = slash ? slash + 1 : path;
+    if (!name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strlen(name) >= 128)
+        return -1;
+    dir_len = slash ? (int)(slash - path + 1) : 0;
+    dn = snprintf(dir, sizeof dir, "%.*sdeleted", dir_len, path);
+    if (dn < 0 || (size_t)dn >= sizeof dir)
+        return -1;
     if (!SDL_CreateDirectory(dir))
         return -1;
-    for (i = 0; i < 1000; i++) {                      /* never over one deleted before (a rename replaces) */
+    for (i = 0; i < 1000; i++) {                      /* avoid overwriting an existing file in deleted/ */
         if (i)
-            snprintf(to, sizeof to, "%s/%d-%s", dir, i, name);
+            tn = snprintf(to, sizeof to, "%s/%d-%s", dir, i, name);
         else
-            snprintf(to, sizeof to, "%s/%s", dir, name);
+            tn = snprintf(to, sizeof to, "%s/%s", dir, name);
+        if (tn <= 0 || (size_t)tn >= sizeof to)
+            return -1;
         if (!SDL_GetPathInfo(to, NULL))
             return SDL_RenamePath(path, to) ? 0 : -1;
     }
@@ -552,9 +593,11 @@ int Emblem_ImageRequest(const char *path, int max_side) {
     rq.max_side = max_side > 0 ? max_side : MAX_SIDE;
     if (!rq.running) {
         SDL_Thread *t = SDL_CreateThread(request_thread, "emblem preview", NULL);
-        rq.running = t != NULL;
-        SDL_DetachThread(t);
-        if (!t) {
+        if (t) {
+            rq.running = 1;
+            SDL_DetachThread(t);
+        } else {
+            rq.running = 0;
             rq.taken = ticket;
             ticket = 0;
         }

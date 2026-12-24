@@ -240,7 +240,8 @@ void port_emblem_sample_loaded(void *editor, unsigned short *pal) {
         return;   /* the game's own pages load as the game loads them */
     kind = page_of(ed[0xCA], &first, &count);
     if (kind == PG_MINE) {          /* the colours as saved (the game copies entries 1-15 from `pal` after this) */
-        const EmbLibItem *it = cursor_index(ed) < count ? emb_library_item(first + cursor_index(ed)) : NULL;
+        int idx = cursor_index(ed);
+        const EmbLibItem *it = (idx >= 0 && idx < count) ? emb_library_item(first + idx) : NULL;
         if (it) {
             for (i = 1; i < 16; i++)
                 pal[i] = (unsigned short)(it->pal[i][0] | it->pal[i][1] << 5 | it->pal[i][2] << 10);
@@ -263,7 +264,7 @@ int port_emblem_sample_delete_ask(void *editor) {
     if (!mine_on() || !ed || !Emblem_MemValid(PSX_ADDR(ed), 0xCC) || page_of(ed[0xCA], &first, &count) != PG_MINE)
         return 0;                   /* Square does nothing elsewhere, as in the game */
     index = cursor_index(ed);
-    if (index >= count || !(it = emb_library_item(first + index)))
+    if (index < 0 || index >= count || !(it = emb_library_item(first + index)))
         return 0;
     pending.i = first + index;
     snprintf(pending.file, sizeof pending.file, "%s", it->file);
@@ -344,6 +345,6 @@ void port_emblem_sample_tick(void *editor) {
     else
         snprintf(action, sizeof action, "PAGE %d/%d %s", page + 1, last + 1, names[page < 2 ? page : 1]);
     emb_hint_banner(keys, action);
-    if (kind == PG_MINE && index < count)   /* and the delete */
+    if (kind == PG_MINE && index >= 0 && index < count)   /* and the delete */
         emb_hint_banner_more(k2, "DELETE");
 }

@@ -521,27 +521,27 @@ int Host_ConfigSave(void) {
     fprintf(fp, "lan_netgraph=%d\n", clamp_int(c->lan_netgraph, 0, AC_NETGRAPH_COUNT - 1));
 
     fprintf(fp, "\n[Garage]\n");
-    fprintf(fp, "# Garage emblem editor tools, all of those below; 0 = the original editor (0/1)\n");
+    fprintf(fp, "# Enable garage emblem editor tools; 0 = original editor (0/1)\n");
     fprintf(fp, "emblem_tools=%d\n", c->emblem_tools ? 1 : 0);
-    fprintf(fp, "# Undo and redo: right stick left / right, Ctrl+Z / Ctrl+Y (0/1)\n");
+    fprintf(fp, "# Undo and redo: right stick left/right or Ctrl+Z / Ctrl+Y (0/1)\n");
     fprintf(fp, "emblem_undo=%d\n", c->emblem_undo ? 1 : 0);
     fprintf(fp, "# Mirror drawing: R3 or M (0/1)\n");
     fprintf(fp, "emblem_mirror=%d\n", c->emblem_mirror ? 1 : 0);
-    fprintf(fp, "# Pick the color under the cursor: L3 or N (0/1)\n");
+    fprintf(fp, "# Pick color under cursor: L3 or N (0/1)\n");
     fprintf(fp, "emblem_pick=%d\n", c->emblem_pick ? 1 : 0);
-    fprintf(fp, "# Pan the zoomed canvas: right stick up / down (0/1)\n");
+    fprintf(fp, "# Pan zoomed canvas: right stick up/down (0/1)\n");
     fprintf(fp, "emblem_pan=%d\n", c->emblem_pan ? 1 : 0);
     fprintf(fp, "# Pixel grid at 4x and 8x zoom (0/1)\n");
     fprintf(fp, "emblem_grid=%d\n", c->emblem_grid ? 1 : 0);
-    fprintf(fp, "# Name the added buttons under the canvas (0/1)\n");
+    fprintf(fp, "# Show button hints below the emblem canvas (0/1)\n");
     fprintf(fp, "emblem_hint=%d\n", c->emblem_hint ? 1 : 0);
-    fprintf(fp, "# Extra sample pages: the Ravens and the mission emblems (0/1)\n");
+    fprintf(fp, "# Extra sample pages for Ravens and mission emblems (0/1)\n");
     fprintf(fp, "emblem_samples=%d\n", c->emblem_samples ? 1 : 0);
-    fprintf(fp, "# IMPORT in the emblem menu, Ctrl+O and dropped files: a picture as the emblem (0/1)\n");
+    fprintf(fp, "# Import image into emblem via IMPORT menu, Ctrl+O, or drag-and-drop (0/1)\n");
     fprintf(fp, "emblem_import=%d\n", c->emblem_import ? 1 : 0);
-    fprintf(fp, "# SAVE in the emblem menu and Saved emblems in the sample picker, kept in emblems/ (0/1)\n");
+    fprintf(fp, "# SAVE menu row and saved emblems sample pages under emblems/ (0/1)\n");
     fprintf(fp, "emblem_library=%d\n", c->emblem_library ? 1 : 0);
-    fprintf(fp, "# The folder the picture browser opens in, inside the Desktop or Downloads (empty = those two)\n");
+    fprintf(fp, "# Last folder used by emblem image browser, under Desktop or Downloads\n");
     fprintf(fp, "emblem_folder=%s\n", c->emblem_folder);
 
     fprintf(fp, "\n[Diagnostics]\n");

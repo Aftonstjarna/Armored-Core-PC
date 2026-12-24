@@ -1,6 +1,5 @@
-/* The emblem tools' disc emblems: archive entries, sheets of sixteen, the mission emblems' scan and the colours the
- * editor takes (host/emblem/emblem_disc.h), for the extra sample pages. Nothing here reads the game's memory, a
- * file or the screen. */
+/* Disc emblem archive reader (host/emblem/emblem_disc.h): archive entries, 16-emblem sheets, opponent TIM scan,
+ * and palette normalization for extra sample pages. */
 #include <string.h>
 
 #include "host/emblem/emblem_disc.h"
@@ -39,13 +38,13 @@ int emb_sheet_cells(const uint8_t *e, size_t len, EmbCell cells[16]) {
         for (part = flag & 8 ? 0 : 1; part < 2; part++) {
             uint32_t blen = p + 12 <= len ? rd32(e + p) : 0;
             unsigned bx, by, bw, bh, i, j;
-            if (blen < 12 || p + blen > len)
+            if (blen < 12 || blen > len - p)
                 goto done;
             bx = rd16(e + p + 4);
             by = rd16(e + p + 6);
             bw = rd16(e + p + 8);
             bh = rd16(e + p + 10);
-            if ((size_t)bw * bh * 2 + 12 > blen)
+            if (bw > 1024 || bh > 512 || (size_t)bw * bh * 2 + 12 > blen)
                 goto done;
             for (j = 0; j < bh; j++)
                 for (i = 0; i < bw; i++) {

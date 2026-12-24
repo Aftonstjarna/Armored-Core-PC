@@ -52,15 +52,15 @@ The original editor never reads the stick clicks or the right stick, so the pain
 - **More samples.** After the game's two pages: saved emblems (when there are any), the ranking's fifteen Ravens and
   From Software, then two mission emblems. They are read from the player's own disc (`MENU_TIM.T`, `RTIM.T`); no game
   picture is in this repository.
-- **Import.** IMPORT opens a picture browser limited to the Desktop and Downloads folders and what is inside them. The
+- **Import.** IMPORT opens a picture browser limited to Desktop and Downloads subdirectories. The
   import screen sets framing, fit, scaling, palette, number of colors, dither, background removal and tone, beside the
   64 x 64 result. Square applies (one undo step), Circle cancels. `Ctrl+O` opens the system's file dialog instead.
 - **Saved emblems.** SAVE writes `emblems/emblem-YYYYMMDD-HHMMSS.png` in the data folder: a 64 x 64, 16-color indexed
   PNG that loads back exactly. Files can be copied and shared. Deleting sends the file to the Recycle Bin on Windows
-  and moves it to `emblems/deleted/` elsewhere.
+  and moves it to `emblems/deleted/` on Linux/non-Windows.
 
 Picture formats: Windows decodes with WIC (PNG, JPEG, BMP, GIF, TIFF and installed codecs, turned upright by EXIF).
-Elsewhere SDL decodes: PNG, BMP and JPEG with SDL 3.4 or later, BMP only with older versions.
+On Linux/non-Windows, SDL decodes PNG, BMP and JPEG with SDL 3.4 or later (BMP only with older versions).
 
 ## How it is built
 
@@ -73,15 +73,12 @@ Elsewhere SDL decodes: PNG, BMP and JPEG with SDL 3.4 or later, BMP only with ol
 - `Psyq_PadFilter` (`psyq/libapi.h`) hands the tools pad 1 each VBlank, and keeps it from the game while the import
   screen is open.
 
-For scripted runs: `AC_EMBLEM_LIBRARY=folder`, `AC_EMBLEM_BROWSE_DIR=folder` and
-`AC_EMBLEM_IMPORT_AT=vblank:picture`.
-
 ## Checks
 
 `emblem_convert_test`, `emblem_disc_test`, `emblem_history_test`, `emblem_mirror_test` and `emblem_png_test` run without
 game data, in CI too.
 
-Still to be checked by a person, in the game:
+Pending human playtesting:
 
 - the editor's menu with its eight rows, the sample picker's added pages, and deleting a saved emblem;
 - stick clicks and flicks on a real controller, and the `Ctrl` shortcuts;

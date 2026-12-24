@@ -121,6 +121,8 @@ int Emblem_ControllerConnected(void) { return Host_InputControllerCount() > 0; }
 
 int Host_EmblemHandleEvent(const SDL_Event *ev) {
     if (ev->type == SDL_EVENT_DROP_FILE) {
+        if (!armed())
+            return 0;
         if (ev->drop.data)
             Emblem_ImageDrop(ev->drop.data);
         return 1;
@@ -151,7 +153,7 @@ int Host_EmblemHoldsKeyboard(const bool *keys) {
         return 1;
     }
     if (in.keys_latched && !keys[SDL_SCANCODE_Z] && !keys[SDL_SCANCODE_Y] && !keys[SDL_SCANCODE_O])
-        in.keys_latched = 0;    /* else Ctrl let go first would leave Z pressing Cross */
+        in.keys_latched = 0;    /* keep masked until keys are released so Z does not trigger Cross */
     return in.keys_latched;
 }
 
@@ -238,7 +240,7 @@ int Emblem_CdReadFile(const char *path, uint8_t **data, uint32_t *size) {
     uint8_t *p;
     *data = NULL;
     *size = 0;
-    if (Host_PakFind(path, &lba, &len) < 0 || len <= 0)
+    if (Host_PakFind(path, &lba, &len) < 0 || len <= 0 || len > (64 << 20))
         return -1;
     n = (len + 2047) / 2048;
     p = malloc((size_t)n * 2048);

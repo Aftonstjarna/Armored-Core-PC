@@ -1,6 +1,5 @@
-/* The emblem tools' emblem PNG (host/emblem/emblem_png.h): written as an indexed 4-bit PNG (PLTE of sixteen, tRNS
- * with entry 0 clear) whose zlib stream is one stored block, so it needs no compressor and reads back without an
- * inflater; a PNG another program saved again (compressed) is read as a picture instead (emb_png_from_rgba). */
+/* Indexed 4-bit PNG codec (host/emblem/emblem_png.h): writes PLTE of 16 entries and tRNS with entry 0 transparent
+ * in a single stored deflate block. Compressed PNGs re-saved externally are decoded as images via emb_png_from_rgba. */
 #include <string.h>
 
 #include "host/emblem/emblem_png.h"
@@ -113,7 +112,7 @@ int emb_png_decode(const uint8_t *png, size_t n, uint8_t image[0x800], uint8_t p
             }
             have_plte = 1;
         } else if (memcmp(t, "IDAT", 4) == 0) {
-            if (zn + len > sizeof z)
+            if (len > sizeof z - zn)
                 return -1;
             memcpy(z + zn, d, len);
             zn += len;

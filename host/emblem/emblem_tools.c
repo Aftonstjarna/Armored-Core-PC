@@ -259,7 +259,7 @@ void port_emblem_canvas(void *editor, unsigned int next_entry, int x0, int y0) {
     core.focus = 0;
     core.x0 = x0;
     core.y0 = y0;
-    if (!core.logged && getenv("AC_EMBLEM_LOG")) {
+    if (!core.logged && Host_Config()->diag_log) {
         Emblem_Log("emblem: canvas: frame 1 at (%d, %d) in its list, drawn before the entry at 0x%08X; cell %d, view "
                  "(%d, %d), cursor (%d, %d)", x0, y0, next_entry, core.shown.cell, core.shown.view[0],
                  core.shown.view[1], core.shown.cx, core.shown.cy);

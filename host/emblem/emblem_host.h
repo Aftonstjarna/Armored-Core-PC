@@ -94,7 +94,7 @@ int Emblem_ImageLoad(const char *path, EmblemImage *out);   /* now, at most 2048
 void Emblem_ImageFree(EmblemImage *im);
 int Emblem_ImageDialog(void);                        /* the open dialog, the game running on behind it: 0 if it opens */
 int Emblem_ImageBusy(void);                          /* the dialog is open or a picture is being read */
-/* a picture the dialog or a drop brought: 1 and *out; one dropped and not taken within 3 seconds is let go */
+/* a picture the dialog or a drop brought: 1 and *out; one dropped and not taken within 3 seconds is discarded */
 int Emblem_ImageTake(EmblemImage *out, int *dropped);
 void Emblem_ImageDrop(const char *path);             /* a file dropped onto the window, read on a thread of its own */
 /* a picture read on a thread of its own, the latest request first: a ticket (0: none); then 1 and *out once it is read,

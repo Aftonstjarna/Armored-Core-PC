@@ -1,4 +1,4 @@
-/* The emblem tools' mirror drawing (docs/EMBLEM_TOOLS.md): R3 (the keyboard's [keys] r3, M) steps it through off,
+/* The emblem tools' mirror drawing (docs/EMBLEM_TOOLS.md): R3 (keyboard: M) steps it through off,
  * left-right (about the picture's vertical middle, between pixels 31 and 32), top-bottom (its horizontal middle) and
  * four ways.
  *

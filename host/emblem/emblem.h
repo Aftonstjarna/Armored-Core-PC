@@ -32,7 +32,7 @@ int port_emblem_sample_open(void *editor);  /* the picker opening: a page to loa
 void port_emblem_sample_tick(void *editor); /* after the picker's step: its arrows, a short page's cursor, the hint */
 int port_emblem_sample_scroll_max(void *editor);   /* the grid's last scroll (0xC5) on this page: 2, the game's, when full */
 /* func_8006ABA4, a sample loaded into the editor's picture (its CLUT line in `pal`, which the game then copies into the
- * editor's palette): on an added page, the texels of an entry the console showed clear (0x0000) become clear; from My
+ * editor's palette): on an added page, the texels of an entry the console showed clear (0x0000) become clear; from Saved
  * emblems the colours as saved */
 void port_emblem_sample_loaded(void *editor, unsigned short *pal);
 /* Square in the picker: 1 when the cell is one of Saved emblems (the game's yes/no then asks to delete it), else 0 */

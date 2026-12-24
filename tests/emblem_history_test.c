@@ -92,7 +92,7 @@ static void editor(void) {
     tool = 0;
     t = tick(0, 0, 0);
     port_emblem_history_open(&t);
-    /* a pen stroke: one step when Cross is let go */
+    /* a pen stroke: one step when Cross is released */
     image[0] = 0x11;
     t = tick(0x40, 0, 0);
     port_emblem_history_pre(&t);
@@ -124,7 +124,7 @@ static void editor(void) {
     t = tick(0x40, 1, 0);
     port_emblem_history_pre(&t);
     CHECK(image[5] == 0 && image[0] == 0x11 && palette[4] == 0xF8);
-    /* the scroll tool moving: no step until the direction is let go */
+    /* the scroll tool moving: no step until the direction is released */
     tool = 6;
     image[7] = 0x33;
     t = tick(0x2000, 0, 0);

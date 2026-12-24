@@ -1,12 +1,9 @@
-/* The image import's picture browser (docs/EMBLEM_TOOLS.md, [Garage] emblem_import): the emblem menu's IMPORT row opens
- * it, a list of folders and pictures driven by the pad, in the paint screen's style. It reaches the Desktop and the
- * Downloads folder only (the user's choice) and what is in them: it opens on those two, or in the folder inside them a
- * picture was last chosen from ([Garage] emblem_folder); ".." goes up a folder, and from either one's top back to the
- * two (AC_EMBLEM_BROWSE_DIR, in scripted runs, is a third such top it opens in). The picture under the cursor is shown
- * once the cursor rests on it (read on a thread of its own, so scrolling stays smooth); choosing one reads it whole and
- * hands it to the import screen (host/emblem/emblem_import.c), whose Circle comes back here.
+/* Picture browser for image import (docs/EMBLEM_TOOLS.md, [Garage] emblem_import). Opened from the emblem menu's
+ * IMPORT row, it lists folders and image files under Desktop and Downloads (or the last folder selected, stored in
+ * [Garage] emblem_folder). Previews load asynchronously while browsing; confirming reads the full image and passes it
+ * to host/emblem/emblem_import.c.
  *
- * Up / Down move (with the menus' repeat), L1 / R1 a page, Cross opens a folder or chooses a picture, Triangle goes up a
+ * Up / Down move (with menu repeat), L1 / R1 page, Cross opens a folder or selects an image, Triangle goes up a
  * folder, Circle closes the browser. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,8 +33,7 @@ enum { PREV_NONE, PREV_READING, PREV_SHOWN, PREV_FAILED };
 static struct {
     char dir[PATH_MAX_U8];          /* the folder shown; "" the places (the Desktop and Downloads) */
     EmblemDirEntry *ent;              /* the list (in a folder, ".." first) */
-    char (*place)[PATH_MAX_U8];     /* the places' folders */
-    char script_top[PATH_MAX_U8];   /* AC_EMBLEM_BROWSE_DIR: a top of its own */
+    char (*place)[PATH_MAX_U8];     /* root folders (Desktop, Downloads) */
     int n, sel, top, rest;
     int prev_state, prev_ticket, prev_for;
     EmblemImage prev;
@@ -84,15 +80,29 @@ static size_t trimmed(const char *dir) {
     return n;
 }
 
-/* the top `dir` is in or is (0 the Desktop, 1 Downloads, 2 the scripted one), or -1: the browser goes nowhere else */
+static int has_dotdot(const char *p) {
+    const char *s = p;
+    while (*s) {
+        if (s[0] == '.' && s[1] == '.' && (s[2] == '\0' || Emblem_IsSep((unsigned char)s[2])))
+            return 1;
+        while (*s && !Emblem_IsSep((unsigned char)*s))
+            s++;
+        while (*s && Emblem_IsSep((unsigned char)*s))
+            s++;
+    }
+    return 0;
+}
+
+/* Return root index containing `dir` (0 Desktop, 1 Downloads), or -1 if outside allowed roots. */
 static int top_of(const char *dir, int *is_top) {
-    char tops[3][PATH_MAX_U8];
+    char tops[2][PATH_MAX_U8];
     int t;
+    if (!dir || has_dotdot(dir))
+        return -1;
     tops[0][0] = tops[1][0] = 0;
     Emblem_KnownFolder(1, tops[0], PATH_MAX_U8);
     Emblem_KnownFolder(2, tops[1], PATH_MAX_U8);
-    snprintf(tops[2], PATH_MAX_U8, "%s", br.script_top);
-    for (t = 0; t < 3; t++) {
+    for (t = 0; t < 2; t++) {
         size_t n = trimmed(tops[t]), m = trimmed(dir);
         if (!n || m < n || Emblem_PathNCmp(dir, tops[t], n) != 0)
             continue;
@@ -105,13 +115,15 @@ static int top_of(const char *dir, int *is_top) {
     return -1;
 }
 
-/* the folder `dir` ("" the places) listed, the cursor on `select` (a name) if it is there */
+/* List folder `dir` ("" lists Desktop and Downloads), selecting `select` if present. */
 static int go(const char *dir, const char *select) {
     int n, i;
     if (!dir[0]) {
         br.dir[0] = 0;
         list_places();
     } else {
+        if (has_dotdot(dir) || top_of(dir, NULL) < 0)
+            return -1;
         n = Emblem_DirList(dir, br.ent + 1, MAX_ENTRIES - 1);
         if (n < 0)
             return -1;
@@ -134,7 +146,7 @@ static int go(const char *dir, const char *select) {
 
 /* up a folder; from the Desktop's or Downloads' top back to the two, that one selected */
 static void up(void) {
-    static const char *const names[] = {"DESKTOP", "DOWNLOADS", NULL};
+    static const char *const names[] = {"DESKTOP", "DOWNLOADS"};
     char parent[PATH_MAX_U8], from[PATH_MAX_U8];
     char *slash;
     int is_top = 0, t;
@@ -162,7 +174,6 @@ static void up(void) {
 
 void emb_browse_open(void) {
     char start[PATH_MAX_U8];
-    const char *env = getenv("AC_EMBLEM_BROWSE_DIR");
     if (!br.ent) {
         br.ent = calloc(MAX_ENTRIES, sizeof *br.ent);
         br.place = calloc(32, sizeof *br.place);
@@ -172,15 +183,10 @@ void emb_browse_open(void) {
     br.prev_for = -1;
     if (!br.ent || !br.place)
         return;
-    start[0] = 0;
-    snprintf(br.script_top, sizeof br.script_top, "%s", env ? env : "");
-    if (env && *env)
-        snprintf(start, sizeof start, "%s", env);
-    else
-        snprintf(start, sizeof start, "%s", Host_Config()->emblem_folder);
-    if (!start[0] || top_of(start, NULL) < 0 || go(start, NULL) != 0)   /* only inside the Desktop or Downloads */
+    snprintf(start, sizeof start, "%s", Host_Config()->emblem_folder);
+    if (!start[0] || top_of(start, NULL) < 0 || go(start, NULL) != 0)
         go("", NULL);
-    Emblem_Log("emblem: import: the picture browser, in %s", br.dir[0] ? br.dir : "the places");
+    Emblem_Log("emblem: import: browser opened in %s", br.dir[0] ? br.dir : "root list");
 }
 
 void emb_browse_close(void) {
@@ -208,10 +214,8 @@ int emb_browse_tick(unsigned short held, unsigned short pressed, unsigned short 
     if (br.loading) {               /* the chosen picture, being read whole */
         r = Emblem_ImageRequested(br.load_ticket, chosen);
         if (r == 1) {
-            const char *env = getenv("AC_EMBLEM_BROWSE_DIR");
             br.loading = 0;
-            if (br.dir[0] && !(env && *env))   /* remembered for next time (a scripted run's folder is not) */
-                {
+            if (br.dir[0]) {
                 snprintf(Host_Config()->emblem_folder, sizeof Host_Config()->emblem_folder, "%s", br.dir);
                 Host_ConfigSave();
             }
@@ -393,7 +397,7 @@ void emb_browse_draw(int keyboard) {
     } else if (br.prev_state == PREV_READING) {
         preview_text("READING...", EMB_IMP_DIM);
     } else if (br.prev_state == PREV_FAILED) {
-        preview_text("CANNOT READ IT", EMB_IMP_DIM);
+        preview_text("CANNOT READ FILE", EMB_IMP_DIM);
     }
     /* what it is, and the buttons, in a window of their own */
     emb_imp_hud_win(196, 164, 120, 72);

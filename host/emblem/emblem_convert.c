@@ -1,6 +1,5 @@
-/* The emblem tools' image conversion: an image to an emblem, for the image import. host/emblem/emblem_convert.h
- * says what each part does; it is the browser editor's (its impFrame,
- * impSample, impProcess, kmeans), step for step, in C. Nothing here reads the game's memory, a file or the screen. */
+/* Image-to-emblem conversion (host/emblem/emblem_convert.h): framing, background keying, tone adjustments,
+ * OKLab palette quantization, and dithering. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,7 +209,7 @@ static void oklab_to_rgb5(double L, double a, double b, uint8_t out[3]) {
 
 static int c8(int v) { return v << 3 | v >> 2; }   /* 5 bits to 8 */
 
-/* mulberry32, as the browser editor's (a fixed seed: a given image always converts the same) */
+/* mulberry32 PRNG with a fixed seed so conversion is deterministic for a given image */
 static double mulberry(uint32_t *a) {
     uint32_t t;
     *a += 0x6D2B79F5u;

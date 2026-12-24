@@ -12,8 +12,8 @@
 void emb_imp_hud_win(int x, int y, int w, int h);   /* a HUD window: the subtractive backing and the frame pieces */
 void emb_imp_pad_glyph(int x, int y, int n);        /* 4 circle, 5 cross, 6 triangle, 7 square */
 void emb_imp_picture(int x, int y, const uint8_t *rgba, int w, int h);   /* straight RGBA, a tile a run of pixels */
-/* the garage menus' own pieces (MENU_TIM's frame sheet, in VRAM at (512, 0) in the garage; docs/UI_STYLE.md §7):
- * the orange bar that lights the selected item, over (x, y, w, h); the orange triangles a list that goes on shows */
+/* garage menu pieces (MENU_TIM frame sheet, in VRAM at (512, 0)):
+ * orange selection bar over (x, y, w, h) and scroll triangles */
 void emb_imp_bar(int x, int y, int w, int h);
 void emb_imp_tri(int x, int y, int down);
 #define EMB_IMP_TRI_W 15

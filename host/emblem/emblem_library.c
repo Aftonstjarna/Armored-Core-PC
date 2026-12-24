@@ -1,12 +1,9 @@
-/* The emblem tools' library, Saved emblems (docs/EMBLEM_TOOLS.md, [Garage] emblem_library): the player's own emblems,
- * imported or painted, kept as PNG files (host/emblem/emblem_png.c: 64 x 64, sixteen colours, entry 0 clear, read back
- * exactly) in a folder of their own: emblems/ in the data folder (where settings.ini is), or AC_EMBLEM_LIBRARY. The
- * emblem menu's SAVE writes the emblem as it is there (port_emblem_menu_save); the sample picker shows them as pages
- * after the game's two, newest first (emblem_samples.c), where Square deletes one, after the game's own yes/no, to
- * the Recycle Bin (elsewhere than on Windows into emblems/deleted/). Only the files in that folder are listed or
- * deleted: nothing of the disc's.
- * A PNG another program saved again (compressed) is read as a picture: 64 x 64 with at most fifteen colours and clear,
- * else it is left out (the log says so). */
+/* Saved emblems library (docs/EMBLEM_TOOLS.md, [Garage] emblem_library): stores player emblems as 64x64 16-color
+ * PNG files (host/emblem/emblem_png.c, entry 0 transparent) in `emblems/` under the data directory. SAVE in the
+ * emblem menu writes the current emblem there (port_emblem_menu_save). The sample picker lists them newest-first
+ * after the game's two pages (emblem_samples.c). Square deletes a selected saved emblem after confirmation, moving it
+ * to the Recycle Bin on Windows or `emblems/deleted/` on other platforms.
+ * Compressed PNGs re-saved externally are decoded as images and accepted if 64x64 with at most 15 opaque colors. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +23,7 @@ static struct { int read, n; EmbLibItem *items; unsigned gen; } lib;
 
 static const char *lib_dir(void) {
     static char dir[1200];
-    const char *e = getenv("AC_EMBLEM_LIBRARY");
-    snprintf(dir, sizeof dir, "%s%s", e && *e ? e : Host_DataDir(), e && *e ? "" : "emblems");
+    snprintf(dir, sizeof dir, "%semblems", Host_DataDir());
     return dir;
 }
 
@@ -48,7 +44,7 @@ static int load(const char *name, EmbLibItem *it) {
     if (Emblem_FileRead(path, &data, &n) == 0)
         r = emb_png_decode(data, n, it->image, it->pal);
     free(data);
-    if (r == -2) {                     /* saved again by another program: read as a picture */
+    if (r == -2) {                     /* compressed PNG: decode as image */
         EmblemImage im;
         memset(&im, 0, sizeof im);
         r = -1;
@@ -106,13 +102,20 @@ unsigned emb_library_gen(void) { return lib.gen; }
 
 int emb_library_delete(int i) {
     char path[1400], name[128];
+    const char *p;
     int r;
     if (i < 0 || i >= lib.n)
         return -1;
     snprintf(name, sizeof name, "%s", lib.items[i].file);
+    if (!name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return -1;
+    for (p = name; *p; p++) {
+        if (Emblem_IsSep((unsigned char)*p) || *p == '\\' || *p == '/')
+            return -1;
+    }
     join(path, sizeof path, name);
     r = Emblem_FileTrash(path);
-    Emblem_Log("emblem: library: %s %s", name, r == 0 ? "sent to " EMBLEM_TRASH_NAME : "could not be deleted");
+    Emblem_Log("emblem: library: %s %s", name, r == 0 ? "moved to " EMBLEM_TRASH_NAME : "could not be deleted");
     emb_library_scan();
     return r == 0 ? 0 : -1;
 }

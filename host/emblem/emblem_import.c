@@ -1,21 +1,16 @@
-/* The emblem tools' image import (docs/EMBLEM_TOOLS.md, [Garage] emblem_import): a photo or any picture made into the
- * emblem, with its framing, palette, dithering and tone adjusted on a screen of its own, as in the browser editor
- * (its "image import"), drawn in the paint screen's style from the game's
- * own window frames, fonts and pad glyphs.
+/* Image import screen (docs/EMBLEM_TOOLS.md, [Garage] emblem_import): converts an image into a 64x64 emblem with
+ * adjustable framing, palette, dithering, background removal, and tone controls, rendered using the garage UI's
+ * window frames, fonts, and button glyphs.
  *
- * It opens from the emblem menu's IMPORT row (a seventh row the hooks add to the game's menu: "emblem tools: menu" in
- * fdat201.c), on the picture browser (host/emblem/emblem_browse.c), whose chosen picture comes here and to which
- * Circle goes back. While the canvas has the pad, Ctrl+O (Windows' open dialog, on a thread of its own) or a picture
- * file dropped onto the window opens the import screen at once (host/emblem/emblem_image.c decodes either), as does
- * AC_EMBLEM_IMPORT_AT=blank:path in a scripted run.
- * While it is open it has pad 1 (port_emblem_game_pad keeps the buttons from the game, and keeps those still held when it
- * closes until they are let go), the game's step runs on with nothing pressed, and the other tools stand aside. Its
- * window is drawn at the end of the canvas's list, over everything, with the panels dimmed as the game's menu dims them.
+ * Opened from the emblem menu's IMPORT row (via host/emblem/emblem_browse.c), Ctrl+O (system open file dialog), or
+ * dragging an image file onto the window while the canvas has focus (decoded by host/emblem/emblem_image.c).
+ * While open, it captures pad 1 via port_emblem_game_pad (latching buttons held at close until released) and draws
+ * at the end of the canvas ordering table.
  *
- * Controls, as the browser editor's: Up / Down choose a row, Left / Right change its value, Cross uses it (FRAME moves
- * the picture with the d-pad and zooms with L1 / R1; KEY COLOR aims at the source and picks the background colour);
- * Square applies, Circle cancels. Applying writes the picture and the palette into the editor's own, as an undo does,
- * so the game's next step shows it and the history takes it as one step. The conversion is host/emblem/emblem_convert.c. */
+ * Controls: Up / Down choose a row, Left / Right adjust its value, Cross activates it (FRAME moves with D-pad and
+ * zooms with L1 / R1; KEY COLOR picks the background color from the source); Square applies, Circle cancels.
+ * Applying writes the pixels and palette into the editor buffers as one undo step. Conversion is in
+ * host/emblem/emblem_convert.c. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +22,7 @@
 #include "host/emblem/emblem_import.h"
 #include "host/emblem/emblem_int.h"
 
-/* the window, the browser editor's: the source at (16, 48), the result at (168, 48), the rows from (168, 132) */
+/* Layout: source preview at (16, 48), result preview at (168, 48), options list at (168, 132). */
 #define WX 8
 #define WY 40
 #define WW 308
@@ -72,14 +67,12 @@ static struct {
     int dirty;
     unsigned short held, pressed;   /* pad 1, as the blanks gave it: held now (open or not), pressed since the last tick
                                        (while open: a button held as it opens is not a press) */
-    unsigned short latched;         /* held as it closed: kept from the game until let go */
+    unsigned short latched;         /* held at close: masked from the game until released */
     unsigned short rep_dirs;
     int rep_n;
     uint32_t last_tick;
     int keyboard;
 } imp;
-
-static struct { int parsed, done; uint32_t at; char path[512]; } script;   /* AC_EMBLEM_IMPORT_AT */
 
 /* ---- the conversion ----------------------------------------------------------------------------------------------- */
 static void process(void) {
@@ -135,7 +128,7 @@ static int start_import(EmblemImage *im, const uint8_t *palette) {
     return 0;
 }
 
-/* Ctrl+O, a drop, AC_EMBLEM_IMPORT_AT: the import screen in a window of its own */
+/* Ctrl+O or drag-and-drop: open the import screen directly */
 static void open_with(EmblemImage *im, const EmbTick *t) {
     imp.from_browser = 0;
     if (start_import(im, t->palette) == 0)
@@ -155,7 +148,7 @@ static void close_window(int apply) {
 
 static void closed(void) {
     imp.phase = PH_CLOSED;
-    imp.latched = imp.held;         /* what is still held stays from the game until let go */
+    imp.latched = imp.held;         /* buttons still held stay masked until released */
     emb_src_free(&imp.src);
     emb_browse_close();
     emb_set_modal(0);
@@ -426,17 +419,6 @@ static void tick(EmbTick *t) {
     }
 }
 
-static void read_script(void) {
-    const char *e = getenv("AC_EMBLEM_IMPORT_AT"), *colon;
-    script.parsed = 1;
-    if (!e || !(colon = strchr(e, ':')))
-        return;
-    script.at = (uint32_t)strtoul(e, NULL, 10);
-    snprintf(script.path, sizeof script.path, "%s", colon + 1);
-    Emblem_Log("emblem: import: AC_EMBLEM_IMPORT_AT opens %s at blank %u (or the first paint step after it)", script.path,
-             script.at);
-}
-
 void port_emblem_import_reset(void) {
     if (imp.phase != PH_CLOSED)
         closed();
@@ -459,8 +441,6 @@ int port_emblem_import_pre(EmbTick *t) {
         tick(t);
         return 1;
     }
-    if (!script.parsed)
-        read_script();
     if (imp.browse_due) {           /* the menu's IMPORT row */
         imp.browse_due = 0;
         imp.from_browser = 1;
@@ -470,22 +450,16 @@ int port_emblem_import_pre(EmbTick *t) {
     }
     if (t->ev[PADX_EV_OPEN]) {      /* Ctrl+O: the open dialog, the game running on behind it */
         if (Emblem_ImageDialog() == 0) {
-            Emblem_Log("emblem: import: the open dialog (Ctrl+O)");
+            Emblem_Log("emblem: import: open dialog (Ctrl+O)");
             emb_sound(6);
         } else {
-            Emblem_Log("emblem: import: Ctrl+O: no open dialog (%s)", Emblem_ImageBusy() ? "one is open already" :
-                     "no window");
+            Emblem_Log("emblem: import: Ctrl+O: open dialog unavailable (%s)",
+                       Emblem_ImageBusy() ? "already open" : "no window");
             emb_sound(0);
         }
     }
-    if (script.path[0] && !script.done && (uint32_t)Host_VBlankCount() >= script.at) {
-        script.done = 1;
-        if (Emblem_ImageLoad(script.path, &im) == 0)
-            open_with(&im, t);
-        else
-            Emblem_Log("emblem: import: AC_EMBLEM_IMPORT_AT: %s could not be read", script.path);
-    } else if (Emblem_ImageTake(&im, &dropped)) {
-        Emblem_Log("emblem: import: %s from %s", im.name, dropped ? "a drop onto the window" : "the open dialog");
+    if (Emblem_ImageTake(&im, &dropped)) {
+        Emblem_Log("emblem: import: %s from %s", im.name, dropped ? "drag-and-drop" : "open dialog");
         open_with(&im, t);
     }
     return imp.phase != PH_CLOSED;
@@ -659,7 +633,7 @@ static void draw_result(void) {   /* lit as the canvas is (colour matrix 4: 16-3
         }
 }
 
-/* a button's name as the hints show it: a controller's, or the keyboard's key for it ([keys]) */
+/* Button label for hints: controller name or keyboard binding. */
 static const char *button(const char *pad_name, const char *key, char *buf, int size) {
     return imp.keyboard ? emb_key_name(key, buf, size) : pad_name;
 }
