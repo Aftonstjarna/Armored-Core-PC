@@ -1,9 +1,15 @@
-#include <assert.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        exit(1); \
+    } \
+} while (0)
 
 #include "host/config.h"
 #include "host/host.h"
@@ -155,7 +161,7 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
     g_test_desync_logs = 0;
     toy_init(&truth);
     for (int p = 0; p < 2; p++) {
-        assert(AcRollbackCore_Init(&peers[p], sizeof(ToyState), delay, max_rb) == 0);
+        CHECK(AcRollbackCore_Init(&peers[p], sizeof(ToyState), delay, max_rb) == 0);
         toy_init(&state[p]);
     }
 
@@ -177,7 +183,7 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
             while ((rb_from = AcRollbackCore_NeedsRollback(&peers[p])) >= 0) {
                 const ToyState *snap = (const ToyState *)AcRollbackCore_GetSnapshot(&peers[p], rb_from);
                 int32_t cur_f = peers[p].current_frame;
-                assert(snap != NULL);
+                CHECK(snap != NULL);
                 state[p] = *snap;
                 for (int32_t rf = rb_from; rf < cur_f; rf++) {
                     ToyState *ws = (ToyState *)AcRollbackCore_AllocSnapshot(&peers[p], rf);
@@ -243,7 +249,7 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
         }
     }
 
-    assert(finished_all);
+    CHECK(finished_all);
 
     /* Compute ground truth using the exact delayed input streams. */
     {
@@ -257,20 +263,20 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
     }
 
     if (inject_desync_frame >= 0) {
-        assert(peers[0].desync_count > 0 || peers[1].desync_count > 0);
-        assert(g_test_desync_logs > 0);
+        CHECK(peers[0].desync_count > 0 || peers[1].desync_count > 0);
+        CHECK(g_test_desync_logs > 0);
         printf("[PASS] %-28s desync detected (p0=%u@%d p1=%u@%d)\n",
                name, peers[0].desync_count, peers[0].first_desync_frame,
                peers[1].desync_count, peers[1].first_desync_frame);
     } else {
-        assert(memcmp(&state[0], &truth, sizeof(truth)) == 0);
-        assert(memcmp(&state[1], &truth, sizeof(truth)) == 0);
-        assert(peers[0].desync_count == 0);
-        assert(peers[1].desync_count == 0);
+        CHECK(memcmp(&state[0], &truth, sizeof(truth)) == 0);
+        CHECK(memcmp(&state[1], &truth, sizeof(truth)) == 0);
+        CHECK(peers[0].desync_count == 0);
+        CHECK(peers[1].desync_count == 0);
         if (base_lat > 0 || loss_pct > 0) {
-            assert(peers[0].rollback_count + peers[1].rollback_count > 0);
+            CHECK(peers[0].rollback_count + peers[1].rollback_count > 0);
         } else if (delay >= 1) {
-            assert(peers[0].rollback_count == 0 && peers[1].rollback_count == 0);
+            CHECK(peers[0].rollback_count == 0 && peers[1].rollback_count == 0);
         }
         printf("[PASS] %-28s frames=%d rb=%u/%u max=%d/%d stalls=%u/%u desyncs=0\n",
                name, total_frames,
@@ -285,13 +291,13 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
 
 static void test_helpers(void) {
     /* Auto delay thresholds from probe RTT. */
-    assert(AcRollback_AutoDelayFromRtt(0) == 0);
-    assert(AcRollback_AutoDelayFromRtt(45) == 0);
-    assert(AcRollback_AutoDelayFromRtt(89) == 0);
-    assert(AcRollback_AutoDelayFromRtt(90) == 1);
-    assert(AcRollback_AutoDelayFromRtt(179) == 1);
-    assert(AcRollback_AutoDelayFromRtt(180) == 2);
-    assert(AcRollback_AutoDelayFromRtt(250) == 2);
+    CHECK(AcRollback_AutoDelayFromRtt(0) == 0);
+    CHECK(AcRollback_AutoDelayFromRtt(45) == 0);
+    CHECK(AcRollback_AutoDelayFromRtt(89) == 0);
+    CHECK(AcRollback_AutoDelayFromRtt(90) == 1);
+    CHECK(AcRollback_AutoDelayFromRtt(179) == 1);
+    CHECK(AcRollback_AutoDelayFromRtt(180) == 2);
+    CHECK(AcRollback_AutoDelayFromRtt(250) == 2);
     printf("[PASS] auto_delay_thresholds\n");
 
     /* Loss tracker: clean, 10% drops, out-of-order recovery, 16-bit wraparound. */
@@ -302,27 +308,27 @@ static void test_helpers(void) {
         for (s = 0; s < 40; s++) {
             AcLossTracker_OnSeq(&lt, s);
         }
-        assert(lt.loss_pct == 0);
+        CHECK(lt.loss_pct == 0);
 
         AcLossTracker_Reset(&lt);
         for (s = 0; s < 60; s++) {
             if ((s % 10) == 5) continue;
             AcLossTracker_OnSeq(&lt, s);
         }
-        assert(lt.loss_pct >= 9 && lt.loss_pct <= 11);
+        CHECK(lt.loss_pct >= 9 && lt.loss_pct <= 11);
 
         /* Recover dropped seqs out-of-order -> back to 0% loss. */
         for (s = 5; s < 60; s += 10) {
             AcLossTracker_OnSeq(&lt, s);
         }
-        assert(lt.loss_pct == 0);
+        CHECK(lt.loss_pct == 0);
 
         /* Wrap across 65535 -> 0 cleanly. */
         AcLossTracker_Reset(&lt);
         for (s = 65520; s != 20; s++) {
             AcLossTracker_OnSeq(&lt, s);
         }
-        assert(lt.loss_pct == 0);
+        CHECK(lt.loss_pct == 0);
         printf("[PASS] loss_tracker\n");
     }
 
@@ -331,16 +337,16 @@ static void test_helpers(void) {
         AcRollbackCore bal, fast;
         AcRbInput zero, lp, rp;
         memset(&zero, 0, sizeof(zero));
-        assert(AcRollbackCore_InitEx(&bal, 16, 0, 6, 0) == 0);
-        assert(AcRollbackCore_InitEx(&fast, 16, 0, 6, 1) == 0);
+        CHECK(AcRollbackCore_InitEx(&bal, 16, 0, 6, 0) == 0);
+        CHECK(AcRollbackCore_InitEx(&fast, 16, 0, 6, 1) == 0);
         AcRollbackCore_OnRemotePacket(&bal, -1, -1, -1, 0, -4, NULL, 0);
         AcRollbackCore_OnRemotePacket(&fast, -1, -1, -1, 0, -4, NULL, 0);
         for (int i = 0; i < 4; i++) {
             AcRollbackCore_AdvanceInput(&bal, &zero, &lp, &rp);
             AcRollbackCore_AdvanceInput(&fast, &zero, &lp, &rp);
         }
-        assert(AcRollbackCore_SuggestedNudgeNs(&bal) > 0);
-        assert(AcRollbackCore_SuggestedNudgeNs(&fast) == 0);
+        CHECK(AcRollbackCore_SuggestedNudgeNs(&bal) > 0);
+        CHECK(AcRollbackCore_SuggestedNudgeNs(&fast) == 0);
         AcRollbackCore_Destroy(&bal);
         AcRollbackCore_Destroy(&fast);
         printf("[PASS] fast_rollback_no_nudge\n");
@@ -351,18 +357,18 @@ static void test_helpers(void) {
         AcRollbackCore c;
         AcRbInput zero, lp, rp;
         memset(&zero, 0, sizeof(zero));
-        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        CHECK(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
         /* Advance frame 0 with no remote input: local_adv = (1 - 1) - (-1) = 1. */
         AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 1, NULL, 0);
         /* diff_q8 = 256 - 256 = 0 -> no nudge. */
-        assert(AcRollbackCore_SuggestedNudgeNs(&c) == 0);
+        CHECK(AcRollbackCore_SuggestedNudgeNs(&c) == 0);
         /* Reset smoothed remote_adv to 0 via fresh init: diff_q8 = 256 - 0 = 256 -> nudge > 0. */
         AcRollbackCore_Destroy(&c);
-        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        CHECK(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
         AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 0, NULL, 0);
-        assert(AcRollbackCore_SuggestedNudgeNs(&c) > 0);
+        CHECK(AcRollbackCore_SuggestedNudgeNs(&c) > 0);
         AcRollbackCore_Destroy(&c);
         printf("[PASS] nudge_1tick_threshold\n");
     }
@@ -379,7 +385,7 @@ static void test_helpers(void) {
 
         memset(&zero, 0, sizeof(zero));
         memset(&rin, 0, sizeof(rin));
-        assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
+        CHECK(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
         /* Frame 0 simulated, confirmed, and hashed. */
         AcRollbackCore_OnRemotePacket(&c, 0, -1, -1, 0, 0, &rin, 1);
         AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
@@ -387,17 +393,17 @@ static void test_helpers(void) {
         /* Frame 1 remote arrives, AdvanceInput confirms frame 1 BEFORE RecordHash(1, ...). */
         AcRollbackCore_OnRemotePacket(&c, 1, 0, -1, 0, 0, &rin, 1);
         AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
-        assert(c.confirmed_frame == 1);
+        CHECK(c.confirmed_frame == 1);
         (void)AcRollbackCore_BuildInputPacket(&c, &newest, &ack, &sync_f, &sync_h,
                                               &adv, inputs, RB_REDUNDANCY);
-        assert(sync_f == 0);
-        assert(sync_h == 0xCAFEBABEu);
+        CHECK(sync_f == 0);
+        CHECK(sync_h == 0xCAFEBABEu);
         /* Once frame 1 hash is recorded, packet emits frame 1. */
         AcRollbackCore_RecordHash(&c, 1, 0xDEADBEEFu);
         (void)AcRollbackCore_BuildInputPacket(&c, &newest, &ack, &sync_f, &sync_h,
                                               &adv, inputs, RB_REDUNDANCY);
-        assert(sync_f == 1);
-        assert(sync_h == 0xDEADBEEFu);
+        CHECK(sync_f == 1);
+        CHECK(sync_h == 0xDEADBEEFu);
         AcRollbackCore_Destroy(&c);
         printf("[PASS] sync_hash_prev_fallback\n");
     }
@@ -405,20 +411,20 @@ static void test_helpers(void) {
     /* Axis quantization roundtrip, sign preservation, and monotonicity. */
     {
         int8_t prev_q = -127;
-        assert(AcRb_QuantizeAxis(0) == 0);
-        assert(AcRb_DequantizeAxis(0) == 0);
-        assert(AcRb_QuantizeAxis(4096) == 127);
-        assert(AcRb_QuantizeAxis(-4096) == -127);
-        assert(AcRb_DequantizeAxis(127) == 4096);
-        assert(AcRb_DequantizeAxis(-127) == -4096);
-        assert(AcRb_QuantizeAxis(1) == 1);
-        assert(AcRb_QuantizeAxis(-1) == -1);
+        CHECK(AcRb_QuantizeAxis(0) == 0);
+        CHECK(AcRb_DequantizeAxis(0) == 0);
+        CHECK(AcRb_QuantizeAxis(4096) == 127);
+        CHECK(AcRb_QuantizeAxis(-4096) == -127);
+        CHECK(AcRb_DequantizeAxis(127) == 4096);
+        CHECK(AcRb_DequantizeAxis(-127) == -4096);
+        CHECK(AcRb_QuantizeAxis(1) == 1);
+        CHECK(AcRb_QuantizeAxis(-1) == -1);
         for (int v = -4096; v <= 4096; v++) {
             int8_t q = AcRb_QuantizeAxis(v);
-            assert(q >= prev_q);
-            assert(q >= -127 && q <= 127);
-            if (v > 0) assert(q > 0);
-            if (v < 0) assert(q < 0);
+            CHECK(q >= prev_q);
+            CHECK(q >= -127 && q <= 127);
+            if (v > 0) CHECK(q > 0);
+            if (v < 0) CHECK(q < 0);
             prev_q = q;
         }
         printf("[PASS] quantize_axis_roundtrip\n");

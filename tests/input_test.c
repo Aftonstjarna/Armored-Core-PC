@@ -1,9 +1,15 @@
-#include <assert.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        exit(1); \
+    } \
+} while (0)
 
 #include "host/host.h"
 #include "host/input.h"
@@ -27,9 +33,9 @@ static void test_deadzone(void) {
         int ry = (int)lround(sin(rad) * (double)(dz - 50));
         int ox = -1, oy = -1;
         Host_InputRescaleStick2D(rx, ry, dz_pct, 0, &ox, &oy);
-        assert(ox == 0 && oy == 0);
+        CHECK(ox == 0 && oy == 0);
         Host_InputRescaleStick2D(rx, ry, dz_pct, 1, &ox, &oy);
-        assert(ox == 0 && oy == 0);
+        CHECK(ox == 0 && oy == 0);
     }
     printf("[PASS] deadzone_radial_zero\n");
 }
@@ -52,10 +58,10 @@ static void test_rescale_360_sweep(int tilt_pct, int curve) {
         double mag, ang, step;
 
         Host_InputRescaleStick2D(rx, ry, dz_pct, curve, &ox, &oy);
-        assert(ox >= -4096 && ox <= 4096);
-        assert(oy >= -4096 && oy <= 4096);
+        CHECK(ox >= -4096 && ox <= 4096);
+        CHECK(oy >= -4096 && oy <= 4096);
         mag = sqrt((double)ox * (double)ox + (double)oy * (double)oy);
-        assert(mag > 0.0);
+        CHECK(mag > 0.0);
         if (mag < min_mag) min_mag = mag;
         if (mag > max_mag) max_mag = mag;
 
@@ -66,14 +72,14 @@ static void test_rescale_360_sweep(int tilt_pct, int curve) {
             step = ang - prev_ang;
             while (step < -180.0) step += 360.0;
             while (step >  180.0) step -= 360.0;
-            assert(step >= -0.05); /* strictly monotonic up to 1-LSB integer rounding */
-            assert(step <= 2.5);   /* jump-free: no axial-deadzone snapping */
+            CHECK(step >= -0.05); /* strictly monotonic up to 1-LSB integer rounding */
+            CHECK(step <= 2.5);   /* jump-free: no axial-deadzone snapping */
         }
         prev_ang = ang;
     }
 
     /* Radial magnitude must stay consistent all the way around 360 degrees. */
-    assert(max_mag - min_mag <= 6.0);
+    CHECK(max_mag - min_mag <= 6.0);
     printf("[PASS] rescale_360 tilt=%3d%% curve=%d mag=[%.1f..%.1f]\n",
            tilt_pct, curve, min_mag, max_mag);
 }
@@ -100,12 +106,12 @@ static void test_radial_monotonicity(void) {
                 Host_InputRescaleStick2D(rx, ry, dz_pct, curve, &ox, &oy);
                 mag = sqrt((double)ox * (double)ox + (double)oy * (double)oy);
                 if (tilts[ti] == 0) {
-                    assert(mag == 0.0);
+                    CHECK(mag == 0.0);
                 } else {
-                    assert(mag > prev_mag);
+                    CHECK(mag > prev_mag);
                 }
                 if (tilts[ti] == 100) {
-                    assert(mag >= 4094.0 && mag <= 4097.0);
+                    CHECK(mag >= 4094.0 && mag <= 4097.0);
                 }
                 prev_mag = mag;
             }
@@ -133,7 +139,7 @@ static void test_move_octants(void) {
     size_t mi, i;
     int deg;
 
-    assert(Ac1_MoveOctant(0, 0) == AC1_OCT_NONE);
+    CHECK(Ac1_MoveOctant(0, 0) == AC1_OCT_NONE);
 
     for (mi = 0; mi < sizeof(k_mags) / sizeof(k_mags[0]); mi++) {
         int mag = k_mags[mi];
@@ -142,7 +148,7 @@ static void test_move_octants(void) {
             double rad = k_centers[i].deg * (M_PI / 180.0);
             int32_t fwd = (int32_t)lround(cos(rad) * (double)mag);
             int32_t left = (int32_t)lround(sin(rad) * (double)mag);
-            assert(Ac1_MoveOctant(fwd, left) == k_centers[i].expected);
+            CHECK(Ac1_MoveOctant(fwd, left) == k_centers[i].expected);
         }
 
         /* Verify both sides of each +/-22.5 deg sector boundary. */
@@ -156,8 +162,8 @@ static void test_move_octants(void) {
             int32_t l_hi = (int32_t)lround(sin(r_hi) * (double)mag);
             int exp_lo = (int)i;
             int exp_hi = (int)((i + 1u) % 8u);
-            assert(Ac1_MoveOctant(f_lo, l_lo) == exp_lo);
-            assert(Ac1_MoveOctant(f_hi, l_hi) == exp_hi);
+            CHECK(Ac1_MoveOctant(f_lo, l_lo) == exp_lo);
+            CHECK(Ac1_MoveOctant(f_hi, l_hi) == exp_hi);
         }
     }
 
@@ -167,7 +173,7 @@ static void test_move_octants(void) {
         int32_t fwd = (int32_t)lround(cos(rad) * 4096.0);
         int32_t left = (int32_t)lround(sin(rad) * 4096.0);
         int exp_oct = ((int)floor(((double)deg + 22.5) / 45.0)) % 8;
-        assert(Ac1_MoveOctant(fwd, left) == exp_oct);
+        CHECK(Ac1_MoveOctant(fwd, left) == exp_oct);
     }
     printf("[PASS] move_octant_boundaries\n");
 }
