@@ -44,7 +44,10 @@ int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len) {
 /* Deterministic toy 2-player combat state for rollback verification. */
 typedef struct {
     int32_t x[2];
+    int32_t y[2];
     int32_t vx[2];
+    int32_t yaw[2];
+    int32_t pitch[2];
     int32_t hp[2];
     uint32_t rng;
 } ToyState;
@@ -52,21 +55,34 @@ typedef struct {
 static void toy_init(ToyState *s) {
     s->x[0] = 0;
     s->x[1] = 1000;
+    s->y[0] = 0;
+    s->y[1] = 0;
     s->vx[0] = 0;
     s->vx[1] = 0;
+    s->yaw[0] = 0;
+    s->yaw[1] = 0;
+    s->pitch[0] = 0;
+    s->pitch[1] = 0;
     s->hp[0] = 5000;
     s->hp[1] = 5000;
     s->rng = 1u;
 }
 
-static void toy_step(ToyState *s, uint16_t p0, uint16_t p1) {
-    uint16_t pads[2] = { p0, p1 };
+static void toy_step(ToyState *s, const AcRbInput *p0, const AcRbInput *p1) {
+    const AcRbInput *pads[2] = { p0, p1 };
     int i;
     s->rng = s->rng * 1103515245u + 12345u;
     for (i = 0; i < 2; i++) {
-        if (pads[i] & 1u) s->vx[i] += 3;
-        if (pads[i] & 2u) s->vx[i] -= 3;
-        if (pads[i] & 4u) s->hp[1 - i] -= (int32_t)((s->rng >> 16) & 7u) + 1;
+        if (pads[i]->flags & AC_RB_IN_ANALOG_MOVE) {
+            s->vx[i] += AcRb_DequantizeAxis(pads[i]->move_fwd) / 256;
+            s->y[i]  += AcRb_DequantizeAxis(pads[i]->move_left) / 256;
+        } else {
+            if (pads[i]->buttons & 1u) s->vx[i] += 3;
+            if (pads[i]->buttons & 2u) s->vx[i] -= 3;
+        }
+        s->yaw[i]   += AcRb_DequantizeAxis(pads[i]->yaw) / 512;
+        s->pitch[i] += AcRb_DequantizeAxis(pads[i]->pitch) / 512;
+        if (pads[i]->buttons & 4u) s->hp[1 - i] -= (int32_t)((s->rng >> 16) & 7u) + 1;
         s->x[i] += s->vx[i];
         s->vx[i] -= s->vx[i] / 8;
     }
@@ -102,17 +118,27 @@ typedef struct {
     uint32_t sync_h;
     int8_t adv;
     int count;
-    uint16_t inputs[RB_REDUNDANCY];
+    AcRbInput inputs[RB_REDUNDANCY];
 } NetPkt;
 
 #define NET_Q_SIZE 256
 
-static uint16_t gen_input(uint32_t tick, int player) {
-    uint16_t p = 0;
-    if (((tick + (uint32_t)player * 3u) % 7u) < 3u) p |= 1u;
-    if (((tick + (uint32_t)player * 5u) % 11u) < 2u) p |= 2u;
-    if (((tick + (uint32_t)player * 2u) % 5u) == 0u) p |= 4u;
-    return p;
+static AcRbInput gen_input(uint32_t tick, int player) {
+    AcRbInput in;
+    memset(&in, 0, sizeof(in));
+    if (((tick + (uint32_t)player * 3u) % 7u) < 3u) in.buttons |= 1u;
+    if (((tick + (uint32_t)player * 5u) % 11u) < 2u) in.buttons |= 2u;
+    if (((tick + (uint32_t)player * 2u) % 5u) == 0u) in.buttons |= 4u;
+    if (((tick + (uint32_t)player) % 3u) != 0u) {
+        int32_t fwd = (int32_t)(((tick * 73u + (uint32_t)player * 911u) % 8193u)) - 4096;
+        int32_t left = (int32_t)(((tick * 137u + (uint32_t)player * 541u) % 8193u)) - 4096;
+        in.move_fwd = AcRb_QuantizeAxis(fwd);
+        in.move_left = AcRb_QuantizeAxis(left);
+        in.flags |= AC_RB_IN_ANALOG_MOVE;
+    }
+    in.yaw = AcRb_QuantizeAxis((int32_t)(((tick * 53u + (uint32_t)player * 313u) % 8193u)) - 4096);
+    in.pitch = AcRb_QuantizeAxis((int32_t)(((tick * 29u + (uint32_t)player * 617u) % 8193u)) - 4096);
+    return in;
 }
 
 static void run_sim_scenario(const char *name, int total_frames, int delay, int max_rb,
@@ -155,11 +181,11 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
                 state[p] = *snap;
                 for (int32_t rf = rb_from; rf < cur_f; rf++) {
                     ToyState *ws = (ToyState *)AcRollbackCore_AllocSnapshot(&peers[p], rf);
-                    uint16_t lp = 0, rp = 0;
+                    AcRbInput lp, rp;
                     *ws = state[p];
                     AcRollbackCore_PrepareResimFrame(&peers[p], rf, &lp, &rp);
-                    if (p == 0) toy_step(&state[p], lp, rp);
-                    else        toy_step(&state[p], rp, lp);
+                    if (p == 0) toy_step(&state[p], &lp, &rp);
+                    else        toy_step(&state[p], &rp, &lp);
                     if (inject_desync_frame >= 0 && p == 1 && rf == inject_desync_frame) {
                         state[p].hp[0] -= 1;
                     }
@@ -175,12 +201,12 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
                 } else {
                     int32_t f = peers[p].current_frame;
                     ToyState *ws = (ToyState *)AcRollbackCore_AllocSnapshot(&peers[p], f);
-                    uint16_t raw = gen_input((uint32_t)f, p);
-                    uint16_t lp = 0, rp = 0;
+                    AcRbInput raw = gen_input((uint32_t)f, p);
+                    AcRbInput lp, rp;
                     *ws = state[p];
-                    AcRollbackCore_AdvanceInput(&peers[p], raw, &lp, &rp);
-                    if (p == 0) toy_step(&state[p], lp, rp);
-                    else        toy_step(&state[p], rp, lp);
+                    AcRollbackCore_AdvanceInput(&peers[p], &raw, &lp, &rp);
+                    if (p == 0) toy_step(&state[p], &lp, &rp);
+                    else        toy_step(&state[p], &rp, &lp);
                     if (inject_desync_frame >= 0 && p == 1 && f == inject_desync_frame) {
                         state[p].hp[0] -= 1;
                     }
@@ -220,10 +246,14 @@ static void run_sim_scenario(const char *name, int total_frames, int delay, int 
     assert(finished_all);
 
     /* Compute ground truth using the exact delayed input streams. */
-    for (int f = 0; f < total_frames; f++) {
-        uint16_t p0 = (f < delay) ? 0u : gen_input((uint32_t)(f - delay), 0);
-        uint16_t p1 = (f < delay) ? 0u : gen_input((uint32_t)(f - delay), 1);
-        toy_step(&truth, p0, p1);
+    {
+        AcRbInput zero;
+        memset(&zero, 0, sizeof(zero));
+        for (int f = 0; f < total_frames; f++) {
+            AcRbInput p0 = (f < delay) ? zero : gen_input((uint32_t)(f - delay), 0);
+            AcRbInput p1 = (f < delay) ? zero : gen_input((uint32_t)(f - delay), 1);
+            toy_step(&truth, &p0, &p1);
+        }
     }
 
     if (inject_desync_frame >= 0) {
@@ -299,14 +329,15 @@ static void test_helpers(void) {
     /* Fast rollback disables pacing nudge even when ahead. */
     {
         AcRollbackCore bal, fast;
-        uint16_t lp, rp;
+        AcRbInput zero, lp, rp;
+        memset(&zero, 0, sizeof(zero));
         assert(AcRollbackCore_InitEx(&bal, 16, 0, 6, 0) == 0);
         assert(AcRollbackCore_InitEx(&fast, 16, 0, 6, 1) == 0);
         AcRollbackCore_OnRemotePacket(&bal, -1, -1, -1, 0, -4, NULL, 0);
         AcRollbackCore_OnRemotePacket(&fast, -1, -1, -1, 0, -4, NULL, 0);
         for (int i = 0; i < 4; i++) {
-            AcRollbackCore_AdvanceInput(&bal, 0, &lp, &rp);
-            AcRollbackCore_AdvanceInput(&fast, 0, &lp, &rp);
+            AcRollbackCore_AdvanceInput(&bal, &zero, &lp, &rp);
+            AcRollbackCore_AdvanceInput(&fast, &zero, &lp, &rp);
         }
         assert(AcRollbackCore_SuggestedNudgeNs(&bal) > 0);
         assert(AcRollbackCore_SuggestedNudgeNs(&fast) == 0);
@@ -318,17 +349,18 @@ static void test_helpers(void) {
     /* Gentle phase-alignment nudge engages at 1-tick skew (diff_q8 >= 256). */
     {
         AcRollbackCore c;
-        uint16_t lp, rp;
+        AcRbInput zero, lp, rp;
+        memset(&zero, 0, sizeof(zero));
         assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
         /* Advance frame 0 with no remote input: local_adv = (1 - 1) - (-1) = 1. */
-        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 1, NULL, 0);
         /* diff_q8 = 256 - 256 = 0 -> no nudge. */
         assert(AcRollbackCore_SuggestedNudgeNs(&c) == 0);
         /* Reset smoothed remote_adv to 0 via fresh init: diff_q8 = 256 - 0 = 256 -> nudge > 0. */
         AcRollbackCore_Destroy(&c);
         assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
-        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         AcRollbackCore_OnRemotePacket(&c, -1, -1, -1, 0, 0, NULL, 0);
         assert(AcRollbackCore_SuggestedNudgeNs(&c) > 0);
         AcRollbackCore_Destroy(&c);
@@ -338,21 +370,23 @@ static void test_helpers(void) {
     /* Sync-hash fallback emits confirmed_frame - 1 when confirmed_frame hash is not yet recorded. */
     {
         AcRollbackCore c;
-        uint16_t lp, rp;
-        uint16_t inputs[RB_REDUNDANCY];
-        uint16_t rin = 0u;
+        AcRbInput zero, lp, rp;
+        AcRbInput inputs[RB_REDUNDANCY];
+        AcRbInput rin;
         int32_t newest = -1, ack = -1, sync_f = -1;
         uint32_t sync_h = 0u;
         int8_t adv = 0;
 
+        memset(&zero, 0, sizeof(zero));
+        memset(&rin, 0, sizeof(rin));
         assert(AcRollbackCore_InitEx(&c, 16, 0, 6, 0) == 0);
         /* Frame 0 simulated, confirmed, and hashed. */
         AcRollbackCore_OnRemotePacket(&c, 0, -1, -1, 0, 0, &rin, 1);
-        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         AcRollbackCore_RecordHash(&c, 0, 0xCAFEBABEu);
         /* Frame 1 remote arrives, AdvanceInput confirms frame 1 BEFORE RecordHash(1, ...). */
         AcRollbackCore_OnRemotePacket(&c, 1, 0, -1, 0, 0, &rin, 1);
-        AcRollbackCore_AdvanceInput(&c, 0, &lp, &rp);
+        AcRollbackCore_AdvanceInput(&c, &zero, &lp, &rp);
         assert(c.confirmed_frame == 1);
         (void)AcRollbackCore_BuildInputPacket(&c, &newest, &ack, &sync_f, &sync_h,
                                               &adv, inputs, RB_REDUNDANCY);
@@ -366,6 +400,28 @@ static void test_helpers(void) {
         assert(sync_h == 0xDEADBEEFu);
         AcRollbackCore_Destroy(&c);
         printf("[PASS] sync_hash_prev_fallback\n");
+    }
+
+    /* Axis quantization roundtrip, sign preservation, and monotonicity. */
+    {
+        int8_t prev_q = -127;
+        assert(AcRb_QuantizeAxis(0) == 0);
+        assert(AcRb_DequantizeAxis(0) == 0);
+        assert(AcRb_QuantizeAxis(4096) == 127);
+        assert(AcRb_QuantizeAxis(-4096) == -127);
+        assert(AcRb_DequantizeAxis(127) == 4096);
+        assert(AcRb_DequantizeAxis(-127) == -4096);
+        assert(AcRb_QuantizeAxis(1) == 1);
+        assert(AcRb_QuantizeAxis(-1) == -1);
+        for (int v = -4096; v <= 4096; v++) {
+            int8_t q = AcRb_QuantizeAxis(v);
+            assert(q >= prev_q);
+            assert(q >= -127 && q <= 127);
+            if (v > 0) assert(q > 0);
+            if (v < 0) assert(q < 0);
+            prev_q = q;
+        }
+        printf("[PASS] quantize_axis_roundtrip\n");
     }
 }
 

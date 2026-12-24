@@ -90,6 +90,51 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
 
 /* ---------- Pure socket-agnostic rollback helpers ---------- */
 
+int8_t AcRb_QuantizeAxis(int32_t v) {
+    int32_t q;
+    if (v > 4096) v = 4096;
+    if (v < -4096) v = -4096;
+    if (v == 0) {
+        return 0;
+    }
+    q = (v > 0) ? ((v * 127 + 2048) / 4096) : -(((-v) * 127 + 2048) / 4096);
+    if (q == 0) {
+        q = (v > 0) ? 1 : -1;
+    }
+    if (q > 127) q = 127;
+    if (q < -127) q = -127;
+    return (int8_t)q;
+}
+
+int32_t AcRb_DequantizeAxis(int8_t q) {
+    int32_t qi = (int32_t)q;
+    if (qi > 127) qi = 127;
+    if (qi < -127) qi = -127;
+    return (qi * 4096) / 127;
+}
+
+static AcRbInput rb_input_zero(void) {
+    AcRbInput z;
+    memset(&z, 0, sizeof(z));
+    return z;
+}
+
+static int rb_input_eq(const AcRbInput *a, const AcRbInput *b) {
+    return a->buttons == b->buttons &&
+           a->move_fwd == b->move_fwd &&
+           a->move_left == b->move_left &&
+           a->yaw == b->yaw &&
+           a->pitch == b->pitch &&
+           a->flags == b->flags;
+}
+
+static AcRbInput rb_predict_from_last(const AcRbInput *last) {
+    AcRbInput p = *last;
+    p.buttons = (uint16_t)(p.buttons & ~RB_START_BTN_MASK);
+    p.pad = 0u;
+    return p;
+}
+
 int AcRollback_AutoDelayFromRtt(int rtt_ms) {
     if (rtt_ms < 90) {
         return 0;
@@ -223,7 +268,7 @@ int AcRollbackCore_InitEx(AcRollbackCore *c, size_t state_size, int input_delay,
     }
     /* Pre-seed initial delay ticks with neutral input. */
     for (i = 0; i < input_delay; i++) {
-        c->local_in[i & RB_HISTORY_MASK] = 0u;
+        c->local_in[i & RB_HISTORY_MASK] = rb_input_zero();
         c->local_in_frame[i & RB_HISTORY_MASK] = i;
     }
     return 0;
@@ -266,7 +311,7 @@ void *AcRollbackCore_GetSnapshot(AcRollbackCore *c, int32_t frame) {
 
 void AcRollbackCore_OnRemotePacket(AcRollbackCore *c, int32_t newest_frame, int32_t peer_ack,
                                    int32_t sync_frame, uint32_t sync_hash, int8_t peer_adv,
-                                   const uint16_t *inputs, int count) {
+                                   const AcRbInput *inputs, int count) {
     int i;
     if (!c) {
         return;
@@ -329,7 +374,7 @@ int32_t AcRollbackCore_NeedsRollback(AcRollbackCore *c) {
     }
     for (f = c->confirmed_frame + 1; f <= limit; f++) {
         uint32_t idx = (uint32_t)f & RB_HISTORY_MASK;
-        if (c->pred_in_frame[idx] == f && c->pred_in[idx] != c->remote_in[idx]) {
+        if (c->pred_in_frame[idx] == f && !rb_input_eq(&c->pred_in[idx], &c->remote_in[idx])) {
             return f;
         }
         c->last_known_remote = c->remote_in[idx];
@@ -340,24 +385,24 @@ int32_t AcRollbackCore_NeedsRollback(AcRollbackCore *c) {
 }
 
 void AcRollbackCore_PrepareResimFrame(AcRollbackCore *c, int32_t frame,
-                                      uint16_t *out_local, uint16_t *out_remote) {
+                                      AcRbInput *out_local, AcRbInput *out_remote) {
     uint32_t idx;
-    uint16_t rpad;
+    AcRbInput rpad;
     if (!c) {
-        if (out_local) *out_local = 0;
-        if (out_remote) *out_remote = 0;
+        if (out_local) *out_local = rb_input_zero();
+        if (out_remote) *out_remote = rb_input_zero();
         return;
     }
     idx = (uint32_t)frame & RB_HISTORY_MASK;
     if (out_local) {
-        *out_local = (c->local_in_frame[idx] == frame) ? c->local_in[idx] : 0u;
+        *out_local = (c->local_in_frame[idx] == frame) ? c->local_in[idx] : rb_input_zero();
     }
     if (c->remote_in_frame[idx] == frame) {
         rpad = c->remote_in[idx];
         c->last_known_remote = rpad;
         c->pred_in_frame[idx] = -1;
     } else {
-        rpad = (uint16_t)(c->last_known_remote & ~RB_START_BTN_MASK);
+        rpad = rb_predict_from_last(&c->last_known_remote);
         c->pred_in[idx] = rpad;
         c->pred_in_frame[idx] = frame;
     }
@@ -400,28 +445,29 @@ int AcRollbackCore_CanAdvance(const AcRollbackCore *c) {
     return (c->current_frame - (c->remote_recv_frame + 1)) < c->max_rollback;
 }
 
-void AcRollbackCore_AdvanceInput(AcRollbackCore *c, uint16_t raw_local_pad,
-                                 uint16_t *out_local, uint16_t *out_remote) {
+void AcRollbackCore_AdvanceInput(AcRollbackCore *c, const AcRbInput *raw_local,
+                                 AcRbInput *out_local, AcRbInput *out_remote) {
     int32_t f;
     int32_t send_f;
     uint32_t idx;
     uint32_t send_idx;
-    uint16_t lpad;
-    uint16_t rpad;
+    AcRbInput lpad;
+    AcRbInput rpad;
 
     if (!c) {
-        if (out_local) *out_local = 0;
-        if (out_remote) *out_remote = 0;
+        if (out_local) *out_local = rb_input_zero();
+        if (out_remote) *out_remote = rb_input_zero();
         return;
     }
     f = c->current_frame;
     send_f = f + c->input_delay;
     send_idx = (uint32_t)send_f & RB_HISTORY_MASK;
-    c->local_in[send_idx] = raw_local_pad;
+    c->local_in[send_idx] = raw_local ? *raw_local : rb_input_zero();
+    c->local_in[send_idx].pad = 0u;
     c->local_in_frame[send_idx] = send_f;
 
     idx = (uint32_t)f & RB_HISTORY_MASK;
-    lpad = (c->local_in_frame[idx] == f) ? c->local_in[idx] : 0u;
+    lpad = (c->local_in_frame[idx] == f) ? c->local_in[idx] : rb_input_zero();
     if (c->remote_in_frame[idx] == f) {
         rpad = c->remote_in[idx];
         c->last_known_remote = rpad;
@@ -431,7 +477,7 @@ void AcRollbackCore_AdvanceInput(AcRollbackCore *c, uint16_t raw_local_pad,
             rb_verify_sync_frame(c, f);
         }
     } else {
-        rpad = (uint16_t)(c->last_known_remote & ~RB_START_BTN_MASK);
+        rpad = rb_predict_from_last(&c->last_known_remote);
         c->pred_in[idx] = rpad;
         c->pred_in_frame[idx] = f;
     }
@@ -454,7 +500,7 @@ void AcRollbackCore_RecordHash(AcRollbackCore *c, int32_t frame, uint32_t hash) 
 int AcRollbackCore_BuildInputPacket(const AcRollbackCore *c, int32_t *out_newest,
                                     int32_t *out_ack, int32_t *out_sync_frame,
                                     uint32_t *out_sync_hash, int8_t *out_adv,
-                                    uint16_t *out_inputs, int max_inputs) {
+                                    AcRbInput *out_inputs, int max_inputs) {
     int32_t newest;
     int32_t sync_f = -1;
     uint32_t sync_h = 0;
@@ -541,13 +587,15 @@ int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c) {
 #define RB_PKT_INPUT    4u
 #define RB_PKT_END      5u
 
-#define RB_HDR_SIZE     8
-#define RB_PROBE_SIZE   12
-#define RB_INPUT_HDR    23
-#define RB_SETUP_SIZE   10
-#define RB_READY_SIZE   1
-#define RB_DELAY_SLOTS  64
-#define RB_PKT_MAX      64
+#define RB_PROTO_VERSION   2u
+#define RB_HDR_SIZE        8
+#define RB_PROBE_SIZE      12
+#define RB_INPUT_HDR       23
+#define RB_INPUT_WIRE_SIZE 7
+#define RB_SETUP_SIZE      10
+#define RB_READY_SIZE      1
+#define RB_DELAY_SLOTS     64
+#define RB_PKT_MAX         128
 #define RB_PROBE_MS     1500u
 #define RB_SETUP_MS     2000u
 #define RB_TIMEOUT_MS   5000u
@@ -880,7 +928,7 @@ static void rb_handle_input_pkt(const uint8_t *buf, int n, uint64_t now) {
     uint16_t seq;
     uint16_t tx_ts;
     uint16_t echo_ts;
-    uint16_t inputs[RB_REDUNDANCY];
+    AcRbInput inputs[RB_REDUNDANCY];
     int i;
 
     if (n < RB_HDR_SIZE + RB_INPUT_HDR) {
@@ -889,7 +937,7 @@ static void rb_handle_input_pkt(const uint8_t *buf, int n, uint64_t now) {
     if (count > RB_REDUNDANCY) {
         count = RB_REDUNDANCY;
     }
-    if (n < RB_HDR_SIZE + RB_INPUT_HDR + (int)count * 2) {
+    if (n < RB_HDR_SIZE + RB_INPUT_HDR + (int)count * RB_INPUT_WIRE_SIZE) {
         return;
     }
     newest = (int32_t)get_le32(buf + RB_HDR_SIZE + 0);
@@ -914,7 +962,14 @@ static void rb_handle_input_pkt(const uint8_t *buf, int n, uint64_t now) {
     }
 
     for (i = 0; i < (int)count; i++) {
-        inputs[i] = get_le16(buf + RB_HDR_SIZE + RB_INPUT_HDR + i * 2);
+        const uint8_t *ip = buf + RB_HDR_SIZE + RB_INPUT_HDR + i * RB_INPUT_WIRE_SIZE;
+        inputs[i].buttons = get_le16(ip + 0);
+        inputs[i].move_fwd = (int8_t)ip[2];
+        inputs[i].move_left = (int8_t)ip[3];
+        inputs[i].yaw = (int8_t)ip[4];
+        inputs[i].pitch = (int8_t)ip[5];
+        inputs[i].flags = ip[6];
+        inputs[i].pad = 0u;
     }
     AcRollbackCore_OnRemotePacket(&g_rb.core, newest, peer_ack, sync_f, sync_h,
                                   peer_adv, inputs, (int)count);
@@ -961,7 +1016,7 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
         }
     }
 
-    setup_tx[0] = 1u; /* protocol version */
+    setup_tx[0] = RB_PROTO_VERSION; /* protocol version */
     setup_tx[1] = local_mode;
     setup_tx[2] = max_rb;
     setup_tx[3] = 0u;
@@ -979,7 +1034,7 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
         Host_Log("[rollback] fallback to TCP lockstep (setup timeout)\n");
         return 0;
     }
-    if (setup_rx[0] != 1u || local_mode == 0 || setup_rx[1] == 0) {
+    if (setup_rx[0] != RB_PROTO_VERSION || local_mode == 0 || setup_rx[1] == 0) {
         rb_close_socket();
         Host_Log("[rollback] fallback to TCP lockstep (local=%u peer=%u ver=%u)\n",
                  (unsigned)local_mode, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
@@ -1206,7 +1261,7 @@ void Host_RollbackBeginResim(void) {
     }
 }
 
-void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t *out_remote) {
+void Host_RollbackPrepareResimFrame(int32_t frame, AcRbInput *out_local, AcRbInput *out_remote) {
     if (g_rb.active) {
         AcRollbackCore_PrepareResimFrame(&g_rb.core, frame, out_local, out_remote);
     }
@@ -1260,9 +1315,9 @@ int Host_RollbackWaitToAdvance(void) {
     return 0;
 }
 
-void Host_RollbackAdvanceInput(uint16_t raw_local_pad, uint16_t *out_local, uint16_t *out_remote) {
+void Host_RollbackAdvanceInput(const AcRbInput *raw_local, AcRbInput *out_local, AcRbInput *out_remote) {
     if (g_rb.active) {
-        AcRollbackCore_AdvanceInput(&g_rb.core, raw_local_pad, out_local, out_remote);
+        AcRollbackCore_AdvanceInput(&g_rb.core, raw_local, out_local, out_remote);
     }
 }
 
@@ -1279,7 +1334,7 @@ void Host_RollbackSendInputs(void) {
     int32_t sync_f = -1;
     uint32_t sync_h = 0;
     int8_t adv = 0;
-    uint16_t inputs[RB_REDUNDANCY];
+    AcRbInput inputs[RB_REDUNDANCY];
     uint64_t now;
     uint16_t tx_ts;
     uint16_t echo_ts = 0xFFFFu;
@@ -1314,10 +1369,16 @@ void Host_RollbackSendInputs(void) {
     put_le16(pkt + RB_HDR_SIZE + 19, tx_ts);
     put_le16(pkt + RB_HDR_SIZE + 21, echo_ts);
     for (i = 0; i < count; i++) {
-        put_le16(pkt + RB_HDR_SIZE + RB_INPUT_HDR + i * 2, inputs[i]);
+        uint8_t *ip = pkt + RB_HDR_SIZE + RB_INPUT_HDR + i * RB_INPUT_WIRE_SIZE;
+        put_le16(ip + 0, inputs[i].buttons);
+        ip[2] = (uint8_t)inputs[i].move_fwd;
+        ip[3] = (uint8_t)inputs[i].move_left;
+        ip[4] = (uint8_t)inputs[i].yaw;
+        ip[5] = (uint8_t)inputs[i].pitch;
+        ip[6] = inputs[i].flags;
     }
     g_rb.last_tx_ms = now;
-    rb_send_packet(pkt, RB_HDR_SIZE + RB_INPUT_HDR + count * 2, 1);
+    rb_send_packet(pkt, RB_HDR_SIZE + RB_INPUT_HDR + count * RB_INPUT_WIRE_SIZE, 1);
 
     if (g_rb.core.current_frame != g_rb.last_sample_frame) {
         uint8_t flags = 0u;

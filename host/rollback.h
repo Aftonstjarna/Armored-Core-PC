@@ -13,6 +13,21 @@
 #define RB_START_BTN_MASK      0x0800u
 #define HOST_NETGRAPH_SAMPLES  64
 
+#define AC_RB_IN_ANALOG_MOVE   (1u << 0)
+
+typedef struct {
+    uint16_t buttons;   /* translated PS1 action carrier word */
+    int8_t   move_fwd;  /* -127..+127 (forward positive) */
+    int8_t   move_left; /* -127..+127 (strafe-left positive) */
+    int8_t   yaw;       /* -127..+127 (turn-left positive) */
+    int8_t   pitch;     /* -127..+127 (look-down positive) */
+    uint8_t  flags;     /* AC_RB_IN_* */
+    uint8_t  pad;       /* reserved, 0 */
+} AcRbInput;
+
+int8_t AcRb_QuantizeAxis(int32_t v);
+int32_t AcRb_DequantizeAxis(int8_t q);
+
 typedef enum {
     HOST_NET_NONE = 0,
     HOST_NET_ORIGINAL,
@@ -72,13 +87,13 @@ typedef struct {
     int32_t peer_ack_frame;
     int32_t last_verified_frame;
 
-    uint16_t local_in[RB_HISTORY_SIZE];
+    AcRbInput local_in[RB_HISTORY_SIZE];
     int32_t local_in_frame[RB_HISTORY_SIZE];
 
-    uint16_t remote_in[RB_HISTORY_SIZE];
+    AcRbInput remote_in[RB_HISTORY_SIZE];
     int32_t remote_in_frame[RB_HISTORY_SIZE];
 
-    uint16_t pred_in[RB_HISTORY_SIZE];
+    AcRbInput pred_in[RB_HISTORY_SIZE];
     int32_t pred_in_frame[RB_HISTORY_SIZE];
 
     uint32_t local_hash[RB_HISTORY_SIZE];
@@ -88,7 +103,7 @@ typedef struct {
     int32_t peer_hash_frame[RB_HISTORY_SIZE];
     int32_t peer_hash_checked[RB_HISTORY_SIZE];
 
-    uint16_t last_known_remote;
+    AcRbInput last_known_remote;
     int32_t remote_frame_adv_q8;
     int have_remote_adv;
 
@@ -110,19 +125,19 @@ void *AcRollbackCore_AllocSnapshot(AcRollbackCore *c, int32_t frame);
 void *AcRollbackCore_GetSnapshot(AcRollbackCore *c, int32_t frame);
 void AcRollbackCore_OnRemotePacket(AcRollbackCore *c, int32_t newest_frame, int32_t peer_ack,
                                    int32_t sync_frame, uint32_t sync_hash, int8_t peer_adv,
-                                   const uint16_t *inputs, int count);
+                                   const AcRbInput *inputs, int count);
 int32_t AcRollbackCore_NeedsRollback(AcRollbackCore *c);
 void AcRollbackCore_PrepareResimFrame(AcRollbackCore *c, int32_t frame,
-                                      uint16_t *out_local, uint16_t *out_remote);
+                                      AcRbInput *out_local, AcRbInput *out_remote);
 void AcRollbackCore_FinishResim(AcRollbackCore *c, int32_t rollback_from);
 int AcRollbackCore_CanAdvance(const AcRollbackCore *c);
-void AcRollbackCore_AdvanceInput(AcRollbackCore *c, uint16_t raw_local_pad,
-                                 uint16_t *out_local, uint16_t *out_remote);
+void AcRollbackCore_AdvanceInput(AcRollbackCore *c, const AcRbInput *raw_local,
+                                 AcRbInput *out_local, AcRbInput *out_remote);
 void AcRollbackCore_RecordHash(AcRollbackCore *c, int32_t frame, uint32_t hash);
 int AcRollbackCore_BuildInputPacket(const AcRollbackCore *c, int32_t *out_newest,
                                     int32_t *out_ack, int32_t *out_sync_frame,
                                     uint32_t *out_sync_hash, int8_t *out_adv,
-                                    uint16_t *out_inputs, int max_inputs);
+                                    AcRbInput *out_inputs, int max_inputs);
 int64_t AcRollbackCore_SuggestedNudgeNs(const AcRollbackCore *c);
 
 /* Match-level UDP rollback session (uses host/sio_lan.h TCP sideband for handshake). */
@@ -135,11 +150,11 @@ int32_t Host_RollbackCurrentFrame(void);
 void *Host_RollbackAllocSnapshot(int32_t frame);
 void *Host_RollbackGetSnapshot(int32_t frame);
 void Host_RollbackBeginResim(void);
-void Host_RollbackPrepareResimFrame(int32_t frame, uint16_t *out_local, uint16_t *out_remote);
+void Host_RollbackPrepareResimFrame(int32_t frame, AcRbInput *out_local, AcRbInput *out_remote);
 void Host_RollbackFinishResim(int32_t rollback_from);
 int Host_RollbackCanAdvance(void);
 int Host_RollbackWaitToAdvance(void);
-void Host_RollbackAdvanceInput(uint16_t raw_local_pad, uint16_t *out_local, uint16_t *out_remote);
+void Host_RollbackAdvanceInput(const AcRbInput *raw_local, AcRbInput *out_local, AcRbInput *out_remote);
 void Host_RollbackRecordHash(int32_t frame, uint32_t hash);
 void Host_RollbackSendInputs(void);
 int64_t Host_RollbackSuggestedNudgeNs(void);
