@@ -61,6 +61,7 @@ typedef struct {
     int camera_step;   /* 0..4 -> 100/125/150/175/200% (default 0) */
     int deadzone_pct;  /* 0..50 (default 10) */
     int analog_curve;  /* 0 = Linear, 1 = Blended quadratic (default 1) */
+    int analog_360;    /* 0 = OG 8-way, 1 = 360 analog (default 1) */
 
     /* Audio & Music */
     int master_volume; /* 0..100 (default 100) */

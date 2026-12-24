@@ -5,6 +5,7 @@
 #include "common.h"
 #include "host/achievements.h"
 #include "host/card.h"
+#include "host/config.h"
 #include "host/host.h"
 #include "host/sio_lan.h"
 #include "main.h"
@@ -566,8 +567,25 @@ s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int
     }
     if (out_fwd) *out_fwd = fwd;
     if (out_left) *out_left = left;
-    if (out_analog) *out_analog = is_analog;
+    if (out_analog) *out_analog = (is_analog && Host_Config()->analog_360) ? 1 : 0;
     return mag;
+}
+
+int Ac1_HasAnalogTurn(int player) {
+    int s;
+    if ((player != 0 && player != 1) || !s_keymap_init[player]) {
+        return 0;
+    }
+    for (s = 2; s <= 3; s++) {
+        u32 bind = s_keymap_src[player][s];
+        if (bind & AC_KEY_ANALOG_MASK) {
+            return 1;
+        }
+        if (!s_keymap_has_ls[player] && (bind & 0xF000u)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void Ac1_SwapKeymaps(void) {

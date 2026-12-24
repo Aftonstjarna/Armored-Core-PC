@@ -14,6 +14,8 @@ static int g_fdat204_subframe;
 static int g_fdat204_flush_sfx = 1;
 static int g_fdat204_end_tick = 1;
 static int g_fdat204_vsync_mode = 0;
+static s32 g_fdat204_walk_speed_q8[2];
+static u8 g_fdat204_walk_analog[2];
 void func_8004C7C8(void);
 void func_8004D004(SVECTOR *a, SVECTOR *b);
 void func_8004D09C(s32 arg0, s32 arg1);
@@ -15931,7 +15933,14 @@ void func_8007513C(Obj80073138 *arg0, s32 arg1, s32 arg2, s32 arg3) {
     arg0->unk64.unk20.unk0 = 0;
     func_8007510C(arg0, 0, arg3);
     func_8004EA8C(&arg0->unk64, arg1, arg2, 0);
+#ifdef AC_NATIVE
+    {
+        int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+        arg0->unk64.unk2 = (arg0 == (Obj80073138 *)D_80039D18->unk394 && Ac1_HasAnalogTurn(player)) ? 1 : 2;
+    }
+#else
     arg0->unk64.unk2 = 2;
+#endif
 }
 
 void func_800751AC(Obj80073138 *arg0, s32 arg1, s32 arg2, s32 arg3) {
@@ -15949,13 +15958,23 @@ void func_8007521C(Obj80073138 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
     arg0->unkCC = 0;
     arg0->unkCE = arg4;
     arg0->unkD0 = arg5;
+#ifdef AC_NATIVE
+    {
+        int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+        arg0->unk64.unk2 = (arg0 == (Obj80073138 *)D_80039D18->unk394 && Ac1_HasAnalogTurn(player)) ? 1 : 2;
+    }
+#else
     arg0->unk64.unk2 = 2;
+#endif
 }
 
 void func_800752A4(Obj80073138 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
     Obj8004F0B8 sp18;
     Obj8004F0B8 sp20;
     s32 ret;
+#ifdef AC_NATIVE
+    int was_walking = (arg0->unk3D == 0x10);
+#endif
 
     if (arg0->unk3D != 0x10) {
         arg0->unk1C = 0;
@@ -15971,23 +15990,39 @@ void func_800752A4(Obj80073138 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
     }
     ret = func_8004E32C(&arg0->unk64, &arg0->unk10, &arg0->unk10, &sp18, &sp20);
 #ifdef AC_NATIVE
-    if (arg0 == (Obj80073138 *)D_80039D18->unk394 && arg1 >= 1 && arg1 <= 0x13) {
+    if (arg0 == (Obj80073138 *)D_80039D18->unk394) {
         int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
-        s32 fwd = 0, left = 0, mag;
-        int is_analog = 0;
-        mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-        if (is_analog && mag > 0) {
-            s32 len = SquareRoot0(sp18.unk0 * sp18.unk0 + sp18.unk4 * sp18.unk4);
-            if (len > 0) {
-                s32 scaled_len = (len * mag + 2048) >> 12;
-                SVECTOR dir;
-                if (scaled_len == 0) {
-                    scaled_len = 1;
+        if (arg1 >= 1 && arg1 <= 0x13 && ret > 0) {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 len = SquareRoot0(sp18.unk0 * sp18.unk0 + sp18.unk4 * sp18.unk4);
+                if (len > 0) {
+                    s32 raw_speed_q8 = (len << 8) / ret;
+                    s32 scaled_len;
+                    SVECTOR dir;
+                    if (!was_walking || !g_fdat204_walk_analog[player] || g_fdat204_walk_speed_q8[player] <= 0) {
+                        g_fdat204_walk_speed_q8[player] = raw_speed_q8;
+                    } else {
+                        g_fdat204_walk_speed_q8[player] += (raw_speed_q8 - g_fdat204_walk_speed_q8[player]) >> 1;
+                    }
+                    scaled_len = (s32)(((s64)g_fdat204_walk_speed_q8[player] * ret * mag + (1LL << 19)) >> 20);
+                    if (scaled_len == 0) {
+                        scaled_len = 1;
+                    }
+                    func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
+                    sp18.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+                    sp18.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+                    g_fdat204_walk_analog[player] = 1;
+                } else {
+                    g_fdat204_walk_analog[player] = 0;
                 }
-                func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
-                sp18.unk0 = (s16)((dir.vx * scaled_len) >> 12);
-                sp18.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+            } else {
+                g_fdat204_walk_analog[player] = 0;
             }
+        } else {
+            g_fdat204_walk_analog[player] = 0;
         }
     }
 #endif
@@ -17077,6 +17112,36 @@ void func_80078070(Obj80073138 *arg0) {
    arm data gives (bytes 4 and 0, plus one). */
 void func_800780EC(Actor *a) {
     func_80077F08((Obj80073138 *)a, D_80039D18->unk214, D_80039D18->unk216);
+#ifdef AC_NATIVE
+    if (a == (Actor *)D_80039D18->unk394) {
+        int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+        if (g_fdat204_walk_analog[player] && g_fdat204_walk_speed_q8[player] > 0 &&
+            a->unk3D == 0x10 && a->motion.mode >= 1 && a->motion.mode <= 0x13 && a->motion.unk2 > 0) {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 rem = a->motion.unk2;
+                s32 scaled_len = (s32)(((s64)g_fdat204_walk_speed_q8[player] * rem * mag + (1LL << 19)) >> 20);
+                SVECTOR dir;
+                Obj8004F0B8 step;
+                SVECTOR sv;
+                if (scaled_len == 0) {
+                    scaled_len = 1;
+                }
+                func_80014728(a->unk10.vy + ratan2(left, fwd), (void *)&dir);
+                step.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+                step.unk2 = 0;
+                step.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+                func_80073C70((Obj80073138 *)a, &step);
+                sv.vx = step.unk0;
+                sv.vy = step.unk2;
+                sv.vz = step.unk4;
+                func_8004E0F8(&a->motion, rem, &sv);
+            }
+        }
+    }
+#endif
     if (a->unk2E <= a->unk8.vy && a->unk2E >= a->unk8.vy - a->height) {
         if (a->motion.mode == 0x16) {
             if (a->motion.frame == 6) {
@@ -17156,20 +17221,28 @@ void func_80078460(Obj80073138 *arg0) {
             arg0->unk50(arg0, arg0->unk41);
         }
     }
-    arg0->unkCC += arg0->unkCE;
 #ifdef AC_NATIVE
     {
         int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
         s32 str = Ac1_ActionStrength(player, 2, (u16)D_80039D18->unk8);
-        s32 max_v = (D_80039D18->unk216 * str) / 4096;
-        if (str > 0 && max_v == 0) {
-            max_v = 1;
+        s32 target = (D_80039D18->unk216 * str) / 4096;
+        s32 step = arg0->unkCE;
+        if (step <= 0) {
+            step = D_80039D18->unk214;
         }
-        if (arg0->unkCC > max_v) {
-            arg0->unkCC = (s16)max_v;
+        if (str > 0 && target == 0) {
+            target = 1;
+        }
+        if (arg0->unkCC < target) {
+            s32 next = arg0->unkCC + step;
+            arg0->unkCC = (s16)((next > target) ? target : next);
+        } else if (arg0->unkCC > target) {
+            s32 next = arg0->unkCC - step;
+            arg0->unkCC = (s16)((next < target) ? target : next);
         }
     }
 #else
+    arg0->unkCC += arg0->unkCE;
     if (D_80039D18->unk216 < arg0->unkCC) {
         arg0->unkCC = D_80039D18->unk216;
     }
@@ -17189,20 +17262,28 @@ void func_80078570(Obj80073138 *arg0) {
             arg0->unk50(arg0, arg0->unk41);
         }
     }
-    arg0->unkCC += arg0->unkCE;
 #ifdef AC_NATIVE
     {
         int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
         s32 str = Ac1_ActionStrength(player, 3, (u16)D_80039D18->unk8);
-        s32 min_v = -((D_80039D18->unk216 * str) / 4096);
-        if (str > 0 && min_v == 0) {
-            min_v = -1;
+        s32 target = -((D_80039D18->unk216 * str) / 4096);
+        s32 step = -arg0->unkCE;
+        if (step <= 0) {
+            step = D_80039D18->unk214;
         }
-        if (arg0->unkCC < min_v) {
-            arg0->unkCC = (s16)min_v;
+        if (str > 0 && target == 0) {
+            target = -1;
+        }
+        if (arg0->unkCC > target) {
+            s32 next = arg0->unkCC - step;
+            arg0->unkCC = (s16)((next < target) ? target : next);
+        } else if (arg0->unkCC < target) {
+            s32 next = arg0->unkCC + step;
+            arg0->unkCC = (s16)((next > target) ? target : next);
         }
     }
 #else
+    arg0->unkCC += arg0->unkCE;
     if (arg0->unkCC < -D_80039D18->unk216) {
         arg0->unkCC = -D_80039D18->unk216;
     }
@@ -19058,7 +19139,14 @@ s32 func_8007D6C8(Actor *a) {
         return 1;
     case 21:
         func_8004EA8C((Obj8004EDA8 *)&a->motion, 0, 1, 0x200);
+#ifdef AC_NATIVE
+        {
+            int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+            a->motion.unk2 = (a == (Actor *)D_80039D18->unk394 && Ac1_HasAnalogTurn(player)) ? 1 : 4;
+        }
+#else
         a->motion.unk2 = 4;
+#endif
         a->unkCC[1] = 0;
         a->unkCC[0] = 0;
         return 1;
@@ -19484,6 +19572,17 @@ void func_8007D818(Actor *a, s32 mode) {
         }
         break;
     case 9:
+#ifdef AC_NATIVE
+        if (a->unk3D == 3 && a->motion.mode == 0x15 &&
+            Ac1_HasAnalogTurn((D_80039D18 == &D_80040FA0[1]) ? 1 : 0)) {
+            func_8007510C((Obj80073138 *)a, 2, (s32)func_8007853C);
+            a->unkCC[1] = (s16)PLAYER->unk214;
+            a->unkCC[2] = (s16)PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 3) {
             if (a->motion.mode == 0x15) {
                 func_8007510C((Obj80073138 *)a, 2, (s32)func_8007853C);
@@ -19498,6 +19597,17 @@ void func_8007D818(Actor *a, s32 mode) {
         func_8007521C((Obj80073138 *)a, 0x15, 1, 2, PLAYER->unk214, PLAYER->unk216, (s32)func_8007853C);
         break;
     case 0xA:
+#ifdef AC_NATIVE
+        if (a->unk3D == 2 && a->motion.mode == 0x15 &&
+            Ac1_HasAnalogTurn((D_80039D18 == &D_80040FA0[1]) ? 1 : 0)) {
+            func_8007510C((Obj80073138 *)a, 3, (s32)func_80078654);
+            a->unkCC[1] = (s16)-PLAYER->unk214;
+            a->unkCC[2] = (s16)-PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 2) {
             if (a->motion.mode == 0x15) {
                 func_8007510C((Obj80073138 *)a, 3, (s32)func_80078654);
@@ -19795,9 +19905,8 @@ s32 func_8007F0C0(Actor *a, s32 msg, ...) {
                             static const u8 k_slide_mode[8] = { 0x30, 0x31, 0x33, 0x36, 0x35, 0x37, 0x34, 0x32 };
                             int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
                             s32 fwd = 0, left = 0, mag;
-                            int is_analog = 0;
-                            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-                            if (is_analog && mag > 0) {
+                            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, NULL);
+                            if (mag > 0) {
                                 int oct = Ac1_MoveOctant(fwd, left);
                                 if (oct >= 0) {
                                     a->mode = k_slide_mode[oct];
@@ -19866,9 +19975,8 @@ s32 func_8007F0C0(Actor *a, s32 msg, ...) {
                     static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
                     int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
                     s32 fwd = 0, left = 0, mag;
-                    int is_analog = 0;
-                    mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-                    if (is_analog && mag > 0) {
+                    mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, NULL);
+                    if (mag > 0) {
                         int oct = Ac1_MoveOctant(fwd, left);
                         if (oct >= 0) {
                             a->mode = k_boost_mode[oct];
@@ -19909,9 +20017,8 @@ s32 func_8007F0C0(Actor *a, s32 msg, ...) {
                     static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
                     int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
                     s32 fwd = 0, left = 0, mag;
-                    int is_analog = 0;
-                    mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-                    if (is_analog && mag > 0) {
+                    mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, NULL);
+                    if (mag > 0) {
                         int oct = Ac1_MoveOctant(fwd, left);
                         if (oct >= 0) {
                             a->mode = k_walk_mode[oct];
@@ -20146,7 +20253,14 @@ s32 func_8007FC08(Obj80073138 *arg0) {
         break;
     case 21:
         func_8004EA8C(&arg0->unk64, 0, 1, 0x200);
+#ifdef AC_NATIVE
+        {
+            int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+            arg0->unk64.unk2 = (arg0 == (Obj80073138 *)D_80039D18->unk394 && Ac1_HasAnalogTurn(player)) ? 1 : 4;
+        }
+#else
         arg0->unk64.unk2 = 4;
+#endif
         arg0->unkCE = 0;
         arg0->unkCC = 0;
         return 1;
@@ -20429,6 +20543,17 @@ modes:
         }
         break;
     case 9:
+#ifdef AC_NATIVE
+        if (a->unk3D == 3 && a->motion.mode == 0x15 &&
+            Ac1_HasAnalogTurn((D_80039D18 == &D_80040FA0[1]) ? 1 : 0)) {
+            func_8007510C((Obj80073138 *)a, 2, (s32)func_8007853C);
+            a->unkCC[1] = (s16)PLAYER->unk214;
+            a->unkCC[2] = (s16)PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 3) {
             if (a->motion.mode == 0x15) {
                 func_8007510C((Obj80073138 *)a, 2, (s32)func_8007853C);
@@ -20443,6 +20568,17 @@ modes:
         func_8007521C((Obj80073138 *)a, 0x15, 1, 2, PLAYER->unk214, PLAYER->unk216, (s32)func_8007853C);
         break;
     case 0xA:
+#ifdef AC_NATIVE
+        if (a->unk3D == 2 && a->motion.mode == 0x15 &&
+            Ac1_HasAnalogTurn((D_80039D18 == &D_80040FA0[1]) ? 1 : 0)) {
+            func_8007510C((Obj80073138 *)a, 3, (s32)func_80078654);
+            a->unkCC[1] = (s16)-PLAYER->unk214;
+            a->unkCC[2] = (s16)-PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 2) {
             if (a->motion.mode == 0x15) {
                 func_8007510C((Obj80073138 *)a, 3, (s32)func_80078654);
@@ -20661,9 +20797,8 @@ s32 func_80080C90(Actor *a, s32 msg, ...) {
             static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
             int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
             s32 fwd = 0, left = 0, mag;
-            int is_analog = 0;
-            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-            if (is_analog && mag > 0) {
+            mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, NULL);
+            if (mag > 0) {
                 int oct = Ac1_MoveOctant(fwd, left);
                 if (oct >= 0) {
                     a->mode = k_boost_mode[oct];
@@ -20729,9 +20864,8 @@ s32 func_80080C90(Actor *a, s32 msg, ...) {
         static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
         int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
         s32 fwd = 0, left = 0, mag;
-        int is_analog = 0;
-        mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, &is_analog);
-        if (is_analog && mag > 0) {
+        mag = Ac1_MoveVector(player, (u16)PLAYER->unk8, &fwd, &left, NULL);
+        if (mag > 0) {
             int oct = Ac1_MoveOctant(fwd, left);
             if (oct >= 0) {
                 a->mode = k_walk_mode[oct];
@@ -23560,6 +23694,8 @@ void Ac1_ResetFdat204State(void) {
     g_fdat204_flush_sfx = 1;
     g_fdat204_end_tick = 1;
     g_fdat204_vsync_mode = 0;
+    memset(g_fdat204_walk_speed_q8, 0, sizeof(g_fdat204_walk_speed_q8));
+    memset(g_fdat204_walk_analog, 0, sizeof(g_fdat204_walk_analog));
     Ac1Interp_Reset(&g_fdat204_interp);
 }
 #endif

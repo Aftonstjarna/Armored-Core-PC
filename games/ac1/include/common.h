@@ -78,6 +78,7 @@ void Ac1_SwapKeymaps(void);
 s32 Ac1_ActionStrength(int player, int slot, u16 active_btns);
 s32 Ac1_ActionAxis(int player, int pos_slot, int neg_slot, u16 active_btns);
 s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int *out_analog);
+int Ac1_HasAnalogTurn(int player);
 #endif
 
 #endif /* COMMON_H */

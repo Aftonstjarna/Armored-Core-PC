@@ -506,10 +506,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve,
-             c->diag_log, c->diag_input, c->diag_collision);
+             c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
     host_log_env_if_set("SteamEnv");

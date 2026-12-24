@@ -14,6 +14,7 @@
 #define HOST_NETGRAPH_SAMPLES  64
 
 #define AC_RB_IN_ANALOG_MOVE   (1u << 0)
+#define AC_RB_IN_ANALOG_TURN   (1u << 1)
 
 typedef struct {
     uint16_t buttons;   /* translated PS1 action carrier word */

@@ -34608,7 +34608,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 5
 #define AC1_OPT_VS_COUNT 12
 #define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 12
+#define AC1_OPT_GAME_COUNT 13
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -34638,14 +34638,15 @@ enum {
     AC1_GAME_CAMERA = 1,
     AC1_GAME_DEADZONE = 2,
     AC1_GAME_CURVE = 3,
-    AC1_GAME_SKIP_INTRO = 4,
-    AC1_GAME_SKIP_STARTUP = 5,
-    AC1_GAME_SKIP_ALL = 6,
-    AC1_GAME_CUSTOM_MOVIES = 7,
-    AC1_GAME_PORTABLE = 8,
-    AC1_GAME_AUTOSAVE = 9,
-    AC1_GAME_HPLUS = 10,
-    AC1_GAME_DIAG_LOG = 11,
+    AC1_GAME_MOVEMENT = 4,
+    AC1_GAME_SKIP_INTRO = 5,
+    AC1_GAME_SKIP_STARTUP = 6,
+    AC1_GAME_SKIP_ALL = 7,
+    AC1_GAME_CUSTOM_MOVIES = 8,
+    AC1_GAME_PORTABLE = 9,
+    AC1_GAME_AUTOSAVE = 10,
+    AC1_GAME_HPLUS = 11,
+    AC1_GAME_DIAG_LOG = 12,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -34760,6 +34761,7 @@ static const char *ac1_opt_row_label(int row) {
         "CHASE CAMERA",
         "STICK DEADZONE",
         "ANALOG CURVE",
+        "ANALOG MOVE",
         "SKIP INTRO FMV",
         "SKIP STARTUP",
         "SKIP ALL FMVS",
@@ -34812,6 +34814,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Camera follow distance.>",
         "Analog stick inner deadzone.>",
         "Analog stick response curve.>",
+        "360 analog or original 8-way.>",
         "Skip boot intro movies only.>",
         "Skip splash and intro to menu.>",
         "Skip all FMV cutscenes.>",
@@ -34982,6 +34985,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_GAME_CURVE:
             ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : "LINEAR");
+            return;
+        case AC1_GAME_MOVEMENT:
+            ac1_opt_copy_str(out, out_sz, c->analog_360 ? "360 DEG" : "OG 8-WAY");
             return;
         case AC1_GAME_SKIP_INTRO:
             ac1_opt_copy_str(out, out_sz, c->skip_startup_fmvs ? "ON" : "OFF");
@@ -35248,6 +35254,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (c->deadzone_pct > 50) c->deadzone_pct = 50;
         break;
     case AC1_GAME_CURVE: c->analog_curve = !c->analog_curve; break;
+    case AC1_GAME_MOVEMENT: c->analog_360 = !c->analog_360; break;
     case AC1_GAME_SKIP_INTRO: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
     case AC1_GAME_SKIP_STARTUP: c->skip_startup_all = !c->skip_startup_all; break;
     case AC1_GAME_SKIP_ALL: c->skip_fmvs = !c->skip_fmvs; break;
