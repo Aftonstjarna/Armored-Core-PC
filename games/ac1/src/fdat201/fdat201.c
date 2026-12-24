@@ -29809,7 +29809,7 @@ static void ac1_lan_page_draw(Obj8004DEB0 *arg0);
 static void ac1_lan_page_input(Obj8004DEB0 *arg0);
 static void ac1_lan_page_close(Obj8004DEB0 *arg0);
 
-#define AC1_LAN_ROW_COUNT 7
+#define AC1_LAN_ROW_COUNT 8
 
 static u8 s_lan_sel;
 static u8 s_lan_dirty;
@@ -29832,8 +29832,9 @@ static void ac1_lan_set_desc(const char *msg) {
 static const char *ac1_lan_row_desc(int row) {
     static const char *const k_desc[AC1_LAN_ROW_COUNT] = {
         "This machine's LAN IP.>",
-        "TCP port (L/R +/-1, L1/R1 +/-100).>",
+        "Net port (L/R +/-1, L1/R1 +/-100).>",
         "Press confirm to edit host IP.>",
+        "UDP rollback or TCP lockstep.>",
         "Listen for an incoming player.>",
         "Connect to host IP and port.>",
         "Close active LAN connection.>",
@@ -29888,15 +29889,18 @@ static void ac1_lan_format_val(int row, char *out, size_t out_sz) {
         }
         break;
     case 3:
-        snprintf(out, out_sz, "HOST");
+        snprintf(out, out_sz, "%s", c->lan_rollback ? "ROLLBACK" : "LOCKSTEP");
         break;
     case 4:
-        snprintf(out, out_sz, "JOIN");
+        snprintf(out, out_sz, "HOST");
         break;
     case 5:
-        snprintf(out, out_sz, "CLOSE");
+        snprintf(out, out_sz, "JOIN");
         break;
     case 6:
+        snprintf(out, out_sz, "CLOSE");
+        break;
+    case 7:
         Host_SioGetStatus(out, out_sz);
         break;
     default:
@@ -29908,8 +29912,9 @@ static void ac1_lan_format_val(int row, char *out, size_t out_sz) {
 static void ac1_lan_page_refresh(int update_desc) {
     static const char *const k_lbl[AC1_LAN_ROW_COUNT] = {
         "LOCAL IP",
-        "TCP PORT",
+        "NET PORT",
         "HOST IP",
+        "NETCODE",
         "HOST GAME",
         "JOIN GAME",
         "DISCONNECT",
@@ -29928,7 +29933,7 @@ static void ac1_lan_page_refresh(int update_desc) {
         }
     }
     snprintf(s_lan_prev_ip, sizeof(s_lan_prev_ip), "%s", s_lan_val_buf[0]);
-    snprintf(s_lan_prev_status, sizeof(s_lan_prev_status), "%s", s_lan_val_buf[6]);
+    snprintf(s_lan_prev_status, sizeof(s_lan_prev_status), "%s", s_lan_val_buf[7]);
     if (s_lan_cur_env) {
         s_lan_cur_env->y = (s16)(s_lan_sel * 0x18);
     }
@@ -30183,6 +30188,11 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
                 ac1_lan_page_refresh(0);
             }
         }
+    } else if (s_lan_sel == 3 && ((D_801A2550_pad.press & 0xA000) && !(D_801A2550_pad.prev & 0xA000))) {
+        c->lan_rollback = !c->lan_rollback;
+        s_lan_dirty = 1;
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        ac1_lan_page_refresh(0);
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
         if (s_lan_sel == 2) {
@@ -30192,6 +30202,11 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
             s_lan_ip_octet = 0;
             ac1_lan_page_refresh(1);
         } else if (s_lan_sel == 3) {
+            c->lan_rollback = !c->lan_rollback;
+            s_lan_dirty = 1;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_lan_page_refresh(0);
+        } else if (s_lan_sel == 4) {
             Host_ConfigSave();
             s_lan_dirty = 0;
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -30202,7 +30217,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
                 ac1_lan_page_refresh(0);
                 ac1_lan_set_desc("Could not bind port.>");
             }
-        } else if (s_lan_sel == 4) {
+        } else if (s_lan_sel == 5) {
             char addr[96];
             Host_ConfigSave();
             s_lan_dirty = 0;
@@ -30216,7 +30231,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
                 ac1_lan_page_refresh(0);
                 ac1_lan_set_desc("Invalid host address.>");
             }
-        } else if (s_lan_sel == 5) {
+        } else if (s_lan_sel == 6) {
             SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
             Host_SioShutdown();
             ac1_lan_page_refresh(0);
@@ -34588,7 +34603,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 5
-#define AC1_OPT_VS_COUNT 9
+#define AC1_OPT_VS_COUNT 11
 #define AC1_OPT_GFX_COUNT 12
 #define AC1_OPT_GAME_COUNT 12
 
@@ -34606,10 +34621,12 @@ enum {
     AC1_VS_LOCAL_IP = 2,
     AC1_VS_PORT = 3,
     AC1_VS_HOST_IP = 4,
-    AC1_VS_HOST_GAME = 5,
-    AC1_VS_JOIN_GAME = 6,
-    AC1_VS_DISCONNECT = 7,
-    AC1_VS_STATUS = 8,
+    AC1_VS_NETCODE = 5,
+    AC1_VS_INPUT_DELAY = 6,
+    AC1_VS_HOST_GAME = 7,
+    AC1_VS_JOIN_GAME = 8,
+    AC1_VS_DISCONNECT = 9,
+    AC1_VS_STATUS = 10,
 };
 
 enum {
@@ -34710,8 +34727,10 @@ static const char *ac1_opt_row_label(int row) {
         "VS STAGE",
         "VS TIME LIMIT",
         "LOCAL IP",
-        "TCP PORT",
+        "NET PORT",
         "HOST IP",
+        "NETCODE",
+        "INPUT DELAY",
         "HOST GAME",
         "JOIN GAME",
         "DISCONNECT",
@@ -34801,10 +34820,19 @@ static const char *ac1_opt_row_desc(int row) {
     case AC1_OPT_PAGE_AUDIO:
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
     case AC1_OPT_PAGE_VS:
-        if (row >= 2 && row < AC1_OPT_VS_COUNT) {
-            return ac1_lan_row_desc(row - 2);
+        switch (row) {
+        case AC1_VS_LOCAL_IP:     return ac1_lan_row_desc(0);
+        case AC1_VS_PORT:         return ac1_lan_row_desc(1);
+        case AC1_VS_HOST_IP:      return ac1_lan_row_desc(2);
+        case AC1_VS_NETCODE:      return ac1_lan_row_desc(3);
+        case AC1_VS_INPUT_DELAY:  return "Local input delay (45ms each).>";
+        case AC1_VS_HOST_GAME:    return ac1_lan_row_desc(4);
+        case AC1_VS_JOIN_GAME:    return ac1_lan_row_desc(5);
+        case AC1_VS_DISCONNECT:   return ac1_lan_row_desc(6);
+        case AC1_VS_STATUS:       return ac1_lan_row_desc(7);
+        default:
+            return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
         }
-        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
     default:
@@ -34852,12 +34880,35 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case AC1_VS_TIME:
             ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
             return;
+        case AC1_VS_LOCAL_IP:
+            ac1_lan_format_val(0, out, (size_t)out_sz);
+            return;
+        case AC1_VS_PORT:
+            ac1_lan_format_val(1, out, (size_t)out_sz);
+            return;
+        case AC1_VS_HOST_IP:
+            ac1_lan_format_val(2, out, (size_t)out_sz);
+            return;
+        case AC1_VS_NETCODE:
+            ac1_lan_format_val(3, out, (size_t)out_sz);
+            return;
+        case AC1_VS_INPUT_DELAY:
+            ac1_opt_fmt_uint(out, out_sz, c->lan_input_delay, "F");
+            return;
+        case AC1_VS_HOST_GAME:
+            ac1_lan_format_val(4, out, (size_t)out_sz);
+            return;
+        case AC1_VS_JOIN_GAME:
+            ac1_lan_format_val(5, out, (size_t)out_sz);
+            return;
+        case AC1_VS_DISCONNECT:
+            ac1_lan_format_val(6, out, (size_t)out_sz);
+            return;
+        case AC1_VS_STATUS:
+            ac1_lan_format_val(7, out, (size_t)out_sz);
+            return;
         default:
-            if (row >= 2 && row < AC1_OPT_VS_COUNT) {
-                ac1_lan_format_val(row - 2, out, (size_t)out_sz);
-            } else {
-                out[0] = '\0';
-            }
+            out[0] = '\0';
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
@@ -35071,6 +35122,19 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             s_lan_ip_edit = 1;
             s_lan_ip_octet = 0;
             return 1;
+        case AC1_VS_NETCODE:
+            c->lan_rollback = !c->lan_rollback;
+            s_opt_dirty = 1;
+            return 1;
+        case AC1_VS_INPUT_DELAY: {
+            int d = c->lan_input_delay + delta;
+            if (d < 0) d = 0;
+            if (d > 4) d = 4;
+            if (d == c->lan_input_delay) return 0;
+            c->lan_input_delay = d;
+            s_opt_dirty = 1;
+            return 1;
+        }
         case AC1_VS_HOST_GAME:
             if (!is_confirm) return 0;
             Host_ConfigSave();
