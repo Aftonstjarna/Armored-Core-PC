@@ -29952,20 +29952,20 @@ static void ac1_vs_mode_draw(Obj8004DEB0 *arg0) {
 
 static void ac1_vs_mode_input(Obj8004DEB0 *arg0) {
     u8 *sel = (u8 *)arg0 + 0x9E;
-    if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000)) {
+    if ((D_801A2550_pad.press & 0x1000) && !(D_801A2550_pad.prev & 0x1000)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         *sel = (u8)(*sel == 0 ? 1 : 0);
-    } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000)) {
+    } else if ((D_801A2550_pad.press & 0x4000) && !(D_801A2550_pad.prev & 0x4000)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         *sel = (u8)(*sel == 0 ? 1 : 0);
-    } else if ((D_801A2568 & 0x20) && !(D_801A256C & 0x20)) {
+    } else if ((D_801A2550_pad.press & 0x20) && !(D_801A2550_pad.prev & 0x20)) {
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         func_800506EC(4);
         func_8005015C(3)->unk1 = 1;
         func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
         arg0->unk74 = ac1_vs_return_wait;
-    } else if ((D_801A2568 & 0x40) && !(D_801A256C & 0x40)) {
+    } else if ((D_801A2550_pad.press & 0x40) && !(D_801A2550_pad.prev & 0x40)) {
         D_801A2550 |= 0x40;
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         func_800506EC(4);
@@ -29994,8 +29994,8 @@ static void ac1_vs_launch_split_wait(Obj8004DEB0 *arg0) {
         func_8005AE8C();
         arg0->unk1 = 1;
         func_80050804(4, 0);
-        D_80039C5E = 1;
-        func_800A4F44();
+        D_80039C5E = 2;
+        func_800A88F8();
     }
 }
 
@@ -30005,8 +30005,8 @@ static void ac1_lan_launch_link_wait(Obj8004DEB0 *arg0) {
         func_8005AE8C();
         arg0->unk1 = 1;
         func_80050804(4, 0);
-        D_80039C5E = 2;
-        func_800A88F8();
+        D_80039C5E = 1;
+        func_800A4F44();
     }
 }
 
@@ -30051,7 +30051,8 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
     char cur_ip[24];
     char cur_status[24];
 
-    if (Host_SioIsConnected() || (((s32 (*)())func_800309A8)(0, 0, 0) & 0x80)) {
+    Host_SioPoll(0);
+    if (Host_SioIsConnected()) {
         if (s_lan_dirty) {
             Host_ConfigSave();
             s_lan_dirty = 0;
@@ -30353,6 +30354,9 @@ void func_800A2FE0(Obj8004DEB0 *arg0) {
 }
 
 void func_800A304C(Obj8004DEB0 *arg0) {
+#ifdef AC_NATIVE
+    func_80050804(4, 5);
+#endif
     func_80051450(4, 3);
     arg0->unk74 = func_800A3088;
 }
@@ -30555,21 +30559,6 @@ void func_800A3564(Obj800A3564 *arg0) {
         s_title_exit_lbl = NULL;
 #endif
         if (r != 0) {
-            func_800689E0();
-            func_8005AE8C();
-            (&D_80039D20)[0] = 0;
-            (&D_80039D20)[1] = 0;
-            (&D_80039D20)[2] = 0;
-            (&D_80039D20)[3] = 0;
-            (&D_80039D20)[4] = 0;
-            (&D_80039D20)[5] = 0;
-            (&D_80039D20)[6] = 0;
-            func_800506EC(2);
-            arg0->unk1 = 1;
-            func_80050804(4, 0);
-            D_80039C5E = 2;
-            func_800A88F8();
-        } else {
 #ifdef AC_NATIVE
             (&D_80039D20)[0] = 0;
             (&D_80039D20)[1] = 0;
@@ -30599,9 +30588,24 @@ void func_800A3564(Obj800A3564 *arg0) {
             func_800506EC(2);
             arg0->unk1 = 1;
             func_80050804(4, 0);
+            D_80039C5E = 2;
+            func_800A88F8();
+#endif
+        } else {
+            func_800689E0();
+            func_8005AE8C();
+            (&D_80039D20)[0] = 0;
+            (&D_80039D20)[1] = 0;
+            (&D_80039D20)[2] = 0;
+            (&D_80039D20)[3] = 0;
+            (&D_80039D20)[4] = 0;
+            (&D_80039D20)[5] = 0;
+            (&D_80039D20)[6] = 0;
+            func_800506EC(2);
+            arg0->unk1 = 1;
+            func_80050804(4, 0);
             D_80039C5E = 1;
             func_800A4F44();
-#endif
         }
 #ifdef AC_NATIVE
     } else if (arg0->unk90->unk4C == 0xD0) {
@@ -32006,7 +32010,9 @@ void func_800A6EA0(arg0)
 {
     s16 i;
 
+#ifndef AC_NATIVE
     func_80051450(4, 5);
+#endif
     func_80050078((void (*)())func_8005CC48)->unk1 = 1;
     func_80050078((void (*)())func_80072838)->unk1 = 1;
     func_800506EC(4);
@@ -34096,7 +34102,9 @@ void func_800AD7FC(Obj8004DEB0 *arg0) {
 /* Page 0: queues the read of file 5 of archive 4 (func_80051450), flags the queue head and parts 1, 3, 5 and 7 (clearing parts 2-8), clears D_801A2574 and D_80039CAB, ends itself (unk1), runs the reset chain and starts func_800A2D0C's task in mode 1; page 1 moves on to func_800A9AFC. */
 void func_800AD868(Obj800AD868 *arg0) {
     if (arg0->unk7E == 0) {
+#ifndef AC_NATIVE
         func_80051450(4, 5);
+#endif
         func_80050078((void (*)())func_8005CC48)->unk1 = 1;
         func_800506EC(4);
         func_8005015C(3)->unk1 = 1;
@@ -34580,7 +34588,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 5
-#define AC1_OPT_VS_COUNT 2
+#define AC1_OPT_VS_COUNT 9
 #define AC1_OPT_GFX_COUNT 12
 #define AC1_OPT_GAME_COUNT 12
 
@@ -34590,6 +34598,18 @@ enum {
     AC1_AUDIO_CUSTOM_MUSIC = 2,
     AC1_AUDIO_MUSIC_SHUFFLE = 3,
     AC1_AUDIO_MUSIC_LOOP = 4,
+};
+
+enum {
+    AC1_VS_STAGE = 0,
+    AC1_VS_TIME = 1,
+    AC1_VS_LOCAL_IP = 2,
+    AC1_VS_PORT = 3,
+    AC1_VS_HOST_IP = 4,
+    AC1_VS_HOST_GAME = 5,
+    AC1_VS_JOIN_GAME = 6,
+    AC1_VS_DISCONNECT = 7,
+    AC1_VS_STATUS = 8,
 };
 
 enum {
@@ -34612,7 +34632,7 @@ static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][24];
-static char s_opt_val_buf[AC1_OPT_VIS_ROWS][16];
+static char s_opt_val_buf[AC1_OPT_VIS_ROWS][24];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_val_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_cur_env;
@@ -34689,6 +34709,13 @@ static const char *ac1_opt_row_label(int row) {
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
         "VS TIME LIMIT",
+        "LOCAL IP",
+        "TCP PORT",
+        "HOST IP",
+        "HOST GAME",
+        "JOIN GAME",
+        "DISCONNECT",
+        "STATUS",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
@@ -34774,6 +34801,9 @@ static const char *ac1_opt_row_desc(int row) {
     case AC1_OPT_PAGE_AUDIO:
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
     case AC1_OPT_PAGE_VS:
+        if (row >= 2 && row < AC1_OPT_VS_COUNT) {
+            return ac1_lan_row_desc(row - 2);
+        }
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
@@ -34816,11 +34846,18 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
-        case 0:
+        case AC1_VS_STAGE:
             ac1_opt_copy_str(out, out_sz, k_vs_stage[D_80048663 % 3]);
             return;
-        case 1:
+        case AC1_VS_TIME:
             ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
+            return;
+        default:
+            if (row >= 2 && row < AC1_OPT_VS_COUNT) {
+                ac1_lan_format_val(row - 2, out, (size_t)out_sz);
+            } else {
+                out[0] = '\0';
+            }
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
@@ -34939,9 +34976,17 @@ static void ac1_opt_page_refresh(int update_desc) {
         len = (int)strlen(s_opt_val_buf[i]);
         if (s_opt_lbl_env[i]) s_opt_lbl_env[i]->mode = 0x15;
         if (s_opt_val_env[i]) {
+            s16 vx = (s16)(0xF8 - len * 8);
+            if (vx < 0x48) {
+                vx = 0x48;
+            }
             s_opt_val_env[i]->mode = 0x15;
-            s_opt_val_env[i]->x = 0xF8 - len * 8;
+            s_opt_val_env[i]->x = vx;
         }
+    }
+    if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
+        Host_SioGetLocalIp(s_lan_prev_ip, sizeof(s_lan_prev_ip));
+        Host_SioGetStatus(s_lan_prev_status, sizeof(s_lan_prev_status));
     }
     if (s_opt_cur_env) {
         s_opt_cur_env->y = (s16)((s_opt_sel - s_opt_scroll) * 0x18);
@@ -35003,12 +35048,58 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     }
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
-        case 0:
+        case AC1_VS_STAGE:
             D_80048663 = (u8)((D_80048663 + delta + 3) % 3);
             return 1;
-        case 1:
+        case AC1_VS_TIME:
             D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
             return 1;
+        case AC1_VS_PORT: {
+            int p;
+            if (is_confirm) return 0;
+            p = c->lan_port + delta;
+            if (p < 1) p = 1;
+            if (p > 65535) p = 65535;
+            if (p == c->lan_port) return 0;
+            c->lan_port = p;
+            s_opt_dirty = 1;
+            return 1;
+        }
+        case AC1_VS_HOST_IP:
+            if (!is_confirm) return 0;
+            ac1_lan_parse_ip(c->lan_host_ip, s_lan_octets);
+            s_lan_ip_edit = 1;
+            s_lan_ip_octet = 0;
+            return 1;
+        case AC1_VS_HOST_GAME:
+            if (!is_confirm) return 0;
+            Host_ConfigSave();
+            s_opt_dirty = 0;
+            if (Host_SioConfigureHost(c->lan_port) == 0) {
+                ac1_opt_set_desc("Hosting on LAN...>");
+            } else {
+                ac1_opt_set_desc("Could not bind port.>");
+            }
+            return 2;
+        case AC1_VS_JOIN_GAME: {
+            char addr[96];
+            if (!is_confirm) return 0;
+            Host_ConfigSave();
+            s_opt_dirty = 0;
+            snprintf(addr, sizeof(addr), "%s:%d",
+                     c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1", c->lan_port);
+            if (Host_SioConfigureJoin(addr) == 0) {
+                ac1_opt_set_desc("Connecting to host...>");
+            } else {
+                ac1_opt_set_desc("Invalid host address.>");
+            }
+            return 2;
+        }
+        case AC1_VS_DISCONNECT:
+            if (!is_confirm) return 0;
+            Host_SioShutdown();
+            ac1_opt_set_desc("Disconnected.>");
+            return 2;
         default:
             return 0;
         }
@@ -35136,6 +35227,10 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
+        s_lan_ip_edit = 0;
+        s_lan_ip_octet = 0;
+        s_lan_prev_ip[0] = '\0';
+        s_lan_prev_status[0] = '\0';
         ac1_opt_page_rect(&box_y, &box_h);
         func_8005BA2C(0x20, box_y, 0x100, box_h, 7, 0, 0);
         func_8005BA2C(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5, 1, 0);
@@ -35181,6 +35276,82 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
     int total = ac1_opt_page_count();
+    AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
+        char cur_ip[24];
+        char cur_status[24];
+        Host_SioPoll(0);
+        Host_SioGetLocalIp(cur_ip, sizeof(cur_ip));
+        Host_SioGetStatus(cur_status, sizeof(cur_status));
+        if (strcmp(cur_ip, s_lan_prev_ip) != 0 || strcmp(cur_status, s_lan_prev_status) != 0) {
+            ac1_opt_page_refresh(0);
+        }
+        if (s_lan_ip_edit) {
+            if ((D_801A2550_pad.press & 0x8000) && !(D_801A2550_pad.prev & 0x8000)) {
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_ip_octet = (u8)((s_lan_ip_octet + 3) & 3);
+                ac1_opt_page_refresh(0);
+            } else if ((D_801A2550_pad.press & 0x2000) && !(D_801A2550_pad.prev & 0x2000)) {
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_ip_octet = (u8)((s_lan_ip_octet + 1) & 3);
+                ac1_opt_page_refresh(0);
+            } else if (D_801A2550_pad.press & 0x1000) {
+                D_801A2550_pad.rep |= 0x1000;
+                D_801A2550_pad.delay = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+                if (!(D_801A2550_pad.prev & 0x1000)) {
+                    D_801A2550_pad.delay2 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+                }
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 1) & 0xFF);
+                ac1_opt_page_refresh(0);
+            } else if (D_801A2550_pad.press & 0x4000) {
+                D_801A2550 |= 0x4000;
+                D_801A2554 = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+                if (!(D_801A256C & 0x4000)) {
+                    D_801A2556 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+                }
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 0xFF) & 0xFF);
+                ac1_opt_page_refresh(0);
+            } else if ((D_801A2550_pad.press & 0x4) && !(D_801A2550_pad.prev & 0x4)) {
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 246) & 0xFF);
+                ac1_opt_page_refresh(0);
+            } else if ((D_801A2550_pad.press & 0x8) && !(D_801A2550_pad.prev & 0x8)) {
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 10) & 0xFF);
+                ac1_opt_page_refresh(0);
+            } else if (D_801A2550_pad.press & 0x40) {
+                D_801A2550 |= 0x40;
+                SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+                snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%u.%u.%u.%u",
+                         (unsigned)s_lan_octets[0], (unsigned)s_lan_octets[1],
+                         (unsigned)s_lan_octets[2], (unsigned)s_lan_octets[3]);
+                Host_ConfigSave();
+                s_opt_dirty = 0;
+                s_lan_ip_edit = 0;
+                ac1_opt_page_refresh(1);
+            } else if (D_801A2550_pad.press & 0x20) {
+                D_801A2550 |= 0x20;
+                SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+                s_lan_ip_edit = 0;
+                ac1_opt_page_refresh(1);
+            }
+            return;
+        }
+        if (s_opt_sel == AC1_VS_PORT && ((D_801A2550_pad.press & 0xF) && !(D_801A2550_pad.prev & 0xF))) {
+            int step = 0;
+            if (D_801A2550_pad.press & 0x4) step = -100;
+            else if (D_801A2550_pad.press & 0x8) step = 100;
+            else if (D_801A2550_pad.press & 0x1) step = -1000;
+            else if (D_801A2550_pad.press & 0x2) step = 1000;
+            if (step != 0 && ac1_opt_row_adjust(s_opt_sel, step, 0) == 1) {
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                ac1_opt_page_refresh(0);
+            }
+            return;
+        }
+    }
     if (D_801A2550_pad.press & 0x1000) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         D_801A2550_pad.rep |= 0x1000;
@@ -35270,6 +35441,8 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     s16 box_y, box_h;
+    s_lan_ip_edit = 0;
+    s_lan_ip_octet = 0;
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
         s_opt_up_arrow = NULL;
