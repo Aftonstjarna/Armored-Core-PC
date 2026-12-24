@@ -34582,7 +34582,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 5
 #define AC1_OPT_VS_COUNT 2
 #define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 13
+#define AC1_OPT_GAME_COUNT 11
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -34604,8 +34604,6 @@ enum {
     AC1_GAME_PORTABLE = 8,
     AC1_GAME_AUTOSAVE = 9,
     AC1_GAME_HPLUS = 10,
-    AC1_GAME_PRESET_ANALOG = 11,
-    AC1_GAME_PRESET_ORIG = 12,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -34717,8 +34715,6 @@ static const char *ac1_opt_row_label(int row) {
         "PORTABLE MODE",
         "AUTOSAVE",
         "HUMAN PLUS FX",
-        "PRESET ANALOG",
-        "PRESET ORIGINAL",
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
@@ -34770,8 +34766,6 @@ static const char *ac1_opt_row_desc(int row) {
         "Store data next to binary.>",
         "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
-        "Apply twin-stick analog preset.>",
-        "Apply original PS1 preset.>",
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
@@ -34907,10 +34901,6 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
             }
-            return;
-        case AC1_GAME_PRESET_ANALOG:
-        case AC1_GAME_PRESET_ORIG:
-            ac1_opt_copy_str(out, out_sz, "APPLY");
             return;
         }
     }
@@ -35086,18 +35076,6 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
-    case AC1_GAME_PRESET_ANALOG:
-        if (!is_confirm) return 0;
-        Ac1_ApplyControlPreset(1);
-        s_title_opts_touched = 1;
-        ac1_opt_set_desc("Analog preset applied.>");
-        return 2;
-    case AC1_GAME_PRESET_ORIG:
-        if (!is_confirm) return 0;
-        Ac1_ApplyControlPreset(0);
-        s_title_opts_touched = 1;
-        ac1_opt_set_desc("Original preset applied.>");
-        return 2;
     default:
         return 0;
     }
@@ -36013,7 +35991,11 @@ Obj800B04BC *func_800B04BC(Obj8004DEB0 *arg0, void (*arg1)()) {
     task->unk7C = 0;
     task->unk80 = arg0;
     task->unk84 = arg1;
+#ifdef AC_NATIVE
+    func_8005BA2C(0xC, 0x28, 0x128, 0xB0, 7, 1, 0);
+#else
     func_8005BA2C(0xC, 0x30, 0x128, 0xA0, 7, 1, 0);
+#endif
     SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
     return task;
 }
@@ -36467,9 +36449,13 @@ void func_800B0598(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
         s_alt_label[0] = (DrawEnv201 *)func_8005D80C(3, "DIGITAL STRAFE L", 17, 0x98, 0x50, 8);
         s_alt_label[1] = (DrawEnv201 *)func_8005D80C(3, "DIGITAL STRAFE R", 17, 0x98, 0x60, 8);
-#endif
+        func_8005D80C(3, "PRESET ANALOG", 0x10, 0x98, 0x70, 8);
+        func_8005D80C(3, "PRESET ORIGINAL", 0x10, 0x98, 0x80, 8);
+        func_8005D80C(3, "EXIT", 0x10, 0x98, 0x90, 8);
+#else
         func_8005D80C(3, "DEFAULT", 0x10, 0x98, 0x70, 8);
         func_8005D80C(3, "EXIT", 0x10, 0x98, 0x80, 8);
+#endif
 #ifdef AC_NATIVE
         ac1_key_refresh_colors();
         (void)i;
@@ -36491,6 +36477,33 @@ void func_800B0598(Obj8004DEB0 *arg0) {
 
 void func_800B146C(Obj8004DEB0 *arg0);
 void func_800B1924();
+
+#ifdef AC_NATIVE
+static void ac1_key_apply_preset_ui(int analog) {
+    s16 i;
+    if (!*(u8 *)&D_801A2570) {
+        Ac1_ApplyControlPreset(analog);
+    } else {
+        D_80048630 = analog ? k_ac1_analog_preset : D_800BDDA0;
+    }
+    s_title_opts_touched = 1;
+    for (i = 0; i < 12; i++) {
+        D_8017F4D8[i]->desc = ac1_key_desc((u32)D_80048630.w[i] & AC_KEY_PRI_MASK);
+        D_8017F4D8[i]->mode = 0x15;
+        D_8017F508[i]->mode = 0x15;
+    }
+    for (i = 0; i < 2; i++) {
+        if (s_alt_icon[i]) {
+            s_alt_icon[i]->desc = (SprDesc201 *)&s_none_desc;
+            s_alt_icon[i]->mode = 0x15;
+        }
+        if (s_alt_label[i]) {
+            s_alt_label[i]->mode = 0x15;
+        }
+    }
+    ac1_key_refresh_colors();
+}
+#endif
 
 /* The key-config page: the cursor's column (0x7C, 0 or 1) and row (0x7D, 0-7; column 1's rows 4 and 5 are the defaults
    and exit buttons). Confirm on the defaults restores the twelve keys and their sprites, on exit checks them for
@@ -36525,21 +36538,25 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 sub[1]--;
             }
         } else {
+#ifdef AC_NATIVE
+            if (sub[1] == 0) {
+                sub[1] = 8;
+            } else {
+                sub[1]--;
+            }
+#else
             switch (sub[1]) {
             case 0:
                 sub[1] = 7;
                 break;
             case 6:
-#ifdef AC_NATIVE
-                sub[1] = 5;
-#else
                 sub[1] = 3;
-#endif
                 break;
             default:
                 sub[1]--;
                 break;
             }
+#endif
         }
     } else if (D_801A2550_pad.press & 0x4000) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
@@ -36562,21 +36579,25 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                 sub[1]++;
             }
         } else {
+#ifdef AC_NATIVE
+            if (sub[1] == 8) {
+                sub[1] = 0;
+            } else {
+                sub[1]++;
+            }
+#else
             switch (sub[1]) {
             case 7:
                 sub[1] = 0;
                 break;
             case 3:
-#ifdef AC_NATIVE
-                sub[1] = 4;
-#else
                 sub[1] = 6;
-#endif
                 break;
             default:
                 sub[1]++;
                 break;
             }
+#endif
         }
     } else if (D_801A2550_pad.press & 0x2000) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
@@ -36594,6 +36615,11 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
         }
         if (sub[0] == 1) {
             sub[0] = 0;
+#ifdef AC_NATIVE
+            if (sub[1] > 7) {
+                sub[1] = 7;
+            }
+#endif
         } else {
 #ifdef AC_NATIVE
             sub[0] = 1;
@@ -36637,30 +36663,21 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
 #endif
         } else {
             sub[0] = 0;
+#ifdef AC_NATIVE
+            if (sub[1] > 7) {
+                sub[1] = 7;
+            }
+#endif
         }
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
         if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x601) {
-            D_80048630 = D_800BDDA0;
-            for (i = 0; i < 12; i++) {
-                D_8017F4D8[i]->desc = &D_800BDE18[i];
-                D_8017F4D8[i]->mode = 0x15;
-                D_8017F508[i]->mode = 0x15;
-            }
-#ifdef AC_NATIVE
-            for (i = 0; i < 2; i++) {
-                if (s_alt_icon[i]) {
-                    s_alt_icon[i]->desc = (SprDesc201 *)&s_none_desc;
-                    s_alt_icon[i]->mode = 0x15;
-                }
-                if (s_alt_label[i]) {
-                    s_alt_label[i]->mode = 0x15;
-                }
-            }
-#endif
+            ac1_key_apply_preset_ui(1);
         } else if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x701) {
-#ifdef AC_NATIVE
+            ac1_key_apply_preset_ui(0);
+        } else if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x801) {
             if (ac1_key_has_overlap()) {
                 func_8005DED8(arg0, func_800B0CF0, "Overlapping key assignments.>", 0xA);
                 arg0->unk74 = func_800507FC;
@@ -36668,7 +36685,20 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
             }
             (void)j;
             (void)k;
+            func_800506EC(8);
+            func_8005015C(7)->unk1 = 1;
+            func_8005C2D0(0xC, 0x28, 0x128, 0xB0, 7);
+            arg0->unk74 = func_800B1924;
+        } else {
 #else
+        if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x601) {
+            D_80048630 = D_800BDDA0;
+            for (i = 0; i < 12; i++) {
+                D_8017F4D8[i]->desc = &D_800BDE18[i];
+                D_8017F4D8[i]->mode = 0x15;
+                D_8017F508[i]->mode = 0x15;
+            }
+        } else if (*(u16 *)((u8 *)arg0 + 0x7C) == 0x701) {
             for (j = 0; j < 12; j++) {
                 for (k = 0; k < 12; k++) {
                     if (D_80048630.w[j] == D_80048630.w[k] && j != k) {
@@ -36678,12 +36708,12 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
                     }
                 }
             }
-#endif
             func_800506EC(8);
             func_8005015C(7)->unk1 = 1;
             func_8005C2D0(0xC, 0x30, 0x128, 0xA0, 7);
             arg0->unk74 = func_800B1924;
         } else {
+#endif
 #ifdef AC_NATIVE
             {
                 int slot = ((u8 *)arg0)[0x7C] * 8 + ((u8 *)arg0)[0x7D];
@@ -36728,7 +36758,11 @@ void func_800B0CF0(Obj8004DEB0 *arg0) {
 #endif
         func_800506EC(8);
         func_8005015C(7)->unk1 = 1;
+#ifdef AC_NATIVE
+        func_8005C2D0(0xC, 0x28, 0x128, 0xB0, 7);
+#else
         func_8005C2D0(0xC, 0x30, 0x128, 0xA0, 7);
+#endif
         arg0->unk74 = func_800B1924;
     }
 }
