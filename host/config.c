@@ -192,7 +192,7 @@ int Host_ConfigLoad(void) {
             c->scale_filter = clamp_int(atoi(val), 0, 2);
             seen |= 1ULL << CFG_KEY_SCALE_FILTER;
         } else if (strcmp(key, "wide") == 0) {
-            c->wide = clamp_int(atoi(val), 0, 1);
+            c->wide = clamp_int(atoi(val), 0, 2);
             seen |= 1ULL << CFG_KEY_WIDE;
         } else if (strcmp(key, "pgxp") == 0) {
             c->pgxp = clamp_int(atoi(val), 0, 1);
@@ -341,8 +341,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "scale=%d\n", clamp_int(c->scale, 1, 8));
     fprintf(fp, "# Output scaling filter: 0 = Nearest, 1 = Pixel Art, 2 = Linear\n");
     fprintf(fp, "scale_filter=%d\n", clamp_int(c->scale_filter, 0, 2));
-    fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9\n");
-    fprintf(fp, "wide=%d\n", c->wide ? 1 : 0);
+    fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9, 2 = 16:10\n");
+    fprintf(fp, "wide=%d\n", clamp_int(c->wide, 0, 2));
     fprintf(fp, "# PGXP geometry precision (0/1)\n");
     fprintf(fp, "pgxp=%d\n", c->pgxp ? 1 : 0);
     fprintf(fp, "# Perspective-correct 3D textures to fix PS1 texture warping (0/1)\n");

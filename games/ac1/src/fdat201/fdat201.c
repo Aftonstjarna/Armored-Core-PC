@@ -34582,7 +34582,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Vulkan GPU or CPU renderer.>",
         "Internal 3D resolution scale.>",
         "Output scaling filter mode.>",
-        "Standard 4:3 or wide 16:9.>",
+        "Aspect ratio: 4:3, 16:10, 16:9.>",
         "Reduce 3D wobble and jitter.>",
         "Fix 3D texture warping.>",
         "Fix 3D polygon overlap order.>",
@@ -34636,7 +34636,7 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, k_filter[(c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0]);
             return;
         case 3:
-            ac1_opt_copy_str(out, out_sz, c->wide ? "16:9" : "4:3");
+            ac1_opt_copy_str(out, out_sz, c->wide == 2 ? "16:10" : (c->wide == 1 ? "16:9" : "4:3"));
             return;
         case 4:
             ac1_opt_copy_str(out, out_sz, c->pgxp ? "ON" : "OFF");
@@ -34774,7 +34774,19 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             break;
         }
         case 2: c->scale_filter = (c->scale_filter + delta + 3) % 3; break;
-        case 3: c->wide = !c->wide; break;
+        case 3: {
+            static const int k_aspect[3] = { 0, 2, 1 };
+            int i, idx = 0;
+            for (i = 0; i < 3; i++) {
+                if (k_aspect[i] == c->wide) {
+                    idx = i;
+                    break;
+                }
+            }
+            idx = (idx + delta + 3) % 3;
+            c->wide = k_aspect[idx];
+            break;
+        }
         case 4: c->pgxp = !c->pgxp; break;
         case 5: c->pgxp_tex = !c->pgxp_tex; break;
         case 6: c->pgxp_zbuf = !c->pgxp_zbuf; break;

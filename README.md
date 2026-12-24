@@ -18,7 +18,7 @@ runtime later.
   **VS Mode → LAN VS**).
 - **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
   1x–8x internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`, `Linear`), 16:9
-  widescreen, PGXP geometry/textures/Z-buffer, sharpening, scanlines, and a framerate stepper
+  and 16:10 widescreen, PGXP geometry/textures/Z-buffer, sharpening, scanlines, and a framerate stepper
   (`Original`, `30`, `60`, `120`, `Unlocked`) using continuous-alpha interpolation while keeping
   combat ticks at native 22 Hz.
 - **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls,
@@ -107,7 +107,7 @@ cmake --build build/linux64
 - **Paths & mode:** `--assets DIR`, `--save-dir DIR`, `--portable`, `--no-window`, `--fast`,
   `--vblanks N`
 - **Graphics & pacing:** `--renderer <gpu|sw>`, `--scale <1..8>`, `--filter <nearest|pixel|linear>`,
-  `--wide` / `--no-wide`, `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`, `--pgxp-zbuf` /
+  `--wide` / `--no-wide`, `--aspect <4:3|16:10|16:9>`, `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`, `--pgxp-zbuf` /
   `--no-pgxp-zbuf`, `--sharpen <0..100>`, `--scanlines <0..3>`,
   `--fps <original|30|60|120|unlocked>`
 - **Input & camera:** `--camera-dist <0..4>`, `--deadzone <0..50>`, `--split-pads`

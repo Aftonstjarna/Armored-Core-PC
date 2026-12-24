@@ -435,12 +435,12 @@ int PsxHd_SharpenActive(void) {
     return scale > 1 ? sharpen : 0;
 }
 
-void PsxHd_SetWide(int on) {
-    on = on != 0;
-    if (on != wide) {
+void PsxHd_SetWide(int mode) {
+    mode = (mode < 0 || mode > PSXHD_ASPECT_16_10) ? PSXHD_ASPECT_4_3 : mode;
+    if (mode != wide) {
         flush();
         release_all();
-        wide = on;
+        wide = mode;
         serial++;
     }
 }
@@ -450,7 +450,13 @@ int PsxHd_Wide(void) {
 }
 
 int PsxHd_Margin(int w) {
-    return wide ? (w + 3) / 6 : 0;
+    if (wide == PSXHD_ASPECT_16_9) {
+        return (w + 3) / 6;
+    }
+    if (wide == PSXHD_ASPECT_16_10) {
+        return (w + 5) / 10;
+    }
+    return 0;
 }
 
 void PsxHd_PillarboxFrame(void) {

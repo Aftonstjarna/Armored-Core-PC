@@ -411,9 +411,11 @@ static void pump_events(void) {
     }
 }
 
-static void compute_dst_rect(int w, int h, int is_wide, SDL_FRect *dst) {
+static void compute_dst_rect(int w, int h, int wide_mode, SDL_FRect *dst) {
     int rw = 0, rh = 0;
-    float target_ar = is_wide ? (16.0f / 9.0f) : (4.0f / 3.0f);
+    float target_ar = (wide_mode == PSXHD_ASPECT_16_9) ? (16.0f / 9.0f)
+                    : (wide_mode == PSXHD_ASPECT_16_10) ? (16.0f / 10.0f)
+                    : (4.0f / 3.0f);
 
     SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
     if (rw > 0 && rh > 0) {
@@ -473,7 +475,7 @@ static void apply_texture_scale_mode(SDL_Texture *tex, int scale_filter) {
 
 static void present_frame(void) {
     AcConfig *c = Host_Config();
-    int w = 0, h = 0, ok = 0, is_wide = 0;
+    int w = 0, h = 0, ok = 0, wide_mode = PSXHD_ASPECT_4_3;
 
     if (g_no_window) {
         if (PsxHd_Gpu()) {
@@ -525,8 +527,8 @@ static void present_frame(void) {
                 } else {
                     PsxHw_Copy(tex, sx, sy, sw, sh, g_gpu_pic);
                 }
-                is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
-                compute_dst_rect(sw, sh, is_wide, &dst);
+                wide_mode = (PsxHd_LastMargin() > 0) ? PsxHd_Wide() : PSXHD_ASPECT_4_3;
+                compute_dst_rect(sw, sh, wide_mode, &dst);
                 SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
                 SDL_RenderClear(g_renderer);
                 apply_texture_scale_mode(g_gpu_wrap, c->scale_filter);
@@ -557,14 +559,14 @@ static void present_frame(void) {
         if (ensure_frame_buf((size_t)w * (size_t)h) &&
             PsxGpu_ReadDisplayHd(g_frame_buf, &w, &h) && w > 0 && h > 0) {
             ok = 1;
-            is_wide = (PsxHd_Wide() && PsxHd_LastMargin() > 0);
+            wide_mode = (PsxHd_LastMargin() > 0) ? PsxHd_Wide() : PSXHD_ASPECT_4_3;
         }
     }
     if (!ok) {
         if (ensure_frame_buf(640u * 480u) &&
             PsxGpu_ReadDisplay(g_frame_buf, &w, &h) && w > 0 && h > 0) {
             ok = 1;
-            is_wide = 0;
+            wide_mode = PSXHD_ASPECT_4_3;
         }
     }
     if (ok) {
@@ -579,7 +581,7 @@ static void present_frame(void) {
             g_tex_w = w;
             g_tex_h = h;
         }
-        compute_dst_rect(w, h, is_wide, &dst);
+        compute_dst_rect(w, h, wide_mode, &dst);
         if (g_texture) {
             apply_texture_scale_mode(g_texture, c->scale_filter);
             Host_OverlayComposite(g_frame_buf, w, h);
@@ -976,9 +978,21 @@ int main(int argc, char **argv) {
                 return 1;
             }
         } else if (strcmp(argv[i], "--wide") == 0) {
-            cfg->wide = 1;
+            cfg->wide = PSXHD_ASPECT_16_9;
         } else if (strcmp(argv[i], "--no-wide") == 0) {
-            cfg->wide = 0;
+            cfg->wide = PSXHD_ASPECT_4_3;
+        } else if (strcmp(argv[i], "--aspect") == 0 && i + 1 < argc) {
+            const char *a = argv[++i];
+            if (strcmp(a, "4:3") == 0 || strcmp(a, "0") == 0) {
+                cfg->wide = PSXHD_ASPECT_4_3;
+            } else if (strcmp(a, "16:9") == 0 || strcmp(a, "1") == 0) {
+                cfg->wide = PSXHD_ASPECT_16_9;
+            } else if (strcmp(a, "16:10") == 0 || strcmp(a, "2") == 0) {
+                cfg->wide = PSXHD_ASPECT_16_10;
+            } else {
+                fprintf(stderr, "[host] invalid --aspect value (expected 4:3, 16:10, or 16:9): %s\n", a);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--pgxp") == 0) {
             cfg->pgxp = 1;
         } else if (strcmp(argv[i], "--no-pgxp") == 0) {
@@ -1061,7 +1075,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
