@@ -1,26 +1,171 @@
-name: Build Windows x86_64
+name: Build
 
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: "Optional existing GitHub release tag to upload the Windows archive to"
+      publish:
+        description: "Create a GitHub Release from main with Linux and Windows archives"
+        type: boolean
         required: false
-        default: ""
-  push:
-    branches: [main]
+        default: false
   pull_request:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: build-win64-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  windows-x86_64:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+      code: ${{ steps.changes.outputs.code }}
+      publish: ${{ steps.read.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: read
+        run: |
+          ver="$(grep -m1 'project(armored_core_pc VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')"
+          cargo_ver="$(grep -m1 '^version' installer/Cargo.toml | cut -d'"' -f2)"
+          if [ -z "$ver" ]; then
+            echo "::error::Could not parse version from CMakeLists.txt"
+            exit 1
+          fi
+          if [ "$ver" != "$cargo_ver" ]; then
+            echo "::error::Version mismatch: CMakeLists.txt=$ver installer/Cargo.toml=$cargo_ver"
+            exit 1
+          fi
+          tag="v${ver}"
+          publish=false
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "${{ inputs.publish }}" = true ]; then
+            publish=true
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases must be published from main"; exit 1; }
+            if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+              echo "::error::$tag already exists; bump version in CMakeLists.txt and installer/Cargo.toml"
+              exit 1
+            fi
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+      # Skip full builds when a pull request only touches Markdown docs.
+      - id: changes
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if [ -n "$files" ] && ! grep -qvE '\.md$' <<< "$files"; then code=false; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Linux x86_64
+    needs: version
+    if: needs.version.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/llvm.gpg
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang-22 lld-22 llvm-22 cmake ninja-build pkg-config python3 \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libdbus-1-dev libudev-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxext-dev libxfixes-dev \
+            libxi-dev libxrandr-dev libxss-dev libxtst-dev \
+            libdrm-dev libgbm-dev libgl-dev libegl-dev libvulkan-dev
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-cargo-${{ hashFiles('installer/Cargo.lock') }}
+          restore-keys: linux-cargo-
+
+      - name: Run embedded Rust installer tests
+        run: cargo test --manifest-path installer/Cargo.toml --locked
+
+      - name: Configure CMake (Linux x86_64)
+        run: |
+          cmake -S . -B build/linux64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-22 \
+            -DCMAKE_CXX_COMPILER=clang++-22 \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=/usr/bin/ld.lld-22 \
+            -DAC_FETCH_SDL3=ON
+
+      - name: Build ac1 and test suites
+        run: cmake --build build/linux64 -j"$(nproc)"
+
+      - name: Run Linux unit tests
+        run: |
+          ./build/linux64/gte_test
+          ./build/linux64/disc_fs_test
+          ./build/linux64/pacer_test
+          ./build/linux64/save_test
+          ./build/linux64/audio_vol_test
+
+      - name: Verify ELF dependencies and CLI startup
+        run: |
+          ldd build/linux64/ac1
+          ! ldd build/linux64/ac1 | grep -qi libSDL3
+          readelf -V build/linux64/ac1 | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
+          out="$(./build/linux64/ac1 --help 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "Usage:"
+          ! echo "$out" | grep -q "invalid PS1 arena layout"
+
+      - name: Package Linux archive
+        env:
+          VER: ${{ needs.version.outputs.version }}
+        run: |
+          PKG="ac1-v${VER}-linux-x86_64"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          mkdir -p "build/release/${PKG}"
+          cp build/linux64/ac1 "build/release/${PKG}/ac1"
+          llvm-strip-22 --strip-unneeded "build/release/${PKG}/ac1"
+          chmod +x "build/release/${PKG}/ac1"
+          cp README.md CHANGELOG.md LICENSE "build/release/${PKG}/"
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
+          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: |
+            build/release/${{ env.PKG_NAME }}.tar.gz
+            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows x86_64
+    needs: version
+    if: needs.version.outputs.code == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -57,6 +202,16 @@ jobs:
           "CARGO_HOME=$(Join-Path $env:USERPROFILE '.cargo')" | Out-File -FilePath $env:GITHUB_ENV -Append
           "RUSTUP_HOME=$(Join-Path $env:USERPROFILE '.rustup')" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-cargo-${{ hashFiles('installer/Cargo.lock') }}
+          restore-keys: windows-cargo-
 
       - name: Run embedded Rust installer tests
         env:
@@ -104,8 +259,9 @@ jobs:
           ! echo "$out" | grep -q "invalid PS1 arena layout"
 
       - name: Package Windows release archive
+        env:
+          VER: ${{ needs.version.outputs.version }}
         run: |
-          VER="$(grep -m1 'project(armored_core_pc VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')"
           PKG="ac1-v${VER}-windows-x86_64"
           rm -rf "build/release/${PKG}" "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
           mkdir -p "build/release/${PKG}"
@@ -123,13 +279,56 @@ jobs:
           path: |
             build/release/${{ env.PKG_NAME }}.zip
             build/release/${{ env.PKG_NAME }}.zip.sha256
+          retention-days: 14
+          if-no-files-found: error
 
-      - name: Attach archive to existing release (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
-        shell: pwsh
+  # Single required status check for main branch protection.
+  all-builds:
+    if: always()
+    needs: [version, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          VERSION: ${{ needs.version.result }}
+          CODE: ${{ needs.version.outputs.code }}
+          LINUX: ${{ needs.build-linux.result }}
+          WINDOWS: ${{ needs.build-windows.result }}
+        run: |
+          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS"
+          [ "$VERSION" = success ]
+          if [ "$CODE" = false ]; then
+            [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ]
+          else
+            [ "$LINUX" = success ] && [ "$WINDOWS" = success ]
+          fi
+
+  publish:
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag }}
-          PKG: ${{ env.PKG_NAME }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release upload "$env:TAG" "build/release/$env:PKG.zip" "build/release/$env:PKG.zip.sha256" --clobber
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { found=1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if grep -q '[^[:space:]]' release_notes.md; then
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file release_notes.md
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
