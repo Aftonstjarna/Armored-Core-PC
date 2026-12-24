@@ -8,6 +8,7 @@
 #include "host/cheats.h"
 #include "host/host.h"
 #include "host/overlay.h"
+#include "host/save.h"
 
 typedef struct {
     const char *id;
@@ -63,6 +64,7 @@ static uint64_t g_saved_struggler_mask;
 static uint8_t g_saved_struggler_tainted;
 static uint8_t g_mission_hp_clean;
 static int g_slot_mode = ACH_SLOT_NONE;
+static int g_run_id = 0;
 static int g_slot_port = 0;
 static char g_slot_letter = '\0';
 static char g_slot_label[16] = "None";
@@ -202,6 +204,7 @@ void Host_AchClearSlot(void) {
     memset(g_unlocked, 0, sizeof(g_unlocked));
     clear_per_save_state();
     g_slot_mode = ACH_SLOT_NONE;
+    g_run_id = 0;
     g_slot_port = 0;
     g_slot_letter = '\0';
     snprintf(g_slot_label, sizeof(g_slot_label), "None");
@@ -212,10 +215,64 @@ void Host_AchStartNewGame(void) {
     memset(g_unlocked, 0, sizeof(g_unlocked));
     clear_per_save_state();
     g_slot_mode = ACH_SLOT_UNSAVED;
+    g_run_id = 0;
     g_slot_port = 0;
     g_slot_letter = '\0';
     snprintf(g_slot_label, sizeof(g_slot_label), "New");
     merge_global_vs();
+}
+
+void Host_AchBindRun(int run_id) {
+    char path[1400];
+    if (run_id <= 0) {
+        return;
+    }
+    memset(g_unlocked, 0, sizeof(g_unlocked));
+    clear_per_save_state();
+    g_slot_mode = ACH_SLOT_BOUND;
+    g_run_id = run_id;
+    g_slot_port = 0;
+    g_slot_letter = '\0';
+    snprintf(g_slot_label, sizeof(g_slot_label), "Run %02d", run_id);
+    Host_SaveAchPath(run_id, path, sizeof(path));
+    load_ach_file(path, 0);
+    merge_global_vs();
+    printf("[ach] active playthrough: %s (%d/%d, %d%%)\n",
+           g_slot_label, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+    fflush(stdout);
+}
+
+void Host_AchSaveToRun(int run_id) {
+    if (run_id <= 0) {
+        return;
+    }
+    g_slot_mode = ACH_SLOT_BOUND;
+    g_run_id = run_id;
+    g_slot_port = 0;
+    g_slot_letter = '\0';
+    g_saved_struggler_mask = g_struggler_mask;
+    g_saved_struggler_tainted = g_struggler_tainted;
+    snprintf(g_slot_label, sizeof(g_slot_label), "Run %02d", run_id);
+    Host_AchSave();
+    printf("[ach] saved playthrough: %s (%d/%d, %d%%)\n",
+           g_slot_label, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+    fflush(stdout);
+}
+
+void Host_AchDetachRun(void) {
+    g_slot_mode = ACH_SLOT_UNSAVED;
+    g_run_id = 0;
+    g_slot_port = 0;
+    g_slot_letter = '\0';
+    snprintf(g_slot_label, sizeof(g_slot_label), "New");
+}
+
+int Host_AchGetBoundRun(int *run_id_out) {
+    if (g_slot_mode != ACH_SLOT_BOUND || g_run_id <= 0) {
+        return 0;
+    }
+    if (run_id_out) *run_id_out = g_run_id;
+    return 1;
 }
 
 void Host_AchBindSlot(int slot, char letter) {
@@ -226,6 +283,7 @@ void Host_AchBindSlot(int slot, char letter) {
     memset(g_unlocked, 0, sizeof(g_unlocked));
     clear_per_save_state();
     g_slot_mode = ACH_SLOT_BOUND;
+    g_run_id = 0;
     g_slot_port = slot;
     g_slot_letter = letter;
     snprintf(g_slot_label, sizeof(g_slot_label), "S%d-%c", slot + 1, letter);
@@ -242,6 +300,7 @@ void Host_AchSaveToSlot(int slot, char letter) {
         return;
     }
     g_slot_mode = ACH_SLOT_BOUND;
+    g_run_id = 0;
     g_slot_port = slot;
     g_slot_letter = letter;
     g_saved_struggler_mask = g_struggler_mask;
@@ -316,8 +375,16 @@ void Host_AchLoad(void) {
 }
 
 void Host_AchSave(void) {
-    char path[1200];
-    if (g_slot_mode != ACH_SLOT_BOUND || !valid_slot_id(g_slot_port, g_slot_letter)) {
+    char path[1400];
+    if (g_slot_mode != ACH_SLOT_BOUND) {
+        return;
+    }
+    if (g_run_id > 0) {
+        Host_SaveAchPath(g_run_id, path, sizeof(path));
+        save_ach_file(path, 0);
+        return;
+    }
+    if (!valid_slot_id(g_slot_port, g_slot_letter)) {
         return;
     }
     ach_slot_path(g_slot_port, g_slot_letter, path, sizeof(path));

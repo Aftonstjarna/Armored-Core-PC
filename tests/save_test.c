@@ -1,0 +1,259 @@
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utime.h>
+
+#include "host/achievements.h"
+#include "host/card.h"
+#include "host/save.h"
+
+/* Stubs for host audio/cheat/overlay hooks referenced by host/achievements.c */
+void Host_AudioPlayChime(void) {}
+int Host_CheatsUsedSession(void) { return 0; }
+void Host_OverlayToast(const char *title, const char *desc) {
+    (void)title;
+    (void)desc;
+}
+
+static int g_fails;
+
+static void check(int cond, const char *msg) {
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        g_fails++;
+    }
+}
+
+static void wr_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void wr_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static void build_test_save(uint8_t *buf, const char *name, int16_t sorties, int32_t credits, uint8_t tag) {
+    uint32_t sum = 0;
+    size_t i;
+
+    memset(buf, 0, AC_SAVE_PAYLOAD_SIZE);
+    buf[0] = 'S';
+    buf[1] = 'C';
+    buf[2] = 0x11;
+    buf[3] = 1;
+
+    memset(buf + 0x204, '>', 0x24);
+    memcpy(buf + 0x204, name, strlen(name));
+    wr_le16(buf + 0x228, (uint16_t)sorties);
+    wr_le32(buf + 0x22C, (uint32_t)credits);
+
+    buf[0x230] = tag;
+    buf[0x240] = tag;
+    for (i = 0; i < 0xBE4; i++) {
+        sum += buf[0x230 + i];
+    }
+    wr_le32(buf + 0x200, sum);
+}
+
+static void set_mtime(const char *path, time_t t) {
+    struct utimbuf ut;
+    ut.actime = t;
+    ut.modtime = t;
+    utime(path, &ut);
+}
+
+static int dir_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void rm_tree_cmd(const char *dir) {
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    (void)system(cmd);
+}
+
+static void test_multislot_and_delete(const char *base_dir) {
+    uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE], rbuf[AC_SAVE_PAYLOAD_SIZE];
+    AcSaveSlotMeta meta;
+    char path[512];
+    int run1, run2;
+
+    Host_SaveRefresh();
+    check(Host_SaveRunCount() == 0, "fresh dir has 0 runs");
+
+    run1 = Host_SaveAllocRun();
+    run2 = Host_SaveAllocRun();
+    check(run1 == 1 && run2 == 2, "allocated runs 1 and 2");
+
+    /* Write AUTO (0) and manual slots 1, 50, 99 on run1 */
+    build_test_save(wbuf, "AUTO-AC", 5, 12000, 0xA0);
+    check(Host_SaveWriteSlot(run1, 0, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run1 AUTO");
+    snprintf(path, sizeof(path), "%s/playthroughs/run_001/auto.sav", base_dir);
+    set_mtime(path, 1700000400);
+
+    build_test_save(wbuf, "MANUAL-01", 1, 5000, 0x01);
+    check(Host_SaveWriteSlot(run1, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run1 slot 1");
+    snprintf(path, sizeof(path), "%s/playthroughs/run_001/slot_01.sav", base_dir);
+    set_mtime(path, 1700000100);
+
+    build_test_save(wbuf, "MANUAL-50", 12, 85000, 0x50);
+    check(Host_SaveWriteSlot(run1, 50, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run1 slot 50");
+    snprintf(path, sizeof(path), "%s/playthroughs/run_001/slot_50.sav", base_dir);
+    set_mtime(path, 1700000300);
+
+    build_test_save(wbuf, "MANUAL-99", 25, 250000, 0x99);
+    check(Host_SaveWriteSlot(run1, 99, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run1 slot 99");
+    snprintf(path, sizeof(path), "%s/playthroughs/run_001/slot_99.sav", base_dir);
+    set_mtime(path, 1700000200);
+
+    /* Write single slot on run2 */
+    build_test_save(wbuf, "RUN2-ONLY", 3, 9000, 0x22);
+    check(Host_SaveWriteSlot(run2, 7, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run2 slot 7");
+
+    Host_SaveRefresh();
+    check(Host_SaveRunCount() == 2, "refresh finds 2 runs");
+    check(Host_SaveRunIdAt(0) == 1 && Host_SaveRunIdAt(1) == 2, "runs sorted ascending");
+
+    /* Check metadata & exact byte round-trip */
+    check(Host_SaveGetSlotMeta(run1, 0, &meta) && meta.occupied && meta.sorties == 5 && meta.credits == 12000,
+          "run1 AUTO metadata matches");
+    check(!Host_SaveGetSlotMeta(run1, 2, &meta) && !meta.occupied, "run1 slot 2 is empty");
+    check(Host_SaveGetSlotMeta(run1, 99, &meta) && meta.occupied && meta.sorties == 25 && meta.credits == 250000,
+          "run1 slot 99 metadata matches");
+    check(Host_SaveReadSlot(run1, 50, rbuf, AC_SAVE_PAYLOAD_SIZE) && rbuf[0x230] == 0x50,
+          "run1 slot 50 bytes match");
+
+    /* Best row selection: Load picks newest overall (AUTO=0), Save picks newest manual (50) */
+    check(Host_SaveBestLoadRow(run1) == 0, "best load row is newest (AUTO)");
+    check(Host_SaveBestSaveRow(run1) == 50, "best save row is newest manual (50)");
+
+    /* Overwriting AUTO must leave manual slots intact */
+    build_test_save(wbuf, "AUTO-NEW", 6, 15000, 0xA1);
+    check(Host_SaveWriteSlot(run1, 0, wbuf, AC_SAVE_PAYLOAD_SIZE), "overwrite run1 AUTO");
+    check(Host_SaveReadSlot(run1, 1, rbuf, AC_SAVE_PAYLOAD_SIZE) && rbuf[0x230] == 0x01,
+          "manual slot 1 untouched after AUTO write");
+    check(Host_SaveReadSlot(run1, 99, rbuf, AC_SAVE_PAYLOAD_SIZE) && rbuf[0x230] == 0x99,
+          "manual slot 99 untouched after AUTO write");
+
+    /* Deleting individual slots preserves others */
+    check(Host_SaveDeleteSlot(run1, 50), "delete run1 slot 50");
+    check(!Host_SaveGetSlotMeta(run1, 50, &meta), "run1 slot 50 now empty");
+    check(Host_SaveGetSlotMeta(run1, 99, &meta) && meta.occupied, "run1 slot 99 still present");
+    check(Host_SaveDeleteSlot(run1, 0), "delete run1 AUTO");
+    check(!Host_SaveGetSlotMeta(run1, 0, &meta), "run1 AUTO now empty");
+
+    /* Deleting the last remaining slot on run2 removes its directory */
+    Host_SaveSetActiveRun(run2);
+    check(Host_SaveDeleteSlot(run2, 7), "delete run2 last slot");
+    snprintf(path, sizeof(path), "%s/playthroughs/run_002", base_dir);
+    check(!dir_exists(path), "empty run_002 directory removed");
+    check(Host_SaveActiveRunId() == -1, "deleting active run detaches active run id");
+
+    Host_SaveRefresh();
+    check(Host_SaveRunCount() == 1, "only 1 run remains after cleanup");
+}
+
+static void test_achievement_isolation(void) {
+    int run_a = 1;
+    int run_b = Host_SaveAllocRun();
+    uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE];
+    int unlocked = 0;
+
+    build_test_save(wbuf, "RUN-B", 1, 1000, 0xB1);
+    check(Host_SaveWriteSlot(run_b, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_b slot 1");
+
+    Host_AchBindRun(run_a);
+    Host_AchUnlock(0);
+    Host_AchSetHumanPlusDisabled(1);
+    Host_AchSaveToRun(run_a);
+
+    Host_AchBindRun(run_b);
+    Host_AchInfo(0, NULL, NULL, &unlocked);
+    check(unlocked == 0, "run_b does not inherit run_a achievements");
+    check(Host_AchHumanPlusDisabled() == 0, "run_b does not inherit run_a H+ disabled flag");
+
+    Host_AchBindRun(run_a);
+    Host_AchInfo(0, NULL, NULL, &unlocked);
+    check(unlocked == 1, "run_a retains its unlocked achievement");
+    check(Host_AchHumanPlusDisabled() == 1, "run_a retains its H+ disabled flag");
+
+    Host_SaveRefresh();
+}
+
+static void test_legacy_migration_no_reimport(const char *base_dir) {
+    uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE];
+    char slot_dir[512], ach_dir[512], path[600];
+    FILE *fp;
+    int before, migrated_run, unlocked = 0;
+    AcSaveSlotMeta meta;
+
+    snprintf(slot_dir, sizeof(slot_dir), "%s/slot1", base_dir);
+    snprintf(ach_dir, sizeof(ach_dir), "%s/achievements", base_dir);
+    SDL_CreateDirectory(slot_dir);
+    SDL_CreateDirectory(ach_dir);
+
+    build_test_save(wbuf, "LEGACY-A", 42, 77777, 0x77);
+    snprintf(path, sizeof(path), "%s/BASCUS-94182A", slot_dir);
+    fp = fopen(path, "wb");
+    check(fp != NULL, "create legacy save file");
+    if (fp) {
+        fwrite(wbuf, 1, sizeof(wbuf), fp);
+        fclose(fp);
+    }
+
+    snprintf(path, sizeof(path), "%s/slot1_BASCUS-94182A.txt", ach_dir);
+    fp = fopen(path, "w");
+    check(fp != NULL, "create legacy ach file");
+    if (fp) {
+        fprintf(fp, "raven_certified=1\nopt_disable_hp=1\n");
+        fclose(fp);
+    }
+
+    before = Host_SaveRunCount();
+    Host_SaveRefresh();
+    check(Host_SaveRunCount() == before + 1, "legacy slot1 migrated into a new playthrough");
+
+    migrated_run = Host_SaveRunIdAt(Host_SaveRunCount() - 1);
+    check(Host_SaveGetSlotMeta(migrated_run, 1, &meta) && meta.occupied && meta.sorties == 42,
+          "migrated legacy save metadata matches");
+
+    Host_AchBindRun(migrated_run);
+    Host_AchInfo(0, NULL, NULL, &unlocked);
+    check(unlocked == 1 && Host_AchHumanPlusDisabled() == 1,
+          "migrated legacy achievement and H+ flag preserved");
+
+    /* Deleting migrated save must NOT cause it to re-import on refresh */
+    check(Host_SaveDeleteSlot(migrated_run, 1), "delete migrated save");
+    Host_SaveRefresh();
+    check(Host_SaveRunCount() == before, "deleted migrated save is not re-imported");
+}
+
+int main(void) {
+    char tmp_dir[256];
+    snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/ac1_save_test_%d", (int)getpid());
+    rm_tree_cmd(tmp_dir);
+    SDL_CreateDirectory(tmp_dir);
+
+    Host_CardSetDir(tmp_dir);
+    test_multislot_and_delete(tmp_dir);
+    test_achievement_isolation();
+    test_legacy_migration_no_reimport(tmp_dir);
+
+    rm_tree_cmd(tmp_dir);
+
+    if (g_fails != 0) {
+        fprintf(stderr, "save_test: %d failure(s)\n", g_fails);
+        return 1;
+    }
+    printf("save_test: PASS\n");
+    return 0;
+}

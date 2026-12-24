@@ -119,6 +119,7 @@ add_library(ac_host STATIC
     host/music.c
     host/overlay.c
     host/pacer.c
+    host/save.c
     host/shot.c
     host/sio_lan.c
 )
@@ -316,3 +317,10 @@ target_compile_options(audio_vol_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(audio_vol_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
 target_link_libraries(audio_vol_test PRIVATE ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} m)
 target_link_options(audio_vol_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless playthrough-paged multislot save and migration test suite.
+add_executable(save_test tests/save_test.c host/save.c host/card.c host/achievements.c)
+target_compile_options(save_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(save_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(save_test PRIVATE ${AC_SDL3_TARGET} m)
+target_link_options(save_test PRIVATE ${AC_LOW_LINK_FLAGS})

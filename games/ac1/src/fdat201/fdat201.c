@@ -11,6 +11,7 @@
 #include "host/host.h"
 #include "host/music.h"
 #include "host/overlay.h"
+#include "host/save.h"
 #include "host/sio_lan.h"
 
 static void ac1_eval_nest_achievements(int in_nest) {
@@ -2745,11 +2746,494 @@ void func_80052F68(Obj80052334 *arg0) {
     arg0->unk74 = func_80053008;
 }
 
+#ifdef AC_NATIVE
+static void ac1_save_pack_buffer(u8 *buf, int slot_idx);
+static int ac1_save_unpack_buffer(const u8 *buf, int run_id);
+
+static u8 s_sav_is_save;
+static int s_sav_page;
+static int s_sav_page_count;
+static int s_sav_page_run_id;
+static int s_sav_scroll;
+static s8 s_sav_cur;
+static u8 s_sav_action; /* 0=none, 1=save, 2=load, 3=delete */
+static AcSaveSlotMeta s_sav_meta[AC_SAVE_ROWS_PER_PAGE];
+
+static char s_sav_page_buf[24];
+static char s_sav_no_buf[5][8];
+static u8 s_sav_title_buf[5][0x24];
+static char s_sav_sortie_buf[5][12];
+static char s_sav_cred_buf[5][16];
+static Obj8004DEB0 *s_sav_up_arrow;
+static Obj8004DEB0 *s_sav_dn_arrow;
+
+static void ac1_sav_exit_after_msg(Obj8004DEB0 *arg0) {
+    Menu531B8 *m = (Menu531B8 *)((u8 *)arg0 + 0x7C);
+    if (m->unk0->unk70 == (void (*)())func_800A2D0C) {
+        if (m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+            m->unk8->unk1 = 1;
+        }
+        arg0->unk74 = (void (*)())func_80053878;
+    } else if (arg0->unk80 != NULL) {
+        arg0->unk74 = func_80055C2C;
+    } else {
+        arg0->unk74 = (void (*)())func_800537E0;
+    }
+}
+
+static void ac1_sav_update_arrows(void) {
+    if (s_sav_up_arrow) {
+        s_sav_up_arrow->unk2 = (s_sav_scroll > 0) ? 1 : 0;
+    }
+    if (s_sav_dn_arrow) {
+        s_sav_dn_arrow->unk2 = (s_sav_scroll + 5 < AC_SAVE_ROWS_PER_PAGE) ? 1 : 0;
+    }
+}
+
+static void ac1_sav_hide_arrows(void) {
+    if (s_sav_up_arrow) s_sav_up_arrow->unk2 = 0;
+    if (s_sav_dn_arrow) s_sav_dn_arrow->unk2 = 0;
+}
+
+static void ac1_sav_load_page(void) {
+    int i;
+    int run_count = Host_SaveRunCount();
+
+    if (s_sav_page < 0) s_sav_page = 0;
+    if (s_sav_page >= s_sav_page_count) s_sav_page = s_sav_page_count - 1;
+
+    if (s_sav_page >= 0 && s_sav_page < run_count) {
+        s_sav_page_run_id = Host_SaveRunIdAt(s_sav_page);
+    } else {
+        s_sav_page_run_id = 0;
+    }
+
+    for (i = 0; i < AC_SAVE_ROWS_PER_PAGE; i++) {
+        if (s_sav_page_run_id > 0) {
+            Host_SaveGetSlotMeta(s_sav_page_run_id, i, &s_sav_meta[i]);
+        } else {
+            memset(&s_sav_meta[i], 0, sizeof(s_sav_meta[i]));
+        }
+    }
+}
+
+static void ac1_sav_select_row(int row) {
+    if (row < 0) row = 0;
+    if (row >= AC_SAVE_ROWS_PER_PAGE) row = AC_SAVE_ROWS_PER_PAGE - 1;
+    if (row < s_sav_scroll) {
+        s_sav_scroll = row;
+    } else if (row >= s_sav_scroll + 5) {
+        s_sav_scroll = row - 4;
+    }
+    if (s_sav_scroll < 0) s_sav_scroll = 0;
+    if (s_sav_scroll > AC_SAVE_ROWS_PER_PAGE - 5) s_sav_scroll = AC_SAVE_ROWS_PER_PAGE - 5;
+    s_sav_cur = (s8)(row - s_sav_scroll);
+}
+
+static void ac1_sav_redraw_header(void) {
+    int run_count = Host_SaveRunCount();
+    func_800506EC(4);
+    func_8005D80C(2, (u8 *)(s_sav_is_save ? "SAVE" : "LOAD"), 0x10, 8, 4, 4);
+    if (s_sav_page_run_id > 0) {
+        snprintf(s_sav_page_buf, sizeof(s_sav_page_buf), "RUN %02d/%02d",
+                 s_sav_page + 1, run_count > 0 ? run_count : 1);
+    } else {
+        snprintf(s_sav_page_buf, sizeof(s_sav_page_buf), "NEW RUN");
+    }
+    func_8005D80C(2, (u8 *)s_sav_page_buf, 0x10,
+                  (s16)(0x118 - (s32)strlen(s_sav_page_buf) * 8), 4, 4);
+}
+
+static void ac1_sav_redraw_rows(void) {
+    int i;
+    func_800506EC(8);
+    func_80051C44(&s_sav_cur, 'L');
+    func_80051C44(&s_sav_cur, 'R');
+    for (i = 0; i < 5; i++) {
+        int row = s_sav_scroll + i;
+        s16 y_bar = (s16)(i * 0x18);
+        s16 y_txt = (s16)(y_bar + 4);
+        Obj8004DEB0 *obj;
+
+        func_8005D754(3, D_800B6F28, 0, y_bar, 8);
+        func_8005D754(3, D_800B6F34, 0xF8, y_bar, 8);
+
+        if (row == AC_SAVE_SLOT_AUTO) {
+            snprintf(s_sav_no_buf[i], sizeof(s_sav_no_buf[i]), "AUTO");
+            obj = func_8005D80C(2, (u8 *)s_sav_no_buf[i], 0x10, 4, y_txt, 8);
+            if (s_sav_is_save || !s_sav_meta[row].occupied) {
+                obj->unk16 = 0x10;
+            }
+        } else {
+            snprintf(s_sav_no_buf[i], sizeof(s_sav_no_buf[i]), "%02d", row);
+            obj = func_8005D80C(2, (u8 *)s_sav_no_buf[i], 0x10, 8, y_txt, 8);
+            if (!s_sav_is_save && !s_sav_meta[row].occupied) {
+                obj->unk16 = 0x10;
+            }
+        }
+
+        if (s_sav_meta[row].occupied) {
+            memcpy(s_sav_title_buf[i], s_sav_meta[row].title, 0x24);
+            s_sav_title_buf[i][0x23] = '>';
+            func_8005CB94(s_sav_title_buf[i], 0x28, y_txt, 8)->unk14 = 2;
+
+            func_800519A4((u8 *)s_sav_sortie_buf[i], s_sav_meta[row].sorties);
+            func_8005D80C(2, (u8 *)s_sav_sortie_buf[i], 0x10, 0xB0, y_txt, 8);
+
+            func_80051A74((u8 *)s_sav_cred_buf[i], s_sav_meta[row].credits);
+            func_8005D80C(2, (u8 *)s_sav_cred_buf[i], 0x10, 0xD8, y_txt, 8);
+        } else {
+            obj = func_8005D80C(2, (u8 *)"EMPTY", 0x10, 0x28, y_txt, 8);
+            obj->unk16 = 0x10;
+        }
+    }
+    ac1_sav_update_arrows();
+}
+
+static void ac1_sav_close_ui(Obj8004DEB0 *arg0) {
+    (void)arg0;
+    if (s_sav_up_arrow) {
+        s_sav_up_arrow->unk1 = 1;
+        s_sav_up_arrow = NULL;
+    }
+    if (s_sav_dn_arrow) {
+        s_sav_dn_arrow->unk1 = 1;
+        s_sav_dn_arrow = NULL;
+    }
+    func_800506EC(4);
+    func_800506EC(6);
+    func_800506EC(8);
+    func_800506EC(14);
+    func_8005015C(3)->unk1 = 1;
+    func_8005015C(5)->unk1 = 1;
+    func_8005015C(7)->unk1 = 1;
+    func_8005015C(13)->unk1 = 1;
+    func_8005C2D0(0x08, 0x28, 0x120, 0x18, 3);
+    func_8005C2D0(0x08, 0x40, 0x120, 0x18, 5);
+    func_8005C2D0(0x08, 0x58, 0x120, 0x78, 7);
+    func_8005C2D0(0x08, 0xD2, 0x120, 0x18, 13);
+}
+
+static void ac1_sav_draw(Obj8004DEB0 *arg0);
+static void ac1_sav_input(Obj8004DEB0 *arg0);
+static void ac1_sav_confirm(Obj8004DEB0 *arg0);
+static void ac1_sav_exec_save(Obj8004DEB0 *arg0);
+static void ac1_sav_exec_load(Obj8004DEB0 *arg0);
+
+static void ac1_sav_draw(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
+        func_8005D80C(2, (u8 *)"NO.    AC NAME   SORTIES  CREDITS", 0x10, 8, 4, 6);
+        func_8005D80C(2, (u8 *)"L1/R1:RUN  SQUARE:DELETE", 0x10, 8, 4, 14);
+        s_sav_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x128, 0x58);
+        s_sav_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x128, 0xBC);
+        ac1_sav_redraw_header();
+        ac1_sav_redraw_rows();
+        arg0->unk74 = ac1_sav_input;
+    }
+}
+
+static void ac1_sav_input(Obj8004DEB0 *arg0) {
+    int row = s_sav_scroll + s_sav_cur;
+
+    if (D_801A2550_pad.press & 0x1000) {
+        ac1_sys_latch_dpad(0x1000u);
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        if (row > 0) {
+            int old_scroll = s_sav_scroll;
+            ac1_sav_select_row(row - 1);
+            if (s_sav_scroll != old_scroll) {
+                ac1_sav_redraw_rows();
+            }
+        }
+        return;
+    }
+    if (D_801A2550_pad.press & 0x4000) {
+        ac1_sys_latch_dpad(0x4000u);
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        if (row < AC_SAVE_ROWS_PER_PAGE - 1) {
+            int old_scroll = s_sav_scroll;
+            ac1_sav_select_row(row + 1);
+            if (s_sav_scroll != old_scroll) {
+                ac1_sav_redraw_rows();
+            }
+        }
+        return;
+    }
+    if (D_801A2550_pad.press & 0x01) {
+        ac1_sys_latch_dpad(0x01u);
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        ac1_sav_select_row(row - 10);
+        ac1_sav_redraw_rows();
+        return;
+    }
+    if (D_801A2550_pad.press & 0x02) {
+        ac1_sys_latch_dpad(0x02u);
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        ac1_sav_select_row(row + 10);
+        ac1_sav_redraw_rows();
+        return;
+    }
+    if ((D_801A2550_pad.press & 0x8000) || (D_801A2550_pad.press & 0x04)) {
+        if (D_801A2550_pad.press & 0x8000) {
+            ac1_sys_latch_dpad(0x8000u);
+        } else {
+            D_801A2550 |= 0x04;
+        }
+        if (s_sav_page_count > 1) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_sav_page = (s_sav_page + s_sav_page_count - 1) % s_sav_page_count;
+            ac1_sav_load_page();
+            s_sav_scroll = 0;
+            ac1_sav_select_row(s_sav_page_run_id > 0
+                ? (s_sav_is_save ? Host_SaveBestSaveRow(s_sav_page_run_id) : Host_SaveBestLoadRow(s_sav_page_run_id))
+                : 1);
+            ac1_sav_redraw_header();
+            ac1_sav_redraw_rows();
+        }
+        return;
+    }
+    if ((D_801A2550_pad.press & 0x2000) || (D_801A2550_pad.press & 0x08)) {
+        if (D_801A2550_pad.press & 0x2000) {
+            ac1_sys_latch_dpad(0x2000u);
+        } else {
+            D_801A2550 |= 0x08;
+        }
+        if (s_sav_page_count > 1) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_sav_page = (s_sav_page + 1) % s_sav_page_count;
+            ac1_sav_load_page();
+            s_sav_scroll = 0;
+            ac1_sav_select_row(s_sav_page_run_id > 0
+                ? (s_sav_is_save ? Host_SaveBestSaveRow(s_sav_page_run_id) : Host_SaveBestLoadRow(s_sav_page_run_id))
+                : 1);
+            ac1_sav_redraw_header();
+            ac1_sav_redraw_rows();
+        }
+        return;
+    }
+    if (D_801A2550_pad.press & 0x80) {
+        D_801A2550 |= 0x80;
+        if (s_sav_page_run_id > 0 && s_sav_meta[row].occupied) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            ac1_sav_hide_arrows();
+            s_sav_action = 3;
+            func_8005D8D4((u8 *)"~^8Delete this ;save data?>", &arg0->unkA3, 0xA, 1);
+            arg0->unk74 = ac1_sav_confirm;
+        } else {
+            SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        }
+        return;
+    }
+    if (D_801A2550_pad.press & 0x40) {
+        D_801A2550 |= 0x40;
+        if (s_sav_is_save) {
+            if (row == AC_SAVE_SLOT_AUTO) {
+                SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+                return;
+            }
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            ac1_sav_hide_arrows();
+            s_sav_action = 1;
+            if (s_sav_meta[row].occupied) {
+                func_8005D8D4((u8 *)"~^8Do you want to ;overwrite?>", &arg0->unkA3, 0xA, 1);
+            } else {
+                func_8005D8D4((u8 *)"~^8Do you want to ;create new data?>", &arg0->unkA3, 0xA, 0);
+            }
+            arg0->unk74 = ac1_sav_confirm;
+        } else {
+            if (!s_sav_meta[row].occupied) {
+                SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+                return;
+            }
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            ac1_sav_hide_arrows();
+            s_sav_action = 2;
+            func_8005D8D4(D_8004B190, &arg0->unkA3, 0xA, 0);
+            arg0->unk74 = ac1_sav_confirm;
+        }
+        return;
+    }
+    if (D_801A2550_pad.press & 0x20) {
+        D_801A2550 |= 0x20;
+        SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        ac1_sav_close_ui(arg0);
+        ac1_sav_exit_after_msg(arg0);
+        return;
+    }
+}
+
+static void ac1_sav_confirm(Obj8004DEB0 *arg0) {
+    int row = s_sav_scroll + s_sav_cur;
+    if (arg0->unkA3 == 2) {
+        return;
+    }
+    if (arg0->unkA3 == 1) {
+        s_sav_action = 0;
+        ac1_sav_update_arrows();
+        arg0->unk74 = ac1_sav_input;
+        return;
+    }
+    if (s_sav_action == 3) {
+        int was_active = (Host_SaveActiveRunId() == s_sav_page_run_id);
+        s_sav_action = 0;
+        Host_SaveDeleteSlot(s_sav_page_run_id, row);
+        if (was_active && Host_SaveActiveRunId() < 0) {
+            Host_AchDetachRun();
+        }
+        Host_SaveRefresh();
+        if (!s_sav_is_save && Host_SaveRunCount() == 0) {
+            ac1_sav_close_ui(arg0);
+            ac1_sav_exit_after_msg(arg0);
+            return;
+        }
+        s_sav_page_count = Host_SaveRunCount() + (s_sav_is_save ? 1 : 0);
+        if (s_sav_page >= s_sav_page_count) {
+            s_sav_page = s_sav_page_count - 1;
+        }
+        ac1_sav_load_page();
+        ac1_sav_redraw_header();
+        ac1_sav_redraw_rows();
+        arg0->unk74 = ac1_sav_input;
+        return;
+    }
+    if (s_sav_action == 1) {
+        s_sav_action = 0;
+        ac1_sav_close_ui(arg0);
+        arg0->unk74 = ac1_sav_exec_save;
+        return;
+    }
+    if (s_sav_action == 2) {
+        s_sav_action = 0;
+        ac1_sav_close_ui(arg0);
+        arg0->unk74 = ac1_sav_exec_load;
+        return;
+    }
+    arg0->unk74 = ac1_sav_input;
+}
+
+static void ac1_sav_exec_save(Obj8004DEB0 *arg0) {
+    static u8 buf[AC_SAVE_PAYLOAD_SIZE];
+    int row = s_sav_scroll + s_sav_cur;
+    int run_id;
+
+    if (func_80050078(func_8005C2D0) != &D_801BC4F8) {
+        return;
+    }
+    run_id = (s_sav_page_run_id > 0) ? s_sav_page_run_id : Host_SaveAllocRun();
+    ac1_save_pack_buffer(buf, row);
+    if (run_id > 0 && Host_SaveWriteSlot(run_id, row, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        if (D_80039C5E == 0) {
+            Host_SaveSetActiveRun(run_id);
+            Host_AchSaveToRun(run_id);
+        }
+        if (arg0->unk7C->unk70 == (void (*)())func_8004FDF4) {
+            func_8005DED8(arg0, func_8005552C, D_8004B208, 0xC);
+        } else {
+            func_8005DED8(arg0, (void (*)())func_800537E0, D_8004B208, 0xC);
+        }
+    } else {
+        func_8005E23C(arg0, ac1_sav_exit_after_msg, D_8004B21C, 0xC);
+    }
+    arg0->unk74 = func_800507FC;
+}
+
+static void ac1_sav_exec_load(Obj8004DEB0 *arg0) {
+    static u8 buf[AC_SAVE_PAYLOAD_SIZE];
+    int row = s_sav_scroll + s_sav_cur;
+    Menu531B8 *m = (Menu531B8 *)((u8 *)arg0 + 0x7C);
+
+    if (func_80050078(func_8005C2D0) != &D_801BC4F8) {
+        return;
+    }
+    if (s_sav_page_run_id > 0 &&
+        Host_SaveReadSlot(s_sav_page_run_id, row, buf, AC_SAVE_PAYLOAD_SIZE) &&
+        ac1_save_unpack_buffer(buf, s_sav_page_run_id)) {
+        u8 cad = D_80039CAD;
+        u8 cab = D_80039CAB;
+        *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
+        func_80083A58();
+        func_80074A18();
+        if (m->unk0->unk70 != (void (*)())func_800A2D0C) {
+            D_80039CAB = 0;
+            D_80039CAD = 0;
+            func_8005EB80(1);
+            func_80073718();
+            func_80073B7C();
+            D_80039CAD = cad;
+            D_80039CAB = cab;
+        } else {
+            func_8005EB80(1);
+            func_80073B7C();
+        }
+        while ((s16)func_800517C8() != 0) {
+        }
+        if ((D_80031A5E != 0xFF && D_80031A5E >= 0x1F) ||
+            (D_80031A5F != 0xFF && D_80031A5F >= 0x1F)) {
+            MoveImage(D_800B6FCC, 0x300, 0x1C0);
+            MoveImage(D_800B6FD4, 0, 0x1ED);
+            MoveImage(D_800B6FD4, 0, 0x1EE);
+            DrawSync(0);
+        }
+        if (arg0->unk80 == NULL) {
+            func_8005DED8(arg0, (void (*)())func_800537E0, D_8004B258, 0xC);
+        } else {
+            func_8005DED8(arg0, func_8005552C, D_8004B258, 0xC);
+        }
+    } else {
+        func_8005E23C(arg0, ac1_sav_exit_after_msg, D_8004B26C, 0xC);
+    }
+    arg0->unk74 = func_800507FC;
+}
+#endif
+
 void func_80053008(Obj80052334 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        Obj8004DEB0 *self = (Obj8004DEB0 *)arg0;
+        if (self->unkAA == 'E') {
+            self->unkA4 = 0;
+            arg0->unk74 = func_80055CE0;
+            return;
+        }
+        Host_SaveRefresh();
+        s_sav_is_save = (((u8 *)self)[0xA5] == 'S') ? 1 : 0;
+        if (!s_sav_is_save && Host_SaveRunCount() == 0) {
+            func_8005DED8((Obj8004DEB0 *)arg0, ac1_sav_exit_after_msg, D_8004B120, 0xC);
+            arg0->unk74 = func_800507FC;
+            return;
+        }
+        s_sav_action = 0;
+        s_sav_scroll = 0;
+        s_sav_cur = 0;
+        if (s_sav_is_save) {
+            int run_count = Host_SaveRunCount();
+            int active_page = Host_SaveFindRunPage(Host_SaveActiveRunId());
+            s_sav_page_count = run_count + 1;
+            if (active_page >= 0) {
+                s_sav_page = active_page;
+            } else {
+                s_sav_page = run_count; /* virtual NEW RUN page */
+            }
+        } else {
+            int active_page = Host_SaveFindRunPage(Host_SaveActiveRunId());
+            s_sav_page_count = Host_SaveRunCount();
+            s_sav_page = (active_page >= 0) ? active_page : 0;
+        }
+        ac1_sav_load_page();
+        ac1_sav_select_row(s_sav_page_run_id > 0
+            ? (s_sav_is_save ? Host_SaveBestSaveRow(s_sav_page_run_id) : Host_SaveBestLoadRow(s_sav_page_run_id))
+            : 1);
+        func_8005BA2C(0x08, 0x28, 0x120, 0x18, 3, 1, 0);
+        func_8005BA2C(0x08, 0x40, 0x120, 0x18, 5, 1, 0);
+        func_8005BA2C(0x08, 0x58, 0x120, 0x78, 7, 0, 0);
+        func_8005BA2C(0x08, 0xD2, 0x120, 0x18, 13, 1, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        arg0->unk74 = ac1_sav_draw;
+#else
         func_8005BA2C(0x60, 0x60, 0x80, 0x30, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = func_800530A0;
+#endif
     }
 }
 
@@ -3114,9 +3598,13 @@ void func_800541F0(Obj8004DEB0 *arg0) {
 
 void func_80054258(Obj80052334 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        ac1_sav_exit_after_msg((Obj8004DEB0 *)arg0);
+#else
         func_8005BA2C(0x60, 0x60, 0x80, 0x30, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = func_800530A0;
+#endif
     }
 }
 
@@ -3289,9 +3777,13 @@ void func_8005489C(Obj80053C98 *arg0) {
 
 void func_800549D0(Obj80052334 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        ac1_sav_exit_after_msg((Obj8004DEB0 *)arg0);
+#else
         func_8005BA2C(0x60, 0x60, 0x80, 0x30, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = func_800530A0;
+#endif
     }
 }
 
@@ -9615,24 +10107,16 @@ fail:
 }
 
 #ifdef AC_NATIVE
-static void ac1_autosave_now(const char *reason) {
-    static u8 buf[0xE80];
-    char name[32];
-    int slot = 0;
-    char letter = 0;
+static void ac1_save_pack_buffer(u8 *buf, int slot_idx) {
     s32 *d, *q;
     u16 w;
     u32 count;
     s16 k;
+    int icon_idx = (slot_idx > 0) ? ((slot_idx - 1) % 15) : 0;
+    u8 letter = (u8)('A' + icon_idx);
     u8 l;
 
-    if (!Host_Config()->autosave || D_80039C5E != 0) {
-        return;
-    }
-    if (!Host_AchGetBoundSlot(&slot, &letter)) {
-        return;
-    }
-    memset(buf, 0, sizeof(buf));
+    memset(buf, 0, AC_SAVE_PAYLOAD_SIZE);
     buf[0] = 'S';
     buf[1] = 'C';
     buf[2] = 0x11;
@@ -9668,21 +10152,21 @@ static void ac1_autosave_now(const char *reason) {
     *(s32 *)(buf + 0x22C) = D_80039CA4;
     *(s16 *)(buf + 0x228) = D_80041B3C;
     d = (s32 *)(buf + 0x80);
-    q = D_800B7688_t[(u8)letter - 0x41];
+    q = D_800B7688_t[icon_idx];
     for (w = 0; w < 0x20; w++) {
         *d++ = *q++;
     }
     d = (s32 *)(buf + 0x100);
-    q = D_800B7688_t[(u8)letter - 0x41];
+    q = D_800B7688_t[icon_idx];
     for (w = 0; w < 0x20; w++) {
         *d++ = *q++;
     }
     d = (s32 *)(buf + 0x180);
-    q = D_800B7688_t[(u8)letter - 0x41];
+    q = D_800B7688_t[icon_idx];
     for (w = 0; w < 0x20; w++) {
         *d++ = *q++;
     }
-    l = (u8)letter;
+    l = letter;
     if (l >= 0x4A) {
         l -= 10;
         buf[0x1A] = 0x82;
@@ -9718,10 +10202,60 @@ static void ac1_autosave_now(const char *reason) {
         }
         (buf + k)[0x32] = D_8017E5A0[k];
     }
-    snprintf(name, sizeof(name), "BASCUS-94182%c", letter);
-    if (Host_CardWriteAtomic(slot, name, buf, 0xE80)) {
-        Host_AchSaveToSlot(slot, letter);
-        printf("[autosave] saved S%d-%c (%s)\n", slot + 1, letter, reason ? reason : "auto");
+}
+
+static int ac1_save_unpack_buffer(const u8 *buf, int run_id) {
+    if (func_80066F68((u8 *)(buf + 0x230)) != *(const s32 *)(buf + 0x200)) {
+        return 0;
+    }
+    *(Blk12 *)&D_80031A58 = *(const Blk12 *)(buf + 0x230);
+    *(Blk60 *)D_800485A0 = *(const Blk60 *)(buf + 0x268);
+    *(Blk30b *)D_80031A64 = *(const Blk30b *)(buf + 0x2C8);
+    D_80039CA2 = buf[0x23C];
+    D_80039CA3 = buf[0x23D];
+    *(BlkA0 *)D_80031A94 = *(const BlkA0 *)(buf + 0x2F8);
+    *(BlkA0 *)D_80031B34 = *(const BlkA0 *)(buf + 0x398);
+    D_80039CA4 = *(const s32 *)(buf + 0x240);
+    *(Blk24 *)D_80031BD4 = *(const Blk24 *)(buf + 0x244);
+    D_80039CA0 = *(const u16 *)(buf + 0x23E);
+    *(Blk78 *)&D_80041B10 = *(const Blk78 *)(buf + 0xC58);
+    *(Blk38 *)&D_80048630 = *(const Blk38 *)(buf + 0xCD0);
+    *(Blk40 *)&D_80049E70 = *(const Blk40 *)(buf + 0xD08);
+    *(Blk7 *)&D_80039D20 = *(const Blk7 *)(buf + 0xD48);
+    *(BlkC4 *)D_80049EC8 = *(const BlkC4 *)(buf + 0xD4F);
+    LoadImage(&D_800B7618, (u32 *)(buf + 0x438));
+    LoadImage(&D_800B7620, (u32 *)(buf + 0xC38));
+    DrawSync(0);
+    func_800AE838();
+    func_8008C3DC();
+    func_80086EC8();
+    func_800866A8();
+    func_8009646C();
+    func_80096178();
+    D_80039CB0 = 1;
+    if (D_80039C5E == 0 && run_id > 0) {
+        Host_SaveSetActiveRun(run_id);
+        Host_AchBindRun(run_id);
+        ac1_eval_nest_achievements(1);
+    }
+    return 1;
+}
+
+static void ac1_autosave_now(const char *reason) {
+    static u8 buf[AC_SAVE_PAYLOAD_SIZE];
+    int run_id;
+
+    if (!Host_Config()->autosave || D_80039C5E != 0) {
+        return;
+    }
+    run_id = Host_SaveEnsureActiveRun();
+    if (run_id <= 0) {
+        return;
+    }
+    ac1_save_pack_buffer(buf, AC_SAVE_SLOT_AUTO);
+    if (Host_SaveWriteSlot(run_id, AC_SAVE_SLOT_AUTO, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        Host_AchSaveToRun(run_id);
+        printf("[autosave] saved Run %02d AUTO (%s)\n", run_id, reason ? reason : "auto");
         fflush(stdout);
     }
 }
@@ -28953,6 +29487,7 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
     Obj800A2D0C *task;
 
 #ifdef AC_NATIVE
+    Host_SaveClearActiveRun();
     Host_AchClearSlot();
     if (arg0 == 0 && Host_SkipStartupAll()) {
         arg0 = 1;
@@ -29512,6 +30047,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
         ac1_newgame_preset_refresh_desc(m[0x22]);
     } else if (D_801A2550_pad.press & 0x40) {
         D_801A2550 |= 0x40;
+        Host_SaveStartNewGame();
         Host_AchStartNewGame();
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         if (m[0x22] == 0) {
