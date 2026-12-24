@@ -3,6 +3,11 @@
 
 #include "psyq_types.h"
 
+#ifdef _WIN32
+#define EnterCriticalSection Psyq_EnterCriticalSection
+#define ExitCriticalSection Psyq_ExitCriticalSection
+#endif
+
 /* Minimal PS1 BIOS / libapi surface used by Armored Core's main executable. */
 
 void Psyq_FireVBlankEvents(void);

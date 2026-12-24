@@ -64,8 +64,7 @@ static int sio_in_progress(void) {
 }
 #endif
 
-#include "psyq/libapi.h"
-
+extern void DeliverEvent(unsigned long ev1, long ev2);
 extern void psyq_srand(unsigned int seed);
 
 #define SIO_MSG_CTRL      0x01u

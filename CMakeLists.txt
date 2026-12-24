@@ -397,6 +397,14 @@ else()
 endif()
 
 if(WIN32)
+    target_compile_definitions(ac_psyq PRIVATE
+        EnterCriticalSection=Psyq_EnterCriticalSection
+        ExitCriticalSection=Psyq_ExitCriticalSection
+    )
+    target_compile_definitions(ac1 PRIVATE
+        EnterCriticalSection=Psyq_EnterCriticalSection
+        ExitCriticalSection=Psyq_ExitCriticalSection
+    )
     target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS} -Wl,-Map,${CMAKE_BINARY_DIR}/ac1.map)
     add_custom_command(TARGET ac1 POST_BUILD
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_pe_layout.py
