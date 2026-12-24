@@ -98,7 +98,7 @@ jobs:
             --map build/win64/ac1.map \
             --check-dlls
           # --help exits with status 1 after printing usage, verifying DLL load & arena check
-          out="$(./build/win64/ac1.exe --help 2>&1 || true)"
+          out="$(PATH="/c/Windows/System32:/c/Windows" ./build/win64/ac1.exe --help 2>&1 || true)"
           echo "$out"
           echo "$out" | grep -q "Usage:"
           ! echo "$out" | grep -q "invalid PS1 arena layout"

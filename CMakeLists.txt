@@ -21,6 +21,8 @@ if(WIN32)
     set(AC_LOW_LINK_FLAGS
         -m64
         -fuse-ld=lld
+        -static-libgcc
+        -static-libstdc++
         -Wl,--image-base,${AC_WIN_IMAGE_BASE}
         -Wl,--disable-dynamicbase
         -Wl,--disable-high-entropy-va
