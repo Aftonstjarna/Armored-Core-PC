@@ -92,7 +92,7 @@ typedef struct Obj8007618C {
     u8 _pad42[0x6];
     struct Obj8007618C * __ptr32 unk48;
     s32 unk4C;
-    void (* __ptr32 unk50)(struct Obj8007618C *, u8);
+    void (* __ptr32 unk50)(struct Obj8007618C *, s32);
     void (* __ptr32 unk54)(struct Obj8007618C *, s32, s32);
     void (* __ptr32 unk58)();
     void (* __ptr32 unk5C)();

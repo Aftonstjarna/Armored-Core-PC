@@ -74,7 +74,7 @@ typedef struct Obj8007618C {
     u8 unk40;
     u8 unk41;
     u8 _pad42[0xE];
-    void (* __ptr32 unk50)(struct Obj8007618C *, u8);
+    void (* __ptr32 unk50)(struct Obj8007618C *, s32);
     void (* __ptr32 unk54)();
     void (* __ptr32 unk58)();
     void (* __ptr32 unk5C)();
@@ -187,7 +187,7 @@ typedef struct Obj801C4C94 {
     u8 _pad3E[0x3];
     u8 unk41;
     u8 _pad42[0xE];
-    void (* __ptr32 unk50)(struct Obj801C4C94 *, u8);
+    void (* __ptr32 unk50)(struct Obj801C4C94 *, s32);
     void (* __ptr32 unk54)();
     void (* __ptr32 unk58)();
     void (* __ptr32 unk5C)();
@@ -216,7 +216,7 @@ typedef struct Obj801C504C {
     u8 _pad3D[0x4];
     u8 unk41;
     u8 _pad42[0xE];
-    void (* __ptr32 unk50)(struct Obj801C504C *, u8);
+    void (* __ptr32 unk50)(struct Obj801C504C *, s32);
     u8 _pad54[0x10];
     Sub801C4D98 unk64;
     s16 unk72;
