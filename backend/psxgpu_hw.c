@@ -72,6 +72,8 @@ static SDL_GPUBuffer *vram_buf;
 static SDL_GPUTransferBuffer *vram_tb;
 static SDL_GPUTransferBuffer *read_tb;
 static Uint32 read_cap;
+static SDL_GPUTexture *win_ztex;
+static int win_zw, win_zh;
 static SDL_GPUGraphicsPipeline *sharpen_pipe; /* PR.2b */
 static SDL_GPUSampler *sharpen_sampler;
 static int dirty_y0, dirty_y1 = PSXGPU_VRAM_H; /* VRAM rows to upload before the next batch */
@@ -298,6 +300,12 @@ void PsxHw_Shutdown(void) {
     }
     read_tb = NULL;
     read_cap = 0;
+    if (win_ztex != NULL) {
+        SDL_ReleaseGPUTexture(dev, win_ztex);
+        win_ztex = NULL;
+    }
+    win_zw = 0;
+    win_zh = 0;
     dev = NULL;
 }
 
@@ -840,7 +848,7 @@ static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuff
     SDL_GPURenderPass *pass = NULL;
     PsxHdSurf *cur = NULL;
     int curpipe = -1, cur_depth = 0, i;
-    int want_depth = (target == NULL && PsxHd_PgxpZbuf());
+    int want_depth = PsxHd_PgxpZbuf();
 
     for (i = 0; i < x->ndraws; i++) {
         const Draw *d = &x->draws[i];
@@ -860,19 +868,40 @@ static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuff
             cur = d->s;
             cur_depth = 0;
             if (want_depth) {
-                if (cur->ztex == NULL) {
-                    cur->ztex = PsxHw_CreateDepth((cur->w + 2 * cur->m) * scale, cur->h * scale);
-                }
-                if (cur->ztex != NULL) {
-                    SDL_zero(dt);
-                    dt.texture = cur->ztex;
-                    dt.load_op = cur->zclear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
-                    dt.clear_depth = 0.0f;
-                    dt.store_op = SDL_GPU_STOREOP_STORE;
-                    dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-                    dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-                    cur->zclear = 0;
-                    cur_depth = 1;
+                if (target == NULL) {
+                    if (cur->ztex == NULL) {
+                        cur->ztex = PsxHw_CreateDepth((cur->w + 2 * cur->m) * scale, cur->h * scale);
+                    }
+                    if (cur->ztex != NULL) {
+                        SDL_zero(dt);
+                        dt.texture = cur->ztex;
+                        dt.load_op = cur->zclear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+                        dt.clear_depth = 0.0f;
+                        dt.store_op = SDL_GPU_STOREOP_STORE;
+                        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+                        dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+                        cur->zclear = 0;
+                        cur_depth = 1;
+                    }
+                } else {
+                    if (win_ztex == NULL || win_zw != tw || win_zh != th) {
+                        if (win_ztex != NULL) {
+                            SDL_ReleaseGPUTexture(dev, win_ztex);
+                        }
+                        win_ztex = PsxHw_CreateDepth(tw, th);
+                        win_zw = win_ztex != NULL ? tw : 0;
+                        win_zh = win_ztex != NULL ? th : 0;
+                    }
+                    if (win_ztex != NULL) {
+                        SDL_zero(dt);
+                        dt.texture = win_ztex;
+                        dt.load_op = SDL_GPU_LOADOP_CLEAR;
+                        dt.clear_depth = 0.0f;
+                        dt.store_op = SDL_GPU_STOREOP_STORE;
+                        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+                        dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+                        cur_depth = 1;
+                    }
                 }
             }
             SDL_zero(ct);

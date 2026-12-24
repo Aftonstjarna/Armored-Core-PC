@@ -28032,7 +28032,13 @@ loop:
                 } else if (tk->unkA == 7) {
                     func_80066454(tk);
                 } else if (tk->unkA == 1) {
+#ifdef AC_NATIVE
+                    PGXP_SET_NO_ZBUF(1);
+#endif
                     func_8005F5E8(tk);
+#ifdef AC_NATIVE
+                    PGXP_SET_NO_ZBUF(0);
+#endif
                 } else if (tk->unkA == 8) {
                     func_80064EB0(tk);
                 }
@@ -28047,14 +28053,19 @@ loop:
         if (*(u8 *)&D_801A2578 != 0) {
             n = 2;
         }
+#ifdef AC_NATIVE
+        PsxHd_PillarboxFrame();
+#endif
         for (i = 0; i < n; i++) {
             HudBuf201 *hb = &D_801BCE88[D_801EF6C8.id];
 
             PutDrawEnv((DrawEnvPsx *)&hb->f[i]);
 #ifdef AC_NATIVE
-            PsxHd_PillarboxFrame();
-#endif
+            DrawOTagPart((u32 *)D_801BCE88[D_801EF6C8.id].f[i].prim + D_801BCE88[D_801EF6C8.id].f[i].n - 2, i == 0,
+                         i == n - 1);
+#else
             DrawOTag((u32 *)D_801BCE88[D_801EF6C8.id].f[i].prim + D_801BCE88[D_801EF6C8.id].f[i].n - 2);
+#endif
         }
         PutDrawEnv((DrawEnvPsx *)&D_801BCE88[D_801EF6C8.id]);
         FntFlush(-1);

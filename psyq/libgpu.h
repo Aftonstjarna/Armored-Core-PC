@@ -90,6 +90,7 @@ int StoreImage(RECT *rect, u_long *p);
 int MoveImage(RECT *rect, int x, int y);
 u_long *ClearOTagR(u_long *ot, int n);
 void DrawOTag(u_long *p);
+void DrawOTagPart(void *p, int is_first, int is_last);
 void DrawPrim(void *p);
 u_long *FntFlush(int id);
 int OpenTIM(u_long *addr);

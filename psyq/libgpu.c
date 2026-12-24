@@ -104,11 +104,16 @@ u_long *ClearOTagR(u_long *ot, int n) {
 }
 
 /* Packet list walk: tag = len << 24 | next (24 bits, 0xFFFFFF ends the list). */
-void DrawOTag(u_long *p) {
+void DrawOTagPart(void *ot, int is_first, int is_last) {
+    u_long *p = (u_long *)ot;
     unsigned int n = 0;
 
-    PSYQ_LOG("%p", (void *)p);
-    PsxHd_BeginFrame();
+    PSYQ_LOG("%p", ot);
+    if (is_first) {
+        PsxHd_BeginFrame();
+    } else {
+        PsxHd_ClearZ();
+    }
     for (;;) {
         u_long tag = *p;
         int len = tag >> 24;
@@ -127,8 +132,14 @@ void DrawOTag(u_long *p) {
         }
     }
     PsxHd_Packet = 0;
-    Pgxp_EndFrame();
-    PsxHd_EndFrame(); /* PR.34: after Pgxp_EndFrame (the frame-before positions) */
+    if (is_last) {
+        Pgxp_EndFrame();
+        PsxHd_EndFrame(); /* PR.34: after Pgxp_EndFrame (the frame-before positions) */
+    }
+}
+
+void DrawOTag(u_long *p) {
+    DrawOTagPart(p, 1, 1);
 }
 
 DRAWENV *PutDrawEnv(DRAWENV *env) {

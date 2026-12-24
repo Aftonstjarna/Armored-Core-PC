@@ -48,7 +48,7 @@
 #define PKT_SIZE (1 << PKT_BITS)
 #define PKT_PROBE 32
 
-#define MAX_OT 4
+#define MAX_OT 16
 
 #define MAX_INST 32768
 #define MAX_SRC (1 << 18)
@@ -294,6 +294,12 @@ static int add_src(const int16_t *v0, int shx, int shy) {
     return f_cur->nsrc++;
 }
 
+/* relative depth distance */
+static float zdist(float a, float b) {
+    float d = a > b ? a - b : b - a;
+    return d / (a < b ? a : b);
+}
+
 void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int16_t *v0) {
     int sx = (int16_t)(sxy & 0xFFFF);
     int sy = (int16_t)((uint32_t)sxy >> 16);
@@ -340,7 +346,9 @@ void Pgxp_Record(int32_t sxy, double x, double y, double z, int flags, const int
             /* the same point again (shared vertex projected twice) */
             for (j = 0; j < e->n; j++) {
                 float dx = e->c[j].x - fx, dy = e->c[j].y - fy;
-                if (dx * dx + dy * dy <= 1.0f / 4096.0f) {
+                if (dx * dx + dy * dy <= 1.0f / 4096.0f &&
+                    ((e->c[j].z <= 0.0f && fz <= 0.0f) ||
+                     (e->c[j].z > 0.0f && fz > 0.0f && zdist(e->c[j].z, fz) <= 1.0f / 4096.0f))) {
                     return;
                 }
             }
@@ -440,12 +448,6 @@ static const Entry *find(int x, int y, uint32_t batch) {
     return NULL;
 }
 
-/* relative depth distance */
-static float zdist(float a, float b) {
-    float d = a > b ? a - b : b - a;
-    return d / (a < b ? a : b);
-}
-
 /* the candidate of e whose depth is closest to z */
 static int nearest(const Entry *e, float z) {
     int j, best = 0;
@@ -476,7 +478,9 @@ int Pgxp_LookupPoly(uintptr_t pkt, int n, const int *x, const int *y, float *fx,
     if (pkt == 0 || !find_pkt_info(pkt, &batch, &ot_idx, &ot_len, &pkt_no_zbuf)) {
         return 0;
     }
-    if (pkt_no_zbuf || (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10))) {
+    if (pkt_no_zbuf ||
+        (ot_len == 0x2000 && (ot_idx >= 0x1E00 || ot_idx <= 0x10)) ||
+        (ot_len == 0x580 && (ot_idx >= 0x57E || ot_idx <= 1))) {
         skip_z = 1;
     }
     if (no_zbuf != NULL) {

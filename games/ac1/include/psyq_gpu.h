@@ -28,6 +28,7 @@ typedef struct P_TAG {
 void Pgxp_TagPacket(const void *ot, const void *p);
 void Pgxp_SetZScale(float scale);
 void Pgxp_SetNoZbuf(int on);
+void DrawOTagPart(void *p, int is_first, int is_last);
 #define addPrim(ot, p) (setaddr(p, getaddr(ot)), setaddr(ot, p), Pgxp_TagPacket((ot), (p)))
 #define PGXP_SET_ZSCALE(s) Pgxp_SetZScale(s)
 #define PGXP_SET_ZSCALE_SHIFT(sh) Pgxp_SetZScale((sh) < 0 ? (1.0f / (float)(1 << -(sh))) : (float)(1 << (sh)))

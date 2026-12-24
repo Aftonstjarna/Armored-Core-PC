@@ -55,6 +55,7 @@ int PsxHd_Wide(void);
 int PsxHd_Margin(int w);
 void PsxHd_PillarboxFrame(void);
 void PsxHd_BeginFrame(void);
+void PsxHd_ClearZ(void);
 /* PG.2 no-wobble geometry: polygons whose vertices all have a precise GTE position
  * (backend/pgxp.c) are drawn there, with perspective-correct texture mapping. */
 void PsxHd_SetPgxp(int on);

@@ -484,6 +484,15 @@ void PsxHd_BeginFrame(void) {
     }
 }
 
+void PsxHd_ClearZ(void) {
+    int i;
+
+    flush();
+    for (i = 0; i < nsurf; i++) {
+        surf[i].zclear = 1;
+    }
+}
+
 static int contains(const Surf *s, int x, int y, int w, int h) {
     return x >= s->x && y >= s->y && x + w <= s->x + s->w && y + h <= s->y + s->h;
 }
