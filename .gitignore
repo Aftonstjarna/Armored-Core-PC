@@ -16,3 +16,4 @@ assets/
 __pycache__/
 *.pyc
 !tests/gte_ref.bin
+/installer/target/

@@ -1098,7 +1098,7 @@ int main(int argc, char **argv) {
 
     nfiles = Host_PakOpenDir(assets_dir);
     if (nfiles <= 0) {
-        fprintf(stderr, "[host] failed to open extracted disc at %s (run tools/extract_rom.py first)\n", assets_dir);
+        fprintf(stderr, "[host] failed to open extracted disc at %s (run ac-installer first)\n", assets_dir);
         return 1;
     }
     printf("[host] opened %s (%d files)\n", assets_dir, nfiles);

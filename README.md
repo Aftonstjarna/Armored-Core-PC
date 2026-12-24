@@ -39,16 +39,15 @@ runtime later.
 
 ### Extracting your disc
 
-Supply your own clean USA PlayStation `.cue`/`.bin` image (MODE2/2352). If you have a `.chd`,
-convert it first with `chdman extractcd -i game.chd -o game.cue`.
+Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352).
 
-```bash
-python3 tools/extract_rom.py "/path/to/Armored Core (USA).cue"
-```
+Open `ac-installer` (no Python or `chdman` required), pick your disc image (or drag and drop it onto
+the window), choose an output folder if you want somewhere other than `assets/<game>/`, and click
+**Extract**. Use **Verify Only** to check a disc image against the built-in hash-only manifest
+without extracting files.
 
-Files are extracted into `assets/ac1/` (gitignored) and checked against the hash-only manifest in
-`configs/ac1/manifest.txt`. Pass `--out DIR` to write somewhere else or `--verify-only` to check a
-disc without extracting.
+Files are extracted into `assets/ac1/` (gitignored) and verified automatically against the embedded
+manifests for *Armored Core*, *Project Phantasma*, and *Master of Arena*.
 
 ### Saves, settings, and companion folders
 
@@ -83,15 +82,26 @@ and `Custom` (preserving changes made in Title Screen `Options`).
 
 ### Prerequisites
 
-Linux x86_64 with CMake 3.20+, Ninja, Clang (for `-fms-extensions` / `__ptr32`), `lld`, and
-Python 3. SDL3 is linked statically into the binary; if no SDL3 package is found, CMake fetches and
-builds SDL3 3.4.0 automatically (pass `-DAC_FETCH_SDL3=ON` to force building from source, or
-`-DAC_SDL3_SHARED=ON` to use a shared system SDL3 package). If SDL3 is installed in a custom prefix,
-pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
+Linux x86_64 with CMake 3.20+, Ninja, Clang (for `-fms-extensions` / `__ptr32`), and `lld`.
+Python 3 is only needed when building the C game binary from source (end users extracting a disc
+with `ac-installer` do not need Python or `chdman`). Rust/Cargo is needed if building
+`ac-installer` from source. SDL3 is linked statically into the binary; if no SDL3 package is found,
+CMake fetches and builds SDL3 3.4.0 automatically (pass `-DAC_FETCH_SDL3=ON` to force building from
+source, or `-DAC_SDL3_SHARED=ON` to use a shared system SDL3 package). If SDL3 is installed in a
+custom prefix, pass `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
 
 ### Build, test, and run
 
 ```bash
+# Build the self-contained disc installer (GUI + CLI)
+cargo build --release --manifest-path installer/Cargo.toml
+cargo test --manifest-path installer/Cargo.toml
+
+# Extract a disc via CLI (omit all arguments to open the GUI)
+./installer/target/release/ac-installer "/path/to/Armored Core (USA).chd"
+# Optional flags: --out DIR  --game <ac1|pp|moa>  --verify-only  --write-manifest PATH  --gui
+
+# Build and run the game
 cmake -S . -B build/linux64 -G Ninja
 cmake --build build/linux64
 ./build/linux64/gte_test
@@ -123,6 +133,7 @@ cmake --build build/linux64
 - **[nin9ball](https://github.com/nin9ball)** — completed matching C decompilations of
   `Armored-Core-Decomp`, `Armored-Core-PP-Decomp`, and `Armored-Core-MoA-Decomp` (CC0 1.0).
 - **SDL3** (zlib license) for windowing, GPU, audio, and controller input.
+- **[chd-rs](https://github.com/SnowflakePowered/chd-rs)** (BSD-3-Clause), **[eframe / egui](https://github.com/emilk/egui)** (MIT/Apache-2.0), and **[rfd](https://github.com/PolyMeilex/rfd)** (MIT) for the self-contained Rust disc installer.
 - **FFmpeg** (optional runtime tool) for custom music and cutscene decoding.
 
 ## License
