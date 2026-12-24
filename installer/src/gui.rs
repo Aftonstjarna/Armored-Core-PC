@@ -731,7 +731,3 @@ pub fn run_gui_with_config(config: GuiConfig) -> Result<GuiExit, String> {
     let out = exit_state.lock().map(|g| g.clone()).unwrap_or_default();
     Ok(out)
 }
-
-pub fn run_gui() -> Result<(), String> {
-    run_gui_with_config(GuiConfig::default()).map(|_| ())
-}

@@ -1,0 +1,19 @@
+# Changelog
+
+All notable user-facing changes to *Armored Core PC* are documented here.
+
+## [0.1.0] - 2026-12-24
+
+First public Linux x86_64 release (early release; playtesting ongoing).
+
+### Highlights
+- **Single-binary native port with built-in first-run setup:** Launch `ac1` directly with no Python or `chdman` required. The embedded Rust setup window auto-populates a disc image in the same folder as `ac1` (or accepts drag-and-drop / browsing) and supports:
+  - extracting and SHA-1 verifying USA `.chd`, `.cue`/`.bin`, or `.bin` images into `./assets/ac1/`,
+  - reading a verified *Armored Core* (USA) image directly (**Use Directly**, saved as `disc_image` in `settings.ini`),
+  - converting `.chd` images to `.cue`/`.bin` (`Extract CHD to CUE/BIN` / `--extract-cd`).
+- **Graphics & pacing:** SDL3/Vulkan GPU-accelerated 3D renderer with CPU software fallback, 1x–8x internal resolution scaling, output scaling filters (`Nearest`, `Pixel Art`, `Linear`), 4:3 / 16:10 / 16:9 widescreen, PGXP geometry/textures/Z-buffer, sharpening, scanlines, and an `Original` / `30` / `60` / `120` / `Unlocked` framerate stepper keeping combat ticks at native 22 Hz.
+- **Audio & media:** Sample-clocked retail SEQ sequencer, working native `MASTER VOLUME` and `BGM VOLUME` sliders, optional custom music replacement (FLAC/OGG/WAV via `ffmpeg`) with shuffle/loop controls, optional custom cutscenes, and startup FMV skip options.
+- **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls, separate `ANALOG STRAFE` and `DIGITAL STRAFE` binds, deadzone and curve settings, New Game presets (`Analog`, `Original`, `Custom`), and `PRESET ANALOG` / `PRESET ORIGINAL` directly inside **Control Config**.
+- **Native menus & achievements:** Merged `Audio`, `VS`, `Graphics`, and `Gameplay` options pages, Nest `System` menu with `TITLE SCREEN` and `EXIT GAME`, native-styled `Esc` exit confirmation, per-playthrough Achievements viewer tied to `Overall %` with native-styled unlock toasts, and a per-save Human+ enhancement toggle.
+- **Saves & portable mode:** Playthrough-paged 99-slot save system with a dedicated auto slot, Square delete confirmation, optional Nest autosave, automatic `.mcd` memory card import from `saves/mcd/`, and automatic portable mode when `portable.txt`, `settings.ini`, or `saves/` sits beside `ac1` (including hardlinked binaries).
+- **Multiplayer:** Split-screen VS Mode and UDP LAN VS multiplayer (configurable under **VS Mode → LAN VS**).

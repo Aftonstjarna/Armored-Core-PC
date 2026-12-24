@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(armored_core_pc LANGUAGES C CXX)
+project(armored_core_pc VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -308,7 +308,6 @@ if(AC_EMBED_INSTALLER)
                 ${CMAKE_SOURCE_DIR}/installer/src/extract.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/ffi.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
-                ${CMAKE_SOURCE_DIR}/installer/src/main.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
                 ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
@@ -321,8 +320,10 @@ endif()
 
 add_dependencies(ac1 ac1_ram_syms)
 target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
+# Clang 22's X86 SelectionDAG crashes under -O3 on -fms-extensions/__ptr32 decompiled game code;
+# keep game sources at -O0 while runtime/backend libraries and libac_installer.a build at Release -O3.
 target_compile_options(ac1 PRIVATE
-    ${AC_ARCH_FLAGS} -fms-extensions -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-return-mismatch
+    ${AC_ARCH_FLAGS} -O0 -fms-extensions -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-return-mismatch
 )
 target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
 if(AC_EMBED_INSTALLER)
