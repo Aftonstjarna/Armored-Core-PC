@@ -27,7 +27,11 @@ int psyq_open(const char *path, int flags);
  * 4-aligned here (build_ac.py's rdata_word_align), so a matched function whose retail table ends
  * in a pad word is followed by JTBL_PAD() at file scope, which emits it after the table.
  */
+#ifdef AC_NATIVE
+#define JTBL_PAD()
+#else
 #define JTBL_PAD() __asm__(".section .rodata\n\t.word 0\n.section .text")
+#endif
 
 /* One projected vertex, as the rtps loops write it (FDAT_202 func_80062FFC, func_80063B94). */
 typedef struct ProjVtx {

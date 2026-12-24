@@ -21,7 +21,11 @@ int psyq_open(const char *path, int flags);
 
 /* render.h's: a matched function whose retail jump table ends in a zero pad word is followed by JTBL_PAD(). */
 #ifndef JTBL_PAD
+#ifdef AC_NATIVE
+#define JTBL_PAD()
+#else
 #define JTBL_PAD() __asm__(".section .rodata\n\t.word 0\n.section .text")
+#endif
 #endif
 
 typedef struct MsnVec {

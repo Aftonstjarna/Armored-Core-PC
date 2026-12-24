@@ -7,6 +7,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <io.h>
+#include <wchar.h>
+#endif
 int psyq_rand(void);
 void psyq_srand(unsigned int seed);
 #define rand psyq_rand
@@ -14,6 +18,11 @@ void psyq_srand(unsigned int seed);
 #include "psyq/psyq.h"
 #include "psyq/gte_native.h"
 #include "host/host.h"
+#ifdef _WIN32
+#ifdef __ptr32
+#undef __ptr32
+#endif
+#endif
 #endif
 
 typedef signed char s8;
@@ -46,6 +55,7 @@ typedef uintptr_t uptr;
 #define PTR32(T) T * __ptr32
 #define P32(T, x) ((T *)(uptr)(x))
 #define P32_SET(x) ((u32)(uptr)(x))
+_Static_assert(sizeof(void * __ptr32) == 4, "__ptr32 must be 4 bytes");
 #else
 #define P32_ATTR
 #define PTR32(T) T *
