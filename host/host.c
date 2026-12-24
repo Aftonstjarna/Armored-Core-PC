@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <setjmp.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,6 +71,8 @@ static int g_fast;
 static int g_portable;
 static char g_exe_dir[1024];
 static int g_exe_dir_ready;
+static FILE *g_log_fp;
+static char g_log_path[1200];
 static unsigned long long g_max_vblanks;
 static unsigned long long g_vblank_count;
 static Uint64 g_clock_t0;
@@ -392,9 +395,118 @@ int Host_CameraDistanceStep(void) {
     return Host_Config()->camera_step;
 }
 
-void Host_Quit(const char *why) {
-    printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
+static void host_log_open_in_dir(const char *dir, const char *name) {
+    char cand[1200];
+    size_t len;
+    if (!dir || !dir[0] || g_log_fp) {
+        return;
+    }
+    len = strlen(dir);
+    if (dir[len - 1] == '/' || dir[len - 1] == '\\') {
+        snprintf(cand, sizeof(cand), "%s%s", dir, name);
+    } else {
+        snprintf(cand, sizeof(cand), "%s/%s", dir, name);
+    }
+    g_log_fp = fopen(cand, "w");
+    if (g_log_fp) {
+        setvbuf(g_log_fp, NULL, _IOLBF, 0);
+        snprintf(g_log_path, sizeof(g_log_path), "%s", cand);
+    }
+}
+
+static void host_log_open(const char *explicit_path, int no_window) {
+    if (g_log_fp) {
+        return;
+    }
+    if (explicit_path && explicit_path[0]) {
+        g_log_fp = fopen(explicit_path, "w");
+        if (g_log_fp) {
+            setvbuf(g_log_fp, NULL, _IOLBF, 0);
+            snprintf(g_log_path, sizeof(g_log_path), "%s", explicit_path);
+        }
+        return;
+    }
+    if (no_window) {
+        return;
+    }
+    host_log_open_in_dir(Host_ExeDir(), "ac1.log");
+    if (!g_log_fp) {
+        host_log_open_in_dir(Host_DataDir(), "ac1.log");
+    }
+}
+
+static void host_log_close(void) {
+    if (g_log_fp) {
+        fclose(g_log_fp);
+        g_log_fp = NULL;
+    }
+}
+
+void Host_Log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
     fflush(stdout);
+    if (g_log_fp) {
+        va_list ap2;
+        va_start(ap2, fmt);
+        vfprintf(g_log_fp, fmt, ap2);
+        va_end(ap2);
+        fflush(g_log_fp);
+    }
+}
+
+const char *Host_LogPath(void) {
+    return g_log_path;
+}
+
+static void host_log_env_if_set(const char *name) {
+    const char *val = getenv(name);
+    if (val) {
+        Host_Log("[host] env %s=%.200s\n", name, val);
+    }
+}
+
+static void host_log_startup_info(const char *disc_source, int direct_disc_mode, int nfiles) {
+    const AcConfig *c = Host_Config();
+    int sdl_ver = SDL_GetVersion();
+#ifdef _WIN32
+    const char *plat = "win64";
+#else
+    const char *plat = "linux64";
+#endif
+    Host_Log("[host] startup: platform=%s sdl_compiled=%d.%d.%d sdl_runtime=%d.%d.%d\n",
+             plat,
+             SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
+             SDL_VERSIONNUM_MAJOR(sdl_ver),
+             SDL_VERSIONNUM_MINOR(sdl_ver),
+             SDL_VERSIONNUM_MICRO(sdl_ver));
+    Host_Log("[host] dirs: exe=%s data=%s saves=%s portable=%d log=%s\n",
+             Host_ExeDir(), Host_DataDir(), Host_CardGetDir(), g_portable,
+             g_log_path[0] ? g_log_path : "(none)");
+    Host_Log("[host] arena: Ps1_Ram=%p Ps1_Heap=%p heap_end=%p\n",
+             (void *)Ps1_Ram, (void *)Ps1_Heap,
+             (void *)(Ps1_Heap + PS1_HEAP_SIZE));
+    Host_Log("[host] disc: mode=%s source=%s files=%d\n",
+             direct_disc_mode ? "direct" : "extracted",
+             disc_source ? disc_source : "(none)", nfiles);
+    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d\n",
+             c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
+             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve);
+    host_log_env_if_set("SteamAppId");
+    host_log_env_if_set("SteamGameId");
+    host_log_env_if_set("SDL_GAMECONTROLLERCONFIG");
+    host_log_env_if_set("SDL_GAMECONTROLLER_IGNORE_DEVICES");
+    host_log_env_if_set("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
+    host_log_env_if_set("SDL_JOYSTICK_HIDAPI");
+    host_log_env_if_set("SDL_JOYSTICK_RAWINPUT");
+    host_log_env_if_set("SDL_JOYSTICK_GAMEINPUT");
+    host_log_env_if_set("SDL_XINPUT_ENABLED");
+}
+
+void Host_Quit(const char *why) {
+    Host_Log("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     if (Host_ConfigNeedsWrite()) {
         Host_ConfigSave();
     }
@@ -438,6 +550,7 @@ void Host_Quit(const char *why) {
     free(g_frame_buf);
     g_frame_buf = NULL;
     g_frame_cap = 0;
+    host_log_close();
     SDL_Quit();
     exit(0);
 }
@@ -513,6 +626,18 @@ static void pump_events(void) {
             continue;
         }
         if (Host_OverlayIsOpen()) {
+            switch (ev.type) {
+            case SDL_EVENT_GAMEPAD_ADDED:
+            case SDL_EVENT_GAMEPAD_REMOVED:
+            case SDL_EVENT_GAMEPAD_REMAPPED:
+            case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_JOYSTICK_REMOVED:
+                Host_InputHandleEvent(&ev);
+                break;
+            default:
+                break;
+            }
             Host_OverlayHandleEvent(&ev);
             continue;
         }
@@ -977,9 +1102,8 @@ static int load_boot_exe(void) {
     ram_words[(0x80039BD8u & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)&g_sio_word_mmio;
     ram_words[(0x80039BECu & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_irq_mmio;
 
-    printf("[host] loaded %s -> Ps1_Ram+0x%X (size=0x%X, Ps1_Ram=%p)\n",
-           found_name, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);
-    fflush(stdout);
+    Host_Log("[host] loaded %s -> Ps1_Ram+0x%X (size=0x%X, Ps1_Ram=%p)\n",
+             found_name, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);
     return 0;
 }
 
@@ -995,6 +1119,7 @@ int main(int argc, char **argv) {
     int has_save_dir = 0;
     int force_portable = 0;
     int assets_explicit = 0;
+    const char *log_path_cli = NULL;
     const char *disc_image_cli = NULL;
     int open_installer = 0;
     const char *install_image = NULL;
@@ -1030,6 +1155,8 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
             has_save_dir = 1;
+        } else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
+            log_path_cli = argv[++i];
         } else if (strcmp(argv[i], "--portable") == 0) {
             force_portable = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
@@ -1063,6 +1190,7 @@ int main(int argc, char **argv) {
         Host_ConfigSave();
     }
     cfg = Host_Config();
+    host_log_open(log_path_cli, g_no_window);
 
 #ifdef AC_HAVE_INSTALLER
     {
@@ -1095,6 +1223,8 @@ int main(int argc, char **argv) {
             installer_out = argv[++i];
         } else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             Host_CardSetDir(argv[++i]);
+        } else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
+            ++i; /* handled in first pass */
         } else if (strcmp(argv[i], "--portable") == 0) {
             /* handled in first pass */
         } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
@@ -1242,7 +1372,8 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            host_log_close();
             return 1;
         }
     }
@@ -1367,14 +1498,16 @@ int main(int argc, char **argv) {
 #endif
     if (nfiles <= 0) {
         fprintf(stderr, "[host] failed to open extracted disc at %s (run without --no-window for first-time setup, or pass --install <disc> / --disc <image>)\n", assets_dir);
+        host_log_close();
         return 1;
     }
-    printf("[host] opened %s%s (%d files)\n",
-           direct_disc_mode ? "disc image " : "",
-           disc_source ? disc_source : assets_dir,
-           nfiles);
+    Host_Log("[host] opened %s%s (%d files)\n",
+             direct_disc_mode ? "disc image " : "",
+             disc_source ? disc_source : assets_dir,
+             nfiles);
 
     if (load_boot_exe() != 0) {
+        host_log_close();
         return 1;
     }
 
@@ -1383,6 +1516,7 @@ int main(int argc, char **argv) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
+            host_log_close();
             return 1;
         }
         if (g_renderer_cli == 2) {
@@ -1392,15 +1526,16 @@ int main(int argc, char **argv) {
                 g_gpu_dev = NULL;
             }
             if (!g_gpu_dev) {
-                printf("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
+                Host_Log("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
             }
         }
     } else {
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
             fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
+            host_log_close();
             return 1;
         }
-        Host_InputInit(split_pads);
     }
     Host_AudioOpen(g_no_window);
     if (!g_no_window) {
@@ -1409,14 +1544,14 @@ int main(int argc, char **argv) {
             if (g_renderer_cli != 1) {
                 g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
                 if (!g_gpu_dev) {
-                    printf("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
+                    Host_Log("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
                 } else if (!PsxHw_Init(g_gpu_dev)) {
                     SDL_DestroyGPUDevice(g_gpu_dev);
                     g_gpu_dev = NULL;
                 } else {
                     g_renderer = SDL_CreateGPURenderer(g_gpu_dev, g_window);
                     if (!g_renderer) {
-                        printf("[host] SDL_CreateGPURenderer failed (%s), falling back to software\n", SDL_GetError());
+                        Host_Log("[host] SDL_CreateGPURenderer failed (%s), falling back to software\n", SDL_GetError());
                         PsxHw_Shutdown();
                         SDL_DestroyGPUDevice(g_gpu_dev);
                         g_gpu_dev = NULL;
@@ -1426,12 +1561,14 @@ int main(int argc, char **argv) {
             if (!g_renderer) {
                 g_renderer = SDL_CreateRenderer(g_window, NULL);
             }
-            printf("[host] renderer: %s (gpu=%s)\n",
-                   g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none",
-                   g_gpu_dev && SDL_GetGPUDeviceDriver(g_gpu_dev) ? SDL_GetGPUDeviceDriver(g_gpu_dev) : "software");
-            fflush(stdout);
+            Host_Log("[host] renderer: %s (gpu=%s, disp_hz=%.2f)\n",
+                     g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none",
+                     g_gpu_dev && SDL_GetGPUDeviceDriver(g_gpu_dev) ? SDL_GetGPUDeviceDriver(g_gpu_dev) : "software",
+                     host_display_hz());
         }
+        Host_InputInit(split_pads);
     }
+    host_log_startup_info(disc_source, direct_disc_mode, nfiles);
 
     PsxHd_SetThreads(0);
     Host_ConfigApply();
@@ -1441,8 +1578,7 @@ int main(int argc, char **argv) {
     g_clock_t0 = SDL_GetTicksNS();
     g_soft_reset_jmp_valid = 1;
     if (setjmp(g_soft_reset_jmp) != 0) {
-        printf("[host] soft reset (vblanks=%llu)\n", g_vblank_count);
-        fflush(stdout);
+        Host_Log("[host] soft reset (vblanks=%llu)\n", g_vblank_count);
         VSyncCallback(NULL);
         SsEnd();
         Host_MusicOnXaStop();
@@ -1464,8 +1600,7 @@ int main(int argc, char **argv) {
         }
         g_soft_reset_skip_startup = 1;
     }
-    printf("[host] entering Armored Core main (func_80011F28)...\n");
-    fflush(stdout);
+    Host_Log("[host] entering Armored Core main (func_80011F28)...\n");
     func_80011F28();
     g_soft_reset_jmp_valid = 0;
     Host_Quit("main returned");

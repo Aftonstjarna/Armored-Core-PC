@@ -58,7 +58,7 @@ if(AC_FETCH_SDL3 OR NOT SDL3_FOUND)
     FetchContent_Declare(
         SDL3
         GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-        GIT_TAG release-3.4.0
+        GIT_TAG release-3.4.22
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(SDL3)

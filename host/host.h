@@ -59,6 +59,8 @@ void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
 int Host_CardLoad(int port, unsigned char *buf, int size);
 int Host_CardStore(int port, const unsigned char *buf, int size);
 
+void Host_Log(const char *fmt, ...);
+const char *Host_LogPath(void);
 void Host_Quit(const char *why);
 
 #endif /* HOST_HOST_H */
