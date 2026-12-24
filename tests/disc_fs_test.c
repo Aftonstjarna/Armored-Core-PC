@@ -3,7 +3,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define test_mkdir(p) _mkdir(p)
+#define test_rmdir(p) _rmdir(p)
+#define test_pid() _getpid()
+#else
 #include <unistd.h>
+#define test_mkdir(p) mkdir((p), 0700)
+#define test_rmdir(p) rmdir(p)
+#define test_pid() ((int)getpid())
+#endif
 
 #include "host/disc_fs.h"
 
@@ -20,23 +31,28 @@ static int g_failures;
     } while (0)
 
 static void test_synthetic(void) {
-    char tmpl[] = "/tmp/ac_disc_fs_test_XXXXXX";
-    char *dir = mkdtemp(tmpl);
-    char p[512];
+    char dir[512];
+    char p[768];
+    const char *base = getenv("TEMP");
     unsigned char f1_data[3000];
     unsigned char xa_data[2336 * 2];
     unsigned char body[2336];
     int i, id, lba, size, sectors;
     FILE *fp;
 
-    CHECK(dir != NULL, "mkdtemp failed");
-    if (!dir) {
-        return;
+    if (!base || !base[0]) {
+        base = getenv("TMP");
     }
+    if (!base || !base[0]) {
+        base = "/tmp";
+    }
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_test_%d", base, test_pid());
+    test_mkdir(dir);
+    CHECK(dir[0] != '\0', "temp dir setup failed");
     snprintf(p, sizeof(p), "%s/disc", dir);
-    mkdir(p, 0700);
+    test_mkdir(p);
     snprintf(p, sizeof(p), "%s/disc/GG", dir);
-    mkdir(p, 0700);
+    test_mkdir(p);
 
     for (i = 0; i < (int)sizeof(f1_data); i++) {
         f1_data[i] = (unsigned char)((i * 37 + 13) & 0xFF);
@@ -105,16 +121,16 @@ static void test_synthetic(void) {
     Host_PakClose();
 
     snprintf(p, sizeof(p), "%s/disc/GG/TEST.T", dir);
-    unlink(p);
+    remove(p);
     snprintf(p, sizeof(p), "%s/disc/GG/SND.XA", dir);
-    unlink(p);
+    remove(p);
     snprintf(p, sizeof(p), "%s/disc_index.txt", dir);
-    unlink(p);
+    remove(p);
     snprintf(p, sizeof(p), "%s/disc/GG", dir);
-    rmdir(p);
+    test_rmdir(p);
     snprintf(p, sizeof(p), "%s/disc", dir);
-    rmdir(p);
-    rmdir(dir);
+    test_rmdir(p);
+    test_rmdir(dir);
 
     printf("disc_fs synthetic tests: done\n");
 }

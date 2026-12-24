@@ -3,9 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <time.h>
+#ifdef _WIN32
+#include <sys/utime.h>
+#else
 #include <utime.h>
+#endif
 
 #include "host/achievements.h"
 #include "host/card.h"
@@ -64,21 +67,46 @@ static void build_test_save(uint8_t *buf, const char *name, int16_t sorties, int
 }
 
 static void set_mtime(const char *path, time_t t) {
+#ifdef _WIN32
+    struct _utimbuf ut;
+    ut.actime = t;
+    ut.modtime = t;
+    _utime(path, &ut);
+#else
     struct utimbuf ut;
     ut.actime = t;
     ut.modtime = t;
     utime(path, &ut);
+#endif
 }
 
 static int dir_exists(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
 }
 
-static void rm_tree_cmd(const char *dir) {
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
-    (void)system(cmd);
+static void rm_tree(const char *path);
+
+static SDL_EnumerationResult SDLCALL rm_tree_cb(void *userdata, const char *dirname, const char *fname) {
+    char child[1024];
+    (void)userdata;
+    if (!fname || strcmp(fname, ".") == 0 || strcmp(fname, "..") == 0) {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(child, sizeof(child), "%s%s", dirname, fname);
+    rm_tree(child);
+    return SDL_ENUM_CONTINUE;
+}
+
+static void rm_tree(const char *path) {
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info)) {
+        return;
+    }
+    if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        (void)SDL_EnumerateDirectory(path, rm_tree_cb, NULL);
+    }
+    SDL_RemovePath(path);
 }
 
 static void test_multislot_and_delete(const char *base_dir) {
@@ -238,9 +266,16 @@ static void test_legacy_migration_no_reimport(const char *base_dir) {
 }
 
 int main(void) {
-    char tmp_dir[256];
-    snprintf(tmp_dir, sizeof(tmp_dir), "/tmp/ac1_save_test_%d", (int)getpid());
-    rm_tree_cmd(tmp_dir);
+    char tmp_dir[512];
+    const char *base = getenv("TEMP");
+    if (!base || !base[0]) {
+        base = getenv("TMP");
+    }
+    if (!base || !base[0]) {
+        base = "/tmp";
+    }
+    snprintf(tmp_dir, sizeof(tmp_dir), "%s/ac1_save_test_%llu", base, (unsigned long long)SDL_GetTicksNS());
+    rm_tree(tmp_dir);
     SDL_CreateDirectory(tmp_dir);
 
     Host_CardSetDir(tmp_dir);
@@ -248,7 +283,7 @@ int main(void) {
     test_achievement_isolation();
     test_legacy_migration_no_reimport(tmp_dir);
 
-    rm_tree_cmd(tmp_dir);
+    rm_tree(tmp_dir);
 
     if (g_fails != 0) {
         fprintf(stderr, "save_test: %d failure(s)\n", g_fails);

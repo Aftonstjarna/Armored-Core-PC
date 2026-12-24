@@ -1,10 +1,8 @@
 #include <SDL3/SDL.h>
-#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "host/card.h"
 
@@ -114,17 +112,17 @@ static uint32_t sum_bytes(const uint8_t *buf, size_t len) {
 }
 
 static int file_exists_regular(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
 static int file_matches_bytes(const char *path, const uint8_t *data, size_t len) {
-    struct stat st;
+    SDL_PathInfo info;
     FILE *fp;
     uint8_t *tmp;
     int match = 0;
 
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size != len) {
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || (size_t)info.size != len) {
         return 0;
     }
     fp = fopen(path, "rb");
@@ -206,7 +204,9 @@ static void save_manifest(const char *path, const ImportedEntry *entries, int co
         fprintf(fp, "%s\t%lld\t%lld\n", entries[i].name, entries[i].size, entries[i].mtime);
     }
     if (fclose(fp) == 0) {
-        rename(tmp_path, path);
+        if (!SDL_RenamePath(tmp_path, path)) {
+            remove(tmp_path);
+        }
     } else {
         remove(tmp_path);
     }
@@ -256,7 +256,7 @@ static const uint8_t *parse_mcd_image(const uint8_t *raw, size_t len) {
 }
 
 static int import_mcd_file(const char *path, const char *rel_name, int slot) {
-    struct stat st;
+    SDL_PathInfo info;
     FILE *fp;
     uint8_t *raw = NULL;
     const uint8_t *card;
@@ -265,27 +265,27 @@ static int import_mcd_file(const char *path, const char *rel_name, int slot) {
     int blk;
     int imported = 0;
 
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE) {
         return -1;
     }
-    if (st.st_size != AC_MCD_RAW_SIZE &&
-        st.st_size != AC_MCD_GME_SIZE &&
-        st.st_size != AC_MCD_VMP_SIZE) {
+    if (info.size != AC_MCD_RAW_SIZE &&
+        info.size != AC_MCD_GME_SIZE &&
+        info.size != AC_MCD_VMP_SIZE) {
         return -1;
     }
     fp = fopen(path, "rb");
     if (!fp) {
         return -1;
     }
-    raw = (uint8_t *)malloc((size_t)st.st_size);
-    if (!raw || fread(raw, 1, (size_t)st.st_size, fp) != (size_t)st.st_size) {
+    raw = (uint8_t *)malloc((size_t)info.size);
+    if (!raw || fread(raw, 1, (size_t)info.size, fp) != (size_t)info.size) {
         free(raw);
         fclose(fp);
         return -1;
     }
     fclose(fp);
 
-    card = parse_mcd_image(raw, (size_t)st.st_size);
+    card = parse_mcd_image(raw, (size_t)info.size);
     if (!card) {
         free(raw);
         return -1;
@@ -423,51 +423,68 @@ static int import_mcd_file(const char *path, const char *rel_name, int slot) {
     return imported;
 }
 
+typedef struct {
+    const char *dir;
+    const char *rel_prefix;
+    int slot;
+    ImportedEntry *entries;
+    int *entry_count;
+    int *manifest_dirty;
+    int total;
+} ScanMcdCtx;
+
+static SDL_EnumerationResult SDLCALL scan_mcd_cb(void *userdata, const char *dirname, const char *fname) {
+    ScanMcdCtx *ctx = (ScanMcdCtx *)userdata;
+    char full[1400];
+    char rel[320];
+    SDL_PathInfo info;
+    long long mtime_sec;
+    int idx;
+    int n;
+
+    (void)dirname;
+    if (!fname || fname[0] == '.') {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (snprintf(full, sizeof(full), "%s/%s", ctx->dir, fname) >= (int)sizeof(full)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (!SDL_GetPathInfo(full, &info) || info.type != SDL_PATHTYPE_FILE) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (snprintf(rel, sizeof(rel), "%s%s", ctx->rel_prefix, fname) >= (int)sizeof(rel)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    mtime_sec = (long long)(info.modify_time / 1000000000LL);
+    idx = manifest_find(ctx->entries, *ctx->entry_count, rel);
+    if (idx >= 0 &&
+        ctx->entries[idx].size == (long long)info.size &&
+        ctx->entries[idx].mtime == mtime_sec) {
+        return SDL_ENUM_CONTINUE;
+    }
+    n = import_mcd_file(full, rel, ctx->slot);
+    if (n >= 0) {
+        ctx->total += n;
+        manifest_upsert(ctx->entries, ctx->entry_count, AC_IMPORT_MAX,
+                        rel, (long long)info.size, mtime_sec);
+        *ctx->manifest_dirty = 1;
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
 static int scan_mcd_dir(const char *dir, const char *rel_prefix, int slot,
                         ImportedEntry *entries, int *entry_count,
                         int *manifest_dirty) {
-    DIR *dp = opendir(dir);
-    struct dirent *de;
-    int total = 0;
-
-    if (!dp) {
-        return 0;
-    }
-    while ((de = readdir(dp)) != NULL) {
-        char full[1400];
-        char rel[320];
-        struct stat st;
-        int idx;
-        int n;
-
-        if (de->d_name[0] == '.') {
-            continue;
-        }
-        if (snprintf(full, sizeof(full), "%s/%s", dir, de->d_name) >= (int)sizeof(full)) {
-            continue;
-        }
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
-            continue;
-        }
-        if (snprintf(rel, sizeof(rel), "%s%s", rel_prefix, de->d_name) >= (int)sizeof(rel)) {
-            continue;
-        }
-        idx = manifest_find(entries, *entry_count, rel);
-        if (idx >= 0 &&
-            entries[idx].size == (long long)st.st_size &&
-            entries[idx].mtime == (long long)st.st_mtime) {
-            continue;
-        }
-        n = import_mcd_file(full, rel, slot);
-        if (n >= 0) {
-            total += n;
-            manifest_upsert(entries, entry_count, AC_IMPORT_MAX,
-                            rel, (long long)st.st_size, (long long)st.st_mtime);
-            *manifest_dirty = 1;
-        }
-    }
-    closedir(dp);
-    return total;
+    ScanMcdCtx ctx;
+    ctx.dir = dir;
+    ctx.rel_prefix = rel_prefix;
+    ctx.slot = slot;
+    ctx.entries = entries;
+    ctx.entry_count = entry_count;
+    ctx.manifest_dirty = manifest_dirty;
+    ctx.total = 0;
+    (void)SDL_EnumerateDirectory(dir, scan_mcd_cb, &ctx);
+    return ctx.total;
 }
 
 int Host_CardImportMcds(void) {
@@ -478,7 +495,7 @@ int Host_CardImportMcds(void) {
     int entry_count;
     int dirty = 0;
     int imported = 0;
-    struct stat st;
+    SDL_PathInfo info;
 
     snprintf(mcd_dir, sizeof(mcd_dir), "%smcd", card_base_dir());
     SDL_CreateDirectory(mcd_dir);
@@ -489,11 +506,11 @@ int Host_CardImportMcds(void) {
     imported += scan_mcd_dir(mcd_dir, "", 1, entries, &entry_count, &dirty);
 
     snprintf(sub_dir, sizeof(sub_dir), "%s/slot0", mcd_dir);
-    if (stat(sub_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (SDL_GetPathInfo(sub_dir, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
         imported += scan_mcd_dir(sub_dir, "slot0/", 0, entries, &entry_count, &dirty);
     }
     snprintf(sub_dir, sizeof(sub_dir), "%s/slot1", mcd_dir);
-    if (stat(sub_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+    if (SDL_GetPathInfo(sub_dir, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
         imported += scan_mcd_dir(sub_dir, "slot1/", 1, entries, &entry_count, &dirty);
     }
 
@@ -626,7 +643,7 @@ int Host_CardWriteAtomic(int slot, const char *name, const void *buf, int len) {
         remove(tmp_path);
         return 0;
     }
-    if (rename(tmp_path, dst_path) != 0) {
+    if (!SDL_RenamePath(tmp_path, dst_path)) {
         remove(tmp_path);
         return 0;
     }
@@ -687,13 +704,46 @@ static int cmp_entry_idx(const void *a, const void *b) {
     return strcmp(g_list_names[ia], g_list_names[ib]);
 }
 
+typedef struct {
+    const char *slot_dir;
+    const char *pat;
+    int order[AC_CARD_MAX_FILES];
+} ListCardCtx;
+
+static SDL_EnumerationResult SDLCALL list_card_cb(void *userdata, const char *dirname, const char *fname) {
+    ListCardCtx *ctx = (ListCardCtx *)userdata;
+    char full[1300];
+    SDL_PathInfo info;
+
+    (void)dirname;
+    if (g_list_count >= AC_CARD_MAX_FILES) {
+        return SDL_ENUM_SUCCESS;
+    }
+    if (!fname || fname[0] == '.' || strlen(fname) >= 20) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (!glob_match(ctx->pat, fname)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(full, sizeof(full), "%s/%s", ctx->slot_dir, fname);
+    if (!SDL_GetPathInfo(full, &info) || info.type != SDL_PATHTYPE_FILE) {
+        return SDL_ENUM_CONTINUE;
+    }
+    strncpy(g_list_names[g_list_count], fname, 19);
+    g_list_names[g_list_count][19] = '\0';
+    g_list_sizes[g_list_count] = (info.size == 0)
+        ? 8192
+        : (int32_t)(((info.size + 8191) / 8192) * 8192);
+    ctx->order[g_list_count] = g_list_count;
+    g_list_count++;
+    return SDL_ENUM_CONTINUE;
+}
+
 void *Host_CardFirstFile(const char *pattern, void *dir_out) {
     int slot = 0;
     const char *pat = NULL;
     char slot_dir[1100];
-    DIR *dp;
-    struct dirent *de;
-    int order[AC_CARD_MAX_FILES];
+    ListCardCtx ctx;
     char sorted_names[AC_CARD_MAX_FILES][20];
     int32_t sorted_sizes[AC_CARD_MAX_FILES];
     int i;
@@ -705,43 +755,19 @@ void *Host_CardFirstFile(const char *pattern, void *dir_out) {
     }
     Host_CardImportMcds();
     ensure_slot_dir(slot, slot_dir, sizeof(slot_dir));
-    dp = opendir(slot_dir);
-    if (!dp) {
+    ctx.slot_dir = slot_dir;
+    ctx.pat = pat;
+    if (!SDL_EnumerateDirectory(slot_dir, list_card_cb, &ctx)) {
         return NULL;
     }
-    while ((de = readdir(dp)) != NULL && g_list_count < AC_CARD_MAX_FILES) {
-        char full[1300];
-        struct stat st;
-        if (de->d_name[0] == '.') {
-            continue;
-        }
-        if (strlen(de->d_name) >= 20) {
-            continue;
-        }
-        if (!glob_match(pat, de->d_name)) {
-            continue;
-        }
-        snprintf(full, sizeof(full), "%s/%s", slot_dir, de->d_name);
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
-            continue;
-        }
-        strncpy(g_list_names[g_list_count], de->d_name, 19);
-        g_list_names[g_list_count][19] = '\0';
-        g_list_sizes[g_list_count] = (st.st_size <= 0)
-            ? 8192
-            : (int32_t)(((st.st_size + 8191) / 8192) * 8192);
-        order[g_list_count] = g_list_count;
-        g_list_count++;
-    }
-    closedir(dp);
 
     if (g_list_count == 0) {
         return NULL;
     }
-    qsort(order, (size_t)g_list_count, sizeof(order[0]), cmp_entry_idx);
+    qsort(ctx.order, (size_t)g_list_count, sizeof(ctx.order[0]), cmp_entry_idx);
     for (i = 0; i < g_list_count; i++) {
-        memcpy(sorted_names[i], g_list_names[order[i]], 20);
-        sorted_sizes[i] = g_list_sizes[order[i]];
+        memcpy(sorted_names[i], g_list_names[ctx.order[i]], 20);
+        sorted_sizes[i] = g_list_sizes[ctx.order[i]];
     }
     memcpy(g_list_names, sorted_names, sizeof(g_list_names[0]) * (size_t)g_list_count);
     memcpy(g_list_sizes, sorted_sizes, sizeof(g_list_sizes[0]) * (size_t)g_list_count);

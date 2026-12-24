@@ -1,5 +1,42 @@
 #include "host/sio_lan.h"
 
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET sio_sock_t;
+#define SIO_INVALID_SOCK INVALID_SOCKET
+#define sio_close(s) closesocket(s)
+#define sio_poll WSAPoll
+#define sio_pid() ((unsigned int)GetCurrentProcessId())
+#define SIO_SEND_FLAGS 0
+#define SIO_RECV_FLAGS 0
+static int g_wsa_ready = 0;
+static int sio_net_init(void) {
+    if (!g_wsa_ready) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+            return -1;
+        }
+        g_wsa_ready = 1;
+    }
+    return 0;
+}
+static int sio_would_block(void) {
+    int err = WSAGetLastError();
+    return err == WSAEWOULDBLOCK || err == WSAEINTR;
+}
+static int sio_in_progress(void) {
+    int err = WSAGetLastError();
+    return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+}
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -9,12 +46,23 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
-#include <time.h>
 #include <unistd.h>
+typedef int sio_sock_t;
+#define SIO_INVALID_SOCK (-1)
+#define sio_close(s) close(s)
+#define sio_poll poll
+#define sio_pid() ((unsigned int)getpid())
+#define SIO_SEND_FLAGS MSG_NOSIGNAL
+#define SIO_RECV_FLAGS MSG_DONTWAIT
+static int sio_net_init(void) { return 0; }
+static int sio_would_block(void) {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+static int sio_in_progress(void) {
+    return errno == EINPROGRESS;
+}
+#endif
 
 #include "psyq/libapi.h"
 
@@ -48,8 +96,8 @@ typedef int32_t (*SioPollCb)(int32_t dir, int32_t count);
 static SioMode g_mode = SIO_MODE_OFF;
 static int g_port = HOST_SIO_DEFAULT_PORT;
 static char g_join_host[256];
-static int g_listen_fd = -1;
-static int g_peer_fd = -1;
+static sio_sock_t g_listen_fd = SIO_INVALID_SOCK;
+static sio_sock_t g_peer_fd = SIO_INVALID_SOCK;
 static int g_connecting = 0;
 static int g_connected = 0;
 static uint64_t g_last_connect_try_ms = 0;
@@ -94,21 +142,24 @@ static uint8_t *g_rx_pending_buf = NULL;
 static int g_rx_pending_len = 0;
 
 static uint64_t now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000ull);
+    return (uint64_t)SDL_GetTicks();
 }
 
-static void set_nonblock(int fd) {
+static void set_nonblock(sio_sock_t fd) {
+#ifdef _WIN32
+    u_long one = 1;
+    (void)ioctlsocket(fd, FIONBIO, &one);
+#else
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags >= 0) {
         (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     }
+#endif
 }
 
-static void set_nodelay(int fd) {
+static void set_nodelay(sio_sock_t fd) {
     int one = 1;
-    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, (int)sizeof(one));
 }
 
 static void ring_reset(void) {
@@ -153,9 +204,9 @@ static void frame_decoder_reset(void) {
 
 static void disconnect_peer(const char *reason) {
     int had_rx = (g_rx_pending_buf != NULL);
-    if (g_peer_fd >= 0) {
-        close(g_peer_fd);
-        g_peer_fd = -1;
+    if (g_peer_fd != SIO_INVALID_SOCK) {
+        sio_close(g_peer_fd);
+        g_peer_fd = SIO_INVALID_SOCK;
     }
     if (g_connected) {
         printf("[sio-lan] peer disconnected (%s)\n", reason ? reason : "closed");
@@ -180,16 +231,16 @@ static int send_raw_all(const uint8_t *buf, int len) {
     int poll_count = 0;
 
     while (sent < len) {
-        ssize_t n;
-        if (!g_connected || g_peer_fd < 0) {
+        int n;
+        if (!g_connected || g_peer_fd == SIO_INVALID_SOCK) {
             return -1;
         }
-        n = send(g_peer_fd, buf + sent, (size_t)(len - sent), MSG_NOSIGNAL);
+        n = (int)send(g_peer_fd, (const char *)(buf + sent), (int)(len - sent), SIO_SEND_FLAGS);
         if (n > 0) {
-            sent += (int)n;
+            sent += n;
             continue;
         }
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        if (n < 0 && sio_would_block()) {
             if (g_poll_cb && g_poll_cb(2, poll_count++) == 0) {
                 DeliverEvent(SIO_EV_CLASS, SIO_EV_ABORT);
                 return -1;
@@ -198,7 +249,7 @@ static int send_raw_all(const uint8_t *buf, int len) {
             pfd.fd = g_peer_fd;
             pfd.events = POLLOUT;
             pfd.revents = 0;
-            (void)poll(&pfd, 1, 1);
+            (void)sio_poll(&pfd, 1, 1);
             continue;
         }
         disconnect_peer("send error");
@@ -209,7 +260,7 @@ static int send_raw_all(const uint8_t *buf, int len) {
 
 static void send_ctrl_rts(uint8_t rts, uint8_t manual) {
     uint8_t pkt[3];
-    if (!g_connected || g_peer_fd < 0) {
+    if (!g_connected || g_peer_fd == SIO_INVALID_SOCK) {
         return;
     }
     pkt[0] = SIO_MSG_CTRL;
@@ -224,7 +275,7 @@ static void send_ctrl_rts(uint8_t rts, uint8_t manual) {
 
 static void send_rx_grant(uint16_t len) {
     uint8_t pkt[4];
-    if (!g_connected || g_peer_fd < 0 || len == 0) {
+    if (!g_connected || g_peer_fd == SIO_INVALID_SOCK || len == 0) {
         return;
     }
     pkt[0] = SIO_MSG_RX_GRANT;
@@ -239,7 +290,7 @@ static void send_rx_grant(uint16_t len) {
 
 static void send_rx_cancel(void) {
     uint8_t pkt[3];
-    if (!g_connected || g_peer_fd < 0) {
+    if (!g_connected || g_peer_fd == SIO_INVALID_SOCK) {
         return;
     }
     pkt[0] = SIO_MSG_RX_CANCEL;
@@ -278,10 +329,10 @@ static void set_local_rts(uint8_t rts, uint8_t manual) {
 static void start_join_connect(void) {
     struct addrinfo hints, *res = NULL, *it;
     char port_str[16];
-    int fd = -1;
+    sio_sock_t fd = SIO_INVALID_SOCK;
     int rc;
 
-    if (g_peer_fd >= 0) {
+    if (g_peer_fd != SIO_INVALID_SOCK) {
         return;
     }
     g_last_connect_try_ms = now_ms();
@@ -295,12 +346,12 @@ static void start_join_connect(void) {
     }
     for (it = res; it != NULL; it = it->ai_next) {
         fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-        if (fd < 0) {
+        if (fd == SIO_INVALID_SOCK) {
             continue;
         }
         set_nonblock(fd);
         set_nodelay(fd);
-        rc = connect(fd, it->ai_addr, it->ai_addrlen);
+        rc = connect(fd, it->ai_addr, (int)it->ai_addrlen);
         if (rc == 0) {
             g_peer_fd = fd;
             g_connecting = 0;
@@ -321,50 +372,54 @@ static void start_join_connect(void) {
             freeaddrinfo(res);
             return;
         }
-        if (errno == EINPROGRESS) {
+        if (sio_in_progress()) {
             g_peer_fd = fd;
             g_connecting = 1;
             g_connected = 0;
             freeaddrinfo(res);
             return;
         }
-        close(fd);
-        fd = -1;
+        sio_close(fd);
+        fd = SIO_INVALID_SOCK;
     }
     freeaddrinfo(res);
 }
 
 int Host_SioConfigureHost(int port) {
     struct sockaddr_in addr;
-    int fd;
+    sio_sock_t fd;
     int one = 1;
 
     Host_SioShutdown();
-    g_port = (port > 0 && port <= 65535) ? port : HOST_SIO_DEFAULT_PORT;
-    fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        fprintf(stderr, "[sio-lan] failed to create listening socket: %s\n", strerror(errno));
+    if (sio_net_init() != 0) {
+        fprintf(stderr, "[sio-lan] failed to initialize network stack\n");
         return -1;
     }
-    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    g_port = (port > 0 && port <= 65535) ? port : HOST_SIO_DEFAULT_PORT;
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == SIO_INVALID_SOCK) {
+        fprintf(stderr, "[sio-lan] failed to create listening socket\n");
+        return -1;
+    }
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, (int)sizeof(one));
     set_nonblock(fd);
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons((uint16_t)g_port);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        fprintf(stderr, "[sio-lan] bind port %d failed: %s\n", g_port, strerror(errno));
-        close(fd);
+    if (bind(fd, (struct sockaddr *)&addr, (int)sizeof(addr)) != 0) {
+        fprintf(stderr, "[sio-lan] bind port %d failed\n", g_port);
+        sio_close(fd);
         return -1;
     }
     if (listen(fd, 1) != 0) {
-        fprintf(stderr, "[sio-lan] listen failed: %s\n", strerror(errno));
-        close(fd);
+        fprintf(stderr, "[sio-lan] listen failed\n");
+        sio_close(fd);
         return -1;
     }
     g_listen_fd = fd;
     g_mode = SIO_MODE_HOST;
-    psyq_srand((unsigned int)time(NULL) ^ ((unsigned int)getpid() << 4) ^ 0x13579BDFu);
+    psyq_srand((unsigned int)time(NULL) ^ (sio_pid() << 4) ^ 0x13579BDFu);
     printf("[sio-lan] hosting on TCP port %d (waiting for peer)\n", g_port);
     fflush(stdout);
     return 0;
@@ -375,6 +430,10 @@ int Host_SioConfigureJoin(const char *host_port) {
 
     Host_SioShutdown();
     if (!host_port || !host_port[0]) {
+        return -1;
+    }
+    if (sio_net_init() != 0) {
+        fprintf(stderr, "[sio-lan] failed to initialize network stack\n");
         return -1;
     }
     colon = strrchr(host_port, ':');
@@ -392,7 +451,7 @@ int Host_SioConfigureJoin(const char *host_port) {
         g_port = HOST_SIO_DEFAULT_PORT;
     }
     g_mode = SIO_MODE_JOIN;
-    psyq_srand((unsigned int)time(NULL) ^ ((unsigned int)getpid() << 4) ^ 0x2468ACE1u);
+    psyq_srand((unsigned int)time(NULL) ^ (sio_pid() << 4) ^ 0x2468ACE1u);
     printf("[sio-lan] joining %s:%d\n", g_join_host, g_port);
     fflush(stdout);
     start_join_connect();
@@ -431,47 +490,75 @@ void Host_SioGetStatus(char *out, size_t out_sz) {
 }
 
 void Host_SioGetLocalIp(char *out, size_t out_sz) {
-    struct ifaddrs *ifaddr = NULL;
-    struct ifaddrs *ifa;
-
     if (!out || out_sz == 0) {
         return;
     }
     snprintf(out, out_sz, "127.0.0.1");
-    if (getifaddrs(&ifaddr) != 0) {
-        return;
+#ifdef _WIN32
+    {
+        char hostname[256];
+        struct addrinfo hints, *res = NULL, *it;
+        if (sio_net_init() != 0 || gethostname(hostname, sizeof(hostname)) != 0) {
+            return;
+        }
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        if (getaddrinfo(hostname, NULL, &hints, &res) != 0 || !res) {
+            return;
+        }
+        for (it = res; it != NULL; it = it->ai_next) {
+            char buf[INET_ADDRSTRLEN];
+            struct sockaddr_in *sa = (struct sockaddr_in *)it->ai_addr;
+            if (sa && inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf))) {
+                if (strncmp(buf, "127.", 4) != 0) {
+                    snprintf(out, out_sz, "%s", buf);
+                    break;
+                }
+            }
+        }
+        freeaddrinfo(res);
     }
-    for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
-        char buf[INET_ADDRSTRLEN];
-        struct sockaddr_in *sa;
-        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
-            continue;
+#else
+    {
+        struct ifaddrs *ifaddr = NULL;
+        struct ifaddrs *ifa;
+        if (getifaddrs(&ifaddr) != 0) {
+            return;
         }
-        if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) {
-            continue;
+        for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+            char buf[INET_ADDRSTRLEN];
+            struct sockaddr_in *sa;
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) {
+                continue;
+            }
+            if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) {
+                continue;
+            }
+            sa = (struct sockaddr_in *)ifa->ifa_addr;
+            if (inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf))) {
+                snprintf(out, out_sz, "%s", buf);
+                break;
+            }
         }
-        sa = (struct sockaddr_in *)ifa->ifa_addr;
-        if (inet_ntop(AF_INET, &sa->sin_addr, buf, sizeof(buf))) {
-            snprintf(out, out_sz, "%s", buf);
-            break;
-        }
+        freeifaddrs(ifaddr);
     }
-    freeifaddrs(ifaddr);
+#endif
 }
 
 static void drain_peer_rx(void) {
     uint8_t tmp[512];
-    ssize_t n;
-    ssize_t i;
+    int n;
+    int i;
 
-    while (g_connected && g_peer_fd >= 0) {
-        n = recv(g_peer_fd, tmp, sizeof(tmp), MSG_DONTWAIT);
+    while (g_connected && g_peer_fd != SIO_INVALID_SOCK) {
+        n = (int)recv(g_peer_fd, (char *)tmp, (int)sizeof(tmp), SIO_RECV_FLAGS);
         if (n == 0) {
             disconnect_peer("EOF");
             return;
         }
         if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            if (sio_would_block()) {
                 break;
             }
             disconnect_peer("recv error");
@@ -542,24 +629,24 @@ void Host_SioPoll(int wait_ms) {
 
     if (wait_ms > 0) {
         struct pollfd pfd;
-        if (g_peer_fd >= 0) {
+        if (g_peer_fd != SIO_INVALID_SOCK) {
             pfd.fd = g_peer_fd;
             pfd.events = g_connecting ? POLLOUT : POLLIN;
             pfd.revents = 0;
-            (void)poll(&pfd, 1, wait_ms);
-        } else if (g_listen_fd >= 0) {
+            (void)sio_poll(&pfd, 1, wait_ms);
+        } else if (g_listen_fd != SIO_INVALID_SOCK) {
             pfd.fd = g_listen_fd;
             pfd.events = POLLIN;
             pfd.revents = 0;
-            (void)poll(&pfd, 1, wait_ms);
+            (void)sio_poll(&pfd, 1, wait_ms);
         }
     }
 
-    if (g_mode == SIO_MODE_HOST && g_peer_fd < 0 && g_listen_fd >= 0) {
+    if (g_mode == SIO_MODE_HOST && g_peer_fd == SIO_INVALID_SOCK && g_listen_fd != SIO_INVALID_SOCK) {
         struct sockaddr_in peer_addr;
         socklen_t plen = sizeof(peer_addr);
-        int cfd = accept(g_listen_fd, (struct sockaddr *)&peer_addr, &plen);
-        if (cfd >= 0) {
+        sio_sock_t cfd = accept(g_listen_fd, (struct sockaddr *)&peer_addr, &plen);
+        if (cfd != SIO_INVALID_SOCK) {
             set_nonblock(cfd);
             set_nodelay(cfd);
             g_peer_fd = cfd;
@@ -580,19 +667,20 @@ void Host_SioPoll(int wait_ms) {
                 send_rx_grant((uint16_t)g_rx_pending_len);
             }
         }
-    } else if (g_mode == SIO_MODE_JOIN && g_peer_fd < 0) {
+    } else if (g_mode == SIO_MODE_JOIN && g_peer_fd == SIO_INVALID_SOCK) {
         if (now_ms() - g_last_connect_try_ms >= 200ull) {
             start_join_connect();
         }
-    } else if (g_connecting && g_peer_fd >= 0) {
+    } else if (g_connecting && g_peer_fd != SIO_INVALID_SOCK) {
         struct pollfd pfd;
         pfd.fd = g_peer_fd;
         pfd.events = POLLOUT;
         pfd.revents = 0;
-        if (poll(&pfd, 1, 0) > 0) {
+        if (sio_poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLOUT | POLLERR | POLLHUP))) {
             int err = 0;
             socklen_t elen = sizeof(err);
-            if (getsockopt(g_peer_fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0) {
+            if (!(pfd.revents & (POLLERR | POLLHUP)) &&
+                getsockopt(g_peer_fd, SOL_SOCKET, SO_ERROR, (char *)&err, &elen) == 0 && err == 0) {
                 g_connecting = 0;
                 g_connected = 1;
                 g_peer_rts = 0;
@@ -609,8 +697,8 @@ void Host_SioPoll(int wait_ms) {
                     send_rx_grant((uint16_t)g_rx_pending_len);
                 }
             } else {
-                close(g_peer_fd);
-                g_peer_fd = -1;
+                sio_close(g_peer_fd);
+                g_peer_fd = SIO_INVALID_SOCK;
                 g_connecting = 0;
             }
         }
@@ -642,9 +730,9 @@ int Host_SioSpinTick(void) {
 
 void Host_SioShutdown(void) {
     disconnect_peer("shutdown");
-    if (g_listen_fd >= 0) {
-        close(g_listen_fd);
-        g_listen_fd = -1;
+    if (g_listen_fd != SIO_INVALID_SOCK) {
+        sio_close(g_listen_fd);
+        g_listen_fd = SIO_INVALID_SOCK;
     }
     g_mode = SIO_MODE_OFF;
     g_local_dtr = 0;

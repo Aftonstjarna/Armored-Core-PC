@@ -1,14 +1,8 @@
 #include <SDL3/SDL.h>
-#include <dirent.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "host/audio.h"
 #include "host/card.h"
@@ -28,55 +22,69 @@ typedef struct {
 } CutsceneInfo;
 
 static int dir_exists(const char *path) {
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    SDL_PathInfo info;
+    return path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
 }
 
 static int is_video_ext(const char *ext) {
     if (!ext) {
         return 0;
     }
-    return strcasecmp(ext, ".mp4") == 0 ||
-           strcasecmp(ext, ".mkv") == 0 ||
-           strcasecmp(ext, ".webm") == 0 ||
-           strcasecmp(ext, ".mov") == 0 ||
-           strcasecmp(ext, ".avi") == 0;
+    return SDL_strcasecmp(ext, ".mp4") == 0 ||
+           SDL_strcasecmp(ext, ".mkv") == 0 ||
+           SDL_strcasecmp(ext, ".webm") == 0 ||
+           SDL_strcasecmp(ext, ".mov") == 0 ||
+           SDL_strcasecmp(ext, ".avi") == 0;
+}
+
+typedef struct {
+    const char *dir;
+    const char *sep;
+    const char *stem;
+    size_t stem_len;
+    char *out;
+    size_t out_sz;
+    int found;
+} FindCutsceneCtx;
+
+static SDL_EnumerationResult SDLCALL find_cutscene_cb(void *userdata, const char *dirname, const char *fname) {
+    FindCutsceneCtx *ctx = (FindCutsceneCtx *)userdata;
+    const char *dot;
+    size_t base_len;
+    (void)dirname;
+    if (!fname || fname[0] == '.') {
+        return SDL_ENUM_CONTINUE;
+    }
+    dot = strrchr(fname, '.');
+    if (!dot || !is_video_ext(dot)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    base_len = (size_t)(dot - fname);
+    if (base_len == ctx->stem_len && SDL_strncasecmp(fname, ctx->stem, base_len) == 0) {
+        snprintf(ctx->out, ctx->out_sz, "%s%s%s", ctx->dir, ctx->sep, fname);
+        ctx->found = 1;
+        return SDL_ENUM_SUCCESS;
+    }
+    return SDL_ENUM_CONTINUE;
 }
 
 static int find_in_dir(const char *dir, const char *stem, char *out, size_t out_sz) {
-    DIR *d;
-    struct dirent *ent;
+    FindCutsceneCtx ctx;
     size_t dlen;
-    const char *sep;
 
     if (!dir || !dir[0] || !stem || !stem[0]) {
         return 0;
     }
-    d = opendir(dir);
-    if (!d) {
-        return 0;
-    }
     dlen = strlen(dir);
-    sep = (dlen > 0 && (dir[dlen - 1] == '/' || dir[dlen - 1] == '\\')) ? "" : "/";
-    while ((ent = readdir(d)) != NULL) {
-        const char *dot;
-        size_t base_len;
-        if (ent->d_name[0] == '.') {
-            continue;
-        }
-        dot = strrchr(ent->d_name, '.');
-        if (!dot || !is_video_ext(dot)) {
-            continue;
-        }
-        base_len = (size_t)(dot - ent->d_name);
-        if (base_len == strlen(stem) && strncasecmp(ent->d_name, stem, base_len) == 0) {
-            snprintf(out, out_sz, "%s%s%s", dir, sep, ent->d_name);
-            closedir(d);
-            return 1;
-        }
-    }
-    closedir(d);
-    return 0;
+    ctx.dir = dir;
+    ctx.sep = (dlen > 0 && (dir[dlen - 1] == '/' || dir[dlen - 1] == '\\')) ? "" : "/";
+    ctx.stem = stem;
+    ctx.stem_len = strlen(stem);
+    ctx.out = out;
+    ctx.out_sz = out_sz;
+    ctx.found = 0;
+    (void)SDL_EnumerateDirectory(dir, find_cutscene_cb, &ctx);
+    return ctx.found;
 }
 
 static int find_in_dir_stem_or_lba(const char *dir, const char *stem, int lba, char *out, size_t out_sz) {
@@ -130,7 +138,7 @@ static void parse_probe_line(const char *line, CutsceneInfo *info) {
     double fps = 0.0;
 
     snprintf(copy, sizeof(copy), "%s", line);
-    for (tok = strtok_r(copy, "|\r\n", &save); tok != NULL; tok = strtok_r(NULL, "|\r\n", &save)) {
+    for (tok = SDL_strtok_r(copy, "|\r\n", &save); tok != NULL; tok = SDL_strtok_r(NULL, "|\r\n", &save)) {
         if (strcmp(tok, "codec_type=video") == 0) {
             is_video = 1;
         } else if (strcmp(tok, "codec_type=audio") == 0) {
@@ -164,53 +172,55 @@ static void parse_probe_line(const char *line, CutsceneInfo *info) {
     }
 }
 
+static SDL_Process *spawn_pipe_stdout(const char *const *args) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_Process *proc;
+    if (!props) {
+        return NULL;
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    proc = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    return proc;
+}
+
 static void probe_cutscene(const char *path, CutsceneInfo *info) {
-    int pfd[2];
-    pid_t pid;
-    int status = 0;
-    FILE *fp;
-    char line[512];
+    const char *args[] = {
+        "ffprobe",
+        "-v", "error",
+        "-show_entries", "stream=codec_type,width,height,r_frame_rate",
+        "-of", "compact=p=0:nk=0",
+        path,
+        NULL
+    };
+    SDL_Process *proc;
+    size_t datasize = 0;
+    int exitcode = -1;
+    char *data;
 
     info->width = 640;
     info->height = 480;
     info->fps = 30.0;
     info->has_audio = 0;
 
-    if (pipe(pfd) != 0) {
+    proc = spawn_pipe_stdout(args);
+    if (!proc) {
         return;
     }
-    pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return;
-    }
-    if (pid == 0) {
-        char *args[] = {
-            "ffprobe",
-            "-v", "error",
-            "-show_entries", "stream=codec_type,width,height,r_frame_rate",
-            "-of", "compact=p=0:nk=0",
-            (char *)path,
-            NULL
-        };
-        dup2(pfd[1], STDOUT_FILENO);
-        close(pfd[0]);
-        close(pfd[1]);
-        execvp("ffprobe", args);
-        _exit(127);
-    }
-    close(pfd[1]);
-    fp = fdopen(pfd[0], "r");
-    if (fp) {
-        while (fgets(line, sizeof(line), fp) != NULL) {
+    data = (char *)SDL_ReadProcess(proc, &datasize, &exitcode);
+    SDL_DestroyProcess(proc);
+    if (data && exitcode == 0) {
+        char *line;
+        char *save = NULL;
+        for (line = SDL_strtok_r(data, "\r\n", &save); line != NULL; line = SDL_strtok_r(NULL, "\r\n", &save)) {
             parse_probe_line(line, info);
         }
-        fclose(fp);
-    } else {
-        close(pfd[0]);
     }
-    waitpid(pid, &status, 0);
+    SDL_free(data);
 
     if (info->width > CUTSCENE_MAX_WIDTH) {
         info->height = (int)(((long long)info->height * CUTSCENE_MAX_WIDTH) / info->width);
@@ -223,54 +233,43 @@ static void probe_cutscene(const char *path, CutsceneInfo *info) {
 }
 
 static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
-    int pfd[2];
-    pid_t pid;
+    const char *args[] = {
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel", "error",
+        "-i", path,
+        "-vn",
+        "-f", "s16le",
+        "-ac", "2",
+        "-ar", "44100",
+        "-",
+        NULL
+    };
+    SDL_Process *proc;
+    SDL_IOStream *io;
     uint8_t *buf;
     size_t cap = 262144u, len = 0;
-    int status = 0;
+    int exitcode = -1;
     int capped = 0;
 
     *out_pcm = NULL;
     *out_frames = 0;
 
-    if (pipe(pfd) != 0) {
+    proc = spawn_pipe_stdout(args);
+    if (!proc) {
         return 0;
     }
-    pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return 0;
-    }
-    if (pid == 0) {
-        char *args[] = {
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel", "error",
-            "-i", (char *)path,
-            "-vn",
-            "-f", "s16le",
-            "-ac", "2",
-            "-ar", "44100",
-            "-",
-            NULL
-        };
-        dup2(pfd[1], STDOUT_FILENO);
-        close(pfd[0]);
-        close(pfd[1]);
-        execvp("ffmpeg", args);
-        _exit(127);
-    }
-    close(pfd[1]);
+    io = SDL_GetProcessOutput(proc);
     buf = (uint8_t *)malloc(cap);
-    if (!buf) {
-        close(pfd[0]);
-        kill(pid, SIGTERM);
-        waitpid(pid, &status, 0);
+    if (!io || !buf) {
+        free(buf);
+        SDL_KillProcess(proc, false);
+        SDL_WaitProcess(proc, true, &exitcode);
+        SDL_DestroyProcess(proc);
         return 0;
     }
     for (;;) {
-        ssize_t n;
+        size_t n;
         if (len + 16384u > cap) {
             size_t ncap = cap * 2u;
             uint8_t *nb;
@@ -286,18 +285,23 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
             buf = nb;
             cap = ncap;
         }
-        n = read(pfd[0], buf + len, cap - len);
-        if (n <= 0) {
-            break;
+        n = SDL_ReadIO(io, buf + len, cap - len);
+        if (n > 0) {
+            len += n;
+            continue;
         }
-        len += (size_t)n;
+        if (SDL_GetIOStatus(io) == SDL_IO_STATUS_NOT_READY) {
+            SDL_Delay(1);
+            continue;
+        }
+        break;
     }
     if (capped) {
-        kill(pid, SIGTERM);
+        SDL_KillProcess(proc, false);
     }
-    close(pfd[0]);
-    waitpid(pid, &status, 0);
-    if (len < 4u || (!capped && (!WIFEXITED(status) || WEXITSTATUS(status) != 0))) {
+    SDL_WaitProcess(proc, true, &exitcode);
+    SDL_DestroyProcess(proc);
+    if (len < 4u || (!capped && exitcode != 0)) {
         free(buf);
         return 0;
     }
@@ -306,15 +310,20 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
     return 1;
 }
 
-static int read_exact(int fd, void *buf, size_t bytes) {
+static int read_exact(SDL_IOStream *io, void *buf, size_t bytes) {
     uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
     while (got < bytes) {
-        ssize_t n = read(fd, p + got, bytes - got);
-        if (n <= 0) {
-            return 0;
+        size_t n = SDL_ReadIO(io, p + got, bytes - got);
+        if (n > 0) {
+            got += n;
+            continue;
         }
-        got += (size_t)n;
+        if (SDL_GetIOStatus(io) == SDL_IO_STATUS_NOT_READY) {
+            SDL_Delay(1);
+            continue;
+        }
+        return 0;
     }
     return 1;
 }
@@ -327,9 +336,9 @@ int Host_CutscenePlay(const char *stem, int lba) {
     size_t audio_frames = 0;
     size_t frame_bytes;
     uint32_t *frame;
-    int pfd[2];
-    pid_t pid;
-    int status = 0;
+    SDL_Process *proc;
+    SDL_IOStream *io;
+    int exitcode = -1;
     int stopped_early = 0;
     unsigned long long vid_frames = 0;
 
@@ -351,23 +360,9 @@ int Host_CutscenePlay(const char *stem, int lba) {
         free(pcm);
         return 0;
     }
-    if (pipe(pfd) != 0) {
-        free(frame);
-        free(pcm);
-        return 0;
-    }
     snprintf(scale_expr, sizeof(scale_expr), "scale=%d:%d", info.width, info.height);
-
-    pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        free(frame);
-        free(pcm);
-        return 0;
-    }
-    if (pid == 0) {
-        char *args[] = {
+    {
+        const char *args[] = {
             "ffmpeg",
             "-nostdin",
             "-loglevel", "error",
@@ -379,19 +374,28 @@ int Host_CutscenePlay(const char *stem, int lba) {
             "-",
             NULL
         };
-        dup2(pfd[1], STDOUT_FILENO);
-        close(pfd[0]);
-        close(pfd[1]);
-        execvp("ffmpeg", args);
-        _exit(127);
+        proc = spawn_pipe_stdout(args);
     }
-    close(pfd[1]);
+    if (!proc) {
+        free(frame);
+        free(pcm);
+        return 0;
+    }
+    io = SDL_GetProcessOutput(proc);
+    if (!io) {
+        SDL_KillProcess(proc, false);
+        SDL_WaitProcess(proc, true, &exitcode);
+        SDL_DestroyProcess(proc);
+        free(frame);
+        free(pcm);
+        return 0;
+    }
 
     if (Host_IsHeadless()) {
-        int got = read_exact(pfd[0], frame, frame_bytes);
-        kill(pid, SIGTERM);
-        close(pfd[0]);
-        waitpid(pid, &status, 0);
+        int got = read_exact(io, frame, frame_bytes);
+        SDL_KillProcess(proc, false);
+        SDL_WaitProcess(proc, true, &exitcode);
+        SDL_DestroyProcess(proc);
         free(frame);
         free(pcm);
         if (!got) {
@@ -409,7 +413,7 @@ int Host_CutscenePlay(const char *stem, int lba) {
         double frame_ns = 1000000000.0 / info.fps;
 
         Host_AudioClear();
-        while (read_exact(pfd[0], frame, frame_bytes)) {
+        while (read_exact(io, frame, frame_bytes)) {
             Uint64 target;
             Uint64 now;
 
@@ -436,10 +440,10 @@ int Host_CutscenePlay(const char *stem, int lba) {
             }
         }
         if (stopped_early) {
-            kill(pid, SIGTERM);
+            SDL_KillProcess(proc, false);
         }
-        close(pfd[0]);
-        waitpid(pid, &status, 0);
+        SDL_WaitProcess(proc, true, &exitcode);
+        SDL_DestroyProcess(proc);
         Host_AudioClear();
         Host_ResetVBlankClock();
     }

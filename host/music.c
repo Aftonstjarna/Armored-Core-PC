@@ -1,15 +1,10 @@
 #include <SDL3/SDL.h>
 #include <ctype.h>
-#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "host/card.h"
 #include "host/config.h"
@@ -104,8 +99,8 @@ static size_t g_pcm_pos;
 static char g_last_path[1200];
 
 static int dir_exists(const char *path) {
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    SDL_PathInfo info;
+    return path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
 }
 
 static void ensure_dir_path(void) {
@@ -139,15 +134,15 @@ static void slot_name(int slot, char *out, size_t out_sz) {
 static int is_supported_ext(const char *name) {
     const char *dot = strrchr(name, '.');
     if (!dot) return 0;
-    return strcasecmp(dot, ".wav") == 0 ||
-           strcasecmp(dot, ".mp3") == 0 ||
-           strcasecmp(dot, ".flac") == 0 ||
-           strcasecmp(dot, ".ogg") == 0;
+    return SDL_strcasecmp(dot, ".wav") == 0 ||
+           SDL_strcasecmp(dot, ".mp3") == 0 ||
+           SDL_strcasecmp(dot, ".flac") == 0 ||
+           SDL_strcasecmp(dot, ".ogg") == 0;
 }
 
 static int is_wav_file(const char *path) {
     const char *dot = strrchr(path, '.');
-    return dot && strcasecmp(dot, ".wav") == 0;
+    return dot && SDL_strcasecmp(dot, ".wav") == 0;
 }
 
 static void clear_track(void) {
@@ -190,82 +185,93 @@ static int load_wav_pcm(const char *path, int16_t **out_pcm, size_t *out_frames)
     return 1;
 }
 
+static SDL_Process *spawn_pipe_stdout(const char *const *args) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_Process *proc;
+    if (!props) {
+        return NULL;
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    proc = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    return proc;
+}
+
 static int load_ffmpeg_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
-    int pfd[2];
-    pid_t pid;
+    const char *args[13];
+    SDL_Process *proc;
+    SDL_IOStream *io;
     uint8_t *buf = NULL;
     size_t cap = 0, len = 0;
-    int status = 0;
+    int exitcode = -1;
+    int capped = 0;
 
-    if (pipe(pfd) != 0) {
+    args[0] = "ffmpeg";
+    args[1] = "-loglevel";
+    args[2] = "error";
+    args[3] = "-i";
+    args[4] = path;
+    args[5] = "-f";
+    args[6] = "s16le";
+    args[7] = "-ac";
+    args[8] = "2";
+    args[9] = "-ar";
+    args[10] = "44100";
+    args[11] = "-";
+    args[12] = NULL;
+
+    proc = spawn_pipe_stdout(args);
+    if (!proc) {
         return 0;
     }
-    pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return 0;
-    }
-    if (pid == 0) {
-        char *args[12];
-        args[0] = "ffmpeg";
-        args[1] = "-loglevel";
-        args[2] = "error";
-        args[3] = "-i";
-        args[4] = (char *)path;
-        args[5] = "-f";
-        args[6] = "s16le";
-        args[7] = "-ac";
-        args[8] = "2";
-        args[9] = "-ar";
-        args[10] = "44100";
-        args[11] = NULL;
-        /* pipe output to stdout without shell */
-        dup2(pfd[1], STDOUT_FILENO);
-        close(pfd[0]);
-        close(pfd[1]);
-        {
-            char *args_out[13];
-            int i;
-            for (i = 0; i < 11; i++) args_out[i] = args[i];
-            args_out[11] = "-";
-            args_out[12] = NULL;
-            execvp("ffmpeg", args_out);
-        }
-        _exit(127);
-    }
-    close(pfd[1]);
+    io = SDL_GetProcessOutput(proc);
     cap = 262144u;
     buf = (uint8_t *)malloc(cap);
-    if (!buf) {
-        close(pfd[0]);
-        waitpid(pid, &status, 0);
+    if (!io || !buf) {
+        free(buf);
+        SDL_KillProcess(proc, false);
+        SDL_WaitProcess(proc, true, &exitcode);
+        SDL_DestroyProcess(proc);
         return 0;
     }
     for (;;) {
-        ssize_t n;
+        size_t n;
         if (len + 16384u > cap) {
             size_t ncap = cap * 2u;
             uint8_t *nb;
             if (ncap > 96u * 1024u * 1024u) {
+                capped = 1;
                 break;
             }
             nb = (uint8_t *)realloc(buf, ncap);
             if (!nb) {
+                capped = 1;
                 break;
             }
             buf = nb;
             cap = ncap;
         }
-        n = read(pfd[0], buf + len, cap - len);
-        if (n <= 0) {
-            break;
+        n = SDL_ReadIO(io, buf + len, cap - len);
+        if (n > 0) {
+            len += n;
+            continue;
         }
-        len += (size_t)n;
+        if (SDL_GetIOStatus(io) == SDL_IO_STATUS_NOT_READY) {
+            SDL_Delay(1);
+            continue;
+        }
+        break;
     }
-    close(pfd[0]);
-    waitpid(pid, &status, 0);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || len < 4) {
+    if (capped) {
+        SDL_KillProcess(proc, false);
+    }
+    SDL_WaitProcess(proc, true, &exitcode);
+    SDL_DestroyProcess(proc);
+    if (exitcode != 0 || len < 4) {
         free(buf);
         return 0;
     }
@@ -274,11 +280,62 @@ static int load_ffmpeg_pcm(const char *path, int16_t **out_pcm, size_t *out_fram
     return 1;
 }
 
+typedef struct {
+    const char *folder;
+    char pool[MUSIC_MAX_POOL][1200];
+    int count;
+} SlotPoolCtx;
+
+static SDL_EnumerationResult SDLCALL slot_pool_cb(void *userdata, const char *dirname, const char *fname) {
+    SlotPoolCtx *ctx = (SlotPoolCtx *)userdata;
+    (void)dirname;
+    if (ctx->count >= MUSIC_MAX_POOL) {
+        return SDL_ENUM_SUCCESS;
+    }
+    if (!fname || fname[0] == '.' || !is_supported_ext(fname)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(ctx->pool[ctx->count], sizeof(ctx->pool[ctx->count]), "%s/%s", ctx->folder, fname);
+    ctx->count++;
+    return SDL_ENUM_CONTINUE;
+}
+
+typedef struct {
+    const char *title;
+    char std_pool[MUSIC_MAX_POOL][1200];
+    char alb_pool[MUSIC_MAX_POOL][1200];
+    int std_count;
+    int alb_count;
+} OstMatchCtx;
+
+static SDL_EnumerationResult SDLCALL ost_match_cb(void *userdata, const char *dirname, const char *fname) {
+    OstMatchCtx *ctx = (OstMatchCtx *)userdata;
+    (void)dirname;
+    if (!fname || fname[0] == '.' || !is_supported_ext(fname)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (!contains_ci_word(fname, ctx->title)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (contains_ci(fname, "Album Version")) {
+        if (ctx->alb_count < MUSIC_MAX_POOL) {
+            snprintf(ctx->alb_pool[ctx->alb_count], sizeof(ctx->alb_pool[ctx->alb_count]), "%s%s", g_music_dir, fname);
+            ctx->alb_count++;
+        }
+    } else {
+        if (ctx->std_count < MUSIC_MAX_POOL) {
+            snprintf(ctx->std_pool[ctx->std_count], sizeof(ctx->std_pool[ctx->std_count]), "%s%s", g_music_dir, fname);
+            ctx->std_count++;
+        }
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
 static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
     static const char *const k_exts[4] = { ".wav", ".mp3", ".flac", ".ogg" };
     char name[32];
     char folder[1152];
-    DIR *d;
+    SlotPoolCtx pool_ctx;
     int i;
 
     ensure_dir_path();
@@ -286,30 +343,18 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
 
     /* 1. Random pool folder: <music_dir>/<SLOT>/ */
     snprintf(folder, sizeof(folder), "%s%s", g_music_dir, name);
-    d = opendir(folder);
-    if (d) {
-        char pool[MUSIC_MAX_POOL][1200];
-        int count = 0;
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL && count < MUSIC_MAX_POOL) {
-            if (ent->d_name[0] == '.' || !is_supported_ext(ent->d_name)) {
-                continue;
+    pool_ctx.folder = folder;
+    pool_ctx.count = 0;
+    if (SDL_EnumerateDirectory(folder, slot_pool_cb, &pool_ctx) && pool_ctx.count > 0) {
+        int pick = 0;
+        if (pool_ctx.count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
+            pick = rand() % pool_ctx.count;
+            if (avoid_last && strcmp(pool_ctx.pool[pick], g_last_path) == 0) {
+                pick = (pick + 1) % pool_ctx.count;
             }
-            snprintf(pool[count], sizeof(pool[count]), "%s/%s", folder, ent->d_name);
-            count++;
         }
-        closedir(d);
-        if (count > 0) {
-            int pick = 0;
-            if (count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
-                pick = rand() % count;
-                if (avoid_last && strcmp(pool[pick], g_last_path) == 0) {
-                    pick = (pick + 1) % count;
-                }
-            }
-            snprintf(out, out_sz, "%s", pool[pick]);
-            return 1;
-        }
+        snprintf(out, out_sz, "%s", pool_ctx.pool[pick]);
+        return 1;
     }
 
     /* 2. Single file: <music_dir>/<SLOT>.{wav,mp3,flac,ogg} */
@@ -324,39 +369,14 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
     }
     /* 3. OST title match inside <music_dir> (read-only external OST folders). */
     if (slot >= 0 && slot <= MUSIC_SLOT_NEST && k_slot_titles[slot] != NULL) {
-        const char *title = k_slot_titles[slot];
-        char std_pool[MUSIC_MAX_POOL][1200];
-        char alb_pool[MUSIC_MAX_POOL][1200];
-        int std_count = 0;
-        int alb_count = 0;
-
-        d = opendir(g_music_dir);
-        if (d) {
-            struct dirent *ent;
-            while ((ent = readdir(d)) != NULL) {
-                if (ent->d_name[0] == '.' || !is_supported_ext(ent->d_name)) {
-                    continue;
-                }
-                if (!contains_ci_word(ent->d_name, title)) {
-                    continue;
-                }
-                if (contains_ci(ent->d_name, "Album Version")) {
-                    if (alb_count < MUSIC_MAX_POOL) {
-                        snprintf(alb_pool[alb_count], sizeof(alb_pool[alb_count]), "%s%s", g_music_dir, ent->d_name);
-                        alb_count++;
-                    }
-                } else {
-                    if (std_count < MUSIC_MAX_POOL) {
-                        snprintf(std_pool[std_count], sizeof(std_pool[std_count]), "%s%s", g_music_dir, ent->d_name);
-                        std_count++;
-                    }
-                }
-            }
-            closedir(d);
-        }
-        if (std_count > 0 || alb_count > 0) {
-            char (*pool)[1200] = (std_count > 0) ? std_pool : alb_pool;
-            int count = (std_count > 0) ? std_count : alb_count;
+        OstMatchCtx match_ctx;
+        match_ctx.title = k_slot_titles[slot];
+        match_ctx.std_count = 0;
+        match_ctx.alb_count = 0;
+        (void)SDL_EnumerateDirectory(g_music_dir, ost_match_cb, &match_ctx);
+        if (match_ctx.std_count > 0 || match_ctx.alb_count > 0) {
+            char (*pool)[1200] = (match_ctx.std_count > 0) ? match_ctx.std_pool : match_ctx.alb_pool;
+            int count = (match_ctx.std_count > 0) ? match_ctx.std_count : match_ctx.alb_count;
             int pick = 0;
             if (count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
                 pick = rand() % count;
@@ -446,7 +466,7 @@ void Host_MusicInit(void) {
     printf("[music] dir=%s (custom_music=%d, companion=%d)\n",
            g_music_dir, Host_Config()->custom_music ? 1 : 0, (!g_custom_dir && g_companion_dir) ? 1 : 0);
     fflush(stdout);
-    srand((unsigned int)time(NULL) ^ (unsigned int)getpid());
+    srand((unsigned int)time(NULL) ^ (unsigned int)(SDL_GetTicksNS() & 0xFFFFFFFFu));
     if (Host_Config()->custom_music && !g_custom_dir && !g_companion_dir) {
         char tracks_path[1200];
         FILE *fp;

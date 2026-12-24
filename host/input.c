@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "host/host.h"
 #include "host/input.h"
@@ -94,30 +93,30 @@ static ScriptedPress g_presses[AC_MAX_PRESSES];
 static int g_press_count;
 
 static unsigned int parse_button_name(const char *name) {
-    if (strcasecmp(name, "Start") == 0)    return PS1_BTN_START;
-    if (strcasecmp(name, "Select") == 0)   return PS1_BTN_SELECT;
-    if (strcasecmp(name, "Cross") == 0)    return PS1_BTN_CROSS;
-    if (strcasecmp(name, "Circle") == 0)   return PS1_BTN_CIRCLE;
-    if (strcasecmp(name, "Square") == 0)   return PS1_BTN_SQUARE;
-    if (strcasecmp(name, "Triangle") == 0) return PS1_BTN_TRIANGLE;
-    if (strcasecmp(name, "Up") == 0)       return PS1_BTN_UP;
-    if (strcasecmp(name, "Down") == 0)     return PS1_BTN_DOWN;
-    if (strcasecmp(name, "Left") == 0)     return PS1_BTN_LEFT;
-    if (strcasecmp(name, "Right") == 0)    return PS1_BTN_RIGHT;
-    if (strcasecmp(name, "L1") == 0)       return PS1_BTN_L1;
-    if (strcasecmp(name, "R1") == 0)       return PS1_BTN_R1;
-    if (strcasecmp(name, "L2") == 0)       return PS1_BTN_L2;
-    if (strcasecmp(name, "R2") == 0)       return PS1_BTN_R2;
-    if (strcasecmp(name, "L3") == 0)       return PS1_BTN_L3;
-    if (strcasecmp(name, "R3") == 0)       return PS1_BTN_R3;
-    if (strcasecmp(name, "RUp") == 0)      return AC_KEY_RS_UP;
-    if (strcasecmp(name, "RDown") == 0)    return AC_KEY_RS_DOWN;
-    if (strcasecmp(name, "RLeft") == 0)    return AC_KEY_RS_LEFT;
-    if (strcasecmp(name, "RRight") == 0)   return AC_KEY_RS_RIGHT;
-    if (strcasecmp(name, "LUp") == 0)      return AC_KEY_LS_UP;
-    if (strcasecmp(name, "LDown") == 0)    return AC_KEY_LS_DOWN;
-    if (strcasecmp(name, "LLeft") == 0)    return AC_KEY_LS_LEFT;
-    if (strcasecmp(name, "LRight") == 0)   return AC_KEY_LS_RIGHT;
+    if (SDL_strcasecmp(name, "Start") == 0)    return PS1_BTN_START;
+    if (SDL_strcasecmp(name, "Select") == 0)   return PS1_BTN_SELECT;
+    if (SDL_strcasecmp(name, "Cross") == 0)    return PS1_BTN_CROSS;
+    if (SDL_strcasecmp(name, "Circle") == 0)   return PS1_BTN_CIRCLE;
+    if (SDL_strcasecmp(name, "Square") == 0)   return PS1_BTN_SQUARE;
+    if (SDL_strcasecmp(name, "Triangle") == 0) return PS1_BTN_TRIANGLE;
+    if (SDL_strcasecmp(name, "Up") == 0)       return PS1_BTN_UP;
+    if (SDL_strcasecmp(name, "Down") == 0)     return PS1_BTN_DOWN;
+    if (SDL_strcasecmp(name, "Left") == 0)     return PS1_BTN_LEFT;
+    if (SDL_strcasecmp(name, "Right") == 0)    return PS1_BTN_RIGHT;
+    if (SDL_strcasecmp(name, "L1") == 0)       return PS1_BTN_L1;
+    if (SDL_strcasecmp(name, "R1") == 0)       return PS1_BTN_R1;
+    if (SDL_strcasecmp(name, "L2") == 0)       return PS1_BTN_L2;
+    if (SDL_strcasecmp(name, "R2") == 0)       return PS1_BTN_R2;
+    if (SDL_strcasecmp(name, "L3") == 0)       return PS1_BTN_L3;
+    if (SDL_strcasecmp(name, "R3") == 0)       return PS1_BTN_R3;
+    if (SDL_strcasecmp(name, "RUp") == 0)      return AC_KEY_RS_UP;
+    if (SDL_strcasecmp(name, "RDown") == 0)    return AC_KEY_RS_DOWN;
+    if (SDL_strcasecmp(name, "RLeft") == 0)    return AC_KEY_RS_LEFT;
+    if (SDL_strcasecmp(name, "RRight") == 0)   return AC_KEY_RS_RIGHT;
+    if (SDL_strcasecmp(name, "LUp") == 0)      return AC_KEY_LS_UP;
+    if (SDL_strcasecmp(name, "LDown") == 0)    return AC_KEY_LS_DOWN;
+    if (SDL_strcasecmp(name, "LLeft") == 0)    return AC_KEY_LS_LEFT;
+    if (SDL_strcasecmp(name, "LRight") == 0)   return AC_KEY_LS_RIGHT;
     return 0;
 }
 

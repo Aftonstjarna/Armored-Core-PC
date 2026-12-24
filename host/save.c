@@ -1,11 +1,8 @@
 #include <SDL3/SDL.h>
-#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "host/card.h"
 #include "host/save.h"
@@ -72,8 +69,8 @@ static int slot_file_path(int run_id, int slot_idx, char *out, size_t out_sz) {
 }
 
 static int file_exists_regular(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
 static int parse_run_dirname(const char *name) {
@@ -108,12 +105,12 @@ static int is_valid_save_buf(const uint8_t *buf, size_t len) {
 }
 
 static int is_valid_save_file(const char *path) {
-    struct stat st;
+    SDL_PathInfo info;
     uint8_t buf[AC_SAVE_PAYLOAD_SIZE];
     FILE *fp;
     size_t got;
 
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != AC_SAVE_PAYLOAD_SIZE) {
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size != AC_SAVE_PAYLOAD_SIZE) {
         return 0;
     }
     fp = fopen(path, "rb");
@@ -126,12 +123,12 @@ static int is_valid_save_file(const char *path) {
 }
 
 static int file_matches_bytes(const char *path, const uint8_t *data, size_t len) {
-    struct stat st;
+    SDL_PathInfo info;
     FILE *fp;
     uint8_t tmp[AC_SAVE_PAYLOAD_SIZE];
     int match = 0;
 
-    if (len > sizeof(tmp) || stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size != len) {
+    if (len > sizeof(tmp) || !SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || (size_t)info.size != len) {
         return 0;
     }
     fp = fopen(path, "rb");
@@ -162,7 +159,7 @@ static int write_atomic_file(const char *dst_path, const void *buf, size_t len) 
         remove(tmp_path);
         return 0;
     }
-    if (rename(tmp_path, dst_path) != 0) {
+    if (!SDL_RenamePath(tmp_path, dst_path)) {
         remove(tmp_path);
         return 0;
     }
@@ -221,7 +218,9 @@ static void save_manifest(const char *path, const MigratedEntry *entries, int co
         fprintf(fp, "%s\t%lld\t%lld\n", entries[i].name, entries[i].size, entries[i].mtime);
     }
     if (fclose(fp) == 0) {
-        rename(tmp_path, path);
+        if (!SDL_RenamePath(tmp_path, path)) {
+            remove(tmp_path);
+        }
     } else {
         remove(tmp_path);
     }
@@ -255,24 +254,23 @@ static void manifest_upsert(MigratedEntry *entries, int *count, int max_entries,
     (*count)++;
 }
 
+static SDL_EnumerationResult SDLCALL max_run_id_cb(void *userdata, const char *dirname, const char *fname) {
+    int *max_id = (int *)userdata;
+    int id;
+    (void)dirname;
+    id = parse_run_dirname(fname);
+    if (id > *max_id) {
+        *max_id = id;
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
 static int max_run_id_on_disk(void) {
     char root[1100];
-    DIR *dp;
-    struct dirent *de;
     int max_id = 0;
 
     playthroughs_root(root, sizeof(root));
-    dp = opendir(root);
-    if (!dp) {
-        return 0;
-    }
-    while ((de = readdir(dp)) != NULL) {
-        int id = parse_run_dirname(de->d_name);
-        if (id > max_id) {
-            max_id = id;
-        }
-    }
-    closedir(dp);
+    (void)SDL_EnumerateDirectory(root, max_run_id_cb, &max_id);
     return max_id;
 }
 
@@ -368,7 +366,8 @@ static void migrate_legacy_slot_dir(int legacy_slot, MigratedEntry *entries,
     for (ch = 'A'; ch <= 'O'; ch++) {
         char rel[64];
         char src_path[1300];
-        struct stat st;
+        SDL_PathInfo info;
+        long long mtime_sec;
         uint8_t buf[AC_SAVE_PAYLOAD_SIZE];
         FILE *fp;
         size_t got;
@@ -380,16 +379,17 @@ static void migrate_legacy_slot_dir(int legacy_slot, MigratedEntry *entries,
 
         snprintf(rel, sizeof(rel), "slot%d/BASCUS-94182%c", legacy_slot, ch);
         snprintf(src_path, sizeof(src_path), "%s%s", base ? base : "", rel);
-        if (stat(src_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (!SDL_GetPathInfo(src_path, &info) || info.type != SDL_PATHTYPE_FILE) {
             continue;
         }
+        mtime_sec = (long long)(info.modify_time / 1000000000LL);
         idx = manifest_find(entries, *entry_count, rel);
         if (idx >= 0 &&
-            entries[idx].size == (long long)st.st_size &&
-            entries[idx].mtime == (long long)st.st_mtime) {
+            entries[idx].size == (long long)info.size &&
+            entries[idx].mtime == mtime_sec) {
             continue;
         }
-        if (st.st_size != AC_SAVE_PAYLOAD_SIZE) {
+        if (info.size != AC_SAVE_PAYLOAD_SIZE) {
             continue;
         }
         fp = fopen(src_path, "rb");
@@ -448,7 +448,7 @@ static void migrate_legacy_slot_dir(int legacy_slot, MigratedEntry *entries,
         }
 
         manifest_upsert(entries, entry_count, AC_MIGRATE_MAX,
-                        rel, (long long)st.st_size, (long long)st.st_mtime);
+                        rel, (long long)info.size, mtime_sec);
         *dirty = 1;
     }
 }
@@ -459,14 +459,27 @@ static int cmp_int_asc(const void *a, const void *b) {
     return (ia > ib) - (ia < ib);
 }
 
+static SDL_EnumerationResult SDLCALL collect_runs_cb(void *userdata, const char *dirname, const char *fname) {
+    int id;
+    (void)userdata;
+    (void)dirname;
+    if (g_run_count >= AC_SAVE_MAX_RUNS) {
+        return SDL_ENUM_SUCCESS;
+    }
+    id = parse_run_dirname(fname);
+    if (id <= 0 || !run_has_any_save(id)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    g_run_ids[g_run_count++] = id;
+    return SDL_ENUM_CONTINUE;
+}
+
 void Host_SaveRefresh(void) {
     char root[1100];
     char manifest_path[1300];
     MigratedEntry entries[AC_MIGRATE_MAX];
     int entry_count;
     int dirty = 0;
-    DIR *dp;
-    struct dirent *de;
 
     playthroughs_root(root, sizeof(root));
     Host_CardImportMcds();
@@ -480,21 +493,9 @@ void Host_SaveRefresh(void) {
     }
 
     g_run_count = 0;
-    dp = opendir(root);
-    if (!dp) {
+    if (!SDL_EnumerateDirectory(root, collect_runs_cb, NULL)) {
         return;
     }
-    while ((de = readdir(dp)) != NULL && g_run_count < AC_SAVE_MAX_RUNS) {
-        int id = parse_run_dirname(de->d_name);
-        if (id <= 0) {
-            continue;
-        }
-        if (!run_has_any_save(id)) {
-            continue;
-        }
-        g_run_ids[g_run_count++] = id;
-    }
-    closedir(dp);
 
     if (g_run_count > 1) {
         qsort(g_run_ids, (size_t)g_run_count, sizeof(g_run_ids[0]), cmp_int_asc);
@@ -575,7 +576,7 @@ void Host_SaveAchPath(int run_id, char *out, size_t out_sz) {
 
 int Host_SaveGetSlotMeta(int run_id, int slot_idx, AcSaveSlotMeta *out) {
     char path[1400];
-    struct stat st;
+    SDL_PathInfo info;
     uint8_t hdr[0x230];
     FILE *fp;
 
@@ -586,7 +587,7 @@ int Host_SaveGetSlotMeta(int run_id, int slot_idx, AcSaveSlotMeta *out) {
     if (!slot_file_path(run_id, slot_idx, path, sizeof(path))) {
         return 0;
     }
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != AC_SAVE_PAYLOAD_SIZE) {
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size != AC_SAVE_PAYLOAD_SIZE) {
         return 0;
     }
     fp = fopen(path, "rb");
@@ -605,7 +606,7 @@ int Host_SaveGetSlotMeta(int run_id, int slot_idx, AcSaveSlotMeta *out) {
     memcpy(out->title, hdr + 0x204, sizeof(out->title));
     out->sorties = rd_le16s(hdr + 0x228);
     out->credits = (int32_t)rd_le32(hdr + 0x22C);
-    out->mtime = (int64_t)st.st_mtime;
+    out->mtime = (int64_t)(info.modify_time / 1000000000LL);
     return 1;
 }
 
@@ -694,7 +695,7 @@ int Host_SaveDeleteSlot(int run_id, int slot_idx) {
         remove(meta_path);
         snprintf(meta_path, sizeof(meta_path), "%s/meta.ini", rdir);
         remove(meta_path);
-        rmdir(rdir);
+        SDL_RemovePath(rdir);
         if (g_active_run == run_id) {
             g_active_run = -1;
         }

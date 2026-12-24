@@ -4,8 +4,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+#ifdef _WIN32
+#include <ctype.h>
+#include <direct.h>
+#define ac_getcwd _getcwd
+#else
 #include <unistd.h>
+#define ac_getcwd getcwd
+#endif
 
 #include "backend/pgxp.h"
 #include "backend/psxgpu.h"
@@ -83,13 +89,40 @@ static int ensure_frame_buf(size_t words) {
 }
 
 static int file_exists(const char *path) {
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    SDL_PathInfo info;
+    return path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
 static int dir_exists_host(const char *path) {
-    struct stat st;
-    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    SDL_PathInfo info;
+    return path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+static void normalize_slashes(char *path) {
+    char *p;
+    for (p = path; *p; p++) {
+        if (*p == '\\') {
+            *p = '/';
+        }
+    }
+}
+
+static int is_abs_path(const char *p) {
+    if (!p || !p[0]) {
+        return 0;
+    }
+    if (p[0] == '/') {
+        return 1;
+    }
+#ifdef _WIN32
+    if (p[0] == '\\' && p[1] == '\\') {
+        return 1;
+    }
+    if (isalpha((unsigned char)p[0]) && p[1] == ':') {
+        return 1;
+    }
+#endif
+    return 0;
 }
 
 static void init_exe_dir(const char *argv0) {
@@ -102,12 +135,13 @@ static void init_exe_dir(const char *argv0) {
     if (!argv0 || !argv0[0]) {
         return;
     }
-    if (!strchr(argv0, '/')) {
+    if (!strchr(argv0, '/') && !strchr(argv0, '\\')) {
         char cwd[1024];
         char cand[1200];
-        if (!getcwd(cwd, sizeof(cwd))) {
+        if (!ac_getcwd(cwd, sizeof(cwd))) {
             return;
         }
+        normalize_slashes(cwd);
         snprintf(cand, sizeof(cand), "%s/%s", cwd, argv0);
         if (file_exists(cand)) {
             size_t len = strlen(cwd);
@@ -120,15 +154,16 @@ static void init_exe_dir(const char *argv0) {
         }
         return;
     }
-    if (argv0[0] == '/') {
+    if (is_abs_path(argv0)) {
         snprintf(abs, sizeof(abs), "%s", argv0);
     } else {
         char cwd[1024];
-        if (!getcwd(cwd, sizeof(cwd))) {
+        if (!ac_getcwd(cwd, sizeof(cwd))) {
             return;
         }
         snprintf(abs, sizeof(abs), "%s/%s", cwd, argv0);
     }
+    normalize_slashes(abs);
     slash = strrchr(abs, '/');
     if (!slash) {
         return;
@@ -141,7 +176,7 @@ static void init_exe_dir(const char *argv0) {
             src += 2;
             continue;
         }
-        if (src[0] == '/' && src[1] == '/') {
+        if (src[0] == '/' && src[1] == '/' && out > 0) {
             src += 1;
             continue;
         }
@@ -167,6 +202,7 @@ void Host_ResetVBlankClock(void) {
 
 const char *Host_ExeDir(void) {
     if (!g_exe_dir_ready) {
+#ifndef _WIN32
         char exe[1024];
         ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
         if (len > 0) {
@@ -178,6 +214,7 @@ const char *Host_ExeDir(void) {
                 snprintf(g_exe_dir, sizeof(g_exe_dir), "%s", exe);
             }
         }
+#endif
         if (!g_exe_dir[0]) {
             const char *base = SDL_GetBasePath();
             if (base && base[0]) {
@@ -186,7 +223,9 @@ const char *Host_ExeDir(void) {
                     n = sizeof(g_exe_dir) - 2;
                 }
                 memcpy(g_exe_dir, base, n);
-                if (n > 0 && g_exe_dir[n - 1] != '/' && g_exe_dir[n - 1] != '\\') {
+                g_exe_dir[n] = '\0';
+                normalize_slashes(g_exe_dir);
+                if (n > 0 && g_exe_dir[n - 1] != '/') {
                     g_exe_dir[n++] = '/';
                 }
                 g_exe_dir[n] = '\0';
@@ -932,6 +971,20 @@ int main(int argc, char **argv) {
     int split_pads = 0;
     int i, nfiles;
 
+    /* Verify Ps1_Ram and Ps1_Heap stay below 2 GB in a single 16 MB OT link window. */
+    {
+        uintptr_t ram_addr = (uintptr_t)Ps1_Ram;
+        uintptr_t heap_end = (uintptr_t)Ps1_Heap + PS1_HEAP_SIZE;
+        if (ram_addr >= 0x80000000ULL || heap_end > 0x80000000ULL ||
+            (ram_addr & ~(uintptr_t)0xFFFFFFu) != ((heap_end - 1u) & ~(uintptr_t)0xFFFFFFu)) {
+            fprintf(stderr,
+                    "[host] invalid PS1 arena layout: Ps1_Ram=%p Ps1_Heap=%p heap_end=0x%llX "
+                    "(must be < 2 GB in one 16 MB window)\n",
+                    (void *)Ps1_Ram, (void *)Ps1_Heap, (unsigned long long)heap_end);
+            return 1;
+        }
+    }
+
     init_exe_dir(argc > 0 ? argv[0] : NULL);
     exe_dir = Host_ExeDir();
 
@@ -1218,7 +1271,7 @@ int main(int argc, char **argv) {
     Host_CardImportMcds();
 
     if (g_shot_dir) {
-        mkdir(g_shot_dir, 0755);
+        SDL_CreateDirectory(g_shot_dir);
     }
 
     nfiles = -1;
