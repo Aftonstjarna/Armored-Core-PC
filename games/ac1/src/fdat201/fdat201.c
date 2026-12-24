@@ -2068,6 +2068,12 @@ void func_800520E0(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+#define AC1_SYS_MENU_H 0xA8
+#else
+#define AC1_SYS_MENU_H 0x78
+#endif
+
 /* Starts the shop task (func_80052334) for arg0 with callback arg1: its name label unless arg1 is given, the light task if it
    is not running (flag 0x2F), the four price labels, its list (func_80086654); then from the garage (func_800A2D0C) or with a
    callback it goes straight to func_80053008 with letters L and D, from func_8004FDF4 with S and D, else it opens its box. */
@@ -2119,7 +2125,7 @@ Obj80052134 *func_80052134(Obj8004DEB0 *arg0, void (*arg1)()) {
         sub->unk29 = 'L';
         sub->unk2E = 'D';
     } else {
-        func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
+        func_8005BA2C(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
     }
     D_801A2574 = 2;
@@ -2146,6 +2152,12 @@ void func_80052334(Obj80052334 *arg0) {
             func_8005D80C(2, D_8004AFA0, 0x10, 8, 0x34, 4);
             func_8005D80C(2, D_8004AFAC, 0x10, 8, 0x4C, 4);
             func_8005D80C(2, D_8004AFB8, 0x10, 8, 0x64, 4);
+#ifdef AC_NATIVE
+            func_8005D754(3, D_800B6EF8, 0, 0x78, 4);
+            func_8005D754(3, D_800B6EF8, 0, 0x90, 4);
+            func_8005D80C(2, (u8 *)"TITLE SCREEN", 0x10, 8, 0x7C, 4);
+            func_8005D80C(2, (u8 *)"EXIT GAME", 0x10, 8, 0x94, 4);
+#endif
         }
         func_8005BA2C(0xA0, 0x20, 0x90, 0xA0, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
@@ -2264,7 +2276,7 @@ static void ac1_sys_open_ach_page(Obj8004DEB0 *arg0) {
     func_8005015C(3)->unk1 = 1;
     func_800506EC(6);
     func_8005015C(5)->unk1 = 1;
-    func_8005C2D0(0x10, 0x28, 0x80, 0x78, 3);
+    func_8005C2D0(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3);
     func_8005C2D0(0xA0, 0x20, 0x90, 0xA0, 5);
     arg0->unk74 = ac1_ach_page_open;
 }
@@ -2443,7 +2455,7 @@ static void ac1_ach_page_return(Obj8004DEB0 *arg0) {
             m->unk8->unk2 = 1;
         }
         s_sys_return_to_ach = 1;
-        func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
+        func_8005BA2C(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         D_801A2574 = 2;
         arg0->unk74 = func_80052334;
@@ -2596,6 +2608,96 @@ void func_8005252C(Obj8004DEB0 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+static u8 s_sys_exit_ans = 2;
+static u8 s_sys_exit_mode = 0; /* 0 = Title Screen, 1 = Exit Game */
+
+static void ac1_sys_exit_confirm_wait(Obj8004DEB0 *arg0) {
+    if (s_sys_exit_ans == 2) {
+        return;
+    }
+    if (s_sys_exit_ans == 1) {
+        arg0->unk74 = func_80052BD0;
+        return;
+    }
+    if (s_sys_exit_mode != 0) {
+        Host_Quit("user exit");
+        return;
+    }
+    {
+        Menu7C *m = (Menu7C *)((u8 *)arg0 + 0x7C);
+        Obj8004DEB0 *hub;
+        Obj8004DEB0 *lit;
+        s16 i;
+
+        s_sys_ach_focus = 0;
+        s_sys_return_to_ach = 0;
+        s_sys_ov_lbl = NULL;
+        s_sys_ov_val = NULL;
+        s_sys_ov_pct = NULL;
+
+        func_800506EC(4);
+        func_8005015C(3)->unk1 = 1;
+        func_800506EC(6);
+        func_8005015C(5)->unk1 = 1;
+        func_800506EC(8);
+        func_8005015C(7)->unk1 = 1;
+        if (m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+            m->unk8->unk1 = 1;
+        }
+
+        hub = func_80050078((void (*)())func_8004DCC0);
+        if (hub != &D_801BC4F8) {
+            if (hub->unk7C != NULL && hub->unk7C != &D_801BC4F8) {
+                hub->unk7C->unk1 = 1;
+            }
+            if (hub->unk98 != NULL && hub->unk98 != &D_801BC4F8) {
+                hub->unk98->unk1 = 1;
+            }
+            hub->unk1 = 1;
+        }
+        lit = func_80050078((void (*)())func_8005CC48);
+        if (lit != &D_801BC4F8) {
+            lit->unk1 = 1;
+        }
+        func_800506EC(2);
+        func_8005015C(1)->unk1 = 1;
+
+        arg0->unk1 = 1;
+
+        for (i = 3; i < 15; i++) {
+            if (D_801F36D0[i] != 0) {
+                func_80051078((u32 *)D_801F36D0[i]);
+                D_801F36D0[i] = 0;
+                D_801BC478[i] = 0;
+            }
+        }
+        while (func_800517C8() != 0) {
+        }
+        func_80050E94();
+        D_801BC44C = 0;
+        D_801BC474 = 0;
+        func_80050C18();
+
+        D_801A2574 = 0;
+        D_80039CA9 = 0;
+        D_80039CAC = 0;
+        D_80039CAD = 0;
+        D_80039C5E = 0;
+        func_80050804(4, 0);
+        func_8005B2CC();
+        func_800A2D0C(1);
+    }
+}
+
+static void ac1_sys_open_exit_confirm(Obj8004DEB0 *arg0, u8 mode) {
+    s_sys_exit_mode = mode;
+    s_sys_exit_ans = 2;
+    func_8005D8D4((u8 *)(mode ? "Exit the Game?>" : "Exit to Title?>"), &s_sys_exit_ans, 8, 1);
+    arg0->unk74 = ac1_sys_exit_confirm_wait;
+}
+#endif
+
 /* The emblem file menu's keys: while not busy (0x80), up and down step the cursor (0xA1) through 0-4 with key repeat;
    cancel closes boxes 3 and 5 and the box task (on to func_80055C2C); confirm picks the save or load file letters
    ('S'/'L', 'D'/'E') and moves on to func_80052F68, or to func_8005700C for entry 4. The key tests, the first key's
@@ -2649,7 +2751,11 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
             }
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
             if (m->unk25 == 0) {
+#ifdef AC_NATIVE
+                m->unk25 = 6;
+#else
                 m->unk25 = 4;
+#endif
             } else {
                 m->unk25--;
             }
@@ -2670,7 +2776,7 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
             }
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
 #ifdef AC_NATIVE
-            if (m->unk25 == 4) {
+            if (m->unk25 == 6) {
                 ac1_sys_set_ach_focus(1);
             } else {
                 m->unk25++;
@@ -2700,7 +2806,7 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
         func_800506EC(6);
         func_8005015C(5)->unk1 = 1;
         m->unk8->unk1 = 1;
-        func_8005C2D0(0x10, 0x28, 0x80, 0x78, 3);
+        func_8005C2D0(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3);
         func_8005C2D0(0xA0, 0x20, 0x90, 0xA0, 5);
         arg0->unk74 = func_80055C2C;
         return;
@@ -2729,6 +2835,14 @@ void func_80052BD0(Obj8004DEB0 *arg0) {
             case 4:
                 arg0->unk74 = func_8005700C;
                 return;
+#ifdef AC_NATIVE
+            case 5:
+                ac1_sys_open_exit_confirm(arg0, 0);
+                return;
+            case 6:
+                ac1_sys_open_exit_confirm(arg0, 1);
+                return;
+#endif
             }
             arg0->unk74 = func_80052F68;
         }
@@ -2741,7 +2855,7 @@ void func_80052F68(Obj80052334 *arg0) {
     func_8005015C(3)->unk1 = 1;
     func_8005015C(5)->unk1 = 1;
     arg0->unkA0 = 0;
-    func_8005C2D0(0x10, 0x28, 0x80, 0x78, 3);
+    func_8005C2D0(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3);
     func_8005C2D0(0xA0, 0x20, 0x90, 0xA0, 5);
     arg0->unk74 = func_80053008;
 }
@@ -3422,7 +3536,7 @@ void func_800537E0(Obj80052334 *arg0) {
             }
         }
 #endif
-        func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
+        func_8005BA2C(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = func_80052334;
     }
@@ -4630,7 +4744,7 @@ void func_8005700C(Obj8004DEB0 *arg0) {
     func_8005015C(3)->unk1 = 1;
     func_800506EC(6);
     func_8005015C(5)->unk1 = 1;
-    func_8005C2D0(0x10, 0x28, 0x80, 0x78, 3);
+    func_8005C2D0(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3);
     func_8005C2D0(0xA0, 0x20, 0x90, 0xA0, 5);
     arg0->unk74 = func_800570A8;
 }
@@ -4651,7 +4765,7 @@ void func_80057108(Obj8004DEB0 *arg0) {
         }
     }
 #endif
-    func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
+    func_8005BA2C(0x10, 0x28, 0x80, AC1_SYS_MENU_H, 3, 0, 0);
     SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
     D_801A2574 = 2;
     arg0->unk74 = func_80052334;
@@ -27549,6 +27663,60 @@ static u8 s_title_opts_entered = 0;
    buffer, clears the frames' OTs, runs every task's step, drops the finished ones (their end calls), builds the tasks'
    and objects' matrices, draws each task by its kind, and shows the frames (two of them when D_801A2578). On leaving,
    saves the screen's text block and waits for the card. */
+#ifdef AC_NATIVE
+static Obj80056EF4 *s_title_exit_lbl = NULL;
+static SprDesc201 s_title_exit_desc;
+static u16 s_title_exit_tex[16][18]; /* 72 px (9 chars * 8 px) * 16 rows, 4-bit = 18 halfwords/row */
+static u8 s_title_exit_tex_ready = 0;
+
+static void ac1_capture_title_exit_sprite(void) {
+    static const char text[] = "Exit Game";
+    int i, row;
+    if (s_title_exit_tex_ready) {
+        return;
+    }
+    for (i = 0; i < 9; i++) {
+        u8 c = (u8)text[i];
+        s16 u = (s16)(((c - 0x20) & 0x1F) * 8);
+        s16 v = (s16)(((c - 0x20) / 32) * 16);
+        RECT r;
+        u16 glyph[16][2];
+        r.x = (s16)(0x1C0 + (u >> 2));
+        r.y = v;
+        r.w = 2;
+        r.h = 16;
+        StoreImage((u8 *)&r, (u32 *)glyph);
+        DrawSync(0);
+        for (row = 0; row < 16; row++) {
+            s_title_exit_tex[row][i * 2] = glyph[row][0];
+            s_title_exit_tex[row][i * 2 + 1] = glyph[row][1];
+        }
+    }
+    s_title_exit_tex_ready = 1;
+}
+
+static void ac1_upload_title_exit_sprite(void) {
+    RECT dst;
+    const SprDesc201 *opt_d;
+    if (!s_title_exit_tex_ready) {
+        return;
+    }
+    dst.x = 0x3C0;
+    dst.y = 0x60;
+    dst.w = 18;
+    dst.h = 16;
+    LoadImage(&dst, (u32 *)s_title_exit_tex);
+    DrawSync(0);
+    opt_d = (const SprDesc201 *)((const u8 *)D_800BDC14 + 0xC);
+    s_title_exit_desc.uv.u0 = 0;
+    s_title_exit_desc.uv.v0 = 0x60;
+    s_title_exit_desc.uv.clut = opt_d->uv.clut;
+    s_title_exit_desc.uv.w = 72;
+    s_title_exit_desc.uv.h = 16;
+    s_title_exit_desc.tpage = opt_d->tpage;
+}
+#endif
+
 void func_8009B414(void) {
     MATRIX lm;
     EnvPair9B414 env[2];
@@ -27593,6 +27761,9 @@ void func_8009B414(void) {
     func_80050CE0();
     func_80050A54(0, 0);
     func_80050804(4, 0);
+#ifdef AC_NATIVE
+    ac1_capture_title_exit_sprite();
+#endif
     func_80012298();
     SetDispMask(0);
     ClearImage(D_800BCB68, 0, 0, 0);
@@ -29660,7 +29831,9 @@ void func_800A310C(Obj800A3088 *arg0) {
         sub->unk1C = func_8005CAE0(D_800BDBFC, 0x6C, 0xB0, 2);
         sub->unk14 = func_8005CAE0(D_800BDC38, 0x60, 0xB0, 2);
 #ifdef AC_NATIVE
+        ac1_upload_title_exit_sprite();
         s_title_opt_lbl = func_8005CAE0((u8 *)D_800BDC14 + 0xC, 0x6C, 0xD0, 2);
+        s_title_exit_lbl = func_8005CAE0((u8 *)&s_title_exit_desc, 0x6C, 0xE0, 2);
         if (s_title_return_to_opt != 0) {
             sub->unk14->unk4C = 0xD0;
             s_title_return_to_opt = 0;
@@ -29715,7 +29888,7 @@ void func_800A3334(Obj800A3334 *arg0) {
         sub->unk14->unk4C -= 0x10;
     } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000) &&
 #ifdef AC_NATIVE
-               sub->unk14->unk4C < 0xD0
+               sub->unk14->unk4C < 0xE0
 #else
                sub->unk14->unk4C < 0xC0
 #endif
@@ -29730,6 +29903,9 @@ void func_800A3334(Obj800A3334 *arg0) {
             if (s_title_opt_lbl != NULL) {
                 s_title_opt_lbl->unk16 = 0x10;
             }
+            if (s_title_exit_lbl != NULL) {
+                s_title_exit_lbl->unk16 = 0x10;
+            }
 #endif
         } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xC0) {
             sub->unk1C->unk16 = 0x10;
@@ -29737,9 +29913,21 @@ void func_800A3334(Obj800A3334 *arg0) {
             if (s_title_opt_lbl != NULL) {
                 s_title_opt_lbl->unk16 = 0x10;
             }
+            if (s_title_exit_lbl != NULL) {
+                s_title_exit_lbl->unk16 = 0x10;
+            }
         } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xD0) {
             sub->unk1C->unk16 = 0x10;
             sub->unk18->unk16 = 0x10;
+            if (s_title_exit_lbl != NULL) {
+                s_title_exit_lbl->unk16 = 0x10;
+            }
+        } else if ((*(Obj8004DEB0 * __ptr32 *)((u8 *)sub + 0x14))->unk4C == 0xE0) {
+            sub->unk1C->unk16 = 0x10;
+            sub->unk18->unk16 = 0x10;
+            if (s_title_opt_lbl != NULL) {
+                s_title_opt_lbl->unk16 = 0x10;
+            }
 #endif
         }
         arg0->unk74 = func_800A3554;
@@ -29769,6 +29957,7 @@ void func_800A3564(Obj800A3564 *arg0) {
         func_800B1F20();
 #ifdef AC_NATIVE
         s_title_opt_lbl = NULL;
+        s_title_exit_lbl = NULL;
         if (!s_title_opts_touched) {
             func_800AE7A4();
         }
@@ -29795,6 +29984,7 @@ void func_800A3564(Obj800A3564 *arg0) {
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
 #ifdef AC_NATIVE
         s_title_opt_lbl = NULL;
+        s_title_exit_lbl = NULL;
 #endif
         if (r != 0) {
             func_800689E0();
@@ -29833,12 +30023,18 @@ void func_800A3564(Obj800A3564 *arg0) {
         s_title_opts_touched = 1;
         s_title_opts_entered = 1;
         s_title_opt_lbl = NULL;
+        s_title_exit_lbl = NULL;
         func_800506EC(2);
         func_80050804(4, 0);
         func_80050804(4, 1);
         func_80050804(4, 4);
         func_800AEB30((Obj8004DEB0 *)arg0, ac1_title_option_return);
         arg0->unk74 = func_800507FC;
+    } else if (arg0->unk90->unk4C == 0xE0) {
+        SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+        s_title_opt_lbl = NULL;
+        s_title_exit_lbl = NULL;
+        Host_Quit("user exit");
 #endif
     }
 }
