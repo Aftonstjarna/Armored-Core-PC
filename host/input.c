@@ -176,12 +176,21 @@ static unsigned short poll_scripted(unsigned long long vb) {
     return btns;
 }
 
-static void rescale_stick_2d(int raw_x, int raw_y, int *out_x, int *out_y) {
+void Host_InputRescaleStick2D(int raw_x, int raw_y, int deadzone_pct, int analog_curve,
+                              int *out_x, int *out_y) {
     double r = sqrt((double)raw_x * (double)raw_x + (double)raw_y * (double)raw_y);
-    int dz = current_deadzone();
-    int axial_dz = (dz * 7) / 10;
-    double norm, ar;
-    int scaled, ax, ay, sx, sy;
+    int dz;
+    double norm, scaled;
+    int sx, sy;
+
+    if (!out_x || !out_y) {
+        return;
+    }
+    if (deadzone_pct < 0) deadzone_pct = 0;
+    if (deadzone_pct > 50) deadzone_pct = 50;
+    dz = (deadzone_pct * 32767) / 100;
+    if (dz < 0) dz = 0;
+    if (dz > AC_ANALOG_OUTER - 1000) dz = AC_ANALOG_OUTER - 1000;
 
     if (r <= (double)dz) {
         *out_x = 0;
@@ -192,30 +201,42 @@ static void rescale_stick_2d(int raw_x, int raw_y, int *out_x, int *out_y) {
     if (norm > 1.0) {
         norm = 1.0;
     }
-    if (g_analog_curve) {
+    if (analog_curve) {
         norm = norm * (1.0 + norm) * 0.5;
     }
-    scaled = (int)(norm * 4096.0 + 0.5);
-    ax = (abs(raw_x) < axial_dz) ? 0 : raw_x;
-    ay = (abs(raw_y) < axial_dz) ? 0 : raw_y;
-    if (ax == 0 && ay == 0) {
-        ax = raw_x;
-        ay = raw_y;
-    }
-    ar = sqrt((double)ax * (double)ax + (double)ay * (double)ay);
-    if (ar <= 0.0) {
-        *out_x = 0;
-        *out_y = 0;
-        return;
-    }
-    sx = (int)lround(((double)ax / ar) * (double)scaled);
-    sy = (int)lround(((double)ay / ar) * (double)scaled);
+    scaled = norm * 4096.0;
+    sx = (int)lround(((double)raw_x / r) * scaled);
+    sy = (int)lround(((double)raw_y / r) * scaled);
     if (sx > 4096) sx = 4096;
     if (sx < -4096) sx = -4096;
     if (sy > 4096) sy = 4096;
     if (sy < -4096) sy = -4096;
     *out_x = sx;
     *out_y = sy;
+}
+
+static void rescale_stick_2d(int raw_x, int raw_y, int *out_x, int *out_y) {
+    Host_InputRescaleStick2D(raw_x, raw_y, g_deadzone_pct, g_analog_curve, out_x, out_y);
+}
+
+int Ac1_MoveOctant(int32_t fwd, int32_t left) {
+    int64_t af, al;
+    if (fwd == 0 && left == 0) {
+        return AC1_OCT_NONE;
+    }
+    af = (fwd < 0) ? -(int64_t)fwd : (int64_t)fwd;
+    al = (left < 0) ? -(int64_t)left : (int64_t)left;
+    /* tan(22.5 deg) = sqrt(2) - 1 ~= 0.41421356 */
+    if (al * 1000000LL <= af * 414214LL) {
+        return (fwd > 0) ? AC1_OCT_FWD : AC1_OCT_BACK;
+    }
+    if (af * 1000000LL <= al * 414214LL) {
+        return (left > 0) ? AC1_OCT_LEFT : AC1_OCT_RIGHT;
+    }
+    if (fwd > 0) {
+        return (left > 0) ? AC1_OCT_FWD_LEFT : AC1_OCT_FWD_RIGHT;
+    }
+    return (left > 0) ? AC1_OCT_BACK_LEFT : AC1_OCT_BACK_RIGHT;
 }
 
 static unsigned int stick_bind_from_raw(int raw_x, int raw_y, int stick) {

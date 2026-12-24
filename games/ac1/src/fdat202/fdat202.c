@@ -21560,6 +21560,22 @@ s32 func_8008080C(Actor *a, s32 msg, ...) {
             if (a->unk3D == 0xB0) {
                 if (gPlayer.unk12 >= 0) {
                     if ((gPlayer.unk8 & gPlayer.unk29A) && !(gPlayer.unk20 & 1)) {
+#ifdef AC_NATIVE
+                        {
+                            static const u8 k_slide_mode[8] = { 0x30, 0x31, 0x33, 0x36, 0x35, 0x37, 0x34, 0x32 };
+                            s32 fwd = 0, left = 0, mag;
+                            int is_analog = 0;
+                            mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+                            if (is_analog && mag > 0) {
+                                int oct = Ac1_MoveOctant(fwd, left);
+                                if (oct >= 0) {
+                                    a->mode = k_slide_mode[oct];
+                                    gPlayer.unk12 = 5;
+                                    return 0;
+                                }
+                            }
+                        }
+#endif
                         if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A0)) == (gPlayer.unk290 | gPlayer.unk2A0)) {
                             a->mode = 0x31;
                         set:
@@ -21614,6 +21630,21 @@ s32 func_8008080C(Actor *a, s32 msg, ...) {
                     gPlayer.unk12++;
                 }
             } else if (a->unk3D == 0xC0) {
+#ifdef AC_NATIVE
+                {
+                    static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
+                    s32 fwd = 0, left = 0, mag;
+                    int is_analog = 0;
+                    mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+                    if (is_analog && mag > 0) {
+                        int oct = Ac1_MoveOctant(fwd, left);
+                        if (oct >= 0) {
+                            a->mode = k_boost_mode[oct];
+                            return 0;
+                        }
+                    }
+                }
+#endif
                 if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A0)) == (gPlayer.unk290 | gPlayer.unk2A0)) {
                     a->mode = 0x42;
                 } else if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A4)) == (gPlayer.unk290 | gPlayer.unk2A4)) {
@@ -21641,6 +21672,21 @@ s32 func_8008080C(Actor *a, s32 msg, ...) {
                     a->mode = 0x4B;
                 }
             } else {
+#ifdef AC_NATIVE
+                {
+                    static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
+                    s32 fwd = 0, left = 0, mag;
+                    int is_analog = 0;
+                    mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+                    if (is_analog && mag > 0) {
+                        int oct = Ac1_MoveOctant(fwd, left);
+                        if (oct >= 0) {
+                            a->mode = k_walk_mode[oct];
+                            return 0;
+                        }
+                    }
+                }
+#endif
                 if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A0)) == (gPlayer.unk290 | gPlayer.unk2A0)) {
                     a->mode = 2;
                 } else if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A4)) == (gPlayer.unk290 | gPlayer.unk2A4)) {
@@ -22391,6 +22437,21 @@ s32 func_8008238C(Actor *a, s32 msg, ...) {
         return 0;
     }
     if (a->unk3D == 0xC0) {
+#ifdef AC_NATIVE
+        {
+            static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                int oct = Ac1_MoveOctant(fwd, left);
+                if (oct >= 0) {
+                    a->mode = k_boost_mode[oct];
+                    return 0;
+                }
+            }
+        }
+#endif
         if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A0)) == (gPlayer.unk290 | gPlayer.unk2A0)) {
             a->mode = 0x42;
             return 0;
@@ -22443,6 +22504,21 @@ s32 func_8008238C(Actor *a, s32 msg, ...) {
         a->mode = 0x40;
         return 0;
     }
+#ifdef AC_NATIVE
+    {
+        static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
+        s32 fwd = 0, left = 0, mag;
+        int is_analog = 0;
+        mag = Ac1_MoveVector(0, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
+        if (is_analog && mag > 0) {
+            int oct = Ac1_MoveOctant(fwd, left);
+            if (oct >= 0) {
+                a->mode = k_walk_mode[oct];
+                return 0;
+            }
+        }
+    }
+#endif
     if ((gPlayer.unk8 & (gPlayer.unk290 | gPlayer.unk2A0)) == (gPlayer.unk290 | gPlayer.unk2A0)) {
         a->mode = 2;
         return 0;

@@ -57,7 +57,21 @@ unsigned int Host_PadLeftStick(int port);
 unsigned int Host_PadRightStick(int port);
 unsigned int Host_PadStickBindMask(int port, int stick);
 void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
+void Host_InputRescaleStick2D(int raw_x, int raw_y, int deadzone_pct, int analog_curve,
+                              int *out_x, int *out_y);
 void Host_InputResetLogBudget(void);
+
+#define AC1_OCT_NONE       (-1)
+#define AC1_OCT_FWD        0
+#define AC1_OCT_FWD_LEFT   1
+#define AC1_OCT_LEFT       2
+#define AC1_OCT_BACK_LEFT  3
+#define AC1_OCT_BACK       4
+#define AC1_OCT_BACK_RIGHT 5
+#define AC1_OCT_RIGHT      6
+#define AC1_OCT_FWD_RIGHT  7
+
+int Ac1_MoveOctant(int32_t fwd, int32_t left);
 
 int Host_CardLoad(int port, unsigned char *buf, int size);
 int Host_CardStore(int port, const unsigned char *buf, int size);
