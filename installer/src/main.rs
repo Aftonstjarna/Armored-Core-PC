@@ -19,7 +19,7 @@ struct Cli {
     /// Path to .chd, .cue, or .bin disc image (MODE2/2352)
     image: Option<PathBuf>,
 
-    /// Output directory (default: assets/<game>)
+    /// Output directory (default: assets/<game>, or next to the .chd with --extract-cd)
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
 
@@ -34,6 +34,10 @@ struct Cli {
     /// Write hash-only manifest to PATH
     #[arg(long, value_name = "PATH")]
     write_manifest: Option<PathBuf>,
+
+    /// Extract a .chd disc image to .cue/.bin (like chdman extractcd)
+    #[arg(long)]
+    extract_cd: bool,
 
     /// Launch the graphical installer window
     #[arg(long)]
@@ -62,6 +66,48 @@ fn main() -> ExitCode {
         eprintln!("error: missing disc image path (run with no arguments for the GUI, or --help for usage)");
         return ExitCode::FAILURE;
     };
+
+    if cli.extract_cd {
+        if cli.verify_only || cli.write_manifest.is_some() || cli.game.is_some() {
+            eprintln!("error: --extract-cd cannot be combined with --verify-only, --write-manifest, or --game");
+            return ExitCode::FAILURE;
+        }
+        let is_chd = input
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("chd"))
+            .unwrap_or(false);
+        if !is_chd {
+            eprintln!("error: --extract-cd requires a .chd input file: {}", input.display());
+            return ExitCode::FAILURE;
+        }
+        let mut last_bucket: i32 = -1;
+        let res = disc::extract_chd_to_cue_bin(&input, cli.out.as_deref(), &mut |fraction, msg| {
+            let bucket = (fraction * 10.0) as i32;
+            if fraction == 0.0 || fraction >= 1.0 || bucket > last_bucket {
+                last_bucket = bucket;
+                println!("[{:3}%] {}", (fraction * 100.0).round() as i32, msg);
+            }
+        });
+        return match res {
+            Ok(ok) => {
+                let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
+                println!(
+                    "Extracted {} track(s), {} frames ({:.1} MB):\n  CUE: {}\n  BIN: {}",
+                    ok.track_count,
+                    ok.total_frames,
+                    size_mb,
+                    ok.cue_path.display(),
+                    ok.bin_path.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     let opts = ExtractOptions {
         input,

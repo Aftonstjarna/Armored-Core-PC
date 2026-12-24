@@ -1,6 +1,6 @@
 use std::convert::TryInto;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use chd::metadata::{KnownMetadata, Metadata};
@@ -110,27 +110,384 @@ impl SectorSource for BinSectorSource {
 pub struct TrackMeta {
     pub track: u32,
     pub track_type: String,
+    pub subtype: String,
+    pub frames: u32,
     pub pregap: u32,
+    pub pgtype: String,
+    pub pgsub: String,
+    pub postgap: u32,
+}
+
+impl TrackMeta {
+    pub fn data_size(&self) -> Result<usize, String> {
+        match self.track_type.as_str() {
+            "MODE1" | "MODE2_FORM1" => Ok(2048),
+            "MODE1_RAW" | "MODE2_RAW" | "AUDIO" => Ok(2352),
+            "MODE2" | "MODE2_FORM_MIX" => Ok(2336),
+            "MODE2_FORM2" => Ok(2324),
+            other => Err(format!(
+                "Unsupported CHD track {} type '{other}'.",
+                self.track
+            )),
+        }
+    }
+
+    pub fn cue_type(&self) -> Result<&'static str, String> {
+        match self.track_type.as_str() {
+            "MODE1" => Ok("MODE1/2048"),
+            "MODE1_RAW" => Ok("MODE1/2352"),
+            "MODE2" | "MODE2_FORM_MIX" => Ok("MODE2/2336"),
+            "MODE2_FORM1" => Ok("MODE2/2048"),
+            "MODE2_FORM2" => Ok("MODE2/2324"),
+            "MODE2_RAW" => Ok("MODE2/2352"),
+            "AUDIO" => Ok("AUDIO"),
+            other => Err(format!(
+                "Unsupported CHD track {} type '{other}'.",
+                self.track
+            )),
+        }
+    }
+
+    pub fn is_audio(&self) -> bool {
+        self.track_type == "AUDIO"
+    }
+
+    /// True when pregap sectors are physically stored in the CHD (matches chdman's pgdatasize > 0).
+    pub fn pregap_in_file(&self) -> bool {
+        self.pregap > 0
+            && !self.pgtype.is_empty()
+            && !self.pgtype.starts_with('V')
+            && self.pgtype != "NONE"
+    }
+
+    /// MAME pads every CD track inside a CHD to a 4-frame boundary (CD_TRACK_PADDING).
+    pub fn chd_padded_frames(&self) -> u32 {
+        self.frames.div_ceil(4) * 4
+    }
 }
 
 pub fn parse_chd_track_meta(text: &str) -> TrackMeta {
     let mut track = 0u32;
     let mut track_type = String::new();
+    let mut subtype = String::new();
+    let mut frames = 0u32;
     let mut pregap = 0u32;
+    let mut pgtype = String::new();
+    let mut pgsub = String::new();
+    let mut postgap = 0u32;
     for token in text.trim_end_matches('\0').split_whitespace() {
         if let Some(val) = token.strip_prefix("TRACK:") {
             track = val.parse().unwrap_or(0);
         } else if let Some(val) = token.strip_prefix("TYPE:") {
             track_type = val.to_ascii_uppercase();
+        } else if let Some(val) = token.strip_prefix("SUBTYPE:") {
+            subtype = val.to_ascii_uppercase();
+        } else if let Some(val) = token.strip_prefix("FRAMES:") {
+            frames = val.parse().unwrap_or(0);
         } else if let Some(val) = token.strip_prefix("PREGAP:") {
             pregap = val.parse().unwrap_or(0);
+        } else if let Some(val) = token.strip_prefix("PGTYPE:") {
+            pgtype = val.to_ascii_uppercase();
+        } else if let Some(val) = token.strip_prefix("PGSUB:") {
+            pgsub = val.to_ascii_uppercase();
+        } else if let Some(val) = token.strip_prefix("POSTGAP:") {
+            postgap = val.parse().unwrap_or(0);
         }
     }
     TrackMeta {
         track,
         track_type,
+        subtype,
+        frames,
         pregap,
+        pgtype,
+        pgsub,
+        postgap,
     }
+}
+
+pub fn msf_from_frames(frames: u32) -> String {
+    let mm = frames / (75 * 60);
+    let ss = (frames / 75) % 60;
+    let ff = frames % 75;
+    format!("{mm:02}:{ss:02}:{ff:02}")
+}
+
+pub fn build_cue_sheet(bin_filename: &str, tracks: &[TrackMeta]) -> Result<String, String> {
+    if tracks.is_empty() {
+        return Err("CHD contains no CD-ROM track metadata.".to_string());
+    }
+    let mut out = format!("FILE \"{bin_filename}\" BINARY\n");
+    let mut frameoffs = 0u32;
+    for t in tracks {
+        let cue_type = t.cue_type()?;
+        out.push_str(&format!("  TRACK {:02} {cue_type}\n", t.track));
+        if t.pregap > 0 && !t.pregap_in_file() {
+            out.push_str(&format!("    PREGAP {}\n", msf_from_frames(t.pregap)));
+            out.push_str(&format!("    INDEX 01 {}\n", msf_from_frames(frameoffs)));
+        } else if t.pregap > 0 && t.pregap_in_file() {
+            out.push_str(&format!("    INDEX 00 {}\n", msf_from_frames(frameoffs)));
+            out.push_str(&format!(
+                "    INDEX 01 {}\n",
+                msf_from_frames(frameoffs + t.pregap)
+            ));
+        } else {
+            out.push_str(&format!("    INDEX 01 {}\n", msf_from_frames(frameoffs)));
+        }
+        if t.postgap > 0 {
+            out.push_str(&format!("    POSTGAP {}\n", msf_from_frames(t.postgap)));
+        }
+        frameoffs = frameoffs
+            .checked_add(t.frames)
+            .ok_or_else(|| "Frame counter overflow while building .cue sheet.".to_string())?;
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone)]
+pub struct ChdSummary {
+    pub tracks: Vec<TrackMeta>,
+    pub total_frames: u32,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChdExtractResult {
+    pub cue_path: PathBuf,
+    pub bin_path: PathBuf,
+    pub track_count: usize,
+    pub total_frames: u32,
+    pub total_bytes: u64,
+}
+
+pub fn resolve_chd_output_paths(
+    chd_path: &Path,
+    out: Option<&Path>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let stem = chd_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("disc");
+    match out {
+        None => {
+            let dir = chd_path.parent().unwrap_or_else(|| Path::new("."));
+            let dir = if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            };
+            Ok((dir.join(format!("{stem}.cue")), dir.join(format!("{stem}.bin"))))
+        }
+        Some(p) => {
+            let is_cue = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("cue"))
+                .unwrap_or(false);
+            if is_cue {
+                Ok((p.to_path_buf(), p.with_extension("bin")))
+            } else {
+                Ok((p.join(format!("{stem}.cue")), p.join(format!("{stem}.bin"))))
+            }
+        }
+    }
+}
+
+fn read_chd_tracks(chd: &mut Chd<BufReader<File>>) -> Result<Vec<TrackMeta>, String> {
+    let metas: Vec<Metadata> = chd
+        .metadata_refs()
+        .try_into()
+        .map_err(|e: chd::Error| format!("Failed to read CHD metadata: {e}"))?;
+    let mut tracks = Vec::new();
+    for meta in metas {
+        if meta.metatag == KnownMetadata::CdRomTrack2 as u32
+            || meta.metatag == KnownMetadata::CdRomTrack as u32
+            || meta.metatag == KnownMetadata::GdRomTrack as u32
+        {
+            if let Ok(s) = std::str::from_utf8(&meta.value) {
+                tracks.push(parse_chd_track_meta(s));
+            }
+        }
+    }
+    tracks.sort_by_key(|t| t.track);
+    Ok(tracks)
+}
+
+fn open_chd_image(
+    chd_path: &Path,
+) -> Result<(Chd<BufReader<File>>, usize, usize, u32, u32, Vec<TrackMeta>), String> {
+    let file = File::open(chd_path)
+        .map_err(|e| format!("Failed to open CHD image {}: {e}", chd_path.display()))?;
+    let mut chd = Chd::open(BufReader::new(file), None)
+        .map_err(|e| format!("Failed to parse CHD {}: {e}", chd_path.display()))?;
+
+    let hunk_size = chd.header().hunk_size() as usize;
+    let hunk_count = chd.header().hunk_count();
+    let frame_stride = if hunk_size > 0 && hunk_size % CHD_CD_FRAME_SIZE == 0 {
+        CHD_CD_FRAME_SIZE
+    } else if hunk_size > 0 && hunk_size % SECTOR_RAW == 0 {
+        SECTOR_RAW
+    } else {
+        return Err(format!(
+            "CHD {} does not appear to be a raw CD-ROM image (hunk_size={hunk_size}).",
+            chd_path.display()
+        ));
+    };
+    let frames_per_hunk = (hunk_size / frame_stride) as u32;
+    let tracks = read_chd_tracks(&mut chd)?;
+    Ok((chd, hunk_size, frame_stride, frames_per_hunk, hunk_count, tracks))
+}
+
+fn validate_tracks_for_extract(chd_path: &Path, tracks: &[TrackMeta]) -> Result<(u32, u64), String> {
+    if tracks.is_empty() {
+        return Err(format!(
+            "CHD {} contains no CD-ROM track metadata.",
+            chd_path.display()
+        ));
+    }
+    let mut total_frames = 0u32;
+    let mut total_bytes = 0u64;
+    for t in tracks {
+        if t.frames == 0 {
+            return Err(format!(
+                "CHD {} track {} has 0 frames.",
+                chd_path.display(),
+                t.track
+            ));
+        }
+        let sector_bytes = t.data_size()? as u64;
+        total_frames = total_frames
+            .checked_add(t.frames)
+            .ok_or_else(|| "Total frame count overflow in CHD metadata.".to_string())?;
+        total_bytes = total_bytes
+            .checked_add((t.frames as u64) * sector_bytes)
+            .ok_or_else(|| "Total byte size overflow in CHD metadata.".to_string())?;
+    }
+    Ok((total_frames, total_bytes))
+}
+
+pub fn inspect_chd(chd_path: &Path) -> Result<ChdSummary, String> {
+    let (_chd, _hunk_size, _frame_stride, _frames_per_hunk, _hunk_count, tracks) =
+        open_chd_image(chd_path)?;
+    let (total_frames, total_bytes) = validate_tracks_for_extract(chd_path, &tracks)?;
+    Ok(ChdSummary {
+        tracks,
+        total_frames,
+        total_bytes,
+    })
+}
+
+pub fn extract_chd_to_cue_bin(
+    chd_path: &Path,
+    out: Option<&Path>,
+    on_progress: &mut dyn FnMut(f32, String),
+) -> Result<ChdExtractResult, String> {
+    let (chd, hunk_size, frame_stride, frames_per_hunk, hunk_count, tracks) =
+        open_chd_image(chd_path)?;
+    let (total_frames, total_bytes) = validate_tracks_for_extract(chd_path, &tracks)?;
+    let (cue_path, bin_path) = resolve_chd_output_paths(chd_path, out)?;
+    let bin_filename = bin_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Invalid output .bin filename: {}", bin_path.display()))?;
+    let cue_text = build_cue_sheet(bin_filename, &tracks)?;
+
+    if let Some(parent) = bin_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+    }
+    if let Some(parent) = cue_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+    }
+
+    let bin_file = File::create(&bin_path)
+        .map_err(|e| format!("Failed to create {}: {e}", bin_path.display()))?;
+    let mut src = ChdSectorSource {
+        hunk_buf: chd.get_hunksized_buffer(),
+        chd,
+        hunk_size,
+        frame_stride,
+        frames_per_hunk,
+        hunk_count,
+        start_frame: 0,
+        cached_hunk: None,
+        cmp_buf: Vec::new(),
+    };
+
+    let write_res = (|| -> Result<(), String> {
+        let mut writer = BufWriter::with_capacity(1024 * 1024, bin_file);
+        let mut chd_frame_cursor = 0u32;
+        let mut written_frames = 0u32;
+        let mut sector_buf = [0u8; SECTOR_RAW];
+
+        for t in &tracks {
+            let data_size = t.data_size()?;
+            let is_audio = t.is_audio();
+            on_progress(
+                written_frames as f32 / total_frames as f32,
+                format!(
+                    "Extracting track {:02} ({}, {} frames)...",
+                    t.track, t.track_type, t.frames
+                ),
+            );
+            for f in 0..t.frames {
+                let frame = chd_frame_cursor
+                    .checked_add(f)
+                    .ok_or_else(|| format!("Frame overflow while extracting track {}.", t.track))?;
+                let (hunk_idx, frame_in_hunk) = frame_to_hunk(frame, src.frames_per_hunk);
+                src.load_hunk(hunk_idx)?;
+                let off = frame_in_hunk * src.frame_stride;
+                sector_buf[..data_size].copy_from_slice(&src.hunk_buf[off..off + data_size]);
+                if is_audio {
+                    for pair in sector_buf[..data_size].chunks_exact_mut(2) {
+                        pair.swap(0, 1);
+                    }
+                }
+                writer
+                    .write_all(&sector_buf[..data_size])
+                    .map_err(|e| format!("Failed writing {}: {e}", bin_path.display()))?;
+                written_frames += 1;
+                if written_frames % 128 == 0 {
+                    on_progress(
+                        written_frames as f32 / total_frames as f32,
+                        format!("Extracting track {:02} ({written_frames}/{total_frames} frames)...", t.track),
+                    );
+                }
+            }
+            chd_frame_cursor = chd_frame_cursor
+                .checked_add(t.chd_padded_frames())
+                .ok_or_else(|| "CHD frame cursor overflow.".to_string())?;
+        }
+
+        writer
+            .flush()
+            .map_err(|e| format!("Failed flushing {}: {e}", bin_path.display()))?;
+        fs::write(&cue_path, cue_text)
+            .map_err(|e| format!("Failed writing {}: {e}", cue_path.display()))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&bin_path);
+        let _ = fs::remove_file(&cue_path);
+        return Err(err);
+    }
+
+    on_progress(1.0, format!("Extracted {} ({} tracks).", cue_path.display(), tracks.len()));
+    Ok(ChdExtractResult {
+        cue_path,
+        bin_path,
+        track_count: tracks.len(),
+        total_frames,
+        total_bytes,
+    })
 }
 
 pub fn frame_to_hunk(frame: u32, frames_per_hunk: u32) -> (u32, usize) {
@@ -153,47 +510,13 @@ pub struct ChdSectorSource {
 
 impl ChdSectorSource {
     pub fn open(chd_path: &Path) -> Result<Self, String> {
-        let file = File::open(chd_path)
-            .map_err(|e| format!("Failed to open CHD image {}: {e}", chd_path.display()))?;
-        let mut chd = Chd::open(BufReader::new(file), None)
-            .map_err(|e| format!("Failed to parse CHD {}: {e}", chd_path.display()))?;
+        let (chd, hunk_size, frame_stride, frames_per_hunk, hunk_count, tracks) =
+            open_chd_image(chd_path)?;
 
-        let hunk_size = chd.header().hunk_size() as usize;
-        let hunk_count = chd.header().hunk_count();
-        let frame_stride = if hunk_size > 0 && hunk_size % CHD_CD_FRAME_SIZE == 0 {
-            CHD_CD_FRAME_SIZE
-        } else if hunk_size > 0 && hunk_size % SECTOR_RAW == 0 {
-            SECTOR_RAW
-        } else {
-            return Err(format!(
-                "CHD {} does not appear to be a raw CD-ROM image (hunk_size={hunk_size}).",
-                chd_path.display()
-            ));
-        };
-        let frames_per_hunk = (hunk_size / frame_stride) as u32;
-
-        let metas: Vec<Metadata> = chd
-            .metadata_refs()
-            .try_into()
-            .map_err(|e: chd::Error| format!("Failed to read CHD metadata: {e}"))?;
-
-        let mut track1: Option<TrackMeta> = None;
-        for meta in metas {
-            if meta.metatag == KnownMetadata::CdRomTrack2 as u32
-                || meta.metatag == KnownMetadata::CdRomTrack as u32
-            {
-                if let Ok(s) = std::str::from_utf8(&meta.value) {
-                    let parsed = parse_chd_track_meta(s);
-                    let is_track1 = parsed.track == 1;
-                    if is_track1 || track1.is_none() {
-                        track1 = Some(parsed);
-                        if is_track1 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        let track1 = tracks
+            .iter()
+            .find(|t| t.track == 1)
+            .or_else(|| tracks.first());
 
         let mut pregap = 0u32;
         if let Some(t1) = &track1 {
@@ -481,11 +804,174 @@ mod tests {
         );
         assert_eq!(meta.track, 1);
         assert_eq!(meta.track_type, "MODE2_RAW");
+        assert_eq!(meta.subtype, "NONE");
+        assert_eq!(meta.frames, 12345);
         assert_eq!(meta.pregap, 150);
+        assert_eq!(meta.pgtype, "MODE1");
+        assert_eq!(meta.pgsub, "NONE");
+        assert_eq!(meta.postgap, 0);
+        assert_eq!(meta.data_size().unwrap(), 2352);
+        assert_eq!(meta.cue_type().unwrap(), "MODE2/2352");
+        assert!(!meta.is_audio());
+        assert!(meta.pregap_in_file());
+        assert_eq!(meta.chd_padded_frames(), 12348);
+
+        let vpregap = parse_chd_track_meta(
+            "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:100 PREGAP:150 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:75\0",
+        );
+        assert!(vpregap.is_audio());
+        assert!(!vpregap.pregap_in_file());
+        assert_eq!(vpregap.data_size().unwrap(), 2352);
+        assert_eq!(vpregap.cue_type().unwrap(), "AUDIO");
+        assert_eq!(vpregap.postgap, 75);
+        assert_eq!(vpregap.chd_padded_frames(), 100);
 
         assert_eq!(frame_to_hunk(0, 8), (0, 0));
         assert_eq!(frame_to_hunk(7, 8), (0, 7));
         assert_eq!(frame_to_hunk(16, 8), (2, 0));
         assert_eq!(frame_to_hunk(19, 8), (2, 3));
+    }
+
+    #[test]
+    fn cue_sheet_generation_matches_chdman() {
+        assert_eq!(msf_from_frames(0), "00:00:00");
+        assert_eq!(msf_from_frames(150), "00:02:00");
+        assert_eq!(msf_from_frames(75 * 61 + 12), "01:01:12");
+
+        let tracks = vec![
+            parse_chd_track_meta(
+                "TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:1000 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0",
+            ),
+            parse_chd_track_meta(
+                "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:300 PREGAP:150 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0",
+            ),
+            parse_chd_track_meta(
+                "TRACK:3 TYPE:AUDIO SUBTYPE:NONE FRAMES:450 PREGAP:150 PGTYPE:AUDIO PGSUB:NONE POSTGAP:75",
+            ),
+        ];
+        let cue = build_cue_sheet("Test Game.bin", &tracks).unwrap();
+        let expected = "\
+FILE \"Test Game.bin\" BINARY
+  TRACK 01 MODE2/2352
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    PREGAP 00:02:00
+    INDEX 01 00:13:25
+  TRACK 03 AUDIO
+    INDEX 00 00:17:25
+    INDEX 01 00:19:25
+    POSTGAP 00:01:00
+";
+        assert_eq!(cue, expected);
+    }
+
+    #[test]
+    fn synthetic_chd_extract_to_cue_bin_and_audio_swap() {
+        let frames_per_hunk = 4u32;
+        let hunk_bytes = frames_per_hunk as usize * CHD_CD_FRAME_SIZE;
+        // Track 1: 5 frames -> padded to 8; Track 2: 2 frames -> padded to 4; total = 12 frames = 3 hunks.
+        let total_padded_frames = 12u32;
+        let hunk_count = total_padded_frames / frames_per_hunk;
+        let logical_bytes = total_padded_frames as u64 * CHD_CD_FRAME_SIZE as u64;
+
+        let t1_meta = b"TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:5 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0\0";
+        let t2_meta = b"TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:2 PREGAP:0 PGTYPE:AUDIO PGSUB:NONE POSTGAP:0\0";
+        let meta1_off = 124u64;
+        let meta2_off = meta1_off + 16 + t1_meta.len() as u64;
+        let map_off = meta2_off + 16 + t2_meta.len() as u64;
+        assert!((map_off as usize) + (hunk_count as usize * 4) <= hunk_bytes);
+
+        let mut chd_bytes = vec![0u8; (hunk_count as usize + 1) * hunk_bytes];
+        // V5 header (124 bytes, uncompressed: compression codecs all 0)
+        chd_bytes[0..8].copy_from_slice(b"MComprHD");
+        chd_bytes[8..12].copy_from_slice(&124u32.to_be_bytes());
+        chd_bytes[12..16].copy_from_slice(&5u32.to_be_bytes());
+        // compression[0..4] already 0 (CodecType::None)
+        chd_bytes[32..40].copy_from_slice(&logical_bytes.to_be_bytes());
+        chd_bytes[40..48].copy_from_slice(&map_off.to_be_bytes());
+        chd_bytes[48..56].copy_from_slice(&meta1_off.to_be_bytes());
+        chd_bytes[56..60].copy_from_slice(&(hunk_bytes as u32).to_be_bytes());
+        chd_bytes[60..64].copy_from_slice(&(CHD_CD_FRAME_SIZE as u32).to_be_bytes());
+
+        // CHT2 metadata entries
+        let write_meta = |buf: &mut [u8], off: usize, data: &[u8], next: u64| {
+            buf[off..off + 4].copy_from_slice(b"CHT2");
+            buf[off + 4] = 0x01;
+            let [_, a, b, c] = (data.len() as u32).to_be_bytes();
+            buf[off + 5..off + 8].copy_from_slice(&[a, b, c]);
+            buf[off + 8..off + 16].copy_from_slice(&next.to_be_bytes());
+            buf[off + 16..off + 16 + data.len()].copy_from_slice(data);
+        };
+        write_meta(&mut chd_bytes, meta1_off as usize, t1_meta, meta2_off);
+        write_meta(&mut chd_bytes, meta2_off as usize, t2_meta, 0);
+
+        // Uncompressed V5 map: each entry is u32 BE block index in units of hunk_bytes
+        for i in 0..hunk_count {
+            let entry_off = map_off as usize + (i as usize * 4);
+            chd_bytes[entry_off..entry_off + 4].copy_from_slice(&(i + 1).to_be_bytes());
+        }
+
+        // Populate Track 1 frames 0..5 with distinct bytes; padding frames 5..8 with 0xEE
+        let data_start = hunk_bytes;
+        for f in 0..5usize {
+            let off = data_start + f * CHD_CD_FRAME_SIZE;
+            chd_bytes[off..off + SECTOR_RAW].fill(0x10 + f as u8);
+        }
+        for f in 5..8usize {
+            let off = data_start + f * CHD_CD_FRAME_SIZE;
+            chd_bytes[off..off + SECTOR_RAW].fill(0xEE);
+        }
+        // Populate Track 2 frames at padded cursor 8..10 with big-endian PCM pattern
+        for f in 8..10usize {
+            let off = data_start + f * CHD_CD_FRAME_SIZE;
+            for s in (0..SECTOR_RAW).step_by(4) {
+                chd_bytes[off + s..off + s + 4].copy_from_slice(&[0x12, 0x34, 0xAB, 0xCD]);
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("ac_installer_chd_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let chd_path = tmp.join("SampleDisc.chd");
+        fs::write(&chd_path, &chd_bytes).unwrap();
+
+        let summary = inspect_chd(&chd_path).unwrap();
+        assert_eq!(summary.tracks.len(), 2);
+        assert_eq!(summary.total_frames, 7);
+        assert_eq!(summary.total_bytes, 7 * SECTOR_RAW as u64);
+
+        let out_dir = tmp.join("out");
+        let res = extract_chd_to_cue_bin(&chd_path, Some(&out_dir), &mut |_, _| {}).unwrap();
+        assert_eq!(res.cue_path, out_dir.join("SampleDisc.cue"));
+        assert_eq!(res.bin_path, out_dir.join("SampleDisc.bin"));
+        assert_eq!(res.track_count, 2);
+        assert_eq!(res.total_frames, 7);
+        assert_eq!(res.total_bytes, 7 * SECTOR_RAW as u64);
+
+        let cue = fs::read_to_string(&res.cue_path).unwrap();
+        assert_eq!(
+            cue,
+            "\
+FILE \"SampleDisc.bin\" BINARY
+  TRACK 01 MODE2/2352
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    INDEX 01 00:00:05
+"
+        );
+
+        let bin = fs::read(&res.bin_path).unwrap();
+        assert_eq!(bin.len(), 7 * SECTOR_RAW);
+        for f in 0..5usize {
+            let sec = &bin[f * SECTOR_RAW..(f + 1) * SECTOR_RAW];
+            assert!(sec.iter().all(|&b| b == 0x10 + f as u8));
+        }
+        for f in 5..7usize {
+            let sec = &bin[f * SECTOR_RAW..(f + 1) * SECTOR_RAW];
+            assert_eq!(&sec[0..4], &[0x34, 0x12, 0xCD, 0xAB]);
+            assert_eq!(&sec[SECTOR_RAW - 4..SECTOR_RAW], &[0x34, 0x12, 0xCD, 0xAB]);
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

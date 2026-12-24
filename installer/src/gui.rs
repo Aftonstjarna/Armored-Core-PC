@@ -4,13 +4,32 @@ use std::thread;
 
 use eframe::egui;
 
+use crate::disc::{extract_chd_to_cue_bin, inspect_chd, ChdExtractResult, ChdSummary};
 use crate::extract::{default_out_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions, ExtractResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    InstallAssets,
+    ExtractChd,
+}
+
+#[derive(Debug, Clone)]
+enum ProbeResult {
+    Assets(DiscSummary),
+    Chd(ChdSummary),
+}
+
+#[derive(Debug, Clone)]
+enum JobOutcome {
+    Assets(ExtractResult),
+    Chd(ChdExtractResult),
+}
 
 struct WorkerState {
     running: bool,
     fraction: f32,
     message: String,
-    result: Option<Result<ExtractResult, String>>,
+    result: Option<Result<JobOutcome, String>>,
     was_verify_only: bool,
 }
 
@@ -27,16 +46,18 @@ impl Default for WorkerState {
 }
 
 struct InstallerApp {
+    mode: Mode,
     image_path: String,
     out_dir: String,
     out_dir_edited: bool,
-    detected: Option<Result<DiscSummary, String>>,
+    detected: Option<Result<ProbeResult, String>>,
     worker: Arc<Mutex<WorkerState>>,
 }
 
 impl Default for InstallerApp {
     fn default() -> Self {
         Self {
+            mode: Mode::InstallAssets,
             image_path: String::new(),
             out_dir: default_out_dir("ac1").display().to_string(),
             out_dir_edited: false,
@@ -47,14 +68,65 @@ impl Default for InstallerApp {
 }
 
 impl InstallerApp {
-    fn set_image_path(&mut self, path: PathBuf) {
-        self.image_path = path.display().to_string();
-        let probe = inspect_disc(&path);
-        if let Ok(ref summary) = probe {
-            if !self.out_dir_edited {
-                self.out_dir = default_out_dir(&summary.game).display().to_string();
+    fn set_mode(&mut self, mode: Mode) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.detected = None;
+        if let Ok(mut st) = self.worker.lock() {
+            if !st.running {
+                st.result = None;
             }
         }
+        if !self.out_dir_edited {
+            self.out_dir = match mode {
+                Mode::InstallAssets => default_out_dir("ac1").display().to_string(),
+                Mode::ExtractChd => String::new(),
+            };
+        }
+        let trimmed = self.image_path.trim().to_string();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                self.set_image_path(p);
+            }
+        }
+    }
+
+    fn set_image_path(&mut self, path: PathBuf) {
+        self.image_path = path.display().to_string();
+        let probe = match self.mode {
+            Mode::InstallAssets => {
+                let res = inspect_disc(&path).map(ProbeResult::Assets);
+                if let Ok(ProbeResult::Assets(ref summary)) = res {
+                    if !self.out_dir_edited {
+                        self.out_dir = default_out_dir(&summary.game).display().to_string();
+                    }
+                }
+                res
+            }
+            Mode::ExtractChd => {
+                let is_chd = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("chd"))
+                    .unwrap_or(false);
+                if !is_chd {
+                    Err("Select a .chd disc image.".to_string())
+                } else {
+                    let res = inspect_chd(&path).map(ProbeResult::Chd);
+                    if res.is_ok() && !self.out_dir_edited {
+                        let parent = path
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .unwrap_or_else(|| std::path::Path::new("."));
+                        self.out_dir = parent.display().to_string();
+                    }
+                    res
+                }
+            }
+        };
         self.detected = Some(probe);
         if let Ok(mut st) = self.worker.lock() {
             if !st.running {
@@ -68,18 +140,14 @@ impl InstallerApp {
         if input.as_os_str().is_empty() {
             return;
         }
-        let out_dir = if verify_only || self.out_dir.trim().is_empty() {
+        let out_dir = if (self.mode == Mode::InstallAssets && verify_only)
+            || self.out_dir.trim().is_empty()
+        {
             None
         } else {
             Some(PathBuf::from(self.out_dir.trim()))
         };
-        let opts = ExtractOptions {
-            input,
-            out_dir,
-            forced_game: None,
-            verify_only,
-            write_manifest: None,
-        };
+        let mode = self.mode;
         {
             let mut st = self.worker.lock().unwrap();
             if st.running {
@@ -87,10 +155,10 @@ impl InstallerApp {
             }
             st.running = true;
             st.fraction = 0.0;
-            st.message = if verify_only {
-                "Starting verification...".to_string()
-            } else {
-                "Starting extraction...".to_string()
+            st.message = match (mode, verify_only) {
+                (Mode::ExtractChd, _) => "Starting CHD extraction...".to_string(),
+                (Mode::InstallAssets, true) => "Starting verification...".to_string(),
+                (Mode::InstallAssets, false) => "Starting extraction...".to_string(),
             };
             st.result = None;
             st.was_verify_only = verify_only;
@@ -99,13 +167,35 @@ impl InstallerApp {
         let worker = Arc::clone(&self.worker);
         let repaint_ctx = ctx.clone();
         thread::spawn(move || {
-            let res = run_extract(&opts, &mut |ev| {
-                if let Ok(mut st) = worker.lock() {
-                    st.fraction = ev.fraction;
-                    st.message = ev.message;
+            let res: Result<JobOutcome, String> = match mode {
+                Mode::InstallAssets => {
+                    let opts = ExtractOptions {
+                        input,
+                        out_dir,
+                        forced_game: None,
+                        verify_only,
+                        write_manifest: None,
+                    };
+                    run_extract(&opts, &mut |ev| {
+                        if let Ok(mut st) = worker.lock() {
+                            st.fraction = ev.fraction;
+                            st.message = ev.message;
+                        }
+                        repaint_ctx.request_repaint();
+                    })
+                    .map(JobOutcome::Assets)
                 }
-                repaint_ctx.request_repaint();
-            });
+                Mode::ExtractChd => {
+                    extract_chd_to_cue_bin(&input, out_dir.as_deref(), &mut |fraction, message| {
+                        if let Ok(mut st) = worker.lock() {
+                            st.fraction = fraction;
+                            st.message = message;
+                        }
+                        repaint_ctx.request_repaint();
+                    })
+                    .map(JobOutcome::Chd)
+                }
+            };
             if let Ok(mut st) = worker.lock() {
                 st.running = false;
                 if res.is_ok() {
@@ -208,17 +298,69 @@ impl eframe::App for InstallerApp {
                         .size(20.0)
                         .color(text_col),
                 );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin).",
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let assets_btn = egui::Button::new(
+                        egui::RichText::new("Install Game Assets").color(text_col),
                     )
-                    .color(muted),
-                );
-                ui.add_space(16.0);
+                    .fill(if self.mode == Mode::InstallAssets {
+                        accent
+                    } else {
+                        egui::Color32::from_rgb(0x17, 0x1A, 0x1F)
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if self.mode == Mode::InstallAssets {
+                            accent_hover
+                        } else {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                        },
+                    ));
+                    let chd_btn = egui::Button::new(
+                        egui::RichText::new("Extract CHD to CUE/BIN").color(text_col),
+                    )
+                    .fill(if self.mode == Mode::ExtractChd {
+                        accent
+                    } else {
+                        egui::Color32::from_rgb(0x17, 0x1A, 0x1F)
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if self.mode == Mode::ExtractChd {
+                            accent_hover
+                        } else {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                        },
+                    ));
+                    if ui.add_enabled(!running, assets_btn).clicked() {
+                        self.set_mode(Mode::InstallAssets);
+                    }
+                    if ui.add_enabled(!running, chd_btn).clicked() {
+                        self.set_mode(Mode::ExtractChd);
+                    }
+                });
+                ui.add_space(8.0);
+                let subtitle = match self.mode {
+                    Mode::InstallAssets => {
+                        "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
+                    }
+                    Mode::ExtractChd => {
+                        "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
+                    }
+                };
+                ui.label(egui::RichText::new(subtitle).color(muted));
+                ui.add_space(14.0);
 
                 // Disc image input row
-                ui.label(egui::RichText::new("Disc image").color(text_col));
+                let input_label = match self.mode {
+                    Mode::InstallAssets => "Disc image",
+                    Mode::ExtractChd => "CHD image",
+                };
+                let hint = match self.mode {
+                    Mode::InstallAssets => "Select or drop a .chd, .cue, or .bin file",
+                    Mode::ExtractChd => "Select or drop a .chd file",
+                };
+                ui.label(egui::RichText::new(input_label).color(text_col));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let browse_w = 88.0;
@@ -227,7 +369,7 @@ impl eframe::App for InstallerApp {
                         !running,
                         egui::TextEdit::singleline(&mut self.image_path)
                             .desired_width(edit_w)
-                            .hint_text("Select or drop a .chd, .cue, or .bin file"),
+                            .hint_text(hint),
                     );
                     if resp.lost_focus() && !self.image_path.trim().is_empty() {
                         let p = PathBuf::from(self.image_path.trim());
@@ -239,10 +381,13 @@ impl eframe::App for InstallerApp {
                         .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
                         .clicked()
                     {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"])
-                            .pick_file()
-                        {
+                        let dialog = match self.mode {
+                            Mode::InstallAssets => rfd::FileDialog::new()
+                                .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"]),
+                            Mode::ExtractChd => rfd::FileDialog::new()
+                                .add_filter("CHD Disc Image", &["chd"]),
+                        };
+                        if let Some(path) = dialog.pick_file() {
                             self.set_image_path(path);
                         }
                     }
@@ -251,12 +396,32 @@ impl eframe::App for InstallerApp {
                 if let Some(ref probe) = self.detected {
                     ui.add_space(4.0);
                     match probe {
-                        Ok(summary) => {
+                        Ok(ProbeResult::Assets(summary)) => {
                             let size_mb = summary.total_bytes as f64 / (1024.0 * 1024.0);
                             ui.label(
                                 egui::RichText::new(format!(
                                     "Detected: {} — {} ({} files, {:.1} MB)",
                                     summary.game_title, summary.boot_name, summary.file_count, size_mb
+                                ))
+                                .size(12.5)
+                                .color(muted),
+                            );
+                        }
+                        Ok(ProbeResult::Chd(summary)) => {
+                            let size_mb = summary.total_bytes as f64 / (1024.0 * 1024.0);
+                            let mut types: Vec<&str> = Vec::new();
+                            for t in &summary.tracks {
+                                if !types.contains(&t.track_type.as_str()) {
+                                    types.push(t.track_type.as_str());
+                                }
+                            }
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Detected: {} track(s) ({}), {} frames, {:.1} MB",
+                                    summary.tracks.len(),
+                                    types.join(", "),
+                                    summary.total_frames,
+                                    size_mb
                                 ))
                                 .size(12.5)
                                 .color(muted),
@@ -315,7 +480,7 @@ impl eframe::App for InstallerApp {
                     ui.separator();
                     ui.add_space(8.0);
                     match res {
-                        Ok(ok) => {
+                        Ok(JobOutcome::Assets(ok)) => {
                             let msg = if was_verify_only {
                                 format!(
                                     "Verified {} ({}, {} files).",
@@ -338,6 +503,16 @@ impl eframe::App for InstallerApp {
                             };
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
+                        Ok(JobOutcome::Chd(ok)) => {
+                            let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
+                            let msg = format!(
+                                "Extracted {} track(s) ({:.1} MB) to {}.",
+                                ok.track_count,
+                                size_mb,
+                                ok.cue_path.display()
+                            );
+                            ui.label(egui::RichText::new(msg).color(ok_col));
+                        }
                         Err(err) => {
                             ui.label(egui::RichText::new(err).color(err_col));
                         }
@@ -347,27 +522,33 @@ impl eframe::App for InstallerApp {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
                     ui.horizontal(|ui| {
                         let can_run = !running && !self.image_path.trim().is_empty();
+                        let primary_label = match self.mode {
+                            Mode::InstallAssets => "Extract",
+                            Mode::ExtractChd => "Extract CUE/BIN",
+                        };
                         let extract_btn = egui::Button::new(
-                            egui::RichText::new("Extract").color(text_col),
+                            egui::RichText::new(primary_label).color(text_col),
                         )
                         .fill(if can_run { accent } else { egui::Color32::from_rgb(0x28, 0x2C, 0x33) })
                         .stroke(egui::Stroke::new(
                             1.0_f32,
                             if can_run { accent_hover } else { egui::Color32::from_rgb(0x3A, 0x3F, 0x48) },
                         ))
-                        .min_size(egui::vec2(96.0, 30.0));
+                        .min_size(egui::vec2(116.0, 30.0));
 
                         if ui.add_enabled(can_run, extract_btn).clicked() {
                             self.start_job(ctx, false);
                         }
-                        if ui
-                            .add_enabled(
-                                can_run,
-                                egui::Button::new("Verify Only").min_size(egui::vec2(96.0, 30.0)),
-                            )
-                            .clicked()
-                        {
-                            self.start_job(ctx, true);
+                        if self.mode == Mode::InstallAssets {
+                            if ui
+                                .add_enabled(
+                                    can_run,
+                                    egui::Button::new("Verify Only").min_size(egui::vec2(96.0, 30.0)),
+                                )
+                                .clicked()
+                            {
+                                self.start_job(ctx, true);
+                            }
                         }
                         if !running && matches!(self.worker.lock().unwrap().result, Some(Ok(_))) {
                             if ui
@@ -387,8 +568,8 @@ pub fn run_gui() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Armored Core Disc Installer")
-            .with_inner_size([560.0, 350.0])
-            .with_min_inner_size([460.0, 300.0]),
+            .with_inner_size([560.0, 385.0])
+            .with_min_inner_size([460.0, 330.0]),
         centered: true,
         ..Default::default()
     };

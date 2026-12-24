@@ -47,7 +47,9 @@ the window), choose an output folder if you want somewhere other than `assets/<g
 without extracting files.
 
 Files are extracted into `assets/ac1/` (gitignored) and verified automatically against the embedded
-manifests for *Armored Core*, *Project Phantasma*, and *Master of Arena*.
+manifests for *Armored Core*, *Project Phantasma*, and *Master of Arena*. To convert a `.chd`
+image directly into `.cue` and `.bin` files (like `chdman extractcd`), switch to the
+**Extract CHD to CUE/BIN** mode in the GUI or pass `--extract-cd` on the CLI.
 
 ### Saves, settings, and companion folders
 
@@ -100,6 +102,9 @@ cargo test --manifest-path installer/Cargo.toml
 # Extract a disc via CLI (omit all arguments to open the GUI)
 ./installer/target/release/ac-installer "/path/to/Armored Core (USA).chd"
 # Optional flags: --out DIR  --game <ac1|pp|moa>  --verify-only  --write-manifest PATH  --gui
+
+# Convert a .chd directly to .cue/.bin (like chdman extractcd)
+./installer/target/release/ac-installer --extract-cd "/path/to/Armored Core (USA).chd"
 
 # Build and run the game
 cmake -S . -B build/linux64 -G Ninja
