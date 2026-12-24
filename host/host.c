@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,11 +32,28 @@
 #include "host/save.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
+#include "psyq/libapi.h"
+#include "psyq/libcd.h"
+#include "psyq/libetc.h"
+#include "psyq/libsnd.h"
 #include "psyq/ps1mem.h"
 #include "psyq/psyq_vblank.h"
 
-/* AC1 game entry point. */
+/* AC1 game entry point and overlay native-state reset hooks. */
 extern void func_80011F28(void);
+extern void Ac1_ResetFdat201State(void);
+extern void Ac1_ResetFdat202State(void);
+extern void Ac1_ResetFdat203State(void);
+extern void Ac1_ResetFdat204State(void);
+
+/* Standard PS1 soft-reset chord in Host_PadRawButtons(0) bit order:
+ * L1 (0x0400) + L2 (0x0100) + R1 (0x0800) + R2 (0x0200) + Start (0x0008) + Select (0x0001). */
+#define AC_SOFT_RESET_MASK 0x0F09u
+
+static jmp_buf g_soft_reset_jmp;
+static int g_soft_reset_jmp_valid;
+static int g_soft_reset_latched;
+static int g_soft_reset_skip_startup;
 
 /* Dummy MMIO backing buffers for PS1 SIO and interrupt controller registers (kept in low BSS/data < 2 GB).
  * Offset 0x04 is SioPort.stat: bit 7 set means no link cable is attached, so VS mode picks split-screen
@@ -455,6 +473,24 @@ int Host_SkipStartupAll(void) {
     return Host_Config()->skip_startup_all != 0;
 }
 
+int Host_SoftResetConsumeSkipStartup(void) {
+    int v = g_soft_reset_skip_startup;
+    g_soft_reset_skip_startup = 0;
+    return v;
+}
+
+static void host_check_soft_reset(void) {
+    unsigned short raw = Host_PadRawButtons(0);
+    if ((raw & AC_SOFT_RESET_MASK) == AC_SOFT_RESET_MASK) {
+        if (!g_soft_reset_latched && g_soft_reset_jmp_valid) {
+            g_soft_reset_latched = 1;
+            longjmp(g_soft_reset_jmp, 1);
+        }
+    } else {
+        g_soft_reset_latched = 0;
+    }
+}
+
 int Host_CardLoad(int port, unsigned char *buf, int size) {
     (void)port; (void)buf; (void)size;
     return 0;
@@ -484,6 +520,7 @@ static void pump_events(void) {
     }
     if (!Host_OverlayIsOpen()) {
         Host_InputPoll(g_no_window);
+        host_check_soft_reset();
     }
 }
 
@@ -1402,9 +1439,35 @@ int main(int argc, char **argv) {
     Host_MusicInit();
 
     g_clock_t0 = SDL_GetTicksNS();
+    g_soft_reset_jmp_valid = 1;
+    if (setjmp(g_soft_reset_jmp) != 0) {
+        printf("[host] soft reset (vblanks=%llu)\n", g_vblank_count);
+        fflush(stdout);
+        VSyncCallback(NULL);
+        SsEnd();
+        Host_MusicOnXaStop();
+        Host_MusicOnNestStop();
+        Host_AudioClear();
+        Psyq_CdReset();
+        Psyq_ApiReset();
+        Pgxp_SetNoZbuf(0);
+        Host_SaveClearActiveRun();
+        Host_AchClearSlot();
+        Ac1_ResetFdat201State();
+        Ac1_ResetFdat202State();
+        Ac1_ResetFdat203State();
+        Ac1_ResetFdat204State();
+        AcPacer_Invalidate(&g_pacer);
+        Host_ResetVBlankClock();
+        if (load_boot_exe() != 0) {
+            Host_Quit("soft reset boot reload failed");
+        }
+        g_soft_reset_skip_startup = 1;
+    }
     printf("[host] entering Armored Core main (func_80011F28)...\n");
     fflush(stdout);
     func_80011F28();
+    g_soft_reset_jmp_valid = 0;
     Host_Quit("main returned");
     return 0;
 }

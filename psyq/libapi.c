@@ -107,6 +107,14 @@ void DeliverEvent(unsigned long ev1, long ev2) {
     }
 }
 
+void Psyq_ApiReset(void) {
+    memset(g_events, 0, sizeof(g_events));
+    memset(g_pad_buf, 0, sizeof(g_pad_buf));
+    memset(g_pad_siz, 0, sizeof(g_pad_siz));
+    g_pad_started = 0;
+    memset(g_rcnt_base, 0, sizeof(g_rcnt_base));
+}
+
 void Psyq_FireVBlankEvents(void) {
     /* Refresh InitPAD receive buffers in PS1 active-low digital format. */
     if (g_pad_started) {

@@ -11,6 +11,7 @@
 /* Minimal PS1 BIOS / libapi surface used by Armored Core's main executable. */
 
 void Psyq_FireVBlankEvents(void);
+void Psyq_ApiReset(void);
 
 int EnterCriticalSection(void);
 void ExitCriticalSection(void);

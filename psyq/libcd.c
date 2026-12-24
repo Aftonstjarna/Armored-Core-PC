@@ -674,3 +674,37 @@ int StGetBackloc(CdlLOC *loc) {
 void StCdInterrupt(void) {
     PSYQ_LOG("");
 }
+
+void Psyq_CdReset(void) {
+    sync_cb = NULL;
+    ready_cb = NULL;
+    cur_lba = 0;
+    reading = 0;
+    depth = 0;
+    q_head = 0;
+    q_tail = 0;
+    sector_pos = 0;
+    log_file = -2;
+    log_lba = 0;
+    log_count = 0;
+    st_lba = -1;
+    cd_ev_pending = 0;
+    cd_ev_depth = 0;
+    d_mode = 0;
+    d_file = 0;
+    d_chan = 0;
+    d_loc = 0;
+    d_pos = 0;
+    d_last = 0;
+    memset(d_result, 0, sizeof(d_result));
+    xs_on = 0;
+    xs_is_bgm = 0;
+    xs_lba0 = 0;
+    xs_next = 0;
+    xs_audio = 0;
+    xs_movie = 0;
+    xs_t0 = 0;
+    st_end = -1;
+    StCdIntrFlag = 0;
+    XaDec_Reset();
+}

@@ -26603,3 +26603,14 @@ void func_8008D8DC(void) {
     D_801ED79C = 0;
     D_801ED79A = 0;
 }
+
+#ifdef AC_NATIVE
+void Ac1_ResetFdat202State(void) {
+    g_fdat202_subframe = 0;
+    g_fdat202_flush_sfx = 1;
+    g_fdat202_end_tick = 1;
+    g_fdat202_vsync_mode = 0;
+    g_fdat202_compass_preupdated = 0;
+    Ac1Interp_Reset(&g_fdat202_interp);
+}
+#endif

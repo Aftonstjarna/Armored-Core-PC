@@ -23472,3 +23472,13 @@ void func_800893A0(void) {
 
     MulRotMatrix(sp10);
 }
+
+#ifdef AC_NATIVE
+void Ac1_ResetFdat204State(void) {
+    g_fdat204_subframe = 0;
+    g_fdat204_flush_sfx = 1;
+    g_fdat204_end_tick = 1;
+    g_fdat204_vsync_mode = 0;
+    Ac1Interp_Reset(&g_fdat204_interp);
+}
+#endif

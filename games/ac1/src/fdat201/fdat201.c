@@ -30255,7 +30255,7 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
 #ifdef AC_NATIVE
     Host_SaveClearActiveRun();
     Host_AchClearSlot();
-    if (arg0 == 0 && Host_SkipStartupAll()) {
+    if (arg0 == 0 && (Host_SkipStartupAll() || Host_SoftResetConsumeSkipStartup())) {
         arg0 = 1;
     }
 #endif
@@ -39271,3 +39271,74 @@ s32 func_800B6D84(s32 err, s32 arg) {
     }
     return 0;
 }
+
+#ifdef AC_NATIVE
+void Ac1_ResetFdat201State(void) {
+    s_sys_ach_focus = 0;
+    s_sys_return_to_ach = 0;
+    s_sys_ov_lbl = NULL;
+    s_sys_ov_val = NULL;
+    s_sys_ov_pct = NULL;
+
+    s_ach_sel = 0;
+    s_ach_scroll = 0;
+    memset(s_ach_lbl_env, 0, sizeof(s_ach_lbl_env));
+    memset(s_ach_val_env, 0, sizeof(s_ach_val_env));
+    s_ach_cur_env = NULL;
+    s_ach_desc_env = NULL;
+    s_ach_up_arrow = NULL;
+    s_ach_dn_arrow = NULL;
+
+    s_sys_exit_ans = 2;
+    s_sys_exit_mode = 0;
+
+    s_sav_is_save = 0;
+    s_sav_page = 0;
+    s_sav_page_count = 0;
+    s_sav_page_run_id = 0;
+    s_sav_scroll = 0;
+    s_sav_cur = 0;
+    s_sav_action = 0;
+    s_sav_up_arrow = NULL;
+    s_sav_dn_arrow = NULL;
+
+    s_tmd_pgxp_count = 0;
+
+    s_title_opts_touched = 0;
+    s_title_opts_entered = 0;
+    s_title_exit_lbl = NULL;
+    s_title_exit_tex_ready = 0;
+
+    s_title_opt_lbl = NULL;
+    s_title_return_to_opt = 0;
+    s_title_return_to_vs = 0;
+    s_skip_startup_fmv_once = 0;
+
+    s_lan_sel = 0;
+    s_lan_dirty = 0;
+    s_lan_ip_edit = 0;
+    s_lan_ip_octet = 0;
+    memset(s_lan_lbl_env, 0, sizeof(s_lan_lbl_env));
+    memset(s_lan_val_env, 0, sizeof(s_lan_val_env));
+    s_lan_cur_env = NULL;
+
+    s_preset_from_load = 0;
+    s_preset_desc_drawn = 0xFF;
+
+    s_opt_page_kind = 0;
+    s_opt_sel = 0;
+    s_opt_scroll = 0;
+    s_opt_dirty = 0;
+    memset(s_opt_lbl_env, 0, sizeof(s_opt_lbl_env));
+    memset(s_opt_val_env, 0, sizeof(s_opt_val_env));
+    s_opt_cur_env = NULL;
+    s_opt_up_arrow = NULL;
+    s_opt_dn_arrow = NULL;
+    s_opt_parent = NULL;
+
+    s_lstick_prev = 0;
+    s_rstick_prev = 0;
+    memset(s_alt_icon, 0, sizeof(s_alt_icon));
+    memset(s_alt_label, 0, sizeof(s_alt_label));
+}
+#endif

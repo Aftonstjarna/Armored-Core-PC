@@ -44,6 +44,7 @@ typedef void (*CdlCB)(u_char status, u_char *result);
 #define CdlDiskError 0x05
 
 int CdInit(void);
+void Psyq_CdReset(void);
 int CdSetDebug(int level);
 int CdPosToInt(CdlLOC *p);
 CdlLOC *CdIntToPos(int i, CdlLOC *p);
