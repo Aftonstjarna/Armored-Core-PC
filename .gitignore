@@ -13,4 +13,6 @@ assets/
 *.o
 *.a
 .cache/
+__pycache__/
+*.pyc
 !tests/gte_ref.bin
