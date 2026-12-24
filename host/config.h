@@ -22,6 +22,7 @@ enum {
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
+    char disc_image[1024]; /* optional direct .chd/.cue/.bin disc image path */
 
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */

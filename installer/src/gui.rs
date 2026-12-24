@@ -52,10 +52,18 @@ pub struct GuiConfig {
     pub embedded: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuiLaunchMode {
+    #[default]
+    None,
+    ExtractedDir,
+    DirectDisc,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GuiExit {
-    pub launch_game: bool,
-    pub extracted_dir: Option<PathBuf>,
+    pub mode: GuiLaunchMode,
+    pub path: Option<PathBuf>,
 }
 
 struct InstallerApp {
@@ -384,7 +392,7 @@ impl eframe::App for InstallerApp {
                 ui.add_space(8.0);
                 let subtitle = match self.mode {
                     Mode::InstallAssets if self.config.first_run => {
-                        "No extracted assets found. Select your USA PlayStation disc image (.chd, .cue, or .bin) to extract into assets/ac1/."
+                        "No extracted assets found. Pick a USA PlayStation disc image (.chd, .cue, or .bin) to extract into assets/ac1/ or read directly."
                     }
                     Mode::InstallAssets => {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
@@ -588,8 +596,8 @@ impl eframe::App for InstallerApp {
                             .min_size(egui::vec2(116.0, 30.0));
                             if ui.add(launch_btn).clicked() {
                                 if let Ok(mut ex) = self.exit_state.lock() {
-                                    ex.launch_game = true;
-                                    ex.extracted_dir = Some(dir);
+                                    ex.mode = GuiLaunchMode::ExtractedDir;
+                                    ex.path = Some(dir);
                                 }
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
@@ -601,6 +609,14 @@ impl eframe::App for InstallerApp {
                             }
                             return;
                         }
+
+                        let can_use_directly = self.config.embedded
+                            && self.mode == Mode::InstallAssets
+                            && can_run
+                            && matches!(
+                                self.detected,
+                                Some(Ok(ProbeResult::Assets(ref s))) if s.game == "ac1"
+                            );
 
                         let primary_label = match self.mode {
                             Mode::InstallAssets => "Extract",
@@ -618,6 +634,18 @@ impl eframe::App for InstallerApp {
 
                         if ui.add_enabled(can_run, extract_btn).clicked() {
                             self.start_job(ctx, false);
+                        }
+                        if can_use_directly {
+                            if ui
+                                .add(egui::Button::new("Use Directly").min_size(egui::vec2(104.0, 30.0)))
+                                .clicked()
+                            {
+                                if let Ok(mut ex) = self.exit_state.lock() {
+                                    ex.mode = GuiLaunchMode::DirectDisc;
+                                    ex.path = Some(PathBuf::from(self.image_path.trim()));
+                                }
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
                         }
                         if self.mode == Mode::InstallAssets {
                             if ui

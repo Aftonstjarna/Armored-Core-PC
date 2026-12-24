@@ -29,6 +29,16 @@ static int g_count;
 static int g_cap;
 static CacheSlot g_cache[DISC_CACHE_SIZE];
 static unsigned int g_tick;
+static HostPakImageOps g_image_ops;
+static void *g_image_handle;
+
+void Host_PakRegisterImageOps(const HostPakImageOps *ops) {
+    if (ops) {
+        g_image_ops = *ops;
+    } else {
+        memset(&g_image_ops, 0, sizeof(g_image_ops));
+    }
+}
 
 static void cache_close_all(void) {
     int i;
@@ -45,6 +55,12 @@ static void cache_close_all(void) {
 void Host_PakClose(void) {
     int i;
     cache_close_all();
+    if (g_image_handle != NULL) {
+        if (g_image_ops.close) {
+            g_image_ops.close(g_image_handle);
+        }
+        g_image_handle = NULL;
+    }
     for (i = 0; i < g_count; i++) {
         free(g_entries[i].rel_path);
     }
@@ -141,6 +157,47 @@ int Host_PakOpenDir(const char *assets_dir) {
         }
     }
     fclose(fp);
+    if (g_count > 1) {
+        qsort(g_entries, (size_t)g_count, sizeof(DiscEntry), cmp_entry_lba);
+    }
+    return g_count;
+}
+
+int Host_PakOpenImage(const char *image_path) {
+    char err[512];
+    char rel[512];
+    int n, i;
+
+    Host_PakClose();
+    if (!image_path || !image_path[0]) {
+        return -1;
+    }
+    if (!g_image_ops.open || !g_image_ops.close || !g_image_ops.file_count ||
+        !g_image_ops.get_file || !g_image_ops.read_sector) {
+        fprintf(stderr, "[disc_fs] direct disc image backend is not registered\n");
+        return -1;
+    }
+    err[0] = '\0';
+    g_image_handle = g_image_ops.open(image_path, err, sizeof(err));
+    if (!g_image_handle) {
+        fprintf(stderr, "[disc_fs] failed to open disc image %s: %s\n",
+                image_path, err[0] ? err : "unknown error");
+        return -1;
+    }
+    n = g_image_ops.file_count(g_image_handle);
+    if (n <= 0) {
+        Host_PakClose();
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        int lba = 0, sectors = 0, size = 0, is_xa = 0;
+        rel[0] = '\0';
+        if (g_image_ops.get_file(g_image_handle, i, &lba, &sectors, &size, &is_xa, rel, sizeof(rel)) != 0 ||
+            push_entry(lba, sectors, size, is_xa != 0, rel) != 0) {
+            Host_PakClose();
+            return -1;
+        }
+    }
     if (g_count > 1) {
         qsort(g_entries, (size_t)g_count, sizeof(DiscEntry), cmp_entry_lba);
     }
@@ -285,6 +342,12 @@ int Host_PakSector(int lba, unsigned char *body) {
         return -1;
     }
     e = &g_entries[id];
+    if (g_image_handle != NULL) {
+        if (g_image_ops.read_sector(g_image_handle, lba, e->is_xa, body) != 0) {
+            return -1;
+        }
+        return id;
+    }
     fp = open_cached(id);
     if (!fp) {
         return -1;

@@ -21,6 +21,7 @@ static int g_needs_write;
 enum {
     CFG_KEY_PORTABLE = 0,
     CFG_KEY_AUTOSAVE,
+    CFG_KEY_DISC_IMAGE,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_SCALE_FILTER,
@@ -182,6 +183,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "autosave") == 0) {
             c->autosave = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_AUTOSAVE;
+        } else if (strcmp(key, "disc_image") == 0) {
+            snprintf(c->disc_image, sizeof(c->disc_image), "%s", val);
+            seen |= 1ULL << CFG_KEY_DISC_IMAGE;
         } else if (strcmp(key, "gpu_renderer") == 0) {
             c->gpu_renderer = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_GPU_RENDERER;
@@ -333,6 +337,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
     fprintf(fp, "# Autosave active save slot when returning to the Nest from submenus or missions (0/1)\n");
     fprintf(fp, "autosave=%d\n", c->autosave ? 1 : 0);
+    fprintf(fp, "# Optional direct disc image (.chd, .cue, or .bin) to read instead of extracted assets/ac1/\n");
+    fprintf(fp, "disc_image=%s\n", c->disc_image);
 
     fprintf(fp, "\n[Display]\n");
     fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");

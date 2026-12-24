@@ -43,12 +43,18 @@ Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MO
 
 Launch `ac1` directly — on a first-time run (when no extracted assets are found), the built-in
 setup window opens automatically (no Python or `chdman` required). Pick your disc image (or drag
-and drop it onto the window) and click **Extract**; files are written into `./assets/ac1/` in the
-same folder as `ac1` (gitignored) and verified against the embedded manifests for *Armored Core*,
-*Project Phantasma*, and *Master of Arena*. Click **Launch Game** when extraction finishes.
+and drop it onto the window) and either:
+
+- Click **Extract** to unpack files into `./assets/ac1/` in the same folder as `ac1` (gitignored)
+  and verify against the embedded manifests for *Armored Core*, *Project Phantasma*, and
+  *Master of Arena*. Click **Launch Game** when extraction finishes.
+- Click **Use Directly** (for *Armored Core* USA images) to boot straight from the `.chd`, `.cue`,
+  or `.bin` with no extraction and no duplicate disk space. The chosen path is saved in
+  `settings.ini` as `disc_image=...` (if moved or deleted later, `ac1` reopens the setup window).
 
 To open the setup tool anytime, pass `--installer`. CLI modes are also built into `ac1`:
 
+- `./ac1 --disc "/path/to/Armored Core (USA).chd"` (boot directly from an image without modifying `settings.ini`)
 - `./ac1 --install "/path/to/Armored Core (USA).chd"` (optional `--out DIR`)
 - `./ac1 --verify-disc "/path/to/Armored Core (USA).chd"`
 - `./ac1 --extract-cd "/path/to/Armored Core (USA).chd"` (converts `.chd` to `.cue`/`.bin`, like `chdman extractcd`; optional `--out DIR|FILE.cue`)

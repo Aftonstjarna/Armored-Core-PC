@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use chd::metadata::{KnownMetadata, Metadata};
 use chd::Chd;
 
-use crate::manifest::{DiscFile, SectorMode};
+use crate::extract::sha1_hex;
+use crate::manifest::{is_boot_name, lookup_boot_hash, DiscFile, SectorMode};
 
 pub const SECTOR_RAW: usize = 2352;
 pub const MODE2_SUBHDR_OFF: usize = 16;
@@ -409,17 +410,7 @@ pub fn extract_chd_to_cue_bin(
 
     let bin_file = File::create(&bin_path)
         .map_err(|e| format!("Failed to create {}: {e}", bin_path.display()))?;
-    let mut src = ChdSectorSource {
-        hunk_buf: chd.get_hunksized_buffer(),
-        chd,
-        hunk_size,
-        frame_stride,
-        frames_per_hunk,
-        hunk_count,
-        start_frame: 0,
-        cached_hunk: None,
-        cmp_buf: Vec::new(),
-    };
+    let mut src = ChdSectorSource::with_chd(chd, hunk_size, frame_stride, frames_per_hunk, hunk_count, 1);
 
     let write_res = (|| -> Result<(), String> {
         let mut writer = BufWriter::with_capacity(1024 * 1024, bin_file);
@@ -442,9 +433,9 @@ pub fn extract_chd_to_cue_bin(
                     .checked_add(f)
                     .ok_or_else(|| format!("Frame overflow while extracting track {}.", t.track))?;
                 let (hunk_idx, frame_in_hunk) = frame_to_hunk(frame, src.frames_per_hunk);
-                src.load_hunk(hunk_idx)?;
+                let slot = src.load_hunk(hunk_idx)?;
                 let off = frame_in_hunk * src.frame_stride;
-                sector_buf[..data_size].copy_from_slice(&src.hunk_buf[off..off + data_size]);
+                sector_buf[..data_size].copy_from_slice(&src.cache[slot].data[off..off + data_size]);
                 if is_audio {
                     for pair in sector_buf[..data_size].chunks_exact_mut(2) {
                         pair.swap(0, 1);
@@ -496,6 +487,14 @@ pub fn frame_to_hunk(frame: u32, frames_per_hunk: u32) -> (u32, usize) {
     (hunk_idx, frame_in_hunk)
 }
 
+pub const CHD_CACHE_SLOTS: usize = 32;
+
+struct ChdCacheSlot {
+    idx: Option<u32>,
+    last_use: u64,
+    data: Vec<u8>,
+}
+
 pub struct ChdSectorSource {
     chd: Chd<BufReader<File>>,
     hunk_size: usize,
@@ -503,12 +502,42 @@ pub struct ChdSectorSource {
     frames_per_hunk: u32,
     hunk_count: u32,
     start_frame: u32,
-    cached_hunk: Option<u32>,
-    hunk_buf: Vec<u8>,
+    cache: Vec<ChdCacheSlot>,
+    cache_tick: u64,
     cmp_buf: Vec<u8>,
 }
 
 impl ChdSectorSource {
+    fn with_chd(
+        chd: Chd<BufReader<File>>,
+        hunk_size: usize,
+        frame_stride: usize,
+        frames_per_hunk: u32,
+        hunk_count: u32,
+        cache_slots: usize,
+    ) -> Self {
+        let slots = cache_slots.max(1);
+        let mut cache = Vec::with_capacity(slots);
+        for _ in 0..slots {
+            cache.push(ChdCacheSlot {
+                idx: None,
+                last_use: 0,
+                data: Vec::new(),
+            });
+        }
+        Self {
+            chd,
+            hunk_size,
+            frame_stride,
+            frames_per_hunk,
+            hunk_count,
+            start_frame: 0,
+            cache,
+            cache_tick: 0,
+            cmp_buf: Vec::new(),
+        }
+    }
+
     pub fn open(chd_path: &Path) -> Result<Self, String> {
         let (chd, hunk_size, frame_stride, frames_per_hunk, hunk_count, tracks) =
             open_chd_image(chd_path)?;
@@ -540,18 +569,14 @@ impl ChdSectorSource {
             }
         }
 
-        let hunk_buf = chd.get_hunksized_buffer();
-        let mut src = Self {
+        let mut src = Self::with_chd(
             chd,
             hunk_size,
             frame_stride,
             frames_per_hunk,
             hunk_count,
-            start_frame: 0,
-            cached_hunk: None,
-            hunk_buf,
-            cmp_buf: Vec::new(),
-        };
+            CHD_CACHE_SLOTS,
+        );
 
         // Probe Track 1 start frame offset (0 first, then pregap if set) by checking ISO9660 PVD.
         let mut test_sec = [0u8; SECTOR_RAW];
@@ -574,9 +599,13 @@ impl ChdSectorSource {
         Ok(src)
     }
 
-    fn load_hunk(&mut self, hunk_idx: u32) -> Result<(), String> {
-        if self.cached_hunk == Some(hunk_idx) {
-            return Ok(());
+    fn load_hunk(&mut self, hunk_idx: u32) -> Result<usize, String> {
+        self.cache_tick = self.cache_tick.wrapping_add(1);
+        for (i, slot) in self.cache.iter_mut().enumerate() {
+            if slot.idx == Some(hunk_idx) {
+                slot.last_use = self.cache_tick;
+                return Ok(i);
+            }
         }
         if hunk_idx >= self.hunk_count {
             return Err(format!(
@@ -584,18 +613,30 @@ impl ChdSectorSource {
                 self.hunk_count
             ));
         }
-        self.cached_hunk = None;
-        if self.hunk_buf.len() != self.hunk_size {
-            self.hunk_buf.resize(self.hunk_size, 0);
+        let mut target = 0usize;
+        for (i, slot) in self.cache.iter().enumerate() {
+            if slot.idx.is_none() {
+                target = i;
+                break;
+            }
+            if slot.last_use < self.cache[target].last_use {
+                target = i;
+            }
+        }
+        let slot = &mut self.cache[target];
+        slot.idx = None;
+        if slot.data.len() != self.hunk_size {
+            slot.data.resize(self.hunk_size, 0);
         }
         let mut hunk = self
             .chd
             .hunk(hunk_idx)
             .map_err(|e| format!("Failed to locate CHD hunk {hunk_idx}: {e}"))?;
-        hunk.read_hunk_in(&mut self.cmp_buf, &mut self.hunk_buf)
+        hunk.read_hunk_in(&mut self.cmp_buf, &mut slot.data)
             .map_err(|e| format!("Failed to decompress CHD hunk {hunk_idx}: {e}"))?;
-        self.cached_hunk = Some(hunk_idx);
-        Ok(())
+        slot.idx = Some(hunk_idx);
+        slot.last_use = self.cache_tick;
+        Ok(target)
     }
 }
 
@@ -606,10 +647,72 @@ impl SectorSource for ChdSectorSource {
             .checked_add(lba)
             .ok_or_else(|| format!("Frame overflow at LBA {lba}"))?;
         let (hunk_idx, frame_in_hunk) = frame_to_hunk(frame, self.frames_per_hunk);
-        self.load_hunk(hunk_idx)?;
+        let slot = self.load_hunk(hunk_idx)?;
         let off = frame_in_hunk * self.frame_stride;
-        buf.copy_from_slice(&self.hunk_buf[off..off + SECTOR_RAW]);
+        buf.copy_from_slice(&self.cache[slot].data[off..off + SECTOR_RAW]);
         Ok(())
+    }
+}
+
+pub struct DirectDisc {
+    iso: IsoDisc,
+    files: Vec<DiscFile>,
+}
+
+impl DirectDisc {
+    pub fn open(path: &Path, require_ac1: bool) -> Result<Self, String> {
+        let mut iso = IsoDisc::open(path)?;
+        let files = iso.list_files()?;
+        if require_ac1 {
+            let boot = files
+                .iter()
+                .find(|f| is_boot_name(&f.path))
+                .ok_or_else(|| {
+                    format!(
+                        "No Armored Core boot executable found in {}.",
+                        path.display()
+                    )
+                })?;
+            let bytes = iso.read_file_f1(boot.lba, boot.size)?;
+            let sha = sha1_hex(&bytes);
+            match lookup_boot_hash(&sha) {
+                Some(("ac1", _)) => {}
+                Some((_, title)) => {
+                    return Err(format!(
+                        "Disc image is {title}, expected Armored Core (USA)."
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "Unrecognized boot executable {} (sha1={sha}) in {}.",
+                        boot.path,
+                        path.display()
+                    ));
+                }
+            }
+        }
+        Ok(Self { iso, files })
+    }
+
+    pub fn files(&self) -> &[DiscFile] {
+        &self.files
+    }
+
+    pub fn read_sector_body(
+        &mut self,
+        lba: u32,
+        is_xa: bool,
+        body: &mut [u8; MODE2_XA_SIZE],
+    ) -> Result<(), String> {
+        if is_xa {
+            self.iso.read_xa_sector(lba, body)
+        } else {
+            body.fill(0);
+            let mut f1 = [0u8; MODE2_F1_SIZE];
+            self.iso.read_f1_sector(lba, &mut f1)?;
+            body[8..8 + MODE2_F1_SIZE].copy_from_slice(&f1);
+            Ok(())
+        }
     }
 }
 
@@ -970,6 +1073,115 @@ FILE \"SampleDisc.bin\" BINARY
             let sec = &bin[f * SECTOR_RAW..(f + 1) * SECTOR_RAW];
             assert_eq!(&sec[0..4], &[0x34, 0x12, 0xCD, 0xAB]);
             assert_eq!(&sec[SECTOR_RAW - 4..SECTOR_RAW], &[0x34, 0x12, 0xCD, 0xAB]);
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn direct_disc_reads_form1_xa_and_caches_hunks() {
+        // Minimal valid MODE2/2352 CHD v5 with ISO9660 PVD (LBA 16), root dir (LBA 18),
+        // Form 1 file TEST.BIN (LBA 20), and XA file AUDIO.XA (LBA 28, in a separate hunk).
+        let frames_per_hunk = 4u32;
+        let hunk_bytes = frames_per_hunk as usize * CHD_CD_FRAME_SIZE;
+        let total_frames = 32u32; // 8 hunks
+        let hunk_count = total_frames / frames_per_hunk;
+        let logical_bytes = total_frames as u64 * CHD_CD_FRAME_SIZE as u64;
+
+        let t1_meta = b"TRACK:1 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:32 PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0\0";
+        let meta_off = 124u64;
+        let map_off = meta_off + 16 + t1_meta.len() as u64;
+        assert!((map_off as usize) + (hunk_count as usize * 4) <= hunk_bytes);
+
+        let mut chd_bytes = vec![0u8; (hunk_count as usize + 1) * hunk_bytes];
+        chd_bytes[0..8].copy_from_slice(b"MComprHD");
+        chd_bytes[8..12].copy_from_slice(&124u32.to_be_bytes());
+        chd_bytes[12..16].copy_from_slice(&5u32.to_be_bytes());
+        chd_bytes[32..40].copy_from_slice(&logical_bytes.to_be_bytes());
+        chd_bytes[40..48].copy_from_slice(&map_off.to_be_bytes());
+        chd_bytes[48..56].copy_from_slice(&meta_off.to_be_bytes());
+        chd_bytes[56..60].copy_from_slice(&(hunk_bytes as u32).to_be_bytes());
+        chd_bytes[60..64].copy_from_slice(&(CHD_CD_FRAME_SIZE as u32).to_be_bytes());
+
+        chd_bytes[meta_off as usize..meta_off as usize + 4].copy_from_slice(b"CHT2");
+        chd_bytes[meta_off as usize + 4] = 0x01;
+        let [_, a, b, c] = (t1_meta.len() as u32).to_be_bytes();
+        chd_bytes[meta_off as usize + 5..meta_off as usize + 8].copy_from_slice(&[a, b, c]);
+        chd_bytes[meta_off as usize + 16..meta_off as usize + 16 + t1_meta.len()]
+            .copy_from_slice(t1_meta);
+
+        for i in 0..hunk_count {
+            let entry_off = map_off as usize + (i as usize * 4);
+            chd_bytes[entry_off..entry_off + 4].copy_from_slice(&(i + 1).to_be_bytes());
+        }
+
+        let data_start = hunk_bytes;
+        let write_f1 = |buf: &mut [u8], lba: usize, payload: &[u8]| {
+            let off = data_start + lba * CHD_CD_FRAME_SIZE + MODE2_F1_OFF;
+            buf[off..off + payload.len()].copy_from_slice(payload);
+        };
+        let write_xa = |buf: &mut [u8], lba: usize, payload: &[u8]| {
+            let off = data_start + lba * CHD_CD_FRAME_SIZE + MODE2_SUBHDR_OFF;
+            buf[off..off + payload.len()].copy_from_slice(payload);
+        };
+
+        // PVD at LBA 16
+        let mut pvd = [0u8; MODE2_F1_SIZE];
+        pvd[1..6].copy_from_slice(b"CD001");
+        pvd[158..162].copy_from_slice(&18u32.to_le_bytes()); // root_lba
+        pvd[166..170].copy_from_slice(&(MODE2_F1_SIZE as u32).to_le_bytes()); // root_size
+        write_f1(&mut chd_bytes, 16, &pvd);
+
+        // Root directory at LBA 18
+        let mut root = [0u8; MODE2_F1_SIZE];
+        let mut pos = 0usize;
+        let add_entry = |dir: &mut [u8], pos: &mut usize, name: &[u8], lba: u32, size: u32| {
+            let nlen = name.len();
+            let mut rlen = 33 + nlen;
+            if rlen % 2 == 1 {
+                rlen += 1;
+            }
+            dir[*pos] = rlen as u8;
+            dir[*pos + 2..*pos + 6].copy_from_slice(&lba.to_le_bytes());
+            dir[*pos + 10..*pos + 14].copy_from_slice(&size.to_le_bytes());
+            dir[*pos + 25] = 0; // file
+            dir[*pos + 32] = nlen as u8;
+            dir[*pos + 33..*pos + 33 + nlen].copy_from_slice(name);
+            *pos += rlen;
+        };
+        add_entry(&mut root, &mut pos, b"TEST.BIN;1", 20, 2048);
+        add_entry(&mut root, &mut pos, b"AUDIO.XA;1", 28, 2048);
+        write_f1(&mut chd_bytes, 18, &root);
+
+        // Payloads in distinct hunks (LBA 20 -> hunk 5, LBA 28 -> hunk 7)
+        let f1_payload: Vec<u8> = (0..MODE2_F1_SIZE).map(|i| (i.wrapping_mul(31) & 0xFF) as u8).collect();
+        let xa_payload: Vec<u8> = (0..MODE2_XA_SIZE).map(|i| (i.wrapping_mul(17).wrapping_add(3) & 0xFF) as u8).collect();
+        write_f1(&mut chd_bytes, 20, &f1_payload);
+        write_xa(&mut chd_bytes, 28, &xa_payload);
+
+        let tmp = std::env::temp_dir().join(format!("ac_direct_disc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let chd_path = tmp.join("DirectTest.chd");
+        fs::write(&chd_path, &chd_bytes).unwrap();
+
+        let mut dd = DirectDisc::open(&chd_path, false).unwrap();
+        assert_eq!(dd.files().len(), 2);
+        assert_eq!(dd.files()[0].path, "TEST.BIN");
+        assert_eq!(dd.files()[0].mode, SectorMode::F1);
+        assert_eq!(dd.files()[1].path, "AUDIO.XA");
+        assert_eq!(dd.files()[1].mode, SectorMode::Xa);
+
+        // Interleave reads across hunks 5 and 7 to exercise the LRU cache
+        let mut body = [0u8; MODE2_XA_SIZE];
+        for _ in 0..3 {
+            dd.read_sector_body(20, false, &mut body).unwrap();
+            assert!(body[..8].iter().all(|&b| b == 0));
+            assert_eq!(&body[8..8 + MODE2_F1_SIZE], &f1_payload[..]);
+            assert!(body[8 + MODE2_F1_SIZE..].iter().all(|&b| b == 0));
+
+            dd.read_sector_body(28, true, &mut body).unwrap();
+            assert_eq!(&body[..], &xa_payload[..]);
         }
 
         let _ = fs::remove_dir_all(&tmp);

@@ -785,44 +785,47 @@ static uint32_t read_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static int load_boot_exe(const char *assets_dir) {
-    static const char *const candidates[] = { "SLUS_013.23", "SCUS_941.82" };
-    char path[1200];
-    FILE *fp = NULL;
+static int load_boot_exe(void) {
+    static const char *const candidates[] = { "\\SLUS_013.23;1", "\\SCUS_941.82;1" };
+    const char *found_name = NULL;
+    int lba = 0, file_size = 0;
+    int nsecs, s;
     size_t i;
-    long file_size;
     uint8_t *buf;
+    uint8_t sec_body[2336];
     uint32_t taddr, tsize;
     uint32_t *ram_words;
     uint32_t off;
 
     for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
-        snprintf(path, sizeof(path), "%s/disc/%s", assets_dir, candidates[i]);
-        fp = fopen(path, "rb");
-        if (fp) {
+        if (Host_PakFind(candidates[i], &lba, &file_size) >= 0) {
+            found_name = candidates[i];
             break;
         }
     }
-    if (!fp) {
-        fprintf(stderr, "[host] could not find SCUS_941.82 or SLUS_013.23 in %s/disc/\n", assets_dir);
+    if (!found_name) {
+        fprintf(stderr, "[host] could not find SCUS_941.82 or SLUS_013.23 on disc\n");
         return -1;
     }
-    fseek(fp, 0, SEEK_END);
-    file_size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
     if (file_size < 0x800) {
-        fclose(fp);
+        fprintf(stderr, "[host] invalid boot EXE size %d for %s\n", file_size, found_name);
         return -1;
     }
-    buf = (uint8_t *)malloc((size_t)file_size);
-    if (!buf || fread(buf, 1, (size_t)file_size, fp) != (size_t)file_size) {
-        free(buf);
-        fclose(fp);
+    nsecs = (file_size + 2047) / 2048;
+    buf = (uint8_t *)malloc((size_t)nsecs * 2048u);
+    if (!buf) {
         return -1;
     }
-    fclose(fp);
+    for (s = 0; s < nsecs; s++) {
+        if (Host_PakSector(lba + s, sec_body) < 0) {
+            fprintf(stderr, "[host] failed reading boot EXE %s sector %d (LBA %d)\n", found_name, s, lba + s);
+            free(buf);
+            return -1;
+        }
+        memcpy(buf + (size_t)s * 2048u, sec_body + 8, 2048u);
+    }
     if (memcmp(buf, "PS-X EXE", 8) != 0) {
-        fprintf(stderr, "[host] %s is not a PS-X EXE\n", path);
+        fprintf(stderr, "[host] %s is not a PS-X EXE\n", found_name);
         free(buf);
         return -1;
     }
@@ -866,7 +869,7 @@ static int load_boot_exe(const char *assets_dir) {
     ram_words[(0x80039BECu & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_irq_mmio;
 
     printf("[host] loaded %s -> Ps1_Ram+0x%X (size=0x%X, Ps1_Ram=%p)\n",
-           path, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);
+           found_name, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);
     fflush(stdout);
     return 0;
 }
@@ -882,12 +885,15 @@ int main(int argc, char **argv) {
     int has_save_dir = 0;
     int force_portable = 0;
     int assets_explicit = 0;
+    const char *disc_image_cli = NULL;
     int open_installer = 0;
     const char *install_image = NULL;
     const char *verify_image = NULL;
     const char *extract_chd_image = NULL;
     const char *installer_out = NULL;
-    char installed_dir[1200];
+    char chosen_path[1200];
+    int direct_disc_mode = 0;
+    const char *disc_source = NULL;
     AcConfig *cfg;
     int split_pads = 0;
     int i, nfiles;
@@ -932,10 +938,25 @@ int main(int argc, char **argv) {
     }
     cfg = Host_Config();
 
+#ifdef AC_HAVE_INSTALLER
+    {
+        static const HostPakImageOps img_ops = {
+            ac_disc_open,
+            ac_disc_close,
+            ac_disc_file_count,
+            ac_disc_get_file,
+            ac_disc_read_sector
+        };
+        Host_PakRegisterImageOps(&img_ops);
+    }
+#endif
+
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
             assets_dir = argv[++i];
             assets_explicit = 1;
+        } else if (strcmp(argv[i], "--disc") == 0 && i + 1 < argc) {
+            disc_image_cli = argv[++i];
         } else if (strcmp(argv[i], "--installer") == 0) {
             open_installer = 1;
         } else if (strcmp(argv[i], "--install") == 0 && i + 1 < argc) {
@@ -1095,7 +1116,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }
@@ -1129,12 +1150,24 @@ int main(int argc, char **argv) {
     if (open_installer) {
 #ifdef AC_HAVE_INSTALLER
         int irc;
-        installed_dir[0] = '\0';
-        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0, installed_dir, sizeof(installed_dir));
-        if (irc == AC_INSTALLER_LAUNCH) {
-            if (installed_dir[0]) {
-                assets_dir = installed_dir;
+        chosen_path[0] = '\0';
+        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0, chosen_path, sizeof(chosen_path));
+        if (irc == AC_INSTALLER_LAUNCH_DIR) {
+            if (chosen_path[0]) {
+                assets_dir = chosen_path;
             }
+            cfg->disc_image[0] = '\0';
+            if (!g_no_window) {
+                Host_ConfigSave();
+            }
+            direct_disc_mode = 0;
+        } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
+            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
+            if (!g_no_window) {
+                Host_ConfigSave();
+            }
+            disc_image_cli = cfg->disc_image;
+            direct_disc_mode = 1;
         } else if (irc == AC_INSTALLER_CANCELLED) {
             return 0;
         } else {
@@ -1152,17 +1185,53 @@ int main(int argc, char **argv) {
         mkdir(g_shot_dir, 0755);
     }
 
-    nfiles = Host_PakOpenDir(assets_dir);
-#ifdef AC_HAVE_INSTALLER
-    if (nfiles <= 0 && !g_no_window) {
-        int irc;
-        installed_dir[0] = '\0';
-        irc = ac_installer_run_gui(assets_dir, 1, installed_dir, sizeof(installed_dir));
-        if (irc == AC_INSTALLER_LAUNCH) {
-            if (installed_dir[0]) {
-                assets_dir = installed_dir;
+    nfiles = -1;
+    if (disc_image_cli) {
+        nfiles = Host_PakOpenImage(disc_image_cli);
+        if (nfiles <= 0) {
+            fprintf(stderr, "[host] failed to open disc image %s\n", disc_image_cli);
+            return 1;
+        }
+        direct_disc_mode = 1;
+        disc_source = disc_image_cli;
+    } else if (assets_explicit) {
+        nfiles = Host_PakOpenDir(assets_dir);
+        disc_source = assets_dir;
+    } else {
+        nfiles = Host_PakOpenDir(assets_dir);
+        if (nfiles > 0) {
+            disc_source = assets_dir;
+        } else if (cfg->disc_image[0]) {
+            nfiles = Host_PakOpenImage(cfg->disc_image);
+            if (nfiles > 0) {
+                direct_disc_mode = 1;
+                disc_source = cfg->disc_image;
+            } else {
+                fprintf(stderr, "[host] saved disc_image unavailable (%s); opening setup\n", cfg->disc_image);
             }
+        }
+    }
+
+#ifdef AC_HAVE_INSTALLER
+    if (nfiles <= 0 && !g_no_window && !assets_explicit) {
+        int irc;
+        chosen_path[0] = '\0';
+        irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path));
+        if (irc == AC_INSTALLER_LAUNCH_DIR) {
+            if (chosen_path[0]) {
+                assets_dir = chosen_path;
+            }
+            cfg->disc_image[0] = '\0';
+            Host_ConfigSave();
             nfiles = Host_PakOpenDir(assets_dir);
+            direct_disc_mode = 0;
+            disc_source = assets_dir;
+        } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
+            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
+            Host_ConfigSave();
+            nfiles = Host_PakOpenImage(cfg->disc_image);
+            direct_disc_mode = 1;
+            disc_source = cfg->disc_image;
         } else if (irc == AC_INSTALLER_CANCELLED) {
             return 0;
         } else {
@@ -1171,12 +1240,15 @@ int main(int argc, char **argv) {
     }
 #endif
     if (nfiles <= 0) {
-        fprintf(stderr, "[host] failed to open extracted disc at %s (run without --no-window for first-time setup, or pass --install <disc>)\n", assets_dir);
+        fprintf(stderr, "[host] failed to open extracted disc at %s (run without --no-window for first-time setup, or pass --install <disc> / --disc <image>)\n", assets_dir);
         return 1;
     }
-    printf("[host] opened %s (%d files)\n", assets_dir, nfiles);
+    printf("[host] opened %s%s (%d files)\n",
+           direct_disc_mode ? "disc image " : "",
+           disc_source ? disc_source : assets_dir,
+           nfiles);
 
-    if (load_boot_exe(assets_dir) != 0) {
+    if (load_boot_exe() != 0) {
         return 1;
     }
 

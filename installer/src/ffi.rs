@@ -1,15 +1,20 @@
-use std::ffi::{c_char, c_int, CStr};
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Mutex;
 
-use crate::disc::extract_chd_to_cue_bin;
+use crate::disc::{extract_chd_to_cue_bin, DirectDisc, MODE2_XA_SIZE};
 use crate::extract::{run_extract, ExtractOptions};
-use crate::gui::{run_gui_with_config, GuiConfig};
+use crate::gui::{run_gui_with_config, GuiConfig, GuiLaunchMode};
+use crate::manifest::SectorMode;
 
 pub const AC_INSTALLER_CANCELLED: c_int = 0;
-pub const AC_INSTALLER_LAUNCH: c_int = 1;
+pub const AC_INSTALLER_LAUNCH_DIR: c_int = 1;
+pub const AC_INSTALLER_LAUNCH_DISC: c_int = 2;
 pub const AC_INSTALLER_ERROR: c_int = -1;
+
+struct AcDiscHandle(Mutex<DirectDisc>);
 
 unsafe fn cstr_to_path(ptr: *const c_char) -> Option<PathBuf> {
     if ptr.is_null() {
@@ -33,15 +38,16 @@ unsafe fn write_cstr_buf(buf: *mut c_char, buf_len: usize, text: &str) {
 }
 
 /// Launch the embedded installer GUI.
-/// Returns AC_INSTALLER_LAUNCH (1) if the user clicked "Launch Game",
+/// Returns AC_INSTALLER_LAUNCH_DIR (1) to boot from an extracted assets dir,
+/// AC_INSTALLER_LAUNCH_DISC (2) to read directly from a disc image,
 /// AC_INSTALLER_CANCELLED (0) if closed without launching, or
 /// AC_INSTALLER_ERROR (-1) on failure.
 #[no_mangle]
 pub extern "C" fn ac_installer_run_gui(
     default_out_dir: *const c_char,
     first_run: c_int,
-    out_dir_buf: *mut c_char,
-    out_dir_buf_len: usize,
+    out_path_buf: *mut c_char,
+    out_path_buf_len: usize,
 ) -> c_int {
     let default_out = unsafe { cstr_to_path(default_out_dir) };
     let res = catch_unwind(|| {
@@ -54,15 +60,15 @@ pub extern "C" fn ac_installer_run_gui(
     });
     match res {
         Ok(Ok(exit)) => {
-            if let Some(ref dir) = exit.extracted_dir {
+            if let Some(ref p) = exit.path {
                 unsafe {
-                    write_cstr_buf(out_dir_buf, out_dir_buf_len, &dir.to_string_lossy());
+                    write_cstr_buf(out_path_buf, out_path_buf_len, &p.to_string_lossy());
                 }
             }
-            if exit.launch_game {
-                AC_INSTALLER_LAUNCH
-            } else {
-                AC_INSTALLER_CANCELLED
+            match exit.mode {
+                GuiLaunchMode::ExtractedDir => AC_INSTALLER_LAUNCH_DIR,
+                GuiLaunchMode::DirectDisc => AC_INSTALLER_LAUNCH_DISC,
+                GuiLaunchMode::None => AC_INSTALLER_CANCELLED,
             }
         }
         Ok(Err(err)) => {
@@ -198,5 +204,120 @@ pub extern "C" fn ac_installer_extract_chd_cli(
             eprintln!("error: unexpected panic during CHD extraction");
             1
         }
+    }
+}
+
+/// Open an Armored Core (USA) disc image (.chd, .cue, or .bin) for direct sector reading.
+#[no_mangle]
+pub extern "C" fn ac_disc_open(
+    image_path: *const c_char,
+    err_buf: *mut c_char,
+    err_buf_len: usize,
+) -> *mut c_void {
+    let Some(path) = (unsafe { cstr_to_path(image_path) }) else {
+        unsafe {
+            write_cstr_buf(err_buf, err_buf_len, "missing disc image path");
+        }
+        return ptr::null_mut();
+    };
+    match catch_unwind(|| DirectDisc::open(&path, true)) {
+        Ok(Ok(disc)) => Box::into_raw(Box::new(AcDiscHandle(Mutex::new(disc)))) as *mut c_void,
+        Ok(Err(err)) => {
+            unsafe {
+                write_cstr_buf(err_buf, err_buf_len, &err);
+            }
+            ptr::null_mut()
+        }
+        Err(_) => {
+            unsafe {
+                write_cstr_buf(err_buf, err_buf_len, "unexpected panic opening disc image");
+            }
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ac_disc_close(handle: *mut c_void) {
+    if !handle.is_null() {
+        let _ = catch_unwind(|| unsafe {
+            drop(Box::from_raw(handle as *mut AcDiscHandle));
+        });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ac_disc_file_count(handle: *const c_void) -> c_int {
+    if handle.is_null() {
+        return -1;
+    }
+    match catch_unwind(|| unsafe {
+        let h = &*(handle as *const AcDiscHandle);
+        let guard = h.0.lock().ok()?;
+        Some(guard.files().len() as c_int)
+    }) {
+        Ok(Some(n)) => n,
+        _ => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ac_disc_get_file(
+    handle: *const c_void,
+    index: c_int,
+    lba_out: *mut c_int,
+    sectors_out: *mut c_int,
+    size_out: *mut c_int,
+    is_xa_out: *mut c_int,
+    path_buf: *mut c_char,
+    path_buf_len: usize,
+) -> c_int {
+    if handle.is_null() || index < 0 {
+        return -1;
+    }
+    match catch_unwind(|| unsafe {
+        let h = &*(handle as *const AcDiscHandle);
+        let guard = h.0.lock().ok()?;
+        let f = guard.files().get(index as usize)?;
+        if !lba_out.is_null() {
+            *lba_out = f.lba as c_int;
+        }
+        if !sectors_out.is_null() {
+            *sectors_out = f.sectors as c_int;
+        }
+        if !size_out.is_null() {
+            *size_out = f.size as c_int;
+        }
+        if !is_xa_out.is_null() {
+            *is_xa_out = if f.mode == SectorMode::Xa { 1 } else { 0 };
+        }
+        write_cstr_buf(path_buf, path_buf_len, &f.path);
+        Some(0)
+    }) {
+        Ok(Some(rc)) => rc,
+        _ => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ac_disc_read_sector(
+    handle: *mut c_void,
+    lba: c_int,
+    is_xa: c_int,
+    body_2336: *mut u8,
+) -> c_int {
+    if handle.is_null() || body_2336.is_null() || lba < 0 {
+        return -1;
+    }
+    match catch_unwind(|| unsafe {
+        let h = &*(handle as *mut AcDiscHandle);
+        let mut guard = h.0.lock().ok()?;
+        let slice = std::slice::from_raw_parts_mut(body_2336, MODE2_XA_SIZE);
+        let buf: &mut [u8; MODE2_XA_SIZE] = slice.try_into().ok()?;
+        guard.read_sector_body(lba as u32, is_xa != 0, buf).ok()?;
+        Some(0)
+    }) {
+        Ok(Some(rc)) => rc,
+        _ => -1,
     }
 }

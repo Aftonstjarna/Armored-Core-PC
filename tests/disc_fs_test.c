@@ -177,6 +177,114 @@ static void test_assets(const char *assets_dir) {
     printf("disc_fs assets tests (%s): done\n", assets_dir);
 }
 
+typedef struct {
+    int closed;
+    unsigned char f1_sec[2048];
+    unsigned char xa_sec[2336];
+} MockDisc;
+
+static void *mock_open(const char *image_path, char *err_buf, size_t err_buf_len) {
+    MockDisc *m;
+    int i;
+    (void)err_buf;
+    (void)err_buf_len;
+    if (!image_path || strcmp(image_path, "mock.chd") != 0) {
+        return NULL;
+    }
+    m = (MockDisc *)calloc(1, sizeof(*m));
+    if (!m) {
+        return NULL;
+    }
+    for (i = 0; i < 2048; i++) m->f1_sec[i] = (unsigned char)((i * 13 + 7) & 0xFF);
+    for (i = 0; i < 2336; i++) m->xa_sec[i] = (unsigned char)((i * 29 + 1) & 0xFF);
+    return m;
+}
+
+static void mock_close(void *handle) {
+    free(handle);
+}
+
+static int mock_file_count(const void *handle) {
+    (void)handle;
+    return 2;
+}
+
+static int mock_get_file(
+    const void *handle,
+    int index,
+    int *lba_out,
+    int *sectors_out,
+    int *size_out,
+    int *is_xa_out,
+    char *path_buf,
+    size_t path_buf_len
+) {
+    (void)handle;
+    if (index == 0) {
+        *lba_out = 500;
+        *sectors_out = 1;
+        *size_out = 2048;
+        *is_xa_out = 1;
+        snprintf(path_buf, path_buf_len, "GG/BGM/BGM00.XA");
+        return 0;
+    }
+    if (index == 1) {
+        *lba_out = 100;
+        *sectors_out = 1;
+        *size_out = 2048;
+        *is_xa_out = 0;
+        snprintf(path_buf, path_buf_len, "SLUS_013.23");
+        return 0;
+    }
+    return -1;
+}
+
+static int mock_read_sector(void *handle, int lba, int is_xa, unsigned char *body_2336) {
+    MockDisc *m = (MockDisc *)handle;
+    if (is_xa && lba == 500) {
+        memcpy(body_2336, m->xa_sec, 2336);
+        return 0;
+    }
+    if (!is_xa && lba == 100) {
+        memset(body_2336, 0, 2336);
+        memcpy(body_2336 + 8, m->f1_sec, 2048);
+        return 0;
+    }
+    return -1;
+}
+
+static void test_direct_image_ops(void) {
+    static const HostPakImageOps ops = {
+        mock_open, mock_close, mock_file_count, mock_get_file, mock_read_sector
+    };
+    unsigned char body[2336];
+    int lba = 0, size = 0, sectors = 0;
+    int i;
+
+    Host_PakRegisterImageOps(&ops);
+    CHECK(Host_PakOpenImage("mock.chd") == 2, "Host_PakOpenImage mock count");
+    CHECK(Host_PakFind("\\slus_013.23;1", &lba, &size) == 0 && lba == 100 && size == 2048,
+          "Host_PakFind direct sorted F1");
+    CHECK(Host_PakFileAt(500, &sectors) == 1 && sectors == 1, "Host_PakFileAt direct XA");
+    CHECK(Host_PakSector(100, body) == 0, "Host_PakSector direct F1");
+    for (i = 0; i < 2048; i++) {
+        if (body[8 + i] != (unsigned char)((i * 13 + 7) & 0xFF)) {
+            CHECK(0, "direct F1 byte mismatch at %d", i);
+            break;
+        }
+    }
+    CHECK(Host_PakSector(500, body) == 1, "Host_PakSector direct XA");
+    for (i = 0; i < 2336; i++) {
+        if (body[i] != (unsigned char)((i * 29 + 1) & 0xFF)) {
+            CHECK(0, "direct XA byte mismatch at %d", i);
+            break;
+        }
+    }
+    Host_PakClose();
+    Host_PakRegisterImageOps(NULL);
+    printf("disc_fs direct image tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -187,6 +295,7 @@ int main(int argc, char **argv) {
         }
     }
     test_synthetic();
+    test_direct_image_ops();
     if (assets_dir) {
         test_assets(assets_dir);
     }
