@@ -284,7 +284,7 @@ static u32 fdat203_compute_sync_hash(s32 loop_t) {
             h = fnv1a_mix(h, &ac->hp, sizeof(ac->hp));
             h = fnv1a_mix(h, &ac->unk40, sizeof(ac->unk40));
         }
-        {
+        if (D_8019B490 == 0 && gMission.fade == 0) {
             s16 pitch = ((Obj800781F0 *)&D_80040FA0[i])->unk220;
             h = fnv1a_mix(h, &pitch, sizeof(pitch));
         }
