@@ -46,6 +46,11 @@ void Host_CardSetDir(const char *dir) {
     g_card_base_ready = 1;
 }
 
+void Host_CardResetDir(void) {
+    g_card_base[0] = '\0';
+    g_card_base_ready = 0;
+}
+
 static const char *card_base_dir(void) {
     if (!g_card_base_ready) {
         char *pref = SDL_GetPrefPath("", "armored-core-pc");

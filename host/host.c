@@ -22,6 +22,7 @@
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/pacer.h"
+#include "host/save.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
 #include "psyq/ps1mem.h"
@@ -98,7 +99,25 @@ static void init_exe_dir(const char *argv0) {
     const char *src;
     size_t out = 0;
 
-    if (!argv0 || !strchr(argv0, '/')) {
+    if (!argv0 || !argv0[0]) {
+        return;
+    }
+    if (!strchr(argv0, '/')) {
+        char cwd[1024];
+        char cand[1200];
+        if (!getcwd(cwd, sizeof(cwd))) {
+            return;
+        }
+        snprintf(cand, sizeof(cand), "%s/%s", cwd, argv0);
+        if (file_exists(cand)) {
+            size_t len = strlen(cwd);
+            if (len > 0 && cwd[len - 1] != '/') {
+                snprintf(g_exe_dir, sizeof(g_exe_dir), "%s/", cwd);
+            } else {
+                snprintf(g_exe_dir, sizeof(g_exe_dir), "%s", cwd);
+            }
+            g_exe_dir_ready = 1;
+        }
         return;
     }
     if (argv0[0] == '/') {
@@ -193,6 +212,7 @@ void Host_SetPortable(int on) {
     snprintf(marker, sizeof(marker), "%sportable.txt", Host_ExeDir());
     if (on) {
         char saves[1200];
+        char settings[1200];
         FILE *fp = fopen(marker, "w");
         if (fp) {
             fprintf(fp, "Armored Core PC portable mode\n");
@@ -202,11 +222,24 @@ void Host_SetPortable(int on) {
         snprintf(saves, sizeof(saves), "%ssaves/", Host_ExeDir());
         SDL_CreateDirectory(saves);
         Host_CardSetDir(saves);
+        snprintf(settings, sizeof(settings), "%ssettings.ini", Host_ExeDir());
+        if (file_exists(settings)) {
+            Host_ConfigLoad();
+            Host_ConfigApply();
+            if (Host_ConfigNeedsWrite()) {
+                Host_ConfigSave();
+            }
+        } else {
+            Host_ConfigSave();
+        }
+        Host_SaveRefresh();
     } else {
         remove(marker);
         g_portable = 0;
+        Host_CardResetDir();
+        Host_ConfigSave();
+        Host_SaveRefresh();
     }
-    Host_ConfigSave();
 }
 
 int Host_IsHeadless(void) {
@@ -882,6 +915,7 @@ int main(int argc, char **argv) {
     char default_assets_idx[1200];
     char portable_marker[1200];
     char exe_settings[1200];
+    char exe_saves[1200];
     int has_save_dir = 0;
     int force_portable = 0;
     int assets_explicit = 0;
@@ -921,7 +955,9 @@ int main(int argc, char **argv) {
     }
     snprintf(portable_marker, sizeof(portable_marker), "%sportable.txt", exe_dir);
     snprintf(exe_settings, sizeof(exe_settings), "%ssettings.ini", exe_dir);
-    if (force_portable || file_exists(portable_marker) || (!has_save_dir && file_exists(exe_settings))) {
+    snprintf(exe_saves, sizeof(exe_saves), "%ssaves", exe_dir);
+    if (force_portable || file_exists(portable_marker) ||
+        (!has_save_dir && (file_exists(exe_settings) || dir_exists_host(exe_saves)))) {
         g_portable = 1;
         if (!has_save_dir) {
             char portable_saves[1200];

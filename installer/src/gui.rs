@@ -97,10 +97,24 @@ impl InstallerApp {
             detected: None,
             worker: Arc::new(Mutex::new(WorkerState::default())),
         };
-        if let Some(exe_dir) = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-        {
+        let scan_dir = app
+            .config
+            .default_out_dir
+            .as_ref()
+            .and_then(|d| {
+                let p = d.parent()?;
+                if p.file_name().and_then(|s| s.to_str()) == Some("assets") {
+                    p.parent().map(Path::to_path_buf)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+            });
+        if let Some(exe_dir) = scan_dir {
             if let Some((path, summary)) = find_disc_in_dir(&exe_dir) {
                 app.image_path = path.display().to_string();
                 app.out_dir = app
