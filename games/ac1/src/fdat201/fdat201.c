@@ -3223,6 +3223,12 @@ void func_80053008(Obj80052334 *arg0) {
         ac1_sav_select_row(s_sav_page_run_id > 0
             ? (s_sav_is_save ? Host_SaveBestSaveRow(s_sav_page_run_id) : Host_SaveBestLoadRow(s_sav_page_run_id))
             : 1);
+        {
+            Menu7C *sys_m = (Menu7C *)((u8 *)arg0 + 0x7C);
+            if (sys_m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+                sys_m->unk8->unk2 = 0;
+            }
+        }
         func_8005BA2C(0x08, 0x28, 0x120, 0x18, 3, 1, 0);
         func_8005BA2C(0x08, 0x40, 0x120, 0x18, 5, 1, 0);
         func_8005BA2C(0x08, 0x58, 0x120, 0x78, 7, 0, 0);
@@ -3408,6 +3414,14 @@ void func_800531B8(Obj8004DEB0 *arg0) {
 
 void func_800537E0(Obj80052334 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        {
+            Menu7C *sys_m = (Menu7C *)((u8 *)arg0 + 0x7C);
+            if (sys_m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+                sys_m->unk8->unk2 = 1;
+            }
+        }
+#endif
         func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = func_80052334;
@@ -4604,6 +4618,14 @@ void func_80056FC4(Obj80056FC4 *arg0) {
 }
 
 void func_8005700C(Obj8004DEB0 *arg0) {
+#ifdef AC_NATIVE
+    {
+        Menu7C *sys_m = (Menu7C *)((u8 *)arg0 + 0x7C);
+        if (sys_m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+            sys_m->unk8->unk2 = 0;
+        }
+    }
+#endif
     func_800506EC(4);
     func_8005015C(3)->unk1 = 1;
     func_800506EC(6);
@@ -4621,6 +4643,14 @@ void func_800570A8(Obj8004DEB0 *arg0) {
 }
 
 void func_80057108(Obj8004DEB0 *arg0) {
+#ifdef AC_NATIVE
+    {
+        Menu7C *sys_m = (Menu7C *)((u8 *)arg0 + 0x7C);
+        if (sys_m->unk8 != (Obj8004DEB0 *)&D_801BC4F8) {
+            sys_m->unk8->unk2 = 1;
+        }
+    }
+#endif
     func_8005BA2C(0x10, 0x28, 0x80, 0x78, 3, 0, 0);
     SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
     D_801A2574 = 2;
