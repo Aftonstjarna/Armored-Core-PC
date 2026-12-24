@@ -8,8 +8,12 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/interp.h"
+#include "host/rollback.h"
+#include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+u32 psyq_rand_get_seed(void);
+void psyq_rand_set_seed(u32 seed);
 static inline s32 fdat203_wide_margin(void) {
     return PsxHd_Margin(320);
 }
@@ -18,6 +22,12 @@ static int g_fdat203_flush_sfx = 1;
 static int g_fdat203_end_tick = 1;
 static int g_fdat203_vsync_mode = 0;
 static int g_fdat203_compass_preupdated;
+static int g_fdat203_rb_active;
+static int g_fdat203_resim;
+static u16 g_fdat203_rb_local_pad;
+static u16 g_fdat203_rb_remote_pad;
+static void fdat203_reset_interp(void);
+static void fdat203_resim_render_bookkeeping(CamPose *cam);
 extern u8 Ac1_Scratchpad[];
 void Ac1_RelocateLinkStage(u8 stage_id);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
@@ -162,6 +172,264 @@ void func_8004BF6C(s32 arg0) {
 #define P1 ((Obj800781F0 *)D_80039D30)
 #define P2 ((Obj800781F0 *)D_80039D34)
 
+#ifdef AC_NATIVE
+typedef struct {
+    u8 ps1_ram[PS1_RAM_SIZE];
+    u32 rand_seed;
+    s32 loop_t;
+    s32 loop_ret;
+    SVECTOR loop_cam[2];
+    u8 scratchpad[0x400];
+} Fdat203Snapshot;
+
+static void fdat203_save_snapshot(void *dst, s32 loop_t, s32 loop_ret, const SVECTOR cam[2]) {
+    Fdat203Snapshot *s = (Fdat203Snapshot *)dst;
+    if (!s) {
+        return;
+    }
+    memcpy(s->ps1_ram, Ps1_Ram, PS1_RAM_SIZE);
+    s->rand_seed = psyq_rand_get_seed();
+    s->loop_t = loop_t;
+    s->loop_ret = loop_ret;
+    s->loop_cam[0] = cam[0];
+    s->loop_cam[1] = cam[1];
+    memcpy(s->scratchpad, Ac1_Scratchpad, sizeof(s->scratchpad));
+}
+
+static void fdat203_restore_snapshot(const void *src, s32 *loop_t, s32 *loop_ret, SVECTOR cam[2]) {
+    const Fdat203Snapshot *s = (const Fdat203Snapshot *)src;
+    u8 keep_vblank[4];
+    u8 keep_pad[16];
+    u8 keep_audio_ctrl[0x30];
+    u8 keep_snd_slots[23 * sizeof(SndSlot)];
+    u8 keep_rcnt[4];
+    if (!s) {
+        return;
+    }
+    memcpy(keep_vblank, PS1_RAM(0x49F94u), sizeof(keep_vblank));
+    memcpy(keep_pad, PS1_RAM(0x4A268u), sizeof(keep_pad));
+    memcpy(keep_audio_ctrl, PS1_RAM(0x41BA0u), sizeof(keep_audio_ctrl));
+    memcpy(keep_snd_slots, D_80041DE0, sizeof(keep_snd_slots));
+    memcpy(keep_rcnt, &D_801A3D98, sizeof(keep_rcnt));
+
+    memcpy(Ps1_Ram, s->ps1_ram, PS1_RAM_SIZE);
+
+    memcpy(PS1_RAM(0x49F94u), keep_vblank, sizeof(keep_vblank));
+    memcpy(PS1_RAM(0x4A268u), keep_pad, sizeof(keep_pad));
+    memcpy(PS1_RAM(0x41BA0u), keep_audio_ctrl, sizeof(keep_audio_ctrl));
+    memcpy(D_80041DE0, keep_snd_slots, sizeof(keep_snd_slots));
+    memcpy(&D_801A3D98, keep_rcnt, sizeof(keep_rcnt));
+
+    psyq_rand_set_seed(s->rand_seed);
+    *loop_t = s->loop_t;
+    *loop_ret = s->loop_ret;
+    cam[0] = s->loop_cam[0];
+    cam[1] = s->loop_cam[1];
+    memcpy(Ac1_Scratchpad, s->scratchpad, sizeof(s->scratchpad));
+}
+
+static u32 fnv1a_mix(u32 h, const void *data, size_t len) {
+    const u8 *p = (const u8 *)data;
+    size_t i;
+    for (i = 0; i < len; i++) {
+        h ^= (u32)p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static u32 fdat203_compute_sync_hash(s32 loop_t) {
+    u32 h = 2166136261u;
+    u32 seed = psyq_rand_get_seed();
+    int i;
+
+    h = fnv1a_mix(h, &seed, sizeof(seed));
+    h = fnv1a_mix(h, &D_8008A21C, sizeof(D_8008A21C));
+    h = fnv1a_mix(h, &gMission.time, sizeof(gMission.time));
+    h = fnv1a_mix(h, &gMission.hold, sizeof(gMission.hold));
+    h = fnv1a_mix(h, &gMission.fade, sizeof(gMission.fade));
+    h = fnv1a_mix(h, &gMission.flags, sizeof(gMission.flags));
+    h = fnv1a_mix(h, &D_8019B48C, sizeof(D_8019B48C));
+    h = fnv1a_mix(h, &D_8019B490, sizeof(D_8019B490));
+    h = fnv1a_mix(h, &D_8019B492, sizeof(D_8019B492));
+    h = fnv1a_mix(h, &D_8019D83C, sizeof(D_8019D83C));
+    h = fnv1a_mix(h, &loop_t, sizeof(loop_t));
+    for (i = 0; i < 2; i++) {
+        s32 pad0 = PL_PAD(i);
+        s32 pad2 = ((s32 *)&D_80040FA0[i])[2];
+        u16 fl = PL_FLAGS(i);
+        u8 rds = P_ROUNDS(&D_80040FA0[i]);
+        Actor *ac = P_AC(&D_80040FA0[i]);
+        h = fnv1a_mix(h, &pad0, sizeof(pad0));
+        h = fnv1a_mix(h, &pad2, sizeof(pad2));
+        h = fnv1a_mix(h, &fl, sizeof(fl));
+        h = fnv1a_mix(h, &rds, sizeof(rds));
+        if (ac != NULL) {
+            h = fnv1a_mix(h, &ac->unk8, sizeof(ac->unk8));
+            h = fnv1a_mix(h, &ac->unk10, sizeof(ac->unk10));
+            h = fnv1a_mix(h, &ac->hp, sizeof(ac->hp));
+            h = fnv1a_mix(h, &ac->unk40, sizeof(ac->unk40));
+        }
+    }
+    return h;
+}
+
+static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
+    s32 t = *t_io;
+    u32 n;
+
+    g_fdat203_resim = resim ? 1 : 0;
+    PL_FLAGS(0) &= 0xFFF8;
+    PL_FLAGS(1) &= 0xFFF8;
+    func_80089558();
+    func_80072488();
+    func_80072A30();
+    func_800781BC();
+    func_800865D8();
+    ((void (* __ptr32 *)(void))D_8019B484)[0]();
+    if (gMission.fade != 0) {
+        if (gMission.fade == 0x5A && (gMission.flags & 0xB0)) {
+            gMission.flags &= ~0x40;
+        } else if (gMission.fade == 0x1E && D_800895C8 == 0) {
+            gMission.flags &= ~0x80;
+            PL_FLAGS(0) |= 0x30;
+            PL_FLAGS(1) |= 0x30;
+            if (PL_PADOLD(0) == 0) {
+                if (PL_PAD(0) == 0x40) {
+                leave:
+                    if (!resim) {
+                        func_8004D1D0(0x37, 0x64);
+                    }
+                    PL_FLAGS(0) &= ~0x30;
+                    PL_FLAGS(1) &= ~0x30;
+                    *ret_io = 1;
+                    *t_io = t;
+                    g_fdat203_resim = 0;
+                    return 1;
+                }
+                if (PL_PAD(0) == 0x20) {
+                    goto again;
+                }
+            }
+            if (PL_PADOLD(1) != 0) {
+                goto next;
+            }
+            if (PL_PAD(1) == 0x40) {
+                goto leave;
+            }
+            if (PL_PAD(1) != 0x20) {
+                goto next;
+            }
+        again:
+            if (!resim) {
+                func_8004D1D0(0x36, 0x64);
+            }
+        }
+        if (gMission.fade < 0x14 && !resim) {
+            u8 *vol = &D_80041BBB;
+
+            *vol -= 6;
+            if (*vol > 0x80) {
+                *vol = 0;
+            }
+            SsSetMVol(*vol, *vol);
+        }
+        n = gMission.fade;
+        gMission.fade = n - 1;
+        if (n == 1) {
+            *t_io = t;
+            g_fdat203_resim = 0;
+            return 2;
+        }
+    } else {
+        if (gMission.time >= 0x10 && gMission.hold >= 2) {
+            gMission.hold--;
+        }
+        if (gMission.hold == 1) {
+            gMission.fade = 0x1E;
+            gMission.flags |= 0x40;
+            if (P_AC(P1)->hp > P_AC(P2)->hp) {
+                goto win0;
+            }
+            if (P_AC(P1)->hp < P_AC(P2)->hp) {
+                goto win1;
+            }
+        draw:
+            gMission.hold = 0;
+            gMission.flags |= 0x80;
+            gMission.fade += 0x5A;
+        } else if ((P_FLAGS(P1) & 7) == 1) {
+            if ((P_FLAGS(P2) & 7) == 1) {
+                goto draw;
+            }
+        win1:
+            gMission.hold = 0;
+            gMission.flags |= 0x30;
+            gMission.fade += 0x5A;
+            P_FLAGS(P1) |= 0x20;
+            P_FLAGS(P2) |= 0x10;
+            P_ROUNDS(P2) |= 1 << D_80039D2A;
+            if (++D_80039D0A[0] >= 1000) {
+                D_80039D0A[0] = 999;
+            }
+            if (++D_80039D0A[1] >= 1000) {
+                D_80039D0A[1] = 999;
+            }
+            goto round;
+        } else if ((P_FLAGS(P2) & 7) == 1) {
+        win0:
+            gMission.hold = 0;
+            gMission.flags |= 0x30;
+            gMission.fade += 0x5A;
+            P_FLAGS(P1) |= 0x10;
+            P_FLAGS(P2) |= 0x20;
+            P_ROUNDS(P1) |= 1 << D_80039D2A;
+            {
+                u16 *w = &D_80039D0E;
+
+                if (++*w >= 1000) {
+                    *w = 999;
+                }
+            }
+            if (++D_80039D08 >= 1000) {
+                D_80039D08 = 999;
+            }
+        round:
+            D_80039D2A++;
+        } else if (t == 0) {
+            if (P_AC(P1)->unk40 == 0 || P_AC(P1)->unk40 == 0xFE || P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                t = 12;
+            }
+        } else if (--t == 0) {
+            if (P_AC(P1)->unk40 == 0 || P_AC(P1)->unk40 == 0xFE) {
+                if (P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                    goto draw;
+                }
+                goto win1;
+            }
+            if (P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                goto win0;
+            }
+        }
+    }
+next:
+    D_80039D18 = D_80039D30;
+    func_80081C9C(cam);
+    if (resim) {
+        fdat203_resim_render_bookkeeping((CamPose *)cam);
+    } else {
+        func_80062020((CamPose *)cam);
+    }
+    func_8004D184(cam);
+    if (gMission.time < 0x4000) {
+        gMission.time++;
+    }
+    *t_io = t;
+    g_fdat203_resim = 0;
+    return 0;
+}
+#endif
+
 /* The match over the link: saves this machine's player and sets everything up, then shakes hands with the other machine
    (0x708 ticks at most, else the link counts as lost) and runs frames until the fade that ends the round runs out. Rounds
    end as in FDAT_204's func_8004BF3C, between this machine's player (D_80039D30) and the other's (D_80039D34); the pause
@@ -217,6 +485,119 @@ s32 func_8004BF94(void) {
         D_8004A293 = D_8004A29F = 'C';
         SsSetMVol(D_80041BBB, D_80041BBB);
         func_80012298();
+#ifdef AC_NATIVE
+        g_fdat203_rb_active = Host_RollbackBeginMatch(D_8019B481 != 0, sizeof(Fdat203Snapshot));
+        g_fdat203_resim = 0;
+        if (g_fdat203_rb_active) {
+            func_8002A4B0(1);
+            while (1) {
+                int32_t rb_from;
+                int exit_code;
+                u16 raw_pad;
+                u16 lp = 0, rp = 0;
+                int32_t sim_frame;
+
+                if (Host_RollbackPoll() < 0) {
+                    D_800895C8 = 1;
+                    break;
+                }
+                rb_from = Host_RollbackNeedsResim();
+                if (rb_from >= 0) {
+                    const void *snap = Host_RollbackGetSnapshot(rb_from);
+                    int32_t cur_f = Host_RollbackCurrentFrame();
+                    int32_t rf;
+                    int resim_exit = 0;
+                    if (snap != NULL) {
+                        fdat203_restore_snapshot(snap, &t, &ret, cam);
+                        for (rf = rb_from; rf < cur_f; rf++) {
+                            void *ws = Host_RollbackAllocSnapshot(rf);
+                            fdat203_save_snapshot(ws, t, ret, cam);
+                            Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_pad, &g_fdat203_rb_remote_pad);
+                            resim_exit = fdat203_sim_step(cam, &t, &ret, 1);
+                            Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                            if (resim_exit != 0) {
+                                break;
+                            }
+                        }
+                        Host_RollbackFinishResim(rb_from);
+                        fdat203_reset_interp();
+                        if (resim_exit != 0) {
+                            int32_t end_f = (rf < cur_f) ? rf : (cur_f - 1);
+                            if (Host_RollbackConfirmFrame(end_f) < 0) {
+                                D_800895C8 = 1;
+                            } else if (resim_exit == 1) {
+                                func_80062020(0);
+                                func_80062020(0);
+                            }
+                            break;
+                        }
+                    } else {
+                        Host_Log("[rollback] missing snapshot for frame %d; aborting match\n", rb_from);
+                        D_800895C8 = 1;
+                        break;
+                    }
+                }
+                if (Host_RollbackWaitToAdvance() < 0) {
+                    D_800895C8 = 1;
+                    break;
+                }
+                /* If wait broke early because a packet triggered a rollback, loop and resimulate first. */
+                if (Host_RollbackNeedsResim() >= 0) {
+                    continue;
+                }
+                sim_frame = Host_RollbackCurrentFrame();
+                fdat203_save_snapshot(Host_RollbackAllocSnapshot(sim_frame), t, ret, cam);
+                raw_pad = (u16)(Ac1_TranslatePad(0, (u16)func_80016A84(1)) & ~RB_START_BTN_MASK);
+                Host_RollbackAdvanceInput(raw_pad, &lp, &rp);
+                g_fdat203_rb_local_pad = lp;
+                g_fdat203_rb_remote_pad = rp;
+                Host_PacerSetNudgeNs(Host_RollbackSuggestedNudgeNs());
+                exit_code = fdat203_sim_step(cam, &t, &ret, 0);
+                Host_RollbackRecordHash(sim_frame, fdat203_compute_sync_hash(t));
+                Host_RollbackSendInputs();
+                if (exit_code != 0) {
+                    int confirm_ok = (Host_RollbackConfirmFrame(sim_frame) == 0);
+                    if (!confirm_ok) {
+                        D_800895C8 = 1;
+                        break;
+                    }
+                    rb_from = Host_RollbackNeedsResim();
+                    if (rb_from >= 0) {
+                        const void *snap = Host_RollbackGetSnapshot(rb_from);
+                        int32_t cur_f = Host_RollbackCurrentFrame();
+                        int32_t rf;
+                        exit_code = 0;
+                        if (snap != NULL) {
+                            fdat203_restore_snapshot(snap, &t, &ret, cam);
+                            for (rf = rb_from; rf < cur_f; rf++) {
+                                void *ws = Host_RollbackAllocSnapshot(rf);
+                                fdat203_save_snapshot(ws, t, ret, cam);
+                                Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_pad, &g_fdat203_rb_remote_pad);
+                                exit_code = fdat203_sim_step(cam, &t, &ret, 1);
+                                Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                                if (exit_code != 0) {
+                                    break;
+                                }
+                            }
+                            Host_RollbackFinishResim(rb_from);
+                            fdat203_reset_interp();
+                        }
+                    }
+                    if (exit_code != 0) {
+                        if (exit_code == 1) {
+                            func_80062020(0);
+                            func_80062020(0);
+                        }
+                        break;
+                    }
+                }
+            }
+            Host_RollbackEndMatch(Host_RollbackCurrentFrame() - 1);
+            Host_PacerSetNudgeNs(0);
+            g_fdat203_rb_active = 0;
+            g_fdat203_resim = 0;
+        } else
+#endif
         while (1) {
             PL_FLAGS(0) &= 0xFFF8;
             PL_FLAGS(1) &= 0xFFF8;
@@ -583,6 +964,11 @@ void func_8004D090(void) {
 void func_8004D114(Elem8004CF0C *arg0) {
     s32 unused[2];
     s16 id;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     id = D_80041BD0[D_80042086[arg0->unk6].unk0].unk0;
     if (id != -1 && id != 0xFE) {
@@ -667,6 +1053,11 @@ void func_8004D394(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     SndSlot *p;
     s32 n;
     s32 i;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     if (arg0 == 0xFF) {
         return;
@@ -733,6 +1124,11 @@ prio:
 
 void func_8004D640(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     s32 note;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     arg3 += 0x3C0;
     note = arg3 >> 4;
@@ -748,6 +1144,11 @@ void func_8004D6E4(void) {
     Elem8004D6E4 *p;
     s32 i;
     u16 v;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     p = D_80041DE0;
     for (i = 22; i != -1; i--) {
@@ -767,6 +1168,11 @@ void func_8004D774(s32 id, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     SndReq *p;
     s32 i;
     s32 n = arg2 + arg3;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     p = D_80042A86;
     i = 4;
@@ -962,6 +1368,11 @@ void func_8004DF14(void) {
     SndReq *p;
     s32 i;
     s32 type;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     func_8004DED8();
     room = (RoomInfo *)D_801A4BF0;
@@ -9231,6 +9642,30 @@ void func_80062020(CamPose *cam) {
         gRenderGlobal.frame++;
     }
 }
+
+static void fdat203_reset_interp(void) {
+    Ac1Interp_Reset(&g_fdat203_interp);
+}
+
+static void fdat203_resim_render_bookkeeping(CamPose *cam) {
+    AnimObj *o;
+    s32 i;
+
+    if (cam != NULL) {
+        gRenderGlobal.cam = *cam;
+    }
+    func_80055268();
+    o = (AnimObj *)D_8019B550;
+    for (i = 2; i != 0; i--, o++) {
+        if (o->active) {
+            func_8005414C(&o->inst, o->model + 0x80, o->anim, o->time, o->blendStep, o->ovl, o->ovlTime,
+                          &o->aim);
+        }
+    }
+    func_80055360();
+    func_80056C84();
+    gRenderGlobal.frame++;
+}
 #else
 void func_80062020(CamPose *cam) {
     CamScratch *sp = (CamScratch *)(Ac1_Scratchpad + 0x200);
@@ -17196,6 +17631,19 @@ void func_80077E10(void) {
     s32 fd;
     u8 s;
 
+#ifdef AC_NATIVE
+    if (g_fdat203_rb_active) {
+        (void)rand();
+        p1 = (s32 *)D_80039D30;
+        p2 = (s32 *)D_80039D34;
+        *(s32 *)((u8 *)p1 + 4) = *(s32 *)((u8 *)p1 + 0);
+        *(s32 *)((u8 *)p1 + 0) = (s32)g_fdat203_rb_local_pad;
+        *(s32 *)((u8 *)p2 + 4) = *(s32 *)((u8 *)p2 + 0);
+        *(s32 *)((u8 *)p2 + 0) = (s32)g_fdat203_rb_remote_pad;
+        goto done;
+    }
+#endif
+
     if (D_800895C8 == 0) {
         r = rand();
 #ifdef AC_NATIVE
@@ -17285,9 +17733,15 @@ void func_800780C0(void) {
     Obj800732FC *obj;
 
     func_80077E10();
+#ifdef AC_NATIVE
+    if (D_800895C8 == 0 && !g_fdat203_rb_active) {
+        func_8007738C();
+    }
+#else
     if (D_800895C8 == 0) {
         func_8007738C();
     }
+#endif
     D_80039D18 = &D_80040FA0[0];
     func_80077C80();
     obj = D_80039D18->unk394;
@@ -23706,6 +24160,10 @@ void Ac1_ResetFdat203State(void) {
     g_fdat203_end_tick = 1;
     g_fdat203_vsync_mode = 0;
     g_fdat203_compass_preupdated = 0;
+    g_fdat203_rb_active = 0;
+    g_fdat203_resim = 0;
+    g_fdat203_rb_local_pad = 0;
+    g_fdat203_rb_remote_pad = 0;
     Ac1Interp_Reset(&g_fdat203_interp);
 }
 #endif
