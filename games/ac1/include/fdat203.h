@@ -1514,4 +1514,33 @@ extern u16 D_80039D08;
 extern u16 D_80039D0A[2];
 extern u16 D_80039D0E;
 extern void * __ptr32 volatile gCdSyncCb; /* D_800895CC, read twice */
+
+#ifdef AC_NATIVE
+struct Obj800138F0;
+struct Obj80013A88;
+void func_80011FD8(u32 *arg0);
+void func_80012298(void);
+void func_80012670(u8 *arg0, s32 arg1, s32 arg2);
+s16 func_800132CC(s16 a, s16 b, s32 step);
+s32 func_80013390(s32 arg0, s32 arg1, s32 arg2);
+void func_80013BE8(struct Obj800138F0 *arg0, struct Obj80013A88 *arg1);
+void func_80013CC0(struct Obj800138F0 *v, struct Obj80013A88 *m);
+s32 func_800143B8(struct Obj800138F0 *arg0, s32 arg1, s32 arg2, struct Obj800138F0 *arg3);
+void func_8001467C(struct Obj800138F0 *arg0, struct Obj800138F0 *arg1, struct Obj800138F0 *arg2, struct Obj800138F0 *arg3);
+void func_80014728(s32 arg0, struct Obj800138F0 *arg1);
+s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
+s32 func_80014988(s32 arg0, s32 arg1, s32 arg2);
+void func_80014B74(struct Obj800138F0 *arg0, struct Obj800138F0 *arg1, struct Obj800138F0 *arg2);
+s32 func_80014DAC(s32 arg0);
+s32 func_80015258(void *arg0, void *arg1, s32 arg2, void *arg3, void *arg4, void *arg5, void *arg6, s32 n);
+void *func_80015440(u8 *arg0, s32 n, s32 size, s32 (*cmp)(void *, void *, void *), void *arg4);
+u16 *func_80015508(u16 *arg0, u16 *arg1, s32 arg2);
+s32 func_80015D80(u16 arg0, u16 arg1);
+void func_800165E4(u16 arg0, u16 arg1, u32 *arg2);
+s32 func_80016A84(s32 arg0);
+void func_80016D64(void);
+void func_80016E64(void);
+void *func_8002A480(void *dst, const void *src, unsigned int n);
+void func_8002A4B0(u32 seed);
+#endif
 #endif /* FDAT203_H */
