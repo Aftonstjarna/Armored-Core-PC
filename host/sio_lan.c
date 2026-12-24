@@ -140,6 +140,20 @@ static size_t g_rx_count = 0;
 static uint8_t *g_rx_pending_buf = NULL;
 static int g_rx_pending_len = 0;
 
+/* Out-of-band rollback handshake frames over the existing TCP connection. */
+static uint8_t g_rb_setup_buf[32];
+static uint8_t g_rb_setup_len = 0;
+static uint8_t g_rb_setup_valid = 0;
+static uint8_t g_rb_ready_buf[32];
+static uint8_t g_rb_ready_len = 0;
+static uint8_t g_rb_ready_valid = 0;
+
+/* Passive TCP lockstep exchange RTT/jitter estimate (no extra wire traffic). */
+static uint64_t g_last_tx_data_ms = 0;
+static int g_tcp_rtt_valid = 0;
+static int g_tcp_rtt_q4 = 0;
+static int g_tcp_jitter_q4 = 0;
+
 static uint64_t now_ms(void) {
     return (uint64_t)SDL_GetTicks();
 }
@@ -201,6 +215,31 @@ static void frame_decoder_reset(void) {
     g_frame_pos = 0;
 }
 
+void Host_SioClearRbFrames(void) {
+    g_rb_setup_len = 0;
+    g_rb_setup_valid = 0;
+    g_rb_ready_len = 0;
+    g_rb_ready_valid = 0;
+}
+
+static void sio_reset_latency(void) {
+    g_last_tx_data_ms = 0;
+    g_tcp_rtt_valid = 0;
+    g_tcp_rtt_q4 = 0;
+    g_tcp_jitter_q4 = 0;
+}
+
+int Host_SioGetLatencyStats(int *out_rtt_ms, int *out_jitter_ms) {
+    if (!g_tcp_rtt_valid) {
+        if (out_rtt_ms) *out_rtt_ms = -1;
+        if (out_jitter_ms) *out_jitter_ms = 0;
+        return 0;
+    }
+    if (out_rtt_ms) *out_rtt_ms = (g_tcp_rtt_q4 + 8) >> 4;
+    if (out_jitter_ms) *out_jitter_ms = (g_tcp_jitter_q4 + 8) >> 4;
+    return 1;
+}
+
 static void disconnect_peer(const char *reason) {
     int had_rx = (g_rx_pending_buf != NULL);
     if (g_peer_fd != SIO_INVALID_SOCK) {
@@ -220,6 +259,8 @@ static void disconnect_peer(const char *reason) {
     g_rx_pending_len = 0;
     ring_reset();
     frame_decoder_reset();
+    Host_SioClearRbFrames();
+    sio_reset_latency();
     if (had_rx) {
         DeliverEvent(SIO_EV_CLASS, SIO_EV_ERROR);
     }
@@ -465,6 +506,81 @@ int Host_SioIsConnected(void) {
     return g_connected;
 }
 
+int Host_SioIsHost(void) {
+    return g_mode == SIO_MODE_HOST;
+}
+
+int Host_SioGetPort(void) {
+    return g_port;
+}
+
+int Host_SioGetPeerIp(char *out, size_t out_sz) {
+    struct sockaddr_in addr;
+    socklen_t len = (socklen_t)sizeof(addr);
+    if (!out || out_sz == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (!g_connected || g_peer_fd == SIO_INVALID_SOCK) {
+        return -1;
+    }
+    memset(&addr, 0, sizeof(addr));
+    if (getpeername(g_peer_fd, (struct sockaddr *)&addr, &len) != 0) {
+        return -1;
+    }
+    if (!inet_ntop(AF_INET, &addr.sin_addr, out, (socklen_t)out_sz)) {
+        out[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+int Host_SioSendRbFrame(uint8_t msg_type, const uint8_t *payload, uint8_t len) {
+    uint8_t pkt[34];
+    if (msg_type != SIO_MSG_RB_SETUP && msg_type != SIO_MSG_RB_READY) {
+        return -1;
+    }
+    if (len == 0 || len > 32 || !payload || !g_connected || g_peer_fd == SIO_INVALID_SOCK) {
+        return -1;
+    }
+    pkt[0] = msg_type;
+    pkt[1] = len;
+    memcpy(pkt + 2, payload, len);
+    return (send_raw_all(pkt, (int)len + 2) == (int)len + 2) ? 0 : -1;
+}
+
+int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len) {
+    uint8_t *src = NULL;
+    uint8_t *slen = NULL;
+    uint8_t *svalid = NULL;
+    int n;
+
+    if (msg_type == SIO_MSG_RB_SETUP) {
+        src = g_rb_setup_buf;
+        slen = &g_rb_setup_len;
+        svalid = &g_rb_setup_valid;
+    } else if (msg_type == SIO_MSG_RB_READY) {
+        src = g_rb_ready_buf;
+        slen = &g_rb_ready_len;
+        svalid = &g_rb_ready_valid;
+    } else {
+        return -1;
+    }
+    if (!*svalid) {
+        return -1;
+    }
+    n = (int)*slen;
+    if (n > (int)max_len) {
+        n = (int)max_len;
+    }
+    if (out && n > 0) {
+        memcpy(out, src, (size_t)n);
+    }
+    *slen = 0;
+    *svalid = 0;
+    return n;
+}
+
 void Host_SioGetStatus(char *out, size_t out_sz) {
     if (!out || out_sz == 0) {
         return;
@@ -591,6 +707,22 @@ static void drain_peer_rx(void) {
                         g_peer_rts_latched = 1u;
                     }
                 } else if (g_frame_type == SIO_MSG_DATA) {
+                    if (g_last_tx_data_ms != 0) {
+                        uint64_t diff = now_ms() - g_last_tx_data_ms;
+                        int sample = (diff > 2000u) ? 2000 : (int)diff;
+                        int sample_q4 = sample << 4;
+                        g_last_tx_data_ms = 0;
+                        if (!g_tcp_rtt_valid) {
+                            g_tcp_rtt_q4 = sample_q4;
+                            g_tcp_jitter_q4 = 0;
+                            g_tcp_rtt_valid = 1;
+                        } else {
+                            int delta = sample_q4 - g_tcp_rtt_q4;
+                            int ad = delta < 0 ? -delta : delta;
+                            g_tcp_rtt_q4 += delta / 8;
+                            g_tcp_jitter_q4 += (ad - g_tcp_jitter_q4) / 8;
+                        }
+                    }
                     if (trace_on()) {
                         fprintf(stderr, "[sio-trace] RX DATA len=%d [0]=%02X [1]=%02X [7]=%02X\n",
                                 g_frame_len, g_frame_buf[0], g_frame_buf[1],
@@ -609,6 +741,16 @@ static void drain_peer_rx(void) {
                     if (trace_on()) {
                         fprintf(stderr, "[sio-trace] RX RX_CANCEL\n");
                     }
+                } else if (g_frame_type == SIO_MSG_RB_SETUP) {
+                    int cp = g_frame_len < (int)sizeof(g_rb_setup_buf) ? g_frame_len : (int)sizeof(g_rb_setup_buf);
+                    memcpy(g_rb_setup_buf, g_frame_buf, (size_t)cp);
+                    g_rb_setup_len = (uint8_t)cp;
+                    g_rb_setup_valid = 1u;
+                } else if (g_frame_type == SIO_MSG_RB_READY) {
+                    int cp = g_frame_len < (int)sizeof(g_rb_ready_buf) ? g_frame_len : (int)sizeof(g_rb_ready_buf);
+                    memcpy(g_rb_ready_buf, g_frame_buf, (size_t)cp);
+                    g_rb_ready_len = (uint8_t)cp;
+                    g_rb_ready_valid = 1u;
                 }
                 g_hdr_pos = 0;
                 g_frame_type = 0;
@@ -739,6 +881,8 @@ void Host_SioShutdown(void) {
     g_peer_rx_credits = 0;
     g_poll_cb = NULL;
     g_last_tick_ms = 0;
+    Host_SioClearRbFrames();
+    sio_reset_latency();
 }
 
 int Host_SioIsFd(int fd) {
@@ -836,6 +980,7 @@ int Host_SioWrite(int fd, const void *buf, int len) {
         if (send_raw_all(pkt, chunk + 2) < 0) {
             return (off > 0) ? off : -1;
         }
+        g_last_tx_data_ms = now_ms();
         off += chunk;
     }
     Host_SioPoll(0);

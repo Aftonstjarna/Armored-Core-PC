@@ -19,6 +19,20 @@ enum {
     AC_FPS_COUNT    = 5
 };
 
+enum {
+    AC_NETCODE_ORIGINAL = 0,
+    AC_NETCODE_ROLLBACK = 1,
+    AC_NETCODE_RB_FAST  = 2,
+    AC_NETCODE_COUNT    = 3
+};
+
+enum {
+    AC_NETGRAPH_OFF     = 0,
+    AC_NETGRAPH_COMPACT = 1,
+    AC_NETGRAPH_GRAPH   = 2,
+    AC_NETGRAPH_COUNT   = 3
+};
+
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
@@ -47,6 +61,7 @@ typedef struct {
     int camera_step;   /* 0..4 -> 100/125/150/175/200% (default 0) */
     int deadzone_pct;  /* 0..50 (default 10) */
     int analog_curve;  /* 0 = Linear, 1 = Blended quadratic (default 1) */
+    int analog_360;    /* 0 = OG 8-way, 1 = 360 analog (default 1) */
 
     /* Audio & Music */
     int master_volume; /* 0..100 (default 100) */
@@ -63,6 +78,9 @@ typedef struct {
     /* Link VS defaults */
     int lan_port;
     char lan_host_ip[64];
+    int lan_rollback;    /* AC_NETCODE_*: 0 = Original TCP, 1 = Rollback, 2 = Fast Rollback */
+    int lan_input_delay; /* -1 = AUTO, 0..4 combat ticks (default -1) */
+    int lan_netgraph;    /* AC_NETGRAPH_*: 0 = Off, 1 = Compact, 2 = Graph (default 0) */
 
     /* Diagnostics */
     int diag_log;       /* 0/1: write ac1.log file (default 0) */

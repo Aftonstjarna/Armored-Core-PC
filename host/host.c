@@ -30,6 +30,7 @@
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/pacer.h"
+#include "host/rollback.h"
 #include "host/save.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
@@ -505,10 +506,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve,
-             c->diag_log, c->diag_input, c->diag_collision);
+             c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
     host_log_env_if_set("SteamEnv");
@@ -660,6 +661,12 @@ static void pump_events(void) {
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
+            continue;
+        }
+        if (!Host_OverlayIsOpen() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+            ev.key.scancode == SDL_SCANCODE_F3) {
+            AcConfig *c = Host_Config();
+            c->lan_netgraph = (c->lan_netgraph + 1) % AC_NETGRAPH_COUNT;
             continue;
         }
         if (Host_OverlayIsOpen()) {
@@ -896,6 +903,7 @@ static void host_vblank_tick_core(void) {
     g_vblank_count++;
     Host_OverlayTick();
     Host_SioPoll(0);
+    Host_RollbackPollRx();
     Psyq_VBlank();
     Host_AudioFeed();
 }
@@ -942,6 +950,8 @@ void Host_CombatTickWait(void) {
     host_fire_vblanks(vbs);
     pump_events();
     present_frame();
+    AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
+    Host_RollbackPollRx();
 
     if (!g_no_window && Host_OverlayIsOpen()) {
         while (!g_no_window && Host_OverlayIsOpen()) {
@@ -974,6 +984,7 @@ void Host_SubframeSync(void) {
     }
     pump_events();
     present_frame();
+    Host_RollbackPollRx();
     post_sleep_ns = AcPacer_SubframeAfterPresent(&g_pacer, SDL_GetTicksNS(), &vbs);
     if (post_sleep_ns > 0) {
         SDL_DelayPrecise(post_sleep_ns);
@@ -998,6 +1009,16 @@ void Host_SubframeSync(void) {
 void Host_SubframeFinish(void) {
     int vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
     host_fire_vblanks(vbs);
+}
+
+void Host_PacerSetNudgeNs(int64_t nudge_ns) {
+    AcPacer_SetNudgeNs(&g_pacer, nudge_ns);
+}
+
+void Host_PumpNetworkTick(void) {
+    pump_events();
+    Host_SioPoll(0);
+    Host_AudioFeed();
 }
 
 void Host_VBlank(void) {
@@ -1412,6 +1433,32 @@ int main(int argc, char **argv) {
             if (Host_SioConfigureJoin(argv[++i]) != 0) {
                 return 1;
             }
+        } else if (strcmp(argv[i], "--lan-rollback") == 0) {
+            cfg->lan_rollback = AC_NETCODE_ROLLBACK;
+        } else if (strcmp(argv[i], "--lan-rollback-fast") == 0) {
+            cfg->lan_rollback = AC_NETCODE_RB_FAST;
+        } else if (strcmp(argv[i], "--lan-lockstep") == 0) {
+            cfg->lan_rollback = AC_NETCODE_ORIGINAL;
+        } else if (strcmp(argv[i], "--lan-delay") == 0 && i + 1 < argc) {
+            const char *dv = argv[++i];
+            if (SDL_strcasecmp(dv, "auto") == 0) {
+                cfg->lan_input_delay = -1;
+            } else {
+                int d = atoi(dv);
+                cfg->lan_input_delay = d < -1 ? -1 : (d > 4 ? 4 : d);
+            }
+        } else if (strcmp(argv[i], "--lan-netgraph") == 0 && i + 1 < argc) {
+            const char *nv = argv[++i];
+            if (SDL_strcasecmp(nv, "off") == 0 || strcmp(nv, "0") == 0) {
+                cfg->lan_netgraph = AC_NETGRAPH_OFF;
+            } else if (SDL_strcasecmp(nv, "compact") == 0 || strcmp(nv, "1") == 0) {
+                cfg->lan_netgraph = AC_NETGRAPH_COMPACT;
+            } else if (SDL_strcasecmp(nv, "graph") == 0 || strcmp(nv, "2") == 0) {
+                cfg->lan_netgraph = AC_NETGRAPH_GRAPH;
+            } else {
+                fprintf(stderr, "[host] invalid --lan-netgraph mode: %s\n", nv);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--vblanks") == 0 && i + 1 < argc) {
             g_max_vblanks = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--shot-dir") == 0 && i + 1 < argc) {
@@ -1419,7 +1466,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
