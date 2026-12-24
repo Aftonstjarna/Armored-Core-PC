@@ -366,7 +366,7 @@ s32 func_801C4C94(MsnActor *arg0); /* fork: when matched: returns a value (was v
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
-void func_80077B78(Obj8007618C *arg0, s32 arg1, u16 arg2, u8 arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80077B78(Obj8007618C *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, s32 arg5, s32 arg6);
 #endif
 extern u8 D_801C7AE8[];
 void func_8004CE44(s32 arg0, Sub8004DE88 *arg1, s32 arg2, s32 arg3);
@@ -380,7 +380,7 @@ void func_801C5754();
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 void func_8004EC4C(Sub801C4D98 *arg0);
 extern Sub801C4EE0 * __ptr32 D_801A5DC0;
 void func_8004CC30(s32 arg0, u8 *arg1, Sub801C4C94 *arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6);
@@ -414,7 +414,7 @@ void func_800764C4();
 #else
 extern u8 D_800764C4[];
 #endif
-void func_8007790C(Obj801C504C *arg0, u8 arg1, s32 arg2, s32 arg3, s16 *arg4, s32 arg5, u8 *arg6);
+void func_8007790C(Obj801C504C *arg0, s32 arg1, s32 arg2, s32 arg3, s16 *arg4, s32 arg5, u8 *arg6);
 void func_801C51DC(MsnActor *arg0, s32 arg1, s32 arg2); /* fork: when matched: pointer type changed */
 s32 func_801C50D8(MsnActor *arg0); /* fork: when matched: pointer type changed */
 void func_801C4D7C();
@@ -433,7 +433,7 @@ s16 func_80014DAC(s32 arg0);
 s32 func_800564AC(void *arg0, s32 arg1, MsnVec *arg2, MsnVec *arg3, s32 arg4, MsnPoint *arg5);
 MsnPiece *func_80087070(MsnActor *arg0, MsnVec *arg1, MsnVec *arg2, u8 *arg3, MsnVec *arg4, MsnVec *arg5, s32 arg6, s32 arg7);
 extern MsnVec D_80039C78;
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);
 void func_800869F0(s32 arg0, MsnVec *arg1, s32 arg2, s32 arg3, MsnFx *arg4);
 void func_80086AD8(s32 arg0, MsnVec *arg1, s32 arg2, s32 arg3, s32 arg4);
 void func_80086DDC();
@@ -468,7 +468,7 @@ void func_800873F8(MsnActor *arg0, MsnVec *arg1, s32 arg2, s32 arg3, s32 arg4, s
 void func_80087798();
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014338(MsnVec *arg0, s32 arg1, MsnVec *arg2);
-s16 func_8006E6B4(s16 arg0, MsnMine *arg1);
+s16 func_8006E6B4(s32 arg0, MsnMine *arg1);
 extern u32 D_801AC860[];
 extern u8 D_801C7B88[];
 MsnSmoke *func_80086854(s32 arg0, void *arg1, void *arg2);

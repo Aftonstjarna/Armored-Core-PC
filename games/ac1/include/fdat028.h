@@ -328,14 +328,14 @@ extern u8 D_801C7454[];
 s32 func_800754D0(Obj801C53A0 *arg0, u8 *arg1);
 s32 func_801C5C7C(Obj801C53A0 *arg0);
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
-s32 func_800148E4(s16 arg0, s16 arg1, s32 arg2);
+s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 #ifndef AC_NATIVE
 s32 rand(void);
 #endif
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
-void func_80077B78(Obj801C53A0 *arg0, s32 arg1, u16 arg2, u8 arg3, u8 *arg4, s32 arg5, s32 arg6, s32 arg7);
+void func_80077B78(Obj801C53A0 *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, s32 arg5, s32 arg6, s32 arg7);
 #endif
 void func_8004E98C(Sub801C53A0 *arg0, s32 arg1, s32 arg2, s32 arg3);
 s32 func_801C5F3C(Obj801C53A0 *arg0, s32 arg1, ...);

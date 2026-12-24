@@ -138,7 +138,7 @@ s32 rand(void);
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
-void func_80077B78(Obj801C59E8 *arg0, s32 arg1, u16 arg2, u8 arg3, u8 *arg4, s32 arg5, s32 arg6, s32 arg7);
+void func_80077B78(Obj801C59E8 *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, s32 arg5, s32 arg6, s32 arg7);
 #endif
 extern u8 D_801C7060[];
 extern u8 D_801C7084[];
@@ -198,7 +198,7 @@ void func_8004CC30(s32 arg0, u8 *arg1, MsnVec *arg2, s32 arg3, s32 arg4, s32 arg
 void func_80014728(s32 arg0, MsnVec *arg1);
 void func_8004ECA8(MsnMotion *arg0);
 s32 func_8004EBF8(MsnMotion *arg0);
-s16 func_8006E6B4(s16 arg0, MsnVec *arg1);
+s16 func_8006E6B4(s32 arg0, MsnVec *arg1);
 extern MsnRideStep D_801C70E8[];
 extern u8 D_801C71C8[];
 extern u8 D_801C71EC[];
@@ -244,4 +244,4 @@ void func_80075BC0(MsnActor *arg0, MsnVec *arg1);
 s32 func_800143B8(void *arg0, s32 arg1, s32 arg2, void *arg3);
 void func_8004C98C();
 s32 func_8004F080();
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);

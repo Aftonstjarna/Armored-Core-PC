@@ -1003,7 +1003,7 @@ void func_8004E0A4(Obj8004DE88 *arg0, Sub8004DE88 *arg1);
 void func_80076338(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, Sub8004DE88 *arg4, void (*arg5)());
 void func_8007A09C();
 extern u8 D_80039C5D;
-void func_800131D0(Sub8004EFB8 *arg0, s32 arg1, s16 arg2);
+void func_800131D0(Sub8004EFB8 *arg0, s32 arg1, s32 arg2);
 extern Elem8004C840 D_80041BD0[];
 #ifndef AC_NATIVE
 s16 SsVabOpenHead(u32 *arg0, s32 arg1);

@@ -217,7 +217,7 @@ s32 func_800754D0(Obj801C4C94 *arg0, s32 *arg1);
 void func_80078E1C(Obj801C4C94 *arg0);
 s32 func_801C51B8(Obj801C4C94 *arg0);
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
-s32 func_800148E4(s16 arg0, s16 arg1, s32 arg2);
+s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
@@ -245,7 +245,7 @@ void func_8004D178(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4);
 s32 func_8004EBF8(MsnMotion *arg0);
 void func_8004ECA8(MsnMotion *arg0);
 MsnTarget *func_8006D4BC(s32 arg0);
-s16 func_8006E6B4(s16 arg0, MsnVec *arg1);
+s16 func_8006E6B4(s32 arg0, MsnVec *arg1);
 MsnTarget *func_80075030(MsnActor *arg0, s32 arg1);
 void func_801C6454(MsnActor *arg0);
 extern u8 D_801C7BD4[];

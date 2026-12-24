@@ -453,7 +453,7 @@ u16 func_80073904(void);
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 extern Elem801C5F00 D_801D0B68[];
 void func_8004E98C(Sub801C5798 *arg0, s32 arg1, s32 arg2, s32 arg3);
 s32 func_801C55F4(MsnActor *arg0, s32 arg1, ...); /* fork: typed when matched; an actor's message handler */
@@ -467,11 +467,11 @@ extern s16 D_801A26CE;
 extern Elem801C6A70 D_801D0B94[];
 s32 func_80075FC0(Obj801CB5B8 *arg0); /* fork: prototype corrected: returns a value (was void) */
 s32 func_8004F024(Sub801C5798 *arg0, Sub801C55B4 *arg1);
-void func_80078250(Obj801CB5B8 *arg0, u8 arg1, u8 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, u8 *arg7);
+void func_80078250(Obj801CB5B8 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, u8 *arg7);
 void func_8007847C(Obj801CB5B8 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, s32 arg7);
 
 /* @externs: GTE render paths (fork) */
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);
 extern u8 D_801CD194[];
 extern u8 D_801CD198[];
 extern u8 D_801CD19C[];
@@ -602,7 +602,7 @@ void func_80015258();
 #endif
 s32 func_80073C2C();
 extern s32 D_801A5DC4;
-s16 func_80013390(s16 arg0, s32 arg1, s32 arg2);
+s32 func_80013390(s32 arg0, s32 arg1, s32 arg2);
 s32 func_800143B8(void *arg0, s32 arg1, s32 arg2, void *arg3);
 void func_80014728(s32 arg0, MsnVec *arg1);
 void func_80075BC0(MsnActor *arg0, MsnVec *arg1);

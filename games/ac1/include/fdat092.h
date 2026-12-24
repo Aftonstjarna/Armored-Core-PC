@@ -391,7 +391,7 @@ u16 func_80073904(void);
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 extern Elem801C5F00 D_801D0B68[];
 extern u8 D_801CCB48[];
 extern u8 D_801CCB6C[];
@@ -413,7 +413,7 @@ extern Obj801C52C0 D_801A26B8[];
 extern Obj801C7788 * __ptr32 D_8019F51C;
 extern u8 D_801CCBB4[];
 s16 func_80075EB4();
-s16 func_800132CC(s16 arg0, s16 arg1, s16 arg2);
+s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014728(s32 arg0, Sub801C55B4 *arg1);
 void func_80014338(Sub801C55B4 *arg0, s32 arg1, Sub801C55B4 *arg2);
 s32 func_800143B8(Sub801C55B4 *arg0, s32 arg1, s32 arg2, Sub801C55B4 *arg3); /* fork: prototype corrected (definition is s32) */
@@ -424,11 +424,11 @@ void func_800759A4(Obj801C52C0_fdat000 *arg0, s32 arg1, u8 *arg2);
 void func_80075B08(Obj801C52C0_fdat000 *arg0, s32 arg1, Elem801C878C *arg2);
 s32 func_80075FC0(Obj801C93D4 *arg0); /* fork: prototype corrected: returns a value (was void) */
 s32 func_8004F024(Sub801C5798 *arg0, Sub801C55B4 *arg1);
-void func_80078250(Obj801C93D4 *arg0, u8 arg1, u8 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, u8 *arg7);
+void func_80078250(Obj801C93D4 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, u8 *arg7);
 void func_8007847C(Obj801C93D4 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6, s32 arg7);
 
 /* @externs: GTE render paths (fork) */
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);
 extern u8 D_801CCB8C[];
 extern u8 D_801CCB98[];
 s32 func_80073714(MsnActor *arg0, s32 arg1);
@@ -537,7 +537,7 @@ void func_80015258();
 #endif
 s32 func_80073C2C();
 extern s32 D_801A5DC4;
-s16 func_80013390(s16 arg0, s32 arg1, s32 arg2);
+s32 func_80013390(s32 arg0, s32 arg1, s32 arg2);
 void func_80075BC0(MsnActor *arg0, MsnVec *arg1);
 void func_800784F8(MsnActor *arg0, s32 arg1, s32 arg2, s32 arg3);
 s32 func_80014D78(s32 arg0);

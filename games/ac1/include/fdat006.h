@@ -243,7 +243,7 @@ void func_8008A80C();
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 s32 func_80014D78(s32 arg0);
 void func_800759A4(uptr arg0, s32 arg1, Sub801C4C94 *arg2);
 extern Elem801C6068 D_801D0B94[];
@@ -255,7 +255,7 @@ void func_80078E1C(Obj801C52C0 *arg0);
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
-void func_80077B78(Obj801C52C0 *arg0, s32 arg1, u16 arg2, u8 arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80077B78(Obj801C52C0 *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, s32 arg5, s32 arg6);
 #endif
 s32 func_801C4EC8(MsnActor *arg0); /* fork: when matched: pointer type changed */
 extern u8 D_801C61B0[];

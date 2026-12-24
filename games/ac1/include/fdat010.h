@@ -284,7 +284,7 @@ void func_8008A80C();
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 s32 func_800754D0(Obj801C4C94 *arg0, u8 *arg1);
 void func_80078E1C(Obj801C4C94 *arg0);
 #ifndef AC_NATIVE

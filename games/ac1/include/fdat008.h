@@ -376,7 +376,7 @@ s32 func_80014D78(s32 arg0);
 
 s32 func_80075FC0();
 /* @externs: GTE render paths (fork) */
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);
 void func_801C626C();
 s32 func_80073714(MsnBot *arg0, s32 arg1);
 s32 func_801C604C(MsnBot *arg0, s32 arg1, ...);
@@ -474,7 +474,7 @@ void func_80015258();
 #endif
 s32 func_80073C2C();
 extern s32 D_801A5DC4;
-s16 func_80013390(s16 arg0, s32 arg1, s32 arg2);
+s32 func_80013390(s32 arg0, s32 arg1, s32 arg2);
 s32 func_800143B8(void *arg0, s32 arg1, s32 arg2, void *arg3);
 void func_80014728(s32 arg0, MsnVec *arg1);
 void func_80075BC0(MsnActor *arg0, MsnVec *arg1);
@@ -507,7 +507,7 @@ MsnSmoke *func_80086854(s32 arg0, void *arg1, void *arg2);
 void func_80087798();
 void func_80073170(void);
 void func_80014338(MsnVec *arg0, s32 arg1, MsnVec *arg2);
-s16 func_8006E6B4(s16 arg0, MsnMine *arg1);
+s16 func_8006E6B4(s32 arg0, MsnMine *arg1);
 extern u8 D_801CC4D4[];
 extern u8 D_801CC4D8[];
 extern MsnScript D_8019FAB8;

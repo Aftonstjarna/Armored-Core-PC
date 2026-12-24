@@ -848,7 +848,7 @@ s32 func_80055A24(s32 arg0, s32 arg1, Sub8004DE88 *arg2, Sub8004DE88 *arg3, uptr
 s32 func_8004F0D4(Sub8007618C *arg0, Sub8004DE88 *arg1, Sub8004DE88 *arg2);
 s32 func_8004EFB8(Sub8007618C *arg0, Sub8004DE88 *arg1);
 s32 func_8004F024(Sub8007618C *arg0, Sub8004DE88 *arg1);
-void func_800131D0(Sub8004EFB8 *arg0, s32 arg1, s16 arg2);
+void func_800131D0(Sub8004EFB8 *arg0, s32 arg1, s32 arg2);
 extern u16 D_80041210;
 void func_800658B8(u32 arg0); /* (fork) the mask is shifted unsigned */
 void func_80064DC8(u16 arg0, s32 arg1, s32 arg2);
@@ -1254,7 +1254,7 @@ extern ActorDef D_8019F538[];
 extern Player80039D18 gPlayer;
 void func_8005156C();
 void func_80050468();
-s32 func_800148E4(s16 arg0, s16 arg1, s32 arg2);
+s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 extern u16 D_800411C4;
 extern u16 D_80041246;
 extern u16 D_80041242;

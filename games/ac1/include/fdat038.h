@@ -348,7 +348,7 @@ extern s32 D_801C650C;
 extern u8 D_801A26C0[];
 extern u16 D_801A26E0;
 extern u16 D_801A26E2;
-void func_80012794(s16 *arg0, u16 arg1, u16 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80012794(s16 *arg0, s32 arg1, s32 arg2, uptr arg3, u8 *arg4, s32 arg5, s32 arg6);
 void func_801C4DD8();
 void func_801C4FD0(MsnActor *arg0); /* fork: typed when matched */
 s32 func_801C51A8(MsnActor *arg0, s32 arg1, ...); /* fork: typed when matched */
@@ -358,7 +358,7 @@ void func_801C54BC();
 s32 func_801C5620(MsnActor *arg0, s32 arg1, ...); /* fork: typed when matched; an actor's message handler */
 void func_801C5670();
 extern Elem801C5EA8 D_801D0B68[];
-s16 func_800132CC(s16 arg0, s16 arg1, s16 arg2);
+s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014338(Sub8004DE88 *arg0, s32 arg1, Sub8004DE88 *arg2);
 void func_800143B8(Sub8004DE88 *arg0, s32 arg1, s32 arg2, Sub8004DE88 *arg3);
 void func_80014728(s32 arg0, Sub8004DE88 *arg1);

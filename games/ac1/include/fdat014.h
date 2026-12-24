@@ -307,7 +307,7 @@ void func_8004ECA8(Sub801C4D98 *arg0);
 #ifdef AC_NATIVE
 void func_80077B78(void *a, s32 arg1, s32 arg2, s32 arg3, void *s, s32 n, ...);
 #else
-void func_80077B78(Obj801C4C94 *arg0, s32 arg1, u16 arg2, u8 arg3, u8 *arg4, s32 arg5, s32 arg6);
+void func_80077B78(Obj801C4C94 *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, s32 arg5, s32 arg6);
 #endif
 s32 func_801C4CB0(MsnActor *arg0); /* fork: when matched: returns a value (was void), pointer type changed */
 #ifndef AC_NATIVE
@@ -326,7 +326,7 @@ void func_800764C4();
 extern u8 D_800764C4[];
 #endif
 void func_80076578(Obj801C504C *arg0, s32 arg1, s32 arg2, void (*arg3)());
-void func_8007790C(Obj801C504C *arg0, u8 arg1, s32 arg2, s32 arg3, s16 *arg4, s32 arg5, u8 *arg6);
+void func_8007790C(Obj801C504C *arg0, s32 arg1, s32 arg2, s32 arg3, s16 *arg4, s32 arg5, u8 *arg6);
 void func_80078598(Obj801C504C *arg0);
 s32 func_801C5B8C(Obj801C504C *arg0);
 void func_801C5C68(MsnActor *arg0, s32 arg1, s32 arg2); /* fork: when matched: pointer type changed */
@@ -391,7 +391,7 @@ extern u8 D_801C851C[];
 void func_80073170(void);
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014338(MsnVec *arg0, s32 arg1, MsnVec *arg2);
-s16 func_8006E6B4(s16 arg0, MsnMine *arg1);
+s16 func_8006E6B4(s32 arg0, MsnMine *arg1);
 extern u8 D_801C8524[];
 extern u32 D_801AC860[];
 extern u8 D_801C8518[];
@@ -434,7 +434,7 @@ s32 func_800745D0();
 #endif
 s32 func_80073C2C();
 s32 func_80073714(MsnActor *arg0, s32 arg1);
-s32 func_80073924(u16 arg0);
+s32 func_80073924(s32 arg0);
 extern MsnVec D_80039C78;
 void func_80086AD8(s32 arg0, MsnVec *arg1, s32 arg2, s32 arg3, s32 arg4);
 void func_80086DDC();

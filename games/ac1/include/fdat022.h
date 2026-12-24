@@ -231,7 +231,7 @@ void func_8004CC30(s32 arg0, u8 *arg1, MsnVec *arg2, s32 arg3, s32 arg4, s32 arg
 void func_80014728(s32 arg0, MsnVec *arg1);
 void func_8004ECA8(MsnMotion *arg0);
 s32 func_8004EBF8(MsnMotion *arg0);
-s16 func_8006E6B4(s16 arg0, MsnVec *arg1);
+s16 func_8006E6B4(s32 arg0, MsnVec *arg1);
 s32 func_800754D0(MsnActor *arg0, u8 *arg1);
 extern u8 D_801C75F0[];
 extern u8 * __ptr32 D_801A5DC0;
