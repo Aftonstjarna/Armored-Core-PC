@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.1.1`** (early release — playtesting ongoing).
+Current version: **`v0.1.2`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -14,7 +14,7 @@ Current version: **`v0.1.1`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.1.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.1.1-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.1.2-linux-x86_64.tar.gz` (Linux) or `ac1-v0.1.2-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -62,6 +62,9 @@ are stored in the per-user SDL preferences directory (`~/.local/share/armored-co
 - **Portable mode:** Automatically enabled if `portable.txt`, `settings.ini`, or `saves/` is in
   the same folder as `ac1` (or pass `--portable`). Keep `saves/`, `music/`, `cutscenes/`, and
   `settings.ini` beside the binary.
+- **Diagnostic logging:** Off by default. To write `ac1.log` for troubleshooting, set **Gameplay →
+  DIAGNOSTIC LOG** (`OFF` / `BASIC` / `FULL`), edit `[Diagnostics]` (`diag_log`, `diag_input`,
+  `diag_collision`) in `settings.ini`, or pass `--diag`.
 - **PS1 memory card import:** Drop existing `.mcd` memory card images into `saves/mcd/` to import
   saves automatically into the playthrough-paged save system.
 - **Custom music & cutscenes:** Put replacement FLAC/OGG/WAV tracks in `music/` and replacement
@@ -91,7 +94,7 @@ assign the second controller to Player 2.
 Linux x86_64 with CMake 3.20+, Ninja, Clang (for `-fms-extensions` / `__ptr32`), `lld`, Python 3
 (build-time symbol generation only), and Rust/Cargo (used automatically by CMake to embed the disc
 installer library into `ac1`; pass `-DAC_EMBED_INSTALLER=OFF` to skip Cargo). SDL3 is linked
-statically into the binary; if no SDL3 package is found, CMake fetches and builds SDL3 3.4.0
+statically into the binary; if no SDL3 package is found, CMake fetches and builds SDL3 3.4.22
 automatically (pass `-DAC_FETCH_SDL3=ON` to force building from source, or `-DAC_SDL3_SHARED=ON` to
 use a shared system SDL3 package). If SDL3 is installed in a custom prefix, pass
 `-DSDL3_DIR=/path/to/lib/cmake/SDL3`.
@@ -127,13 +130,14 @@ cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER
 cmake --build build/win64
 ```
 
-Windows builds are currently pending testing on Windows hardware.
+Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 
 ### CLI flags
 
 - **Setup & disc:** `--installer`, `--disc IMAGE`, `--install DISC`, `--verify-disc DISC`,
   `--extract-cd CHD`, `--out PATH`, `--assets DIR`
-- **Paths & mode:** `--save-dir DIR`, `--portable`, `--no-window`, `--fast`, `--vblanks N`
+- **Paths & mode:** `--save-dir DIR`, `--portable`, `--no-window`, `--fast`, `--vblanks N`,
+  `--log PATH`, `--diag`, `--diag-log`, `--diag-input`, `--diag-collision`
 - **Graphics & pacing:** `--renderer <gpu|soft>`, `--scale <1..8>`,
   `--filter <nearest|pixelart|linear>`, `--wide` / `--no-wide`, `--aspect <4:3|16:10|16:9>`,
   `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`, `--pgxp-zbuf` / `--no-pgxp-zbuf`,

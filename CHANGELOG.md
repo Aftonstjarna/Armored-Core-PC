@@ -2,6 +2,15 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.1.2] - 2026-12-24
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Windows x86_64 gameplay and physics fixes:** Fixed MS x64 ABI mismatches on actor state callbacks (`unk50`) and cross-TU narrow prototypes that caused MTs and the player to fall through floors and blocked movement/action inputs in missions (verified on Windows Steam Deck in Raven Test).
+- **SDL3 3.4.22 & Steam Input fixes:** Upgraded SDL3 to `3.4.22` and fixed Steam Input device lifecycle and overlay event handling.
+- **Opt-in diagnostic logging:** Diagnostic log output (`ac1.log`) and verbose input/collision traces now default to off. Enable them via **Gameplay → DIAGNOSTIC LOG** (`OFF` / `BASIC` / `FULL`), `[Diagnostics]` (`diag_log`, `diag_input`, `diag_collision`) in `settings.ini`, or `--diag` / `--diag-log` / `--diag-input` / `--diag-collision` / `--log PATH` (toggle UI pending human testing).
+
 ## [0.1.1] - 2026-12-24
 
 Early release; playtesting ongoing.
