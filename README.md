@@ -101,8 +101,7 @@ use a shared system SDL3 package). If SDL3 is installed in a custom prefix, pass
 # Run embedded installer unit tests
 cargo test --locked --manifest-path installer/Cargo.toml
 
-# Configure and build (add -DAC_CARGO_OFFLINE=ON for offline Cargo builds,
-# or -DAC_EMBED_INSTALLER=OFF to build without the embedded installer)
+# Build, test, and run (Linux)
 cmake -S . -B build/linux64 -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/linux64
 
@@ -116,6 +115,18 @@ cmake --build build/linux64
 # Run
 ./build/linux64/ac1
 ```
+
+Windows x86_64 builds are supported using **MSYS2 `CLANG64`** (`clang`, `lld`, `llvm`, `cmake`,
+`ninja`, `python`) and Rust `x86_64-pc-windows-gnullvm` with
+`CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=clang`:
+
+```bash
+cargo test --locked --manifest-path installer/Cargo.toml --target x86_64-pc-windows-gnullvm
+cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DAC_FETCH_SDL3=ON
+cmake --build build/win64
+```
+
+Windows builds are currently pending testing on Windows hardware.
 
 ### CLI flags
 

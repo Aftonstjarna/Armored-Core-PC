@@ -1,0 +1,131 @@
+name: Build Windows x86_64
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing GitHub release tag to upload the Windows archive to"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x86_64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 CLANG64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            git
+            zip
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-python
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnullvm
+
+      - name: Export Cargo bin to MSYS2 PATH
+        shell: pwsh
+        run: |
+          $cargoBin = (Join-Path $env:USERPROFILE ".cargo\bin")
+          "CARGO_HOME=$(Join-Path $env:USERPROFILE '.cargo')" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RUSTUP_HOME=$(Join-Path $env:USERPROFILE '.rustup')" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Run embedded Rust installer tests
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: clang
+        run: |
+          export PATH="$PATH:$(cygpath -u "$USERPROFILE/.cargo/bin")"
+          cargo test --manifest-path installer/Cargo.toml --target x86_64-pc-windows-gnullvm --locked
+
+      - name: Configure CMake (Windows x86_64)
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: clang
+        run: |
+          export PATH="$PATH:$(cygpath -u "$USERPROFILE/.cargo/bin")"
+          cmake -S . -B build/win64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DAC_FETCH_SDL3=ON
+
+      - name: Build ac1 and test suites
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: clang
+        run: |
+          export PATH="$PATH:$(cygpath -u "$USERPROFILE/.cargo/bin")"
+          cmake --build build/win64 -j"$(nproc)"
+
+      - name: Run Windows unit tests
+        run: |
+          ./build/win64/gte_test.exe
+          ./build/win64/disc_fs_test.exe
+          ./build/win64/pacer_test.exe
+          ./build/win64/save_test.exe
+          ./build/win64/audio_vol_test.exe
+
+      - name: Verify PE layout, DLL imports, and CLI startup
+        run: |
+          python3 tools/check_pe_layout.py \
+            --exe build/win64/ac1.exe \
+            --map build/win64/ac1.map \
+            --check-dlls
+          # --help exits with status 1 after printing usage, verifying DLL load & arena check
+          out="$(./build/win64/ac1.exe --help 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "Usage:"
+          ! echo "$out" | grep -q "invalid PS1 arena layout"
+
+      - name: Package Windows release archive
+        run: |
+          VER="$(grep -m1 'project(armored_core_pc VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')"
+          PKG="ac1-v${VER}-windows-x86_64"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
+          mkdir -p "build/release/${PKG}"
+          cp build/win64/ac1.exe "build/release/${PKG}/ac1.exe"
+          llvm-strip --strip-unneeded "build/release/${PKG}/ac1.exe"
+          cp README.md CHANGELOG.md LICENSE "build/release/${PKG}/"
+          (cd build/release && zip -r "${PKG}.zip" "${PKG}" && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
+          echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
+          ls -lh "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: |
+            build/release/${{ env.PKG_NAME }}.zip
+            build/release/${{ env.PKG_NAME }}.zip.sha256
+
+      - name: Attach archive to existing release (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          PKG: ${{ env.PKG_NAME }}
+        run: |
+          gh release upload "$env:TAG" "build/release/$env:PKG.zip" "build/release/$env:PKG.zip.sha256" --clobber
