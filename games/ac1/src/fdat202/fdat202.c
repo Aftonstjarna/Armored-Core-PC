@@ -21,6 +21,9 @@ static int g_fdat202_flush_sfx = 1;
 static int g_fdat202_end_tick = 1;
 static int g_fdat202_vsync_mode = 0;
 static int g_fdat202_compass_preupdated;
+static int s_coll_log_count;
+static s16 s_actor_spawn_y[16];
+static u8 s_actor_spawn_seen[16];
 #endif
 
 #ifdef AC_NATIVE
@@ -1701,6 +1704,43 @@ void func_8004F508(void) {
     func_8007334C(p + 1);
     p = (s32 *)((u8 *)p + (*p + 4));
     func_800731E8((u16 *)(p + 1));
+#ifdef AC_NATIVE
+    {
+        s32 grid_nz[3] = { 0, 0, 0 };
+        s32 ax, wi, logged = 0;
+        s_coll_log_count = 0;
+        memset(s_actor_spawn_y, 0, sizeof(s_actor_spawn_y));
+        memset(s_actor_spawn_seen, 0, sizeof(s_actor_spawn_seen));
+        for (ax = 0; ax < 3; ax++) {
+            const u32 *row = (const u32 *)D_801EA790[ax];
+            for (wi = 0; wi < 0x400; wi++) {
+                if (row[wi] != 0) {
+                    grid_nz[ax]++;
+                }
+            }
+        }
+        Host_Log("[coll] mission=0x%02X diff=%d areas=%d mask_words=%d wshift=%d map_objs=%d grid_nz=(%d,%d,%d) ram=%p scratch=%p D_80091228=%p D_801D0B68=%p\n",
+                 (unsigned)D_8019F518, (int)D_8004121C, (int)D_801E8B6C, (int)D_801E8B70,
+                 (int)D_801A5DC8, (int)(s16)D_8019F508,
+                 grid_nz[0], grid_nz[1], grid_nz[2],
+                 (void *)Ps1_Ram, (void *)Ac1_Scratchpad,
+                 (void *)D_80091228, (void *)D_801D0B68);
+        for (wi = 0; wi < (s32)D_801E8B6C && logged < 4; wi++) {
+            const Area *ar = &((const Area *)D_801D0B68)[wi];
+            if (ar->unk6 != -1 && ar->tmd != -1) {
+                const CollMesh *cm = &((const CollMesh *)D_80091228)[ar->tmd];
+                u32 npolys = cm->polys ? *(const u16 *)cm->polys : 0u;
+                Host_Log("[coll] area[%d] tmd=%d flags=0x%X org=(%d,%d,%d) rot=%d box=(%d,%d,%d)..(%d,%d,%d) verts=%p polys=%p npolys=%u\n",
+                         wi, (int)ar->tmd, (unsigned)ar->flags,
+                         (int)ar->unk10, (int)ar->unk12, (int)ar->unk14, (int)ar->unk16,
+                         (int)ar->unk18, (int)ar->unk1A, (int)ar->unk1C,
+                         (int)ar->unk20, (int)ar->unk22, (int)ar->unk24,
+                         (void *)cm->verts, (void *)cm->polys, (unsigned)npolys);
+                logged++;
+            }
+        }
+    }
+#endif
     p = (s32 *)((u8 *)p + (*p + 4));
     func_80056AD0((u8 *)(p + 1));
     p = (s32 *)((u8 *)p + (*p + 4));
@@ -16521,6 +16561,12 @@ Target *func_80074800(Actor *a, SVECTOR *pos, SVECTOR *dir, s32 arg3) {
     SVECTOR v;
     SVECTOR hit;
     Target *t;
+#ifdef AC_NATIVE
+    SVECTOR in_dir = { 0, 0, 0, 0 };
+    if (dir != NULL) {
+        in_dir = *dir;
+    }
+#endif
 
     box[0].vx = pos->vx - (a->width >> D_801A5DC8);
     box[1].vx = pos->vx + (a->width >> D_801A5DC8);
@@ -16541,6 +16587,50 @@ Target *func_80074800(Actor *a, SVECTOR *pos, SVECTOR *dir, s32 arg3) {
     } else {
         t = func_80070F30((uptr)box, 0, NULL, arg3, a->side);
     }
+#ifdef AC_NATIVE
+    if (s_coll_log_count < 40) {
+        s32 slot = (s32)(a - (Actor *)D_801A26B8);
+        int miss_down = (dir != NULL && in_dir.vy > 0 && t == NULL);
+        int fell_far = (slot >= 0 && slot < 16 && s_actor_spawn_seen[slot] &&
+                        ((s32)pos->vy - (s32)s_actor_spawn_y[slot] > 150));
+        if (s_coll_log_count < 8 || miss_down || fell_far) {
+            Host_Log("[coll] 74800 #%d slot=%d pos=(%d,%d,%d) box=(%d,%d,%d)..(%d,%d,%d) in=(%d,%d,%d) out=(%d,%d,%d) arg3=%d side=%u w=%u h=%u wsh=%d hit=%d\n",
+                     s_coll_log_count, slot,
+                     (int)pos->vx, (int)pos->vy, (int)pos->vz,
+                     (int)box[0].vx, (int)box[0].vy, (int)box[0].vz,
+                     (int)box[1].vx, (int)box[1].vy, (int)box[1].vz,
+                     (int)in_dir.vx, (int)in_dir.vy, (int)in_dir.vz,
+                     dir ? (int)dir->vx : 0, dir ? (int)dir->vy : 0, dir ? (int)dir->vz : 0,
+                     (int)arg3, (unsigned)a->side, (unsigned)a->width, (unsigned)a->height,
+                     (int)D_801A5DC8, t != NULL ? 1 : 0);
+            if (t != NULL) {
+                s32 t_area = t->unk4 ? (s32)((const Area *)t->unk4 - (const Area *)D_801D0B68) : -1;
+                unsigned pflags = t->obj ? (unsigned)t->obj->flags : 0u;
+                Host_Log("[coll] hit_detail t_area=%d t_d=(%d,%d,%d) t_u14=(%d,%d,%d) poly_flags=0x%X\n",
+                         t_area,
+                         (int)t->d.vx, (int)t->d.vy, (int)t->d.vz,
+                         (int)t->unk14.vx, (int)t->unk14.vy, (int)t->unk14.vz,
+                         pflags);
+            } else if (miss_down) {
+                const BoxObj *q = (const BoxObj *)Ac1_Scratchpad;
+                const MaskScratch *ms = MSCRATCH;
+                Host_Log("[coll] miss_detail mscratch_z0=0x%08X mscratch_w=%d last_area=%p last_tmd=%d groups=0x%08X lo=(%d,%d,%d) hi=(%d,%d,%d) alo=(%d,%d,%d) ahi=(%d,%d,%d) poly_hdr=0x%08X poly_n=(%d,%d,%d) poly_d=%d unkD0=%d side=(%d,%d,%d,%d)\n",
+                         ms->z[0], (int)ms->w,
+                         (void *)q->area, q->area ? (int)q->area->tmd : -1,
+                         (unsigned)q->groups,
+                         (int)q->lo.vx, (int)q->lo.vy, (int)q->lo.vz,
+                         (int)q->hi.vx, (int)q->hi.vy, (int)q->hi.vz,
+                         (int)q->alo.vx, (int)q->alo.vy, (int)q->alo.vz,
+                         (int)q->ahi.vx, (int)q->ahi.vy, (int)q->ahi.vz,
+                         (unsigned)q->poly.hdr,
+                         (int)((s16)(q->poly.hdr >> 16)), (int)q->poly.unk4, (int)q->poly.unk6,
+                         (int)q->poly.d, (int)q->unkD0,
+                         (int)q->side[0], (int)q->side[1], (int)q->side[2], (int)q->side[3]);
+            }
+            s_coll_log_count++;
+        }
+    }
+#endif
     return t;
 }
 
@@ -18210,6 +18300,19 @@ void func_80078B14(Obj80078CFC *arg0, u8 *arg1) {
     a->unk54 = NULL;
     a->unk58 = NULL;
     a->unk5C = NULL;
+#ifdef AC_NATIVE
+    {
+        s32 slot = (s32)(a - (Actor *)D_801A26B8);
+        if (slot >= 0 && slot < 16) {
+            s_actor_spawn_y[slot] = a->unk8.vy;
+            s_actor_spawn_seen[slot] = 1;
+        }
+        Host_Log("[coll] spawn slot=%d def=%d pos=(%d,%d,%d) w=%u h=%u side=%u\n",
+                 slot, (int)rec->def,
+                 (int)a->unk8.vx, (int)a->unk8.vy, (int)a->unk8.vz,
+                 (unsigned)a->width, (unsigned)a->height, (unsigned)a->side);
+    }
+#endif
 }
 
 void func_80078CFC(u8 *arg0) {
@@ -26611,6 +26714,9 @@ void Ac1_ResetFdat202State(void) {
     g_fdat202_end_tick = 1;
     g_fdat202_vsync_mode = 0;
     g_fdat202_compass_preupdated = 0;
+    s_coll_log_count = 0;
+    memset(s_actor_spawn_y, 0, sizeof(s_actor_spawn_y));
+    memset(s_actor_spawn_seen, 0, sizeof(s_actor_spawn_seen));
     Ac1Interp_Reset(&g_fdat202_interp);
 }
 #endif

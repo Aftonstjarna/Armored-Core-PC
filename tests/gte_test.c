@@ -409,12 +409,44 @@ static void test_ac1_macros(void) {
         CHECK(rgb2 == rgbc, "dpcl(ir0=0,ir=4096) rgb2=%08X want %08X", rgb2, rgbc);
     }
 
-    /* ldsvrtrow0, rtv0, rtir_sf0, nop smoke check. */
+    /* Collision GTE sequences: func_8006F04C (ldsvrtrow0+ldsv+rtir_sf0+stlvnl0) and
+     * func_8006F028 (ldsxy3+nclip+stopz). */
     {
-        int16_t row0[4] = { 4096, 0, 0, 0 };
-        gte_ldsvrtrow0(row0);
-        gte_rtv0();
+        int16_t v1[4] = { 10, -20, 30, 0 };
+        int16_t n1[4] = { 4096, -2048, 1024, 0 };
+        int16_t v2[4] = { 0, 40, 0, 0 };
+        int16_t n2[4] = { 0, -4096, 0, 0 };
+        int32_t dot = 0;
+        int32_t opz = 0;
+        int32_t p0 = (int32_t)(((uint32_t)0 << 16) | 0u);
+        int32_t p1 = (int32_t)(((uint32_t)10 << 16) | 0u);
+        int32_t p2 = (int32_t)(((uint32_t)0 << 16) | 20u);
+
+        gte_ldsvrtrow0(v1);
+        gte_ldsv(n1);
         gte_rtir_sf0();
+        gte_stlvnl0(&dot);
+        CHECK(dot == 112640, "rtir_sf0 dot1=%d want 112640", dot);
+
+        gte_ldsvrtrow0(v2);
+        gte_ldsv(n2);
+        gte_rtir_sf0();
+        gte_stlvnl0(&dot);
+        CHECK(dot == -163840, "rtir_sf0 dot2=%d want -163840", dot);
+
+        /* PS1 NCLIP: x0*y1 + x1*y2 + x2*y0 - x0*y2 - x1*y0 - x2*y1.
+         * Here p0=(0,0), p1=(0,10), p2=(20,0) -> opz = -200; swapped -> +200. */
+        gte_ldsxy3(p0, p1, p2);
+        gte_nclip();
+        gte_stopz(&opz);
+        CHECK(opz == -200, "nclip p0p1p2 opz=%d want -200", opz);
+
+        gte_ldsxy3(p0, p2, p1);
+        gte_nclip();
+        gte_stopz(&opz);
+        CHECK(opz == 200, "nclip p0p2p1 opz=%d want 200", opz);
+
+        gte_rtv0();
         gte_nop();
     }
     printf("AC1 GTE macros: extended ops checked\n");

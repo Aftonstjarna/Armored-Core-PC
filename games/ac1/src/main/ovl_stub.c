@@ -253,8 +253,7 @@ void Ac1_RelocateMission(u8 mission_id) {
     if (entry != NULL) {
         entry->relocate();
     } else {
-        printf("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
-        fflush(stdout);
+        Host_Log("[ac1] WARNING: mission overlay 0x%02X not yet compiled\n", (unsigned)mission_id);
     }
 }
 
@@ -313,6 +312,8 @@ static u16 s_keymap_alt_strafe[2][2];
 static u8 s_keymap_has_ls[2];
 static u8 s_keymap_has_rs[2];
 static u8 s_keymap_init[2];
+static u32 s_last_logged_keymap[12];
+static u8 s_keymap_logged;
 
 static u16 ac1_alt_code_to_bit(u32 code) {
     static const u16 k_alt_bits[12] = {
@@ -402,6 +403,18 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
     s_keymap_has_ls[player] = has_ls;
     s_keymap_has_rs[player] = has_rs;
     s_keymap_init[player] = 1;
+    if (player == 0 && (!s_keymap_logged || memcmp(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap)) != 0)) {
+        memcpy(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap));
+        s_keymap_logged = 1;
+        Host_Log("[ac1] keymap p0 has_ls=%u has_rs=%u src=%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X carrier=%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
+                 (unsigned)has_ls, (unsigned)has_rs,
+                 s_keymap_src[0][0], s_keymap_src[0][1], s_keymap_src[0][2], s_keymap_src[0][3],
+                 s_keymap_src[0][4], s_keymap_src[0][5], s_keymap_src[0][6], s_keymap_src[0][7],
+                 s_keymap_src[0][8], s_keymap_src[0][9], s_keymap_src[0][10], s_keymap_src[0][11],
+                 s_keymap_carrier[0][0], s_keymap_carrier[0][1], s_keymap_carrier[0][2], s_keymap_carrier[0][3],
+                 s_keymap_carrier[0][4], s_keymap_carrier[0][5], s_keymap_carrier[0][6], s_keymap_carrier[0][7],
+                 s_keymap_carrier[0][8], s_keymap_carrier[0][9], s_keymap_carrier[0][10], s_keymap_carrier[0][11]);
+    }
 }
 
 u16 Ac1_TranslatePad(int player, u16 raw_btns) {
@@ -598,27 +611,26 @@ void Ac1_ApplyControlPreset(int analog) {
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
     if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
-        printf("[ac1] launching FDAT_202 (mission 0x%02X)\n", (unsigned)mission_id);
-        fflush(stdout);
+        Host_Log("[ac1] launching FDAT_202 (mission 0x%02X, Ac1_Scratchpad=%p)\n",
+                 (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat202();
         return func_8004C340();
     }
     if (mode == 1 && mission_id >= 0x5A && mission_id <= 0x5E) {
         Host_AchOnVsStart();
-        printf("[ac1] launching FDAT_203 (link VS stage 0x%02X)\n", (unsigned)mission_id);
-        fflush(stdout);
+        Host_Log("[ac1] launching FDAT_203 (link VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
+                 (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat203();
         return f203_func_8004BF94();
     }
     if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
         Host_AchOnVsStart();
-        printf("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X)\n", (unsigned)mission_id);
-        fflush(stdout);
+        Host_Log("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
+                 (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat204();
         return func_8004BF3C();
     }
-    printf("[ac1] mode overlay %d (mission 0x%02X) not yet compiled; returning to menu\n",
-           mode, (unsigned)mission_id);
-    fflush(stdout);
+    Host_Log("[ac1] mode overlay %d (mission 0x%02X) not yet compiled; returning to menu\n",
+             mode, (unsigned)mission_id);
     return 0;
 }
