@@ -29834,7 +29834,7 @@ static const char *ac1_lan_row_desc(int row) {
         "This machine's LAN IP.>",
         "Net port (L/R +/-1, L1/R1 +/-100).>",
         "Press confirm to edit host IP.>",
-        "UDP rollback or TCP lockstep.>",
+        "Rollback, Fast RB, or Original.>",
         "Listen for an incoming player.>",
         "Connect to host IP and port.>",
         "Close active LAN connection.>",
@@ -29889,7 +29889,9 @@ static void ac1_lan_format_val(int row, char *out, size_t out_sz) {
         }
         break;
     case 3:
-        snprintf(out, out_sz, "%s", c->lan_rollback ? "ROLLBACK" : "LOCKSTEP");
+        snprintf(out, out_sz, "%s",
+                 c->lan_rollback == AC_NETCODE_RB_FAST ? "RB-FAST" :
+                 (c->lan_rollback == AC_NETCODE_ROLLBACK ? "ROLLBACK" : "ORIGINAL"));
         break;
     case 4:
         snprintf(out, out_sz, "HOST");
@@ -30189,7 +30191,8 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
             }
         }
     } else if (s_lan_sel == 3 && ((D_801A2550_pad.press & 0xA000) && !(D_801A2550_pad.prev & 0xA000))) {
-        c->lan_rollback = !c->lan_rollback;
+        int delta = (D_801A2550_pad.press & 0x8000) ? -1 : 1;
+        c->lan_rollback = (c->lan_rollback + delta + AC_NETCODE_COUNT) % AC_NETCODE_COUNT;
         s_lan_dirty = 1;
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         ac1_lan_page_refresh(0);
@@ -30202,7 +30205,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
             s_lan_ip_octet = 0;
             ac1_lan_page_refresh(1);
         } else if (s_lan_sel == 3) {
-            c->lan_rollback = !c->lan_rollback;
+            c->lan_rollback = (c->lan_rollback + 1) % AC_NETCODE_COUNT;
             s_lan_dirty = 1;
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
             ac1_lan_page_refresh(0);
@@ -34603,7 +34606,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 5
-#define AC1_OPT_VS_COUNT 11
+#define AC1_OPT_VS_COUNT 12
 #define AC1_OPT_GFX_COUNT 12
 #define AC1_OPT_GAME_COUNT 12
 
@@ -34623,10 +34626,11 @@ enum {
     AC1_VS_HOST_IP = 4,
     AC1_VS_NETCODE = 5,
     AC1_VS_INPUT_DELAY = 6,
-    AC1_VS_HOST_GAME = 7,
-    AC1_VS_JOIN_GAME = 8,
-    AC1_VS_DISCONNECT = 9,
-    AC1_VS_STATUS = 10,
+    AC1_VS_NETGRAPH = 7,
+    AC1_VS_HOST_GAME = 8,
+    AC1_VS_JOIN_GAME = 9,
+    AC1_VS_DISCONNECT = 10,
+    AC1_VS_STATUS = 11,
 };
 
 enum {
@@ -34731,6 +34735,7 @@ static const char *ac1_opt_row_label(int row) {
         "HOST IP",
         "NETCODE",
         "INPUT DELAY",
+        "NETGRAPH",
         "HOST GAME",
         "JOIN GAME",
         "DISCONNECT",
@@ -34825,7 +34830,8 @@ static const char *ac1_opt_row_desc(int row) {
         case AC1_VS_PORT:         return ac1_lan_row_desc(1);
         case AC1_VS_HOST_IP:      return ac1_lan_row_desc(2);
         case AC1_VS_NETCODE:      return ac1_lan_row_desc(3);
-        case AC1_VS_INPUT_DELAY:  return "Local input delay (45ms each).>";
+        case AC1_VS_INPUT_DELAY:  return "Auto (RTT) or 0F-4F fixed.>";
+        case AC1_VS_NETGRAPH:     return "VS net telemetry HUD (F3 key).>";
         case AC1_VS_HOST_GAME:    return ac1_lan_row_desc(4);
         case AC1_VS_JOIN_GAME:    return ac1_lan_row_desc(5);
         case AC1_VS_DISCONNECT:   return ac1_lan_row_desc(6);
@@ -34893,7 +34899,16 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_lan_format_val(3, out, (size_t)out_sz);
             return;
         case AC1_VS_INPUT_DELAY:
-            ac1_opt_fmt_uint(out, out_sz, c->lan_input_delay, "F");
+            if (c->lan_input_delay < 0) {
+                ac1_opt_copy_str(out, out_sz, "AUTO");
+            } else {
+                ac1_opt_fmt_uint(out, out_sz, c->lan_input_delay, "F");
+            }
+            return;
+        case AC1_VS_NETGRAPH:
+            ac1_opt_copy_str(out, out_sz,
+                             c->lan_netgraph == AC_NETGRAPH_GRAPH ? "GRAPH" :
+                             (c->lan_netgraph == AC_NETGRAPH_COMPACT ? "COMPACT" : "OFF"));
             return;
         case AC1_VS_HOST_GAME:
             ac1_lan_format_val(4, out, (size_t)out_sz);
@@ -35123,18 +35138,21 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             s_lan_ip_octet = 0;
             return 1;
         case AC1_VS_NETCODE:
-            c->lan_rollback = !c->lan_rollback;
+            c->lan_rollback = (c->lan_rollback + delta + AC_NETCODE_COUNT) % AC_NETCODE_COUNT;
             s_opt_dirty = 1;
             return 1;
         case AC1_VS_INPUT_DELAY: {
             int d = c->lan_input_delay + delta;
-            if (d < 0) d = 0;
-            if (d > 4) d = 4;
-            if (d == c->lan_input_delay) return 0;
+            if (d < -1) d = 4;
+            if (d > 4) d = -1;
             c->lan_input_delay = d;
             s_opt_dirty = 1;
             return 1;
         }
+        case AC1_VS_NETGRAPH:
+            c->lan_netgraph = (c->lan_netgraph + delta + AC_NETGRAPH_COUNT) % AC_NETGRAPH_COUNT;
+            s_opt_dirty = 1;
+            return 1;
         case AC1_VS_HOST_GAME:
             if (!is_confirm) return 0;
             Host_ConfigSave();
