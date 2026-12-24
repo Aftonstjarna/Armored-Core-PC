@@ -34573,16 +34573,24 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 #define AC1_OPT_HELP_H 0x18
 
 enum {
-    AC1_OPT_PAGE_VOLUME = 0,
+    AC1_OPT_PAGE_AUDIO = 0,
     AC1_OPT_PAGE_VS = 1,
     AC1_OPT_PAGE_GRAPHICS = 2,
     AC1_OPT_PAGE_GAMEPLAY = 3,
 };
 
-#define AC1_OPT_VOL_COUNT 2
+#define AC1_OPT_AUDIO_COUNT 5
 #define AC1_OPT_VS_COUNT 2
 #define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 16
+#define AC1_OPT_GAME_COUNT 13
+
+enum {
+    AC1_AUDIO_MASTER = 0,
+    AC1_AUDIO_BGM = 1,
+    AC1_AUDIO_CUSTOM_MUSIC = 2,
+    AC1_AUDIO_MUSIC_SHUFFLE = 3,
+    AC1_AUDIO_MUSIC_LOOP = 4,
+};
 
 enum {
     AC1_GAME_TEXT_MSG = 0,
@@ -34593,14 +34601,11 @@ enum {
     AC1_GAME_SKIP_STARTUP = 5,
     AC1_GAME_SKIP_ALL = 6,
     AC1_GAME_CUSTOM_MOVIES = 7,
-    AC1_GAME_CUSTOM_MUSIC = 8,
-    AC1_GAME_MUSIC_SHUFFLE = 9,
-    AC1_GAME_MUSIC_LOOP = 10,
-    AC1_GAME_PORTABLE = 11,
-    AC1_GAME_AUTOSAVE = 12,
-    AC1_GAME_HPLUS = 13,
-    AC1_GAME_PRESET_ANALOG = 14,
-    AC1_GAME_PRESET_ORIG = 15,
+    AC1_GAME_PORTABLE = 8,
+    AC1_GAME_AUTOSAVE = 9,
+    AC1_GAME_HPLUS = 10,
+    AC1_GAME_PRESET_ANALOG = 11,
+    AC1_GAME_PRESET_ORIG = 12,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -34659,7 +34664,7 @@ static int ac1_opt_can_edit_text_msg(void) {
 
 static int ac1_opt_page_count(void) {
     switch (s_opt_page_kind) {
-    case AC1_OPT_PAGE_VOLUME:   return AC1_OPT_VOL_COUNT;
+    case AC1_OPT_PAGE_AUDIO:    return AC1_OPT_AUDIO_COUNT;
     case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
     default:                    return AC1_OPT_GAME_COUNT;
@@ -34675,9 +34680,12 @@ static void ac1_opt_page_rect(s16 *out_y, s16 *out_h) {
 }
 
 static const char *ac1_opt_row_label(int row) {
-    static const char *const k_vol_lbl[AC1_OPT_VOL_COUNT] = {
+    static const char *const k_audio_lbl[AC1_OPT_AUDIO_COUNT] = {
         "MASTER VOLUME",
         "BGM VOLUME",
+        "CUSTOM MUSIC",
+        "MUSIC SHUFFLE",
+        "MUSIC LOOP",
     };
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
@@ -34706,9 +34714,6 @@ static const char *ac1_opt_row_label(int row) {
         "SKIP STARTUP",
         "SKIP ALL FMVS",
         "CUSTOM MOVIES",
-        "CUSTOM MUSIC",
-        "MUSIC SHUFFLE",
-        "MUSIC LOOP",
         "PORTABLE MODE",
         "AUTOSAVE",
         "HUMAN PLUS FX",
@@ -34716,8 +34721,8 @@ static const char *ac1_opt_row_label(int row) {
         "PRESET ORIGINAL",
     };
     switch (s_opt_page_kind) {
-    case AC1_OPT_PAGE_VOLUME:
-        return (row >= 0 && row < AC1_OPT_VOL_COUNT) ? k_vol_lbl[row] : "";
+    case AC1_OPT_PAGE_AUDIO:
+        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_lbl[row] : "";
     case AC1_OPT_PAGE_VS:
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_lbl[row] : "";
     case AC1_OPT_PAGE_GRAPHICS:
@@ -34728,9 +34733,12 @@ static const char *ac1_opt_row_label(int row) {
 }
 
 static const char *ac1_opt_row_desc(int row) {
-    static const char *const k_vol_desc[AC1_OPT_VOL_COUNT] = {
+    static const char *const k_audio_desc[AC1_OPT_AUDIO_COUNT] = {
         "Adjust overall sound volume.>",
         "Adjust background music volume.>",
+        "Play custom soundtrack.>",
+        "Shuffle custom music tracks.>",
+        "Loop custom music tracks.>",
     };
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
@@ -34759,9 +34767,6 @@ static const char *ac1_opt_row_desc(int row) {
         "Skip splash and intro to menu.>",
         "Skip all FMV cutscenes.>",
         "Play custom MP4 cutscenes.>",
-        "Play custom soundtrack.>",
-        "Shuffle custom music tracks.>",
-        "Loop custom music tracks.>",
         "Store data next to binary.>",
         "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
@@ -34769,8 +34774,8 @@ static const char *ac1_opt_row_desc(int row) {
         "Apply original PS1 preset.>",
     };
     switch (s_opt_page_kind) {
-    case AC1_OPT_PAGE_VOLUME:
-        return (row >= 0 && row < AC1_OPT_VOL_COUNT) ? k_vol_desc[row] : ">";
+    case AC1_OPT_PAGE_AUDIO:
+        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
     case AC1_OPT_PAGE_VS:
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
     case AC1_OPT_PAGE_GRAPHICS:
@@ -34794,13 +34799,22 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_vs_time[3] = { "2:00", "5:00", "NO LIMIT" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
-    if (s_opt_page_kind == AC1_OPT_PAGE_VOLUME) {
+    if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         switch (row) {
-        case 0:
+        case AC1_AUDIO_MASTER:
             ac1_opt_fmt_uint(out, out_sz, c->master_volume, "%");
             return;
-        case 1:
+        case AC1_AUDIO_BGM:
             ac1_opt_fmt_uint(out, out_sz, c->music_volume, "%");
+            return;
+        case AC1_AUDIO_CUSTOM_MUSIC:
+            ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_MUSIC_SHUFFLE:
+            ac1_opt_copy_str(out, out_sz, c->music_shuffle ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_MUSIC_LOOP:
+            ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
@@ -34881,15 +34895,6 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case AC1_GAME_CUSTOM_MOVIES:
             ac1_opt_copy_str(out, out_sz, c->custom_cutscenes ? "ON" : "OFF");
             return;
-        case AC1_GAME_CUSTOM_MUSIC:
-            ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
-            return;
-        case AC1_GAME_MUSIC_SHUFFLE:
-            ac1_opt_copy_str(out, out_sz, c->music_shuffle ? "ON" : "OFF");
-            return;
-        case AC1_GAME_MUSIC_LOOP:
-            ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
-            return;
         case AC1_GAME_PORTABLE:
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
             return;
@@ -34951,10 +34956,10 @@ static void ac1_opt_page_refresh(int update_desc) {
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     static const int k_scales[6] = { 1, 2, 3, 4, 6, 8 };
     AcConfig *c = Host_Config();
-    if (s_opt_page_kind == AC1_OPT_PAGE_VOLUME) {
+    if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         int nv;
         switch (row) {
-        case 0:
+        case AC1_AUDIO_MASTER:
             nv = c->master_volume + delta * 5;
             if (nv < 0) nv = 0;
             if (nv > 100) nv = 100;
@@ -34963,7 +34968,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             ac1_sync_audio_from_config();
             SsSetMVol(D_80048661 * 2, D_80048661 * 2);
             break;
-        case 1:
+        case AC1_AUDIO_BGM:
             nv = c->music_volume + delta * 5;
             if (nv < 0) nv = 0;
             if (nv > 100) nv = 100;
@@ -34975,6 +34980,15 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
                 int sv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
                 SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
             }
+            break;
+        case AC1_AUDIO_CUSTOM_MUSIC:
+            c->custom_music = !c->custom_music;
+            break;
+        case AC1_AUDIO_MUSIC_SHUFFLE:
+            c->music_shuffle = !c->music_shuffle;
+            break;
+        case AC1_AUDIO_MUSIC_LOOP:
+            c->music_loop = !c->music_loop;
             break;
         default:
             return 0;
@@ -35061,9 +35075,6 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     case AC1_GAME_SKIP_STARTUP: c->skip_startup_all = !c->skip_startup_all; break;
     case AC1_GAME_SKIP_ALL: c->skip_fmvs = !c->skip_fmvs; break;
     case AC1_GAME_CUSTOM_MOVIES: c->custom_cutscenes = !c->custom_cutscenes; break;
-    case AC1_GAME_CUSTOM_MUSIC: c->custom_music = !c->custom_music; break;
-    case AC1_GAME_MUSIC_SHUFFLE: c->music_shuffle = !c->music_shuffle; break;
-    case AC1_GAME_MUSIC_LOOP: c->music_loop = !c->music_loop; break;
     case AC1_GAME_PORTABLE:
         Host_SetPortable(!Host_IsPortable());
         s_opt_dirty = 0;
@@ -35332,7 +35343,7 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x30, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
-        func_8005D80C(2, (u8 *)"VOLUME", 0x10, 8, 4, 4);
+        func_8005D80C(2, (u8 *)"AUDIO", 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)"VS SETTINGS", 0x10, 8, 0x1C, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x34, 4);
         func_8005D80C(2, (u8 *)"GRAPHICS", 0x10, 8, 0x4C, 4);
@@ -35366,7 +35377,7 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
     switch (arg0->unk88) {
     case 0:
-        func_8005CB94((u8 *)"Adjust master and BGM volume.>", 8, 4, 6);
+        func_8005CB94((u8 *)"Volume and music settings.>", 8, 4, 6);
         break;
     case 1:
         func_8005CB94((u8 *)"Change VS stage and time limit.>", 8, 4, 6);
@@ -35378,7 +35389,7 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         func_8005CB94((u8 *)"Display and renderer settings.>", 8, 4, 6);
         break;
     case 4:
-        func_8005CB94((u8 *)"Gameplay, messages, and media.>", 8, 4, 6);
+        func_8005CB94((u8 *)"Gameplay, messages, and FMVs.>", 8, 4, 6);
         break;
     default:
         func_8005CB94((u8 *)">", 8, 4, 6);
@@ -35449,7 +35460,7 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
         switch (m->unkC) {
         case 0:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_VOLUME;
+            s_opt_page_kind = AC1_OPT_PAGE_AUDIO;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 1:
