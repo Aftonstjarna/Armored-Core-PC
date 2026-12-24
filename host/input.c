@@ -399,21 +399,35 @@ static void open_device_by_id(SDL_JoystickID id) {
         g_gamepads[g_gamepad_count].id = id;
         g_gamepad_count++;
         joy = SDL_GetGamepadJoystick(pad);
-        mapping = SDL_GetGamepadMapping(pad);
-        Host_Log("[input] gamepad added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d steam=0x%llX axes=%d btns=%d hats=%d mapping=\"%s\"\n",
-                 (unsigned)id, g_gamepad_count,
-                 SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Unknown",
-                 (unsigned)SDL_GetGamepadVendor(pad),
-                 (unsigned)SDL_GetGamepadProduct(pad),
-                 guid_str,
-                 (int)SDL_GetGamepadType(pad),
-                 (unsigned long long)SDL_GetGamepadSteamHandle(pad),
-                 joy ? SDL_GetNumJoystickAxes(joy) : -1,
-                 joy ? SDL_GetNumJoystickButtons(joy) : -1,
-                 joy ? SDL_GetNumJoystickHats(joy) : -1,
-                 mapping ? mapping : "");
-        if (mapping) {
-            SDL_free(mapping);
+        if (Host_DiagInput()) {
+            mapping = SDL_GetGamepadMapping(pad);
+            Host_Log("[input] gamepad added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d steam=0x%llX axes=%d btns=%d hats=%d mapping=\"%s\"\n",
+                     (unsigned)id, g_gamepad_count,
+                     SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Unknown",
+                     (unsigned)SDL_GetGamepadVendor(pad),
+                     (unsigned)SDL_GetGamepadProduct(pad),
+                     guid_str,
+                     (int)SDL_GetGamepadType(pad),
+                     (unsigned long long)SDL_GetGamepadSteamHandle(pad),
+                     joy ? SDL_GetNumJoystickAxes(joy) : -1,
+                     joy ? SDL_GetNumJoystickButtons(joy) : -1,
+                     joy ? SDL_GetNumJoystickHats(joy) : -1,
+                     mapping ? mapping : "");
+            if (mapping) {
+                SDL_free(mapping);
+            }
+        } else {
+            Host_Log("[input] gamepad added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d steam=0x%llX axes=%d btns=%d hats=%d\n",
+                     (unsigned)id, g_gamepad_count,
+                     SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "Unknown",
+                     (unsigned)SDL_GetGamepadVendor(pad),
+                     (unsigned)SDL_GetGamepadProduct(pad),
+                     guid_str,
+                     (int)SDL_GetGamepadType(pad),
+                     (unsigned long long)SDL_GetGamepadSteamHandle(pad),
+                     joy ? SDL_GetNumJoystickAxes(joy) : -1,
+                     joy ? SDL_GetNumJoystickButtons(joy) : -1,
+                     joy ? SDL_GetNumJoystickHats(joy) : -1);
         }
     } else {
         SDL_Joystick *joy;
@@ -748,7 +762,7 @@ void Host_InputPoll(int no_window) {
         g_pad_lstick[p] = stick_mask_from_axes(sx[p][0], sy[p][0], 0);
         g_pad_rstick[p] = stick_mask_from_axes(sx[p][1], sy[p][1], 1);
     }
-    if (!no_window && g_log_state_changes < 120 &&
+    if (!no_window && Host_DiagInput() && g_log_state_changes < 120 &&
         (raw[0] != g_prev_log_raw ||
          g_pad_lstick[0] != g_prev_log_ls_mask ||
          g_pad_rstick[0] != g_prev_log_rs_mask ||

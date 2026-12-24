@@ -59,6 +59,9 @@ enum {
     CFG_KEY_CHEAT_WEAK,
     CFG_KEY_LAN_PORT,
     CFG_KEY_LAN_HOST_IP,
+    CFG_KEY_DIAG_LOG,
+    CFG_KEY_DIAG_INPUT,
+    CFG_KEY_DIAG_COLLISION,
     CFG_KEY_COUNT
 };
 
@@ -120,6 +123,10 @@ void Host_ConfigDefaults(AcConfig *c) {
 
     c->lan_port = HOST_SIO_DEFAULT_PORT;
     snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "127.0.0.1");
+
+    c->diag_log = 0;
+    c->diag_input = 0;
+    c->diag_collision = 0;
 }
 
 AcConfig *Host_Config(void) {
@@ -304,6 +311,15 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "lan_host_ip") == 0) {
             snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", val[0] ? val : "127.0.0.1");
             seen |= 1ULL << CFG_KEY_LAN_HOST_IP;
+        } else if (strcmp(key, "diag_log") == 0) {
+            c->diag_log = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_DIAG_LOG;
+        } else if (strcmp(key, "diag_input") == 0) {
+            c->diag_input = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_DIAG_INPUT;
+        } else if (strcmp(key, "diag_collision") == 0) {
+            c->diag_collision = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_DIAG_COLLISION;
         }
     }
     fclose(fp);
@@ -416,6 +432,14 @@ int Host_ConfigSave(void) {
     fprintf(fp, "# Default host IP address for joining LAN VS\n");
     fprintf(fp, "lan_host_ip=%s\n", c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1");
 
+    fprintf(fp, "\n[Diagnostics]\n");
+    fprintf(fp, "# Write diagnostic log file ac1.log next to the binary or data dir (0/1)\n");
+    fprintf(fp, "diag_log=%d\n", c->diag_log ? 1 : 0);
+    fprintf(fp, "# Log controller mappings, keymaps, and pad state transitions (0/1)\n");
+    fprintf(fp, "diag_input=%d\n", c->diag_input ? 1 : 0);
+    fprintf(fp, "# Log mission collision grid, spawns, and collision sweeps (0/1)\n");
+    fprintf(fp, "diag_collision=%d\n", c->diag_collision ? 1 : 0);
+
     fclose(fp);
     g_needs_write = 0;
     return 0;
@@ -437,4 +461,5 @@ void Host_ConfigApply(void) {
     Host_MusicSetDir(c->music_dir);
     Host_MusicRefresh();
     Host_ApplyWindowConfig();
+    Host_LogSyncConfig();
 }

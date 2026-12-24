@@ -63,6 +63,11 @@ typedef struct {
     /* Link VS defaults */
     int lan_port;
     char lan_host_ip[64];
+
+    /* Diagnostics */
+    int diag_log;       /* 0/1: write ac1.log file (default 0) */
+    int diag_input;     /* 0/1: log controller/keymap/pad state diagnostics (default 0) */
+    int diag_collision; /* 0/1: log mission collision grid, spawns, and sweeps (default 0) */
 } AcConfig;
 
 AcConfig *Host_Config(void);

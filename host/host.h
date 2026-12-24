@@ -62,6 +62,9 @@ int Host_CardStore(int port, const unsigned char *buf, int size);
 
 void Host_Log(const char *fmt, ...);
 const char *Host_LogPath(void);
+void Host_LogSyncConfig(void);
+int Host_DiagInput(void);
+int Host_DiagCollision(void);
 void Host_Quit(const char *why);
 
 #endif /* HOST_HOST_H */

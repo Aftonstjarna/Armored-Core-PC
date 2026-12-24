@@ -73,6 +73,12 @@ static char g_exe_dir[1024];
 static int g_exe_dir_ready;
 static FILE *g_log_fp;
 static char g_log_path[1200];
+static char g_log_cli_path[1200];
+static char g_startup_disc_source[1200];
+static int g_startup_direct_disc;
+static int g_startup_nfiles;
+static int g_startup_ready;
+static int g_startup_logged;
 static unsigned long long g_max_vblanks;
 static unsigned long long g_vblank_count;
 static Uint64 g_clock_t0;
@@ -461,6 +467,14 @@ const char *Host_LogPath(void) {
     return g_log_path;
 }
 
+int Host_DiagInput(void) {
+    return Host_Config()->diag_input != 0;
+}
+
+int Host_DiagCollision(void) {
+    return Host_Config()->diag_collision != 0;
+}
+
 static void host_log_env_if_set(const char *name) {
     const char *val = getenv(name);
     if (val) {
@@ -491,9 +505,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d\n",
+    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
-             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve);
+             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve,
+             c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
     host_log_env_if_set("SteamEnv");
@@ -506,6 +521,25 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     host_log_env_if_set("SDL_JOYSTICK_RAWINPUT");
     host_log_env_if_set("SDL_JOYSTICK_GAMEINPUT");
     host_log_env_if_set("SDL_XINPUT_ENABLED");
+}
+
+void Host_LogSyncConfig(void) {
+    const AcConfig *c = Host_Config();
+    int want = (g_log_cli_path[0] != '\0') ||
+               (!g_no_window && (c->diag_log || c->diag_input || c->diag_collision));
+    if (want && !g_log_fp) {
+        host_log_open(g_log_cli_path[0] ? g_log_cli_path : NULL, g_no_window);
+        if (g_log_fp && g_startup_ready && !g_startup_logged) {
+            host_log_startup_info(g_startup_disc_source[0] ? g_startup_disc_source : NULL,
+                                  g_startup_direct_disc, g_startup_nfiles);
+            g_startup_logged = 1;
+            Host_InputResetLogBudget();
+        }
+    } else if (!want && g_log_fp) {
+        host_log_close();
+        g_log_path[0] = '\0';
+        g_startup_logged = 0;
+    }
 }
 
 void Host_Quit(const char *why) {
@@ -1160,6 +1194,7 @@ int main(int argc, char **argv) {
             has_save_dir = 1;
         } else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
             log_path_cli = argv[++i];
+            snprintf(g_log_cli_path, sizeof(g_log_cli_path), "%s", log_path_cli);
         } else if (strcmp(argv[i], "--portable") == 0) {
             force_portable = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
@@ -1193,7 +1228,6 @@ int main(int argc, char **argv) {
         Host_ConfigSave();
     }
     cfg = Host_Config();
-    host_log_open(log_path_cli, g_no_window);
 
 #ifdef AC_HAVE_INSTALLER
     {
@@ -1228,6 +1262,16 @@ int main(int argc, char **argv) {
             Host_CardSetDir(argv[++i]);
         } else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
             ++i; /* handled in first pass */
+        } else if (strcmp(argv[i], "--diag") == 0) {
+            cfg->diag_log = 1;
+            cfg->diag_input = 1;
+            cfg->diag_collision = 1;
+        } else if (strcmp(argv[i], "--diag-log") == 0) {
+            cfg->diag_log = 1;
+        } else if (strcmp(argv[i], "--diag-input") == 0) {
+            cfg->diag_input = 1;
+        } else if (strcmp(argv[i], "--diag-collision") == 0) {
+            cfg->diag_collision = 1;
         } else if (strcmp(argv[i], "--portable") == 0) {
             /* handled in first pass */
         } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
@@ -1375,11 +1419,13 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
     }
+
+    Host_LogSyncConfig();
 
     snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
     if (!assets_explicit) {
@@ -1571,7 +1617,14 @@ int main(int argc, char **argv) {
         }
         Host_InputInit(split_pads);
     }
-    host_log_startup_info(disc_source, direct_disc_mode, nfiles);
+    snprintf(g_startup_disc_source, sizeof(g_startup_disc_source), "%s", disc_source ? disc_source : "");
+    g_startup_direct_disc = direct_disc_mode;
+    g_startup_nfiles = nfiles;
+    g_startup_ready = 1;
+    if (g_log_fp) {
+        host_log_startup_info(disc_source, direct_disc_mode, nfiles);
+        g_startup_logged = 1;
+    }
 
     PsxHd_SetThreads(0);
     Host_ConfigApply();

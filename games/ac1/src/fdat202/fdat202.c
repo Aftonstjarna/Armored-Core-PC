@@ -1709,49 +1709,53 @@ void func_8004F508(void) {
     func_800731E8((u16 *)(p + 1));
 #ifdef AC_NATIVE
     {
-        s32 grid_nz[3] = { 0, 0, 0 };
-        s32 ax, wi, logged = 0;
         s_coll_log_count = 0;
         memset(s_actor_spawn_y, 0, sizeof(s_actor_spawn_y));
         memset(s_actor_spawn_seen, 0, sizeof(s_actor_spawn_seen));
         s_pad_log_count = 0;
         s_prev_pad_raw = 0;
         s_prev_pad_tr = 0;
-        for (ax = 0; ax < 3; ax++) {
-            const u32 *row = (const u32 *)D_801EA790[ax];
-            for (wi = 0; wi < 0x400; wi++) {
-                if (row[wi] != 0) {
-                    grid_nz[ax]++;
+        if (Host_DiagCollision()) {
+            s32 grid_nz[3] = { 0, 0, 0 };
+            s32 ax, wi, logged = 0;
+            for (ax = 0; ax < 3; ax++) {
+                const u32 *row = (const u32 *)D_801EA790[ax];
+                for (wi = 0; wi < 0x400; wi++) {
+                    if (row[wi] != 0) {
+                        grid_nz[ax]++;
+                    }
+                }
+            }
+            Host_Log("[coll] mission=0x%02X diff=%d areas=%d mask_words=%d wshift=%d map_objs=%d grid_nz=(%d,%d,%d) ram=%p scratch=%p D_80091228=%p D_801D0B68=%p\n",
+                     (unsigned)D_8019F518, (int)D_8004121C, (int)D_801E8B6C, (int)D_801E8B70,
+                     (int)D_801A5DC8, (int)(s16)D_8019F508,
+                     grid_nz[0], grid_nz[1], grid_nz[2],
+                     (void *)Ps1_Ram, (void *)Ac1_Scratchpad,
+                     (void *)D_80091228, (void *)D_801D0B68);
+            for (wi = 0; wi < (s32)D_801E8B6C && logged < 4; wi++) {
+                const Area *ar = &((const Area *)D_801D0B68)[wi];
+                if (ar->unk6 != -1 && ar->tmd != -1) {
+                    const CollMesh *cm = &((const CollMesh *)D_80091228)[ar->tmd];
+                    u32 npolys = cm->polys ? *(const u16 *)cm->polys : 0u;
+                    Host_Log("[coll] area[%d] tmd=%d flags=0x%X org=(%d,%d,%d) rot=%d box=(%d,%d,%d)..(%d,%d,%d) verts=%p polys=%p npolys=%u\n",
+                             wi, (int)ar->tmd, (unsigned)ar->flags,
+                             (int)ar->unk10, (int)ar->unk12, (int)ar->unk14, (int)ar->unk16,
+                             (int)ar->unk18, (int)ar->unk1A, (int)ar->unk1C,
+                             (int)ar->unk20, (int)ar->unk22, (int)ar->unk24,
+                             (void *)cm->verts, (void *)cm->polys, (unsigned)npolys);
+                    logged++;
                 }
             }
         }
-        Host_Log("[coll] mission=0x%02X diff=%d areas=%d mask_words=%d wshift=%d map_objs=%d grid_nz=(%d,%d,%d) ram=%p scratch=%p D_80091228=%p D_801D0B68=%p\n",
-                 (unsigned)D_8019F518, (int)D_8004121C, (int)D_801E8B6C, (int)D_801E8B70,
-                 (int)D_801A5DC8, (int)(s16)D_8019F508,
-                 grid_nz[0], grid_nz[1], grid_nz[2],
-                 (void *)Ps1_Ram, (void *)Ac1_Scratchpad,
-                 (void *)D_80091228, (void *)D_801D0B68);
-        Host_Log("[ac1] gPlayer keymap=290:%04X,292:%04X,294:%04X,296:%04X,298:%04X,29A:%04X,29C:%04X,29E:%04X,2A0:%04X,2A2:%04X,2A4:%04X,2A6:%04X lock=0x%X\n",
-                 (unsigned)gPlayer.unk290, (unsigned)gPlayer.unk292,
-                 (unsigned)gPlayer.unk294, (unsigned)gPlayer.unk296,
-                 (unsigned)gPlayer.unk298, (unsigned)gPlayer.unk29A,
-                 (unsigned)gPlayer.unk29C, (unsigned)gPlayer.unk29E,
-                 (unsigned)gPlayer.unk2A0, (unsigned)gPlayer.unk2A2,
-                 (unsigned)gPlayer.unk2A4, (unsigned)gPlayer.unk2A6,
-                 (unsigned)D_8019F524);
-        for (wi = 0; wi < (s32)D_801E8B6C && logged < 4; wi++) {
-            const Area *ar = &((const Area *)D_801D0B68)[wi];
-            if (ar->unk6 != -1 && ar->tmd != -1) {
-                const CollMesh *cm = &((const CollMesh *)D_80091228)[ar->tmd];
-                u32 npolys = cm->polys ? *(const u16 *)cm->polys : 0u;
-                Host_Log("[coll] area[%d] tmd=%d flags=0x%X org=(%d,%d,%d) rot=%d box=(%d,%d,%d)..(%d,%d,%d) verts=%p polys=%p npolys=%u\n",
-                         wi, (int)ar->tmd, (unsigned)ar->flags,
-                         (int)ar->unk10, (int)ar->unk12, (int)ar->unk14, (int)ar->unk16,
-                         (int)ar->unk18, (int)ar->unk1A, (int)ar->unk1C,
-                         (int)ar->unk20, (int)ar->unk22, (int)ar->unk24,
-                         (void *)cm->verts, (void *)cm->polys, (unsigned)npolys);
-                logged++;
-            }
+        if (Host_DiagInput()) {
+            Host_Log("[ac1] gPlayer keymap=290:%04X,292:%04X,294:%04X,296:%04X,298:%04X,29A:%04X,29C:%04X,29E:%04X,2A0:%04X,2A2:%04X,2A4:%04X,2A6:%04X lock=0x%X\n",
+                     (unsigned)gPlayer.unk290, (unsigned)gPlayer.unk292,
+                     (unsigned)gPlayer.unk294, (unsigned)gPlayer.unk296,
+                     (unsigned)gPlayer.unk298, (unsigned)gPlayer.unk29A,
+                     (unsigned)gPlayer.unk29C, (unsigned)gPlayer.unk29E,
+                     (unsigned)gPlayer.unk2A0, (unsigned)gPlayer.unk2A2,
+                     (unsigned)gPlayer.unk2A4, (unsigned)gPlayer.unk2A6,
+                     (unsigned)D_8019F524);
         }
     }
 #endif
@@ -16602,7 +16606,7 @@ Target *func_80074800(Actor *a, SVECTOR *pos, SVECTOR *dir, s32 arg3) {
         t = func_80070F30((uptr)box, 0, NULL, arg3, a->side);
     }
 #ifdef AC_NATIVE
-    if (s_coll_log_count < 40) {
+    if (Host_DiagCollision() && s_coll_log_count < 40) {
         s32 slot = (s32)(a - (Actor *)D_801A26B8);
         int miss_down = (dir != NULL && in_dir.vy > 0 && t == NULL);
         int fell_far = (slot >= 0 && slot < 16 && s_actor_spawn_seen[slot] &&
@@ -18315,7 +18319,7 @@ void func_80078B14(Obj80078CFC *arg0, u8 *arg1) {
     a->unk58 = NULL;
     a->unk5C = NULL;
 #ifdef AC_NATIVE
-    {
+    if (Host_DiagCollision()) {
         s32 slot = (s32)(a - (Actor *)D_801A26B8);
         if (slot >= 0 && slot < 16) {
             s_actor_spawn_y[slot] = a->unk8.vy;
@@ -18588,7 +18592,7 @@ void func_80079524(void) {
         gPlayer.unk8 = 0;
     }
 #ifdef AC_NATIVE
-    if (s_pad_log_count < 40 &&
+    if (Host_DiagInput() && s_pad_log_count < 40 &&
         ((u16)gPlayer.unk0 != s_prev_pad_raw || (u16)gPlayer.unk8 != s_prev_pad_tr)) {
         const Actor *pa = (const Actor *)D_801A26B8;
         s_prev_pad_raw = (u16)gPlayer.unk0;

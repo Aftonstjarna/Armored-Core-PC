@@ -34582,7 +34582,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 5
 #define AC1_OPT_VS_COUNT 2
 #define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 11
+#define AC1_OPT_GAME_COUNT 12
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -34604,6 +34604,7 @@ enum {
     AC1_GAME_PORTABLE = 8,
     AC1_GAME_AUTOSAVE = 9,
     AC1_GAME_HPLUS = 10,
+    AC1_GAME_DIAG_LOG = 11,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -34715,6 +34716,7 @@ static const char *ac1_opt_row_label(int row) {
         "PORTABLE MODE",
         "AUTOSAVE",
         "HUMAN PLUS FX",
+        "DIAGNOSTIC LOG",
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
@@ -34766,6 +34768,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Store data next to binary.>",
         "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
+        "Write ac1.log diagnostics.>",
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
@@ -34900,6 +34903,17 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
+            }
+            return;
+        case AC1_GAME_DIAG_LOG:
+            if (!c->diag_log && !c->diag_input && !c->diag_collision) {
+                ac1_opt_copy_str(out, out_sz, "OFF");
+            } else if (c->diag_log && !c->diag_input && !c->diag_collision) {
+                ac1_opt_copy_str(out, out_sz, "BASIC");
+            } else if (c->diag_log && c->diag_input && c->diag_collision) {
+                ac1_opt_copy_str(out, out_sz, "FULL");
+            } else {
+                ac1_opt_copy_str(out, out_sz, "CUSTOM");
             }
             return;
         }
@@ -35076,6 +35090,27 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
+    case AC1_GAME_DIAG_LOG: {
+        int cur;
+        if (!c->diag_log && !c->diag_input && !c->diag_collision) {
+            cur = 0;
+        } else if (c->diag_log && !c->diag_input && !c->diag_collision) {
+            cur = 1;
+        } else if (c->diag_log && c->diag_input && c->diag_collision) {
+            cur = 2;
+        } else {
+            cur = (delta >= 0) ? 2 : 1;
+            c->diag_log = (cur >= 1) ? 1 : 0;
+            c->diag_input = (cur == 2) ? 1 : 0;
+            c->diag_collision = (cur == 2) ? 1 : 0;
+            break;
+        }
+        cur = (cur + delta + 3) % 3;
+        c->diag_log = (cur >= 1) ? 1 : 0;
+        c->diag_input = (cur == 2) ? 1 : 0;
+        c->diag_collision = (cur == 2) ? 1 : 0;
+        break;
+    }
     default:
         return 0;
     }

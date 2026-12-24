@@ -403,7 +403,7 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
     s_keymap_has_ls[player] = has_ls;
     s_keymap_has_rs[player] = has_rs;
     s_keymap_init[player] = 1;
-    if (player == 0 && (!s_keymap_logged || memcmp(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap)) != 0)) {
+    if (player == 0 && Host_DiagInput() && (!s_keymap_logged || memcmp(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap)) != 0)) {
         memcpy(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap));
         s_keymap_logged = 1;
         Host_Log("[ac1] keymap p0 has_ls=%u has_rs=%u src=%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X carrier=%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
