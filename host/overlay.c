@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host/config.h"
 #include "host/host.h"
 #include "host/overlay.h"
+#include "host/rollback.h"
 
 #define OVL_TOAST_VBLANKS 240
 
@@ -130,7 +132,17 @@ int Host_OverlayIsOpen(void) {
 }
 
 int Host_OverlayIsVisible(void) {
-    return g_exit_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]));
+    HostNetTelemetry nt;
+    if (g_exit_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]))) {
+        return 1;
+    }
+    if (Host_Config()->lan_netgraph != AC_NETGRAPH_OFF) {
+        Host_NetGetTelemetry(&nt);
+        if (nt.in_match) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void Host_OverlayToast(const char *title, const char *desc) {
@@ -363,6 +375,121 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
         fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, accent_dark, 256, argb);
         draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, ink, 22, argb);
         draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toast_desc, ink, 22, argb);
+    }
+
+    if (Host_Config()->lan_netgraph != AC_NETGRAPH_OFF) {
+        HostNetTelemetry nt;
+        Host_NetGetTelemetry(&nt);
+        if (nt.in_match) {
+            static const char *const k_mode_lbl[5] = {
+                "NONE", "ORIGINAL", "ORIG-FB", "ROLLBACK", "RB-FAST"
+            };
+            const uint32_t col_clean = 0x4CD964u;
+            const uint32_t col_warn = 0xF5A623u;
+            const uint32_t col_bad = 0xFF453Au;
+            int mode_idx = (nt.mode >= 0 && nt.mode <= 4) ? (int)nt.mode : 0;
+            int is_udp = (nt.mode == HOST_NET_ROLLBACK || nt.mode == HOST_NET_RB_FAST);
+            int show_graph = (Host_Config()->lan_netgraph == AC_NETGRAPH_GRAPH);
+            char line[64];
+            char rtt_buf[8];
+            char jit_buf[8];
+            char tail[16];
+            int line_len, pw, ph, px0, py0;
+            uint32_t head_col = ink;
+
+            if (nt.rtt_ms >= 0) {
+                snprintf(rtt_buf, sizeof(rtt_buf), "%3d", nt.rtt_ms);
+                snprintf(jit_buf, sizeof(jit_buf), "%-2d", nt.jitter_ms);
+            } else {
+                snprintf(rtt_buf, sizeof(rtt_buf), " --");
+                snprintf(jit_buf, sizeof(jit_buf), "--");
+            }
+            if (is_udp) {
+                if (nt.desyncs > 0) {
+                    snprintf(tail, sizeof(tail), "DESYNC!");
+                    head_col = col_bad;
+                } else {
+                    snprintf(tail, sizeof(tail), "D:%d%c", nt.input_delay, nt.delay_auto ? 'A' : 'F');
+                    if (nt.loss_pct >= 5 || nt.stalls > 0) {
+                        head_col = col_warn;
+                    }
+                }
+                snprintf(line, sizeof(line), "%-8s %sms J:%s L:%2d%% RB:%dF %s",
+                         k_mode_lbl[mode_idx], rtt_buf, jit_buf, nt.loss_pct, nt.last_rb_depth, tail);
+            } else {
+                snprintf(tail, sizeof(tail), "%s",
+                         (nt.mode == HOST_NET_ORIGINAL_FALLBACK) ? "FALLBACK" : "LOCKSTEP");
+                snprintf(line, sizeof(line), "%-8s %sms J:%s L:--  %s",
+                         k_mode_lbl[mode_idx], rtt_buf, jit_buf, tail);
+                if (nt.mode == HOST_NET_ORIGINAL_FALLBACK) {
+                    head_col = col_warn;
+                }
+            }
+
+            line_len = (int)strlen(line);
+            if (line_len > 38) {
+                line_len = 38;
+                line[line_len] = '\0';
+            }
+            pw = (line_len * 8 + 8) * s;
+            if (show_graph && pw < 268 * s) {
+                pw = 268 * s;
+            }
+            if (pw > w - 8 * s) {
+                pw = w - 8 * s;
+            }
+            ph = (show_graph ? 36 : 14) * s;
+            px0 = (w - pw) / 2;
+            py0 = h - ph - 4 * s;
+            if (py0 < 0) py0 = 0;
+
+            fill_rect(px, w, h, px0, py0, pw, ph, ground, 185, argb);
+            stroke_rect(px, w, h, px0, py0, pw, ph, s, metal_mid, argb);
+            draw_text(px, w, h, px0 + 4 * s, py0 + 3 * s, s, line, head_col, 38, argb);
+
+            if (show_graph) {
+                int gx = px0 + 4 * s;
+                int gy = py0 + 13 * s;
+                int gh = 20 * s;
+                int gw = HOST_NETGRAPH_SAMPLES * 2 * s;
+                int i;
+                char summary[32];
+
+                fill_rect(px, w, h, gx, gy, gw, gh, ground, 160, argb);
+                /* 50ms and 100ms horizontal reference lines (0..200ms vertical scale). */
+                fill_rect(px, w, h, gx, gy + gh - (gh * 50) / 200, gw, s, metal_hi, 70, argb);
+                fill_rect(px, w, h, gx, gy + gh - (gh * 100) / 200, gw, s, metal_hi, 70, argb);
+
+                for (i = 0; i < nt.sample_count; i++) {
+                    const HostNetSample *smp = &nt.samples[i];
+                    int slot = HOST_NETGRAPH_SAMPLES - nt.sample_count + i;
+                    int bx = gx + slot * 2 * s;
+                    int rtt = (int)smp->rtt_ms;
+                    int bh;
+                    uint32_t bcol = col_clean;
+
+                    if (smp->flags & (HOST_NET_FLAG_STALL | HOST_NET_FLAG_DESYNC)) {
+                        bcol = col_bad;
+                    } else if (smp->rb_depth > 0 || (smp->flags & HOST_NET_FLAG_LOSS)) {
+                        bcol = col_warn;
+                    }
+                    if (rtt > 200) rtt = 200;
+                    bh = (rtt * gh) / 200;
+                    if (bh < s) bh = s;
+                    fill_rect(px, w, h, bx, gy + gh - bh, 2 * s - (s > 1 ? 1 : 0), bh, bcol, 230, argb);
+                }
+
+                if (is_udp) {
+                    snprintf(summary, sizeof(summary), "RB:%u M:%dF S:%u",
+                             nt.rollbacks, nt.max_rb_depth, nt.stalls);
+                } else {
+                    snprintf(summary, sizeof(summary), "TCP LOCKSTEP");
+                }
+                if (gx + gw + 6 * s + (int)strlen(summary) * 8 * s <= px0 + pw - 2 * s) {
+                    draw_text(px, w, h, gx + gw + 6 * s, gy + 6 * s, s, summary, ink_muted, 16, argb);
+                }
+            }
+        }
     }
 }
 

@@ -126,6 +126,8 @@ jobs:
           ./build/linux64/pacer_test
           ./build/linux64/save_test
           ./build/linux64/audio_vol_test
+          ./build/linux64/rollback_test
+          ./build/linux64/input_test
           ./build/linux64/emblem_convert_test
           ./build/linux64/emblem_disc_test
           ./build/linux64/emblem_history_test
@@ -250,6 +252,8 @@ jobs:
           ./build/win64/pacer_test.exe
           ./build/win64/save_test.exe
           ./build/win64/audio_vol_test.exe
+          ./build/win64/rollback_test.exe
+          ./build/win64/input_test.exe
           ./build/win64/emblem_convert_test.exe
           ./build/win64/emblem_disc_test.exe
           ./build/win64/emblem_history_test.exe

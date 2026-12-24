@@ -32,6 +32,18 @@ void AcPacer_Invalidate(AcPacer *p) {
     }
 }
 
+void AcPacer_SetNudgeNs(AcPacer *p, int64_t nudge_ns) {
+    if (!p) {
+        return;
+    }
+    if (nudge_ns < 0) {
+        nudge_ns = 0;
+    } else if (nudge_ns > 6000000) {
+        nudge_ns = 6000000;
+    }
+    p->nudge_ns = nudge_ns;
+}
+
 int AcPacer_CombatTickWaitBegin(AcPacer *p, uint64_t now_ns, int fast_mode, uint64_t *out_sleep_ns) {
     if (out_sleep_ns) {
         *out_sleep_ns = 0;
@@ -51,13 +63,15 @@ int AcPacer_CombatTickWaitBegin(AcPacer *p, uint64_t now_ns, int fast_mode, uint
         return vbs;
     }
     if (!p->clock_valid || now_ns > p->tick_end_ns + 2ULL * AC_COMBAT_TICK_NS) {
+        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)(p->nudge_ns > 0 ? p->nudge_ns : 0);
         p->tick_t0_ns = now_ns;
-        p->tick_end_ns = now_ns + AC_COMBAT_TICK_NS;
+        p->tick_end_ns = now_ns + period;
         p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
         p->clock_valid = 1;
     } else {
+        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)(p->nudge_ns > 0 ? p->nudge_ns : 0);
         p->tick_t0_ns = p->tick_end_ns;
-        p->tick_end_ns = p->tick_t0_ns + AC_COMBAT_TICK_NS;
+        p->tick_end_ns = p->tick_t0_ns + period;
     }
     if (out_sleep_ns && p->tick_end_ns > now_ns) {
         *out_sleep_ns = p->tick_end_ns - now_ns;
@@ -112,16 +126,18 @@ void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on
     p->disp_period_ns = disp_period_ns;
 
     if (!p->clock_valid || (!p->fast_mode && now_ns > p->tick_end_ns + 2ULL * AC_COMBAT_TICK_NS)) {
+        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)((!p->fast_mode && p->nudge_ns > 0) ? p->nudge_ns : 0);
         p->tick_t0_ns = now_ns;
-        p->tick_end_ns = now_ns + AC_COMBAT_TICK_NS;
+        p->tick_end_ns = now_ns + period;
         p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
         p->last_present_ns = now_ns;
         p->est_period_ns = disp_period_ns;
         p->slot_ns = (step_ns > 0) ? (now_ns + step_ns) : now_ns;
         p->clock_valid = 1;
     } else {
+        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)((!p->fast_mode && p->nudge_ns > 0) ? p->nudge_ns : 0);
         p->tick_t0_ns = p->tick_end_ns;
-        p->tick_end_ns = p->tick_t0_ns + AC_COMBAT_TICK_NS;
+        p->tick_end_ns = p->tick_t0_ns + period;
         if (mode_changed) {
             p->slot_ns = (step_ns > 0)
                 ? ((p->fast_mode ? p->tick_t0_ns : now_ns) + step_ns)

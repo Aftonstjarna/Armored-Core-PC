@@ -8,8 +8,12 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/interp.h"
+#include "host/rollback.h"
+#include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+u32 psyq_rand_get_seed(void);
+void psyq_rand_set_seed(u32 seed);
 static inline s32 fdat203_wide_margin(void) {
     return PsxHd_Margin(320);
 }
@@ -18,9 +22,19 @@ static int g_fdat203_flush_sfx = 1;
 static int g_fdat203_end_tick = 1;
 static int g_fdat203_vsync_mode = 0;
 static int g_fdat203_compass_preupdated;
+static int g_fdat203_rb_active;
+static int g_fdat203_resim;
+static AcRbInput g_fdat203_rb_local_in;
+static AcRbInput g_fdat203_rb_remote_in;
+static s32 g_fdat203_walk_speed_q8[2];
+static u8 g_fdat203_walk_analog[2];
+static void fdat203_reset_interp(void);
+static void fdat203_resim_render_bookkeeping(CamPose *cam, int commit_interp);
 extern u8 Ac1_Scratchpad[];
 void Ac1_RelocateLinkStage(u8 stage_id);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
+s32 Ac1_ActionAxis(int player, int pos_slot, int neg_slot, u16 active_btns);
+s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int *out_analog);
 void func_80062020(CamPose *cam);
 void func_8004C938(void);
 void func_8004D184(SVECTOR *cam);
@@ -162,6 +176,388 @@ void func_8004BF6C(s32 arg0) {
 #define P1 ((Obj800781F0 *)D_80039D30)
 #define P2 ((Obj800781F0 *)D_80039D34)
 
+#ifdef AC_NATIVE
+typedef struct {
+    u8 ps1_ram[PS1_RAM_SIZE];
+    u32 rand_seed;
+    s32 loop_t;
+    s32 loop_ret;
+    SVECTOR loop_cam[2];
+    s32 walk_speed_q8[2];
+    u8 walk_analog[2];
+    u8 scratchpad[0x400];
+} Fdat203Snapshot;
+
+static void fdat203_save_snapshot(void *dst, s32 loop_t, s32 loop_ret, const SVECTOR cam[2]) {
+    Fdat203Snapshot *s = (Fdat203Snapshot *)dst;
+    if (!s) {
+        return;
+    }
+    memcpy(s->ps1_ram, Ps1_Ram, PS1_RAM_SIZE);
+    s->rand_seed = psyq_rand_get_seed();
+    s->loop_t = loop_t;
+    s->loop_ret = loop_ret;
+    s->loop_cam[0] = cam[0];
+    s->loop_cam[1] = cam[1];
+    s->walk_speed_q8[0] = g_fdat203_walk_speed_q8[0];
+    s->walk_speed_q8[1] = g_fdat203_walk_speed_q8[1];
+    s->walk_analog[0] = g_fdat203_walk_analog[0];
+    s->walk_analog[1] = g_fdat203_walk_analog[1];
+    memcpy(s->scratchpad, Ac1_Scratchpad, sizeof(s->scratchpad));
+}
+
+static void fdat203_restore_snapshot(const void *src, s32 *loop_t, s32 *loop_ret, SVECTOR cam[2]) {
+    const Fdat203Snapshot *s = (const Fdat203Snapshot *)src;
+    u8 keep_vblank[4];
+    u8 keep_pad[16];
+    u8 keep_audio_ctrl[0x30];
+    u8 keep_snd_slots[23 * sizeof(SndSlot)];
+    u8 keep_rcnt[4];
+    if (!s) {
+        return;
+    }
+    memcpy(keep_vblank, PS1_RAM(0x49F94u), sizeof(keep_vblank));
+    memcpy(keep_pad, PS1_RAM(0x4A268u), sizeof(keep_pad));
+    memcpy(keep_audio_ctrl, PS1_RAM(0x41BA0u), sizeof(keep_audio_ctrl));
+    memcpy(keep_snd_slots, D_80041DE0, sizeof(keep_snd_slots));
+    memcpy(keep_rcnt, &D_801A3D98, sizeof(keep_rcnt));
+
+    memcpy(Ps1_Ram, s->ps1_ram, PS1_RAM_SIZE);
+
+    memcpy(PS1_RAM(0x49F94u), keep_vblank, sizeof(keep_vblank));
+    memcpy(PS1_RAM(0x4A268u), keep_pad, sizeof(keep_pad));
+    memcpy(PS1_RAM(0x41BA0u), keep_audio_ctrl, sizeof(keep_audio_ctrl));
+    memcpy(D_80041DE0, keep_snd_slots, sizeof(keep_snd_slots));
+    memcpy(&D_801A3D98, keep_rcnt, sizeof(keep_rcnt));
+
+    psyq_rand_set_seed(s->rand_seed);
+    *loop_t = s->loop_t;
+    *loop_ret = s->loop_ret;
+    cam[0] = s->loop_cam[0];
+    cam[1] = s->loop_cam[1];
+    g_fdat203_walk_speed_q8[0] = s->walk_speed_q8[0];
+    g_fdat203_walk_speed_q8[1] = s->walk_speed_q8[1];
+    g_fdat203_walk_analog[0] = s->walk_analog[0];
+    g_fdat203_walk_analog[1] = s->walk_analog[1];
+    memcpy(Ac1_Scratchpad, s->scratchpad, sizeof(s->scratchpad));
+}
+
+static u32 fnv1a_mix(u32 h, const void *data, size_t len) {
+    const u8 *p = (const u8 *)data;
+    size_t i;
+    for (i = 0; i < len; i++) {
+        h ^= (u32)p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static u32 fdat203_compute_sync_hash(s32 loop_t) {
+    u32 h = 2166136261u;
+    u32 seed = psyq_rand_get_seed();
+    int i;
+
+    h = fnv1a_mix(h, &seed, sizeof(seed));
+    h = fnv1a_mix(h, &D_8008A21C, sizeof(D_8008A21C));
+    h = fnv1a_mix(h, &gMission.time, sizeof(gMission.time));
+    h = fnv1a_mix(h, &gMission.hold, sizeof(gMission.hold));
+    h = fnv1a_mix(h, &gMission.fade, sizeof(gMission.fade));
+    h = fnv1a_mix(h, &gMission.flags, sizeof(gMission.flags));
+    h = fnv1a_mix(h, &D_8019B48C, sizeof(D_8019B48C));
+    h = fnv1a_mix(h, &D_8019B490, sizeof(D_8019B490));
+    h = fnv1a_mix(h, &D_8019B492, sizeof(D_8019B492));
+    h = fnv1a_mix(h, &D_8019D83C, sizeof(D_8019D83C));
+    h = fnv1a_mix(h, &loop_t, sizeof(loop_t));
+    for (i = 0; i < 2; i++) {
+        s32 pad0 = PL_PAD(i);
+        s32 pad2 = ((s32 *)&D_80040FA0[i])[2];
+        u16 fl = PL_FLAGS(i);
+        u8 rds = P_ROUNDS(&D_80040FA0[i]);
+        Actor *ac = P_AC(&D_80040FA0[i]);
+        h = fnv1a_mix(h, &pad0, sizeof(pad0));
+        h = fnv1a_mix(h, &pad2, sizeof(pad2));
+        h = fnv1a_mix(h, &fl, sizeof(fl));
+        h = fnv1a_mix(h, &rds, sizeof(rds));
+        if (ac != NULL) {
+            h = fnv1a_mix(h, &ac->unk8, sizeof(ac->unk8));
+            h = fnv1a_mix(h, &ac->unk10, sizeof(ac->unk10));
+            h = fnv1a_mix(h, &ac->hp, sizeof(ac->hp));
+            h = fnv1a_mix(h, &ac->unk40, sizeof(ac->unk40));
+        }
+        if (D_8019B490 == 0 && gMission.fade == 0) {
+            s16 pitch = ((Obj800781F0 *)&D_80040FA0[i])->unk220;
+            h = fnv1a_mix(h, &pitch, sizeof(pitch));
+        }
+    }
+    return h;
+}
+
+static AcRbInput fdat203_capture_local_input(u16 pad) {
+    AcRbInput in;
+    s32 fwd = 0, left = 0, mag;
+    int is_analog = 0;
+
+    memset(&in, 0, sizeof(in));
+    in.buttons = pad;
+    mag = Ac1_MoveVector(0, pad, &fwd, &left, &is_analog);
+    if (mag > 0) {
+        in.move_fwd = AcRb_QuantizeAxis(fwd);
+        in.move_left = AcRb_QuantizeAxis(left);
+        if (is_analog) {
+            in.flags |= AC_RB_IN_ANALOG_MOVE;
+        }
+    }
+    in.yaw = AcRb_QuantizeAxis(Ac1_ActionAxis(0, 2, 3, pad));
+    in.pitch = AcRb_QuantizeAxis(Ac1_ActionAxis(0, 7, 6, pad));
+    if (Ac1_HasAnalogTurn(0)) {
+        in.flags |= AC_RB_IN_ANALOG_TURN;
+    }
+    return in;
+}
+
+static const AcRbInput *fdat203_cur_rb_input(void) {
+    if (D_80039D18 == D_80039D34) {
+        return &g_fdat203_rb_remote_in;
+    }
+    return &g_fdat203_rb_local_in;
+}
+
+static s32 fdat203_pitch_axis(void) {
+    u16 mask_dn = (u16)PLAYER->unk2A6;
+    u16 mask_up = (u16)PLAYER->unk2A2;
+    u16 held = (u16)PLAYER->unk8;
+    if (g_fdat203_rb_active) {
+        s32 p = AcRb_DequantizeAxis(fdat203_cur_rb_input()->pitch);
+        if ((held & mask_dn) && p > 0) return p;
+        if ((held & mask_up) && p < 0) return p;
+        return 0;
+    }
+    return ((held & mask_dn) ? 4096 : 0) - ((held & mask_up) ? 4096 : 0);
+}
+
+static s32 fdat203_yaw_axis(void) {
+    u16 mask_l = (u16)D_80039D18->unk294;
+    u16 mask_r = (u16)D_80039D18->unk296;
+    u16 held = (u16)D_80039D18->unk8;
+    if (g_fdat203_rb_active) {
+        s32 y = AcRb_DequantizeAxis(fdat203_cur_rb_input()->yaw);
+        if ((held & mask_l) && y > 0) return y;
+        if ((held & mask_r) && y < 0) return y;
+        return 0;
+    }
+    return ((held & mask_l) ? 4096 : 0) - ((held & mask_r) ? 4096 : 0);
+}
+
+static s32 fdat203_turn_strength(int dir_left) {
+    u16 held = (u16)D_80039D18->unk8;
+    u16 mask = dir_left ? (u16)D_80039D18->unk294 : (u16)D_80039D18->unk296;
+    if (!(held & mask)) {
+        return 0;
+    }
+    if (g_fdat203_rb_active) {
+        s32 y = AcRb_DequantizeAxis(fdat203_cur_rb_input()->yaw);
+        s32 s = dir_left ? y : -y;
+        return (s > 0) ? s : 0;
+    }
+    return 4096;
+}
+
+static int fdat203_has_analog_turn(void) {
+    return (g_fdat203_rb_active && (fdat203_cur_rb_input()->flags & AC_RB_IN_ANALOG_TURN)) ? 1 : 0;
+}
+
+static s32 fdat203_move_vector(s32 *out_fwd, s32 *out_left, int *out_analog) {
+    u16 held = (u16)PLAYER->unk8;
+    u16 move_mask = (u16)(PLAYER->unk290 | PLAYER->unk292 | PLAYER->unk2A0 | PLAYER->unk2A4);
+    s32 fwd = 0, left = 0, mag = 0;
+    int is_analog = 0;
+
+    if ((held & move_mask) && g_fdat203_rb_active) {
+        const AcRbInput *in = fdat203_cur_rb_input();
+        if (in->move_fwd != 0 || in->move_left != 0) {
+            fwd = AcRb_DequantizeAxis(in->move_fwd);
+            left = AcRb_DequantizeAxis(in->move_left);
+        } else {
+            if (held & PLAYER->unk290) fwd += 4096;
+            if (held & PLAYER->unk292) fwd -= 4096;
+            if (held & PLAYER->unk2A0) left += 4096;
+            if (held & PLAYER->unk2A4) left -= 4096;
+        }
+        is_analog = (in->flags & AC_RB_IN_ANALOG_MOVE) ? 1 : 0;
+    } else if (held & move_mask) {
+        if (held & PLAYER->unk290) fwd += 4096;
+        if (held & PLAYER->unk292) fwd -= 4096;
+        if (held & PLAYER->unk2A0) left += 4096;
+        if (held & PLAYER->unk2A4) left -= 4096;
+    }
+    mag = SquareRoot0(fwd * fwd + left * left);
+    if (mag > 4096) {
+        fwd = (fwd * 4096) / mag;
+        left = (left * 4096) / mag;
+        mag = 4096;
+    }
+    if (out_fwd) *out_fwd = fwd;
+    if (out_left) *out_left = left;
+    if (out_analog) *out_analog = is_analog;
+    return mag;
+}
+
+static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
+    s32 t = *t_io;
+    u32 n;
+
+    g_fdat203_resim = resim ? 1 : 0;
+    PL_FLAGS(0) &= 0xFFF8;
+    PL_FLAGS(1) &= 0xFFF8;
+    func_80089558();
+    func_80072488();
+    func_80072A30();
+    func_800781BC();
+    func_800865D8();
+    ((void (* __ptr32 *)(void))D_8019B484)[0]();
+    if (gMission.fade != 0) {
+        if (gMission.fade == 0x5A && (gMission.flags & 0xB0)) {
+            gMission.flags &= ~0x40;
+        } else if (gMission.fade == 0x1E && D_800895C8 == 0) {
+            gMission.flags &= ~0x80;
+            PL_FLAGS(0) |= 0x30;
+            PL_FLAGS(1) |= 0x30;
+            if (PL_PADOLD(0) == 0) {
+                if (PL_PAD(0) == 0x40) {
+                leave:
+                    if (!resim) {
+                        func_8004D1D0(0x37, 0x64);
+                    }
+                    PL_FLAGS(0) &= ~0x30;
+                    PL_FLAGS(1) &= ~0x30;
+                    *ret_io = 1;
+                    *t_io = t;
+                    g_fdat203_resim = 0;
+                    return 1;
+                }
+                if (PL_PAD(0) == 0x20) {
+                    goto again;
+                }
+            }
+            if (PL_PADOLD(1) != 0) {
+                goto next;
+            }
+            if (PL_PAD(1) == 0x40) {
+                goto leave;
+            }
+            if (PL_PAD(1) != 0x20) {
+                goto next;
+            }
+        again:
+            if (!resim) {
+                func_8004D1D0(0x36, 0x64);
+            }
+        }
+        if (gMission.fade < 0x14 && !resim) {
+            u8 *vol = &D_80041BBB;
+
+            *vol -= 6;
+            if (*vol > 0x80) {
+                *vol = 0;
+            }
+            SsSetMVol(*vol, *vol);
+        }
+        n = gMission.fade;
+        gMission.fade = n - 1;
+        if (n == 1) {
+            *t_io = t;
+            g_fdat203_resim = 0;
+            return 2;
+        }
+    } else {
+        if (gMission.time >= 0x10 && gMission.hold >= 2) {
+            gMission.hold--;
+        }
+        if (gMission.hold == 1) {
+            gMission.fade = 0x1E;
+            gMission.flags |= 0x40;
+            if (P_AC(P1)->hp > P_AC(P2)->hp) {
+                goto win0;
+            }
+            if (P_AC(P1)->hp < P_AC(P2)->hp) {
+                goto win1;
+            }
+        draw:
+            gMission.hold = 0;
+            gMission.flags |= 0x80;
+            gMission.fade += 0x5A;
+        } else if ((P_FLAGS(P1) & 7) == 1) {
+            if ((P_FLAGS(P2) & 7) == 1) {
+                goto draw;
+            }
+        win1:
+            gMission.hold = 0;
+            gMission.flags |= 0x30;
+            gMission.fade += 0x5A;
+            P_FLAGS(P1) |= 0x20;
+            P_FLAGS(P2) |= 0x10;
+            P_ROUNDS(P2) |= 1 << D_80039D2A;
+            if (++D_80039D0A[0] >= 1000) {
+                D_80039D0A[0] = 999;
+            }
+            if (++D_80039D0A[1] >= 1000) {
+                D_80039D0A[1] = 999;
+            }
+            goto round;
+        } else if ((P_FLAGS(P2) & 7) == 1) {
+        win0:
+            gMission.hold = 0;
+            gMission.flags |= 0x30;
+            gMission.fade += 0x5A;
+            P_FLAGS(P1) |= 0x10;
+            P_FLAGS(P2) |= 0x20;
+            P_ROUNDS(P1) |= 1 << D_80039D2A;
+            {
+                u16 *w = &D_80039D0E;
+
+                if (++*w >= 1000) {
+                    *w = 999;
+                }
+            }
+            if (++D_80039D08 >= 1000) {
+                D_80039D08 = 999;
+            }
+        round:
+            D_80039D2A++;
+        } else if (t == 0) {
+            if (P_AC(P1)->unk40 == 0 || P_AC(P1)->unk40 == 0xFE || P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                t = 12;
+            }
+        } else if (--t == 0) {
+            if (P_AC(P1)->unk40 == 0 || P_AC(P1)->unk40 == 0xFE) {
+                if (P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                    goto draw;
+                }
+                goto win1;
+            }
+            if (P_AC(P2)->unk40 == 0 || P_AC(P2)->unk40 == 0xFE) {
+                goto win0;
+            }
+        }
+    }
+next:
+    D_80039D18 = D_80039D30;
+    func_80081C9C(cam);
+    if (resim) {
+        fdat203_resim_render_bookkeeping((CamPose *)cam, resim == 2);
+    } else {
+        func_80062020((CamPose *)cam);
+    }
+    func_8004D184(cam);
+    if (gMission.time < 0x4000) {
+        gMission.time++;
+    }
+    *t_io = t;
+    g_fdat203_resim = 0;
+    return 0;
+}
+#endif
+
 /* The match over the link: saves this machine's player and sets everything up, then shakes hands with the other machine
    (0x708 ticks at most, else the link counts as lost) and runs frames until the fade that ends the round runs out. Rounds
    end as in FDAT_204's func_8004BF3C, between this machine's player (D_80039D30) and the other's (D_80039D34); the pause
@@ -217,6 +613,127 @@ s32 func_8004BF94(void) {
         D_8004A293 = D_8004A29F = 'C';
         SsSetMVol(D_80041BBB, D_80041BBB);
         func_80012298();
+#ifdef AC_NATIVE
+        g_fdat203_rb_active = Host_RollbackBeginMatch(D_8019B481 != 0, sizeof(Fdat203Snapshot));
+        g_fdat203_resim = 0;
+        if (g_fdat203_rb_active) {
+            func_8002A4B0(1);
+            fdat203_reset_interp();
+            while (1) {
+                int32_t rb_from;
+                int exit_code;
+                u16 raw_pad;
+                AcRbInput raw_in, li, ri;
+                int32_t sim_frame;
+
+                if (Host_RollbackPoll() < 0) {
+                    D_800895C8 = 1;
+                    break;
+                }
+                rb_from = Host_RollbackNeedsResim();
+                if (rb_from >= 0) {
+                    const void *snap = Host_RollbackGetSnapshot(rb_from);
+                    int32_t cur_f = Host_RollbackCurrentFrame();
+                    int32_t rf;
+                    int resim_exit = 0;
+                    if (snap != NULL) {
+                        Host_RollbackBeginResim();
+                        fdat203_restore_snapshot(snap, &t, &ret, cam);
+                        for (rf = rb_from; rf < cur_f; rf++) {
+                            if (rf > rb_from) {
+                                void *ws = Host_RollbackAllocSnapshot(rf);
+                                fdat203_save_snapshot(ws, t, ret, cam);
+                            }
+                            Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_in, &g_fdat203_rb_remote_in);
+                            resim_exit = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
+                            Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                            if (resim_exit != 0) {
+                                break;
+                            }
+                        }
+                        Host_RollbackFinishResim(rb_from);
+                        if (resim_exit != 0) {
+                            int32_t end_f = (rf < cur_f) ? rf : (cur_f - 1);
+                            if (Host_RollbackConfirmFrame(end_f) < 0) {
+                                D_800895C8 = 1;
+                            } else if (resim_exit == 1) {
+                                func_80062020(0);
+                                func_80062020(0);
+                            }
+                            break;
+                        }
+                    } else {
+                        Host_Log("[rollback] missing snapshot for frame %d; aborting match\n", rb_from);
+                        D_800895C8 = 1;
+                        break;
+                    }
+                }
+                if (Host_RollbackWaitToAdvance() < 0) {
+                    D_800895C8 = 1;
+                    break;
+                }
+                /* If wait broke early because a packet triggered a rollback, loop and resimulate first. */
+                Host_RollbackPollRx();
+                if (Host_RollbackNeedsResim() >= 0) {
+                    continue;
+                }
+                sim_frame = Host_RollbackCurrentFrame();
+                fdat203_save_snapshot(Host_RollbackAllocSnapshot(sim_frame), t, ret, cam);
+                raw_pad = (u16)(Ac1_TranslatePad(0, (u16)func_80016A84(1)) & ~RB_START_BTN_MASK);
+                raw_in = fdat203_capture_local_input(raw_pad);
+                Host_RollbackAdvanceInput(&raw_in, &li, &ri);
+                g_fdat203_rb_local_in = li;
+                g_fdat203_rb_remote_in = ri;
+                Host_RollbackSendInputs();
+                Host_PacerSetNudgeNs(Host_RollbackSuggestedNudgeNs());
+                exit_code = fdat203_sim_step(cam, &t, &ret, 0);
+                Host_RollbackRecordHash(sim_frame, fdat203_compute_sync_hash(t));
+                if (exit_code != 0) {
+                    int confirm_ok = (Host_RollbackConfirmFrame(sim_frame) == 0);
+                    if (!confirm_ok) {
+                        D_800895C8 = 1;
+                        break;
+                    }
+                    rb_from = Host_RollbackNeedsResim();
+                    if (rb_from >= 0) {
+                        const void *snap = Host_RollbackGetSnapshot(rb_from);
+                        int32_t cur_f = Host_RollbackCurrentFrame();
+                        int32_t rf;
+                        exit_code = 0;
+                        if (snap != NULL) {
+                            Host_RollbackBeginResim();
+                            fdat203_restore_snapshot(snap, &t, &ret, cam);
+                            for (rf = rb_from; rf < cur_f; rf++) {
+                                if (rf > rb_from) {
+                                    void *ws = Host_RollbackAllocSnapshot(rf);
+                                    fdat203_save_snapshot(ws, t, ret, cam);
+                                }
+                                Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_in, &g_fdat203_rb_remote_in);
+                                exit_code = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
+                                Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                                if (exit_code != 0) {
+                                    break;
+                                }
+                            }
+                            Host_RollbackFinishResim(rb_from);
+                        }
+                    }
+                    if (exit_code != 0) {
+                        if (exit_code == 1) {
+                            func_80062020(0);
+                            func_80062020(0);
+                        }
+                        break;
+                    }
+                }
+            }
+            Host_RollbackEndMatch(Host_RollbackCurrentFrame() - 1);
+            Host_PacerSetNudgeNs(0);
+            g_fdat203_rb_active = 0;
+            g_fdat203_resim = 0;
+        } else {
+            Host_NetBeginLockstep(Host_Config()->lan_rollback != 0);
+#endif
         while (1) {
             PL_FLAGS(0) &= 0xFFF8;
             PL_FLAGS(1) &= 0xFFF8;
@@ -353,9 +870,19 @@ s32 func_8004BF94(void) {
             if (gMission.time < 0x4000) {
                 gMission.time++;
             }
+#ifdef AC_NATIVE
+            Host_NetLockstepTick();
+#endif
         }
+#ifdef AC_NATIVE
+            Host_NetEndLockstep();
+        }
+#endif
     }
 out:
+#ifdef AC_NATIVE
+    Host_NetEndLockstep();
+#endif
     if (gCdSyncCb != 0) {
         CdSyncCallback(gCdSyncCb);
     }
@@ -583,6 +1110,11 @@ void func_8004D090(void) {
 void func_8004D114(Elem8004CF0C *arg0) {
     s32 unused[2];
     s16 id;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     id = D_80041BD0[D_80042086[arg0->unk6].unk0].unk0;
     if (id != -1 && id != 0xFE) {
@@ -667,6 +1199,11 @@ void func_8004D394(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     SndSlot *p;
     s32 n;
     s32 i;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     if (arg0 == 0xFF) {
         return;
@@ -733,6 +1270,11 @@ prio:
 
 void func_8004D640(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     s32 note;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     arg3 += 0x3C0;
     note = arg3 >> 4;
@@ -748,6 +1290,11 @@ void func_8004D6E4(void) {
     Elem8004D6E4 *p;
     s32 i;
     u16 v;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     p = D_80041DE0;
     for (i = 22; i != -1; i--) {
@@ -767,6 +1314,11 @@ void func_8004D774(s32 id, s32 arg1, s32 arg2, s32 arg3, s32 arg4) {
     SndReq *p;
     s32 i;
     s32 n = arg2 + arg3;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     p = D_80042A86;
     i = 4;
@@ -962,6 +1514,11 @@ void func_8004DF14(void) {
     SndReq *p;
     s32 i;
     s32 type;
+#ifdef AC_NATIVE
+    if (g_fdat203_resim) {
+        return;
+    }
+#endif
 
     func_8004DED8();
     room = (RoomInfo *)D_801A4BF0;
@@ -9231,6 +9788,43 @@ void func_80062020(CamPose *cam) {
         gRenderGlobal.frame++;
     }
 }
+
+static void fdat203_reset_interp(void) {
+    Ac1Interp_Reset(&g_fdat203_interp);
+}
+
+static void fdat203_resim_render_bookkeeping(CamPose *cam, int commit_interp) {
+    AnimObj *o;
+    s32 i;
+
+    if (cam != NULL) {
+        gRenderGlobal.cam = *cam;
+    }
+    func_80055268();
+    o = (AnimObj *)D_8019B550;
+    for (i = 2; i != 0; i--, o++) {
+        if (o->active) {
+            func_8005414C(&o->inst, o->model + 0x80, o->anim, o->time, o->blendStep, o->ovl, o->ovlTime,
+                          &o->aim);
+        }
+    }
+    if (D_80039D18 != NULL && D_80039D18->unk394 != NULL) {
+        if (((MissionState *)&D_8019B480)->time >= 0x1F) {
+            D_8008C840 = func_800132CC(D_8008C840, ((Actor *)D_80039D18->unk394)->unk10.vy, 0x20);
+        } else {
+            D_8008C840 = ((Actor *)D_80039D18->unk394)->unk10.vy;
+        }
+    }
+    if (commit_interp && Host_InterpIsEnabled() && cam != NULL) {
+        Ac1InterpDesc desc;
+        fdat203_build_interp_desc(&desc);
+        Ac1Interp_Capture(&g_fdat203_interp, &desc, (uint32_t)gRenderGlobal.frame);
+        Ac1Interp_Commit(&g_fdat203_interp, (uint32_t)gRenderGlobal.frame);
+    }
+    func_80055360();
+    func_80056C84();
+    gRenderGlobal.frame++;
+}
 #else
 void func_80062020(CamPose *cam) {
     CamScratch *sp = (CamScratch *)(Ac1_Scratchpad + 0x200);
@@ -16209,7 +16803,11 @@ void func_800752F8(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
     arg0->unk64.unk20[0].unk0 = 0;
     func_800752C8(arg0, 0, arg3);
     func_8004EBA8(&arg0->unk64, arg1, arg2, 0);
+#ifdef AC_NATIVE
+    arg0->unk64.unk2 = (arg0 == (Obj800732FC *)D_80039D18->unk394 && fdat203_has_analog_turn()) ? 1 : 2;
+#else
     arg0->unk64.unk2 = 2;
+#endif
 }
 
 void func_80075368(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
@@ -16227,13 +16825,20 @@ void func_800753D8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 
     ((Actor *)arg0)->unkCC[0] = 0;
     ((Actor *)arg0)->unkCC[1] = arg4;
     ((Actor *)arg0)->unkCC[2] = arg5;
+#ifdef AC_NATIVE
+    arg0->unk64.unk2 = (arg0 == (Obj8007618C_fdat202 *)D_80039D18->unk394 && fdat203_has_analog_turn()) ? 1 : 2;
+#else
     arg0->unk64.unk2 = 2;
+#endif
 }
 
 void func_80075460(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
     Sub8004DE88 sp18;
     Sub8004DE88 sp20;
     s32 ret;
+#ifdef AC_NATIVE
+    int was_walking = (arg0->unk3D == 0x10);
+#endif
 
     if (arg0->unk3D != 0x10) {
         arg0->unk18.unk4 = 0;
@@ -16248,6 +16853,43 @@ void func_80075460(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
         func_8004EC58(&arg0->unk64, arg4, arg5);
     }
     ret = func_8004E448(&arg0->unk64, &arg0->unk10, &arg0->unk10, &sp18, &sp20);
+#ifdef AC_NATIVE
+    if (arg0 == (Obj800732FC *)D_80039D18->unk394) {
+        int pidx = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+        if (arg1 >= 1 && arg1 <= 0x13 && ret > 0) {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = fdat203_move_vector(&fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 len = SquareRoot0(sp18.unk0 * sp18.unk0 + sp18.unk4 * sp18.unk4);
+                if (len > 0) {
+                    s32 raw_speed_q8 = (len << 8) / ret;
+                    s32 scaled_len;
+                    SVECTOR dir;
+                    if (!was_walking || !g_fdat203_walk_analog[pidx] || g_fdat203_walk_speed_q8[pidx] <= 0) {
+                        g_fdat203_walk_speed_q8[pidx] = raw_speed_q8;
+                    } else {
+                        g_fdat203_walk_speed_q8[pidx] += (raw_speed_q8 - g_fdat203_walk_speed_q8[pidx]) >> 1;
+                    }
+                    scaled_len = (s32)(((s64)g_fdat203_walk_speed_q8[pidx] * ret * mag + (1LL << 19)) >> 20);
+                    if (scaled_len == 0) {
+                        scaled_len = 1;
+                    }
+                    func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
+                    sp18.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+                    sp18.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+                    g_fdat203_walk_analog[pidx] = 1;
+                } else {
+                    g_fdat203_walk_analog[pidx] = 0;
+                }
+            } else {
+                g_fdat203_walk_analog[pidx] = 0;
+            }
+        } else {
+            g_fdat203_walk_analog[pidx] = 0;
+        }
+    }
+#endif
     func_80073E34(arg0, &sp18);
     func_8004E0C8(&arg0->unk64, ret, &sp18, &sp20);
 }
@@ -17132,6 +17774,50 @@ void func_80077C80(void) {
             PLAYER->unk220 = 0;
             PLAYER->unk224 = 10;
         } else {
+#ifdef AC_NATIVE
+            s32 pitch = fdat203_pitch_axis();
+            s32 target = (pitch * 0x30) / 4096;
+            if (pitch > 0 && target == 0) {
+                target = 1;
+            } else if (pitch < 0 && target == 0) {
+                target = -1;
+            }
+            if (target > 0) {
+                if (PLAYER->unk222 < target) {
+                    PLAYER->unk222 += 8;
+                    if (PLAYER->unk222 > target) {
+                        PLAYER->unk222 = target;
+                    }
+                } else if (PLAYER->unk222 > target) {
+                    PLAYER->unk222 -= 0x10;
+                    if (PLAYER->unk222 < target) {
+                        PLAYER->unk222 = target;
+                    }
+                }
+            } else if (target < 0) {
+                if (PLAYER->unk222 > target) {
+                    PLAYER->unk222 -= 8;
+                    if (PLAYER->unk222 < target) {
+                        PLAYER->unk222 = target;
+                    }
+                } else if (PLAYER->unk222 < target) {
+                    PLAYER->unk222 += 0x10;
+                    if (PLAYER->unk222 > target) {
+                        PLAYER->unk222 = target;
+                    }
+                }
+            } else if (PLAYER->unk222 > 0) {
+                PLAYER->unk222 -= 0x10;
+                if (PLAYER->unk222 < 0) {
+                    PLAYER->unk222 = 0;
+                }
+            } else if (PLAYER->unk222 < 0) {
+                PLAYER->unk222 += 0x10;
+                if (PLAYER->unk222 > 0) {
+                    PLAYER->unk222 = 0;
+                }
+            }
+#else
             if (PLAYER->unk2A6 & PLAYER->unk8) {
                 PLAYER->unk222 += 8;
                 if (PLAYER->unk222 > 0x30) {
@@ -17153,6 +17839,7 @@ void func_80077C80(void) {
                     PLAYER->unk222 = 0;
                 }
             }
+#endif
             PLAYER->unk220 += PLAYER->unk222;
             if (PLAYER->unk220 > 0x300) {
                 PLAYER->unk220 = 0x300;
@@ -17195,6 +17882,19 @@ void func_80077E10(void) {
     s32 *q2;
     s32 fd;
     u8 s;
+
+#ifdef AC_NATIVE
+    if (g_fdat203_rb_active) {
+        (void)rand();
+        p1 = (s32 *)D_80039D30;
+        p2 = (s32 *)D_80039D34;
+        *(s32 *)((u8 *)p1 + 4) = *(s32 *)((u8 *)p1 + 0);
+        *(s32 *)((u8 *)p1 + 0) = (s32)g_fdat203_rb_local_in.buttons;
+        *(s32 *)((u8 *)p2 + 4) = *(s32 *)((u8 *)p2 + 0);
+        *(s32 *)((u8 *)p2 + 0) = (s32)g_fdat203_rb_remote_in.buttons;
+        goto done;
+    }
+#endif
 
     if (D_800895C8 == 0) {
         r = rand();
@@ -17285,9 +17985,15 @@ void func_800780C0(void) {
     Obj800732FC *obj;
 
     func_80077E10();
+#ifdef AC_NATIVE
+    if (D_800895C8 == 0 && !g_fdat203_rb_active) {
+        func_8007738C();
+    }
+#else
     if (D_800895C8 == 0) {
         func_8007738C();
     }
+#endif
     D_80039D18 = &D_80040FA0[0];
     func_80077C80();
     obj = D_80039D18->unk394;
@@ -17329,6 +18035,26 @@ void func_80078258(Obj800732FC *arg0, s32 arg1, s32 arg2) {
     s16 v;
     u16 val;
 
+#ifdef AC_NATIVE
+    {
+        s32 yaw = fdat203_yaw_axis();
+        s32 target = (yaw * arg2) / 4096;
+        if (yaw > 0 && target == 0) {
+            target = 1;
+        } else if (yaw < 0 && target == 0) {
+            target = -1;
+        }
+        v = arg0->unk18.unk2;
+        if (v < target) {
+            s32 next = v + arg1;
+            arg0->unk18.unk2 = (s16)((next > target) ? target : next);
+        } else if (v > target) {
+            s32 next = v - arg1;
+            arg0->unk18.unk2 = (s16)((next < target) ? target : next);
+        }
+        (void)val;
+    }
+#else
     if (D_80039D18->unk8 & D_80039D18->unk294) {
         val = arg0->unk18.unk2 + arg1;
     } else if (D_80039D18->unk8 & D_80039D18->unk296) {
@@ -17351,6 +18077,7 @@ void func_80078258(Obj800732FC *arg0, s32 arg1, s32 arg2) {
     }
     arg0->unk18.unk2 = val;
 clamp:
+#endif
     if (arg0->unk18.unk2 > arg2) {
         arg0->unk18.unk2 = arg2;
     }
@@ -17390,6 +18117,36 @@ void func_800783C0(Obj800732FC *arg0) {
    arm data gives (bytes 4 and 0, plus one). */
 void func_8007843C(Actor *a) {
     func_80078258((Obj800732FC *)a, D_80039D18->unk214, D_80039D18->unk216);
+#ifdef AC_NATIVE
+    if (a == (Actor *)D_80039D18->unk394) {
+        int pidx = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
+        if (g_fdat203_walk_analog[pidx] && g_fdat203_walk_speed_q8[pidx] > 0 &&
+            a->unk3D == 0x10 && a->motion.mode >= 1 && a->motion.mode <= 0x13 && a->motion.unk2 > 0) {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = fdat203_move_vector(&fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 rem = a->motion.unk2;
+                s32 scaled_len = (s32)(((s64)g_fdat203_walk_speed_q8[pidx] * rem * mag + (1LL << 19)) >> 20);
+                SVECTOR dir;
+                Sub8004DE88 step;
+                SVECTOR sv;
+                if (scaled_len == 0) {
+                    scaled_len = 1;
+                }
+                func_80014728(a->unk10.vy + ratan2(left, fwd), (void *)&dir);
+                step.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+                step.unk2 = 0;
+                step.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+                func_80073E34((Obj800732FC *)a, &step);
+                sv.vx = step.unk0;
+                sv.vy = step.unk2;
+                sv.vz = step.unk4;
+                func_8004E214(&a->motion, rem, &sv);
+            }
+        }
+    }
+#endif
     if (a->unk2E <= a->unk8.vy && a->unk2E >= a->unk8.vy - a->height) {
         if (a->motion.mode == 0x16) {
             if (a->motion.frame == 6) {
@@ -17473,10 +18230,31 @@ void func_800787B0(Obj800732FC *arg0) {
             arg0->unk50(arg0, arg0->unk41);
         }
     }
+#ifdef AC_NATIVE
+    {
+        s32 str = fdat203_turn_strength(1);
+        s32 target = (D_80039D18->unk216 * str) / 4096;
+        s32 step = arg0->unkCC.unk2;
+        if (step <= 0) {
+            step = D_80039D18->unk214;
+        }
+        if (str > 0 && target == 0) {
+            target = 1;
+        }
+        if (arg0->unkCC.unk0 < target) {
+            s32 next = arg0->unkCC.unk0 + step;
+            arg0->unkCC.unk0 = (s16)((next > target) ? target : next);
+        } else if (arg0->unkCC.unk0 > target) {
+            s32 next = arg0->unkCC.unk0 - step;
+            arg0->unkCC.unk0 = (s16)((next < target) ? target : next);
+        }
+    }
+#else
     arg0->unkCC.unk0 += arg0->unkCC.unk2;
     if (arg0->unkCC.unk0 > D_80039D18->unk216) {
         arg0->unkCC.unk0 = D_80039D18->unk216;
     }
+#endif
     arg0->unk10.unk2 += arg0->unkCC.unk0;
     func_8004CE38(D_80039D18->unk4C->unk11, D_8019D838 + 0x1200, &arg0->unk8, 0x28, 0x1F40, 0x2710, 0);
 }
@@ -17492,10 +18270,31 @@ void func_800788C0(Obj800732FC *arg0) {
             arg0->unk50(arg0, arg0->unk41);
         }
     }
+#ifdef AC_NATIVE
+    {
+        s32 str = fdat203_turn_strength(0);
+        s32 target = -((D_80039D18->unk216 * str) / 4096);
+        s32 step = -arg0->unkCC.unk2;
+        if (step <= 0) {
+            step = D_80039D18->unk214;
+        }
+        if (str > 0 && target == 0) {
+            target = -1;
+        }
+        if (arg0->unkCC.unk0 > target) {
+            s32 next = arg0->unkCC.unk0 - step;
+            arg0->unkCC.unk0 = (s16)((next < target) ? target : next);
+        } else if (arg0->unkCC.unk0 < target) {
+            s32 next = arg0->unkCC.unk0 + step;
+            arg0->unkCC.unk0 = (s16)((next > target) ? target : next);
+        }
+    }
+#else
     arg0->unkCC.unk0 += arg0->unkCC.unk2;
     if (arg0->unkCC.unk0 < -D_80039D18->unk216) {
         arg0->unkCC.unk0 = -D_80039D18->unk216;
     }
+#endif
     arg0->unk10.unk2 += arg0->unkCC.unk0;
     func_8004CE38(D_80039D18->unk4C->unk11, D_8019D838 + 0x1200, &arg0->unk8, 0x28, 0x1F40, 0x2710, 0);
 }
@@ -17939,6 +18738,58 @@ void func_80079C94(Actor *a) {
     }
     switch (a->unk3C) {
     case 0x30:
+#ifdef AC_NATIVE
+    case 0x31:
+    case 0x32:
+    case 0x33:
+    case 0x34:
+    case 0x35:
+    case 0x36:
+    case 0x37:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = fdat203_move_vector(&fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (PLAYER->unk210 * mag) / 4096;
+                s32 target_max = (PLAYER->unk212 * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - PLAYER->unk210;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 0x30:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * PLAYER->unk210) >> 12;
+            a->unkCC[2] += (v.vz * PLAYER->unk210) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (PLAYER->unk212 < d) {
+                a->unkCC[0] = (a->unkCC[0] * PLAYER->unk212) / d;
+                a->unkCC[2] = (a->unkCC[2] * PLAYER->unk212) / d;
+            }
+            break;
+        case 0x31: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 0x32: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 0x35: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 0x36: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 0x37: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 0x33: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 0x34: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * PLAYER->unk210) >> 12;
@@ -17970,6 +18821,7 @@ void func_80079C94(Actor *a) {
     case 0x34:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     case 0x38:
         e = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
         k = e - PLAYER->unk210;
@@ -18022,6 +18874,58 @@ void func_8007A09C(Actor *a) {
     }
     switch (a->unk3C) {
     case 0x41:
+#ifdef AC_NATIVE
+    case 0x42:
+    case 0x43:
+    case 0x44:
+    case 0x45:
+    case 0x46:
+    case 0x47:
+    case 0x48:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = fdat203_move_vector(&fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (PLAYER->unk20C * mag) / 4096;
+                s32 target_max = (PLAYER->unk20E * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - PLAYER->unk20C;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 0x41:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * PLAYER->unk20C) >> 12;
+            a->unkCC[2] += (v.vz * PLAYER->unk20C) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (PLAYER->unk20E < d) {
+                a->unkCC[0] = (a->unkCC[0] * PLAYER->unk20E) / d;
+                a->unkCC[2] = (a->unkCC[2] * PLAYER->unk20E) / d;
+            }
+            break;
+        case 0x42: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 0x43: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 0x44: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 0x45: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 0x46: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 0x47: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 0x48: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * PLAYER->unk20C) >> 12;
@@ -18053,6 +18957,7 @@ void func_8007A09C(Actor *a) {
     case 0x48:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     default:
         func_800143B8((Sub8004DE88 *)a->unkCC, PLAYER->unk20C >> 2, PLAYER->unk20E, (Sub8004DE88 *)a->unkCC);
         break;
@@ -19326,7 +20231,11 @@ s32 func_8007DA1C(Actor *a) {
         return 1;
     case 21:
         func_8004EBA8((Obj8004EE14 *)&a->motion, 0, 1, 0x200);
+#ifdef AC_NATIVE
+        a->motion.unk2 = (a == (Actor *)D_80039D18->unk394 && fdat203_has_analog_turn()) ? 1 : 4;
+#else
         a->motion.unk2 = 4;
+#endif
         a->unkCC[1] = 0;
         a->unkCC[0] = 0;
         return 1;
@@ -19752,6 +20661,16 @@ void func_8007DB6C(Actor *a, s32 mode) {
         }
         break;
     case 9:
+#ifdef AC_NATIVE
+        if (a->unk3D == 3 && a->motion.mode == 0x15 && fdat203_has_analog_turn()) {
+            func_800752C8((Obj8007618C_fdat202 *)a, 2, (s32)func_8007888C);
+            a->unkCC[1] = (s16)PLAYER->unk214;
+            a->unkCC[2] = (s16)PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 3) {
             if (a->motion.mode == 0x15) {
                 func_800752C8((Obj8007618C_fdat202 *)a, 2, (s32)func_8007888C);
@@ -19766,6 +20685,16 @@ void func_8007DB6C(Actor *a, s32 mode) {
         func_800753D8((Obj8007618C_fdat202 *)a, 0x15, 1, 2, PLAYER->unk214, PLAYER->unk216, (s32)func_8007888C);
         break;
     case 0xA:
+#ifdef AC_NATIVE
+        if (a->unk3D == 2 && a->motion.mode == 0x15 && fdat203_has_analog_turn()) {
+            func_800752C8((Obj8007618C_fdat202 *)a, 3, (s32)func_800789A4);
+            a->unkCC[1] = (s16)-PLAYER->unk214;
+            a->unkCC[2] = (s16)-PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 2) {
             if (a->motion.mode == 0x15) {
                 func_800752C8((Obj8007618C_fdat202 *)a, 3, (s32)func_800789A4);
@@ -20061,6 +20990,21 @@ s32 func_8007F414(Actor *a, s32 msg, ...) {
             if (a->unk3D == 0xB0) {
                 if (PLAYER->unk12 >= 0) {
                     if ((PLAYER->unk8 & PLAYER->unk29A) && !(PLAYER->unk20 & 1)) {
+#ifdef AC_NATIVE
+                        {
+                            static const u8 k_slide_mode[8] = { 0x30, 0x31, 0x33, 0x36, 0x35, 0x37, 0x34, 0x32 };
+                            s32 fwd = 0, left = 0, mag;
+                            mag = fdat203_move_vector(&fwd, &left, NULL);
+                            if (mag > 0) {
+                                int oct = Ac1_MoveOctant(fwd, left);
+                                if (oct >= 0) {
+                                    a->mode = k_slide_mode[oct];
+                                    PLAYER->unk12 = 5;
+                                    return 0;
+                                }
+                            }
+                        }
+#endif
                         if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A0)) == (PLAYER->unk290 | PLAYER->unk2A0)) {
                             a->mode = 0x31;
                         set:
@@ -20115,6 +21059,20 @@ s32 func_8007F414(Actor *a, s32 msg, ...) {
                     PLAYER->unk12++;
                 }
             } else if (a->unk3D == 0xC0) {
+#ifdef AC_NATIVE
+                {
+                    static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
+                    s32 fwd = 0, left = 0, mag;
+                    mag = fdat203_move_vector(&fwd, &left, NULL);
+                    if (mag > 0) {
+                        int oct = Ac1_MoveOctant(fwd, left);
+                        if (oct >= 0) {
+                            a->mode = k_boost_mode[oct];
+                            return 0;
+                        }
+                    }
+                }
+#endif
                 if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A0)) == (PLAYER->unk290 | PLAYER->unk2A0)) {
                     a->mode = 0x42;
                 } else if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A4)) == (PLAYER->unk290 | PLAYER->unk2A4)) {
@@ -20142,6 +21100,20 @@ s32 func_8007F414(Actor *a, s32 msg, ...) {
                     a->mode = 0x4B;
                 }
             } else {
+#ifdef AC_NATIVE
+                {
+                    static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
+                    s32 fwd = 0, left = 0, mag;
+                    mag = fdat203_move_vector(&fwd, &left, NULL);
+                    if (mag > 0) {
+                        int oct = Ac1_MoveOctant(fwd, left);
+                        if (oct >= 0) {
+                            a->mode = k_walk_mode[oct];
+                            return 0;
+                        }
+                    }
+                }
+#endif
                 if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A0)) == (PLAYER->unk290 | PLAYER->unk2A0)) {
                     a->mode = 2;
                 } else if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A4)) == (PLAYER->unk290 | PLAYER->unk2A4)) {
@@ -20204,6 +21176,59 @@ void func_8007F9D8(Actor *a) {
     func_80078258((Obj800732FC *)a, D_80039D18->unk214, D_80039D18->unk216);
     switch (a->unk3C) {
     case 1:
+#ifdef AC_NATIVE
+    case 2:
+    case 3:
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+        {
+            s32 fwd = 0, left = 0, mag;
+            int is_analog = 0;
+            mag = fdat203_move_vector(&fwd, &left, &is_analog);
+            if (is_analog && mag > 0) {
+                s32 eff_accel = (PLAYER->unk210 * mag) / 4096;
+                s32 target_max = (PLAYER->unk212 * mag) / 4096;
+                if (eff_accel == 0) eff_accel = 1;
+                if (target_max == 0) target_max = 1;
+                func_80014728(a->unk10.vy + ratan2(left, fwd), &v);
+                a->unkCC[0] += (v.vx * eff_accel) >> 12;
+                a->unkCC[2] += (v.vz * eff_accel) >> 12;
+                d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+                if (d > target_max) {
+                    s32 cap = d - PLAYER->unk210;
+                    if (cap < target_max) cap = target_max;
+                    a->unkCC[0] = (a->unkCC[0] * cap) / d;
+                    a->unkCC[2] = (a->unkCC[2] * cap) / d;
+                    d = cap;
+                }
+                break;
+            }
+        }
+        switch (a->unk3C) {
+        case 1:
+            func_80014728(a->unk10.vy, &v);
+        accel:
+            a->unkCC[0] += (v.vx * PLAYER->unk210) >> 12;
+            a->unkCC[2] += (v.vz * PLAYER->unk210) >> 12;
+            d = SquareRoot0(a->unkCC[0] * a->unkCC[0] + a->unkCC[2] * a->unkCC[2]);
+            if (PLAYER->unk212 < d) {
+                a->unkCC[0] = (a->unkCC[0] * PLAYER->unk212) / d;
+                a->unkCC[2] = (a->unkCC[2] * PLAYER->unk212) / d;
+            }
+            break;
+        case 2: func_80014728(a->unk10.vy + 0x200, &v); goto accel;
+        case 3: func_80014728(a->unk10.vy - 0x200, &v); goto accel;
+        case 6: func_80014728(a->unk10.vy + 0x800, &v); goto accel;
+        case 7: func_80014728(a->unk10.vy + 0x600, &v); goto accel;
+        case 8: func_80014728(a->unk10.vy + 0xA00, &v); goto accel;
+        case 4: func_80014728(a->unk10.vy + 0x400, &v); goto accel;
+        case 5: func_80014728(a->unk10.vy - 0x400, &v); goto accel;
+        }
+        break;
+#else
         func_80014728(a->unk10.vy, &v);
     accel:
         a->unkCC[0] += (v.vx * PLAYER->unk210) >> 12;
@@ -20235,6 +21260,7 @@ void func_8007F9D8(Actor *a) {
     case 5:
         func_80014728(a->unk10.vy - 0x400, &v);
         goto accel;
+#endif
     default:
         d = func_800143B8((Sub8004DE88 *)a->unkCC, PLAYER->unk210, PLAYER->unk212, (Sub8004DE88 *)a->unkCC);
         break;
@@ -20310,7 +21336,11 @@ s32 func_8007FF5C(Obj800732FC *arg0) {
         break;
     case 21:
         func_8004EBA8(&arg0->unk64, 0, 1, 0x200);
+#ifdef AC_NATIVE
+        arg0->unk64.unk2 = (arg0 == (Obj800732FC *)D_80039D18->unk394 && fdat203_has_analog_turn()) ? 1 : 4;
+#else
         arg0->unk64.unk2 = 4;
+#endif
         arg0->unkCC.unk2 = 0;
         arg0->unkCC.unk0 = 0;
         return 1;
@@ -20597,6 +21627,16 @@ modes:
         }
         break;
     case 9:
+#ifdef AC_NATIVE
+        if (a->unk3D == 3 && a->motion.mode == 0x15 && fdat203_has_analog_turn()) {
+            func_800752C8((Obj8007618C_fdat202 *)a, 2, (s32)func_8007888C);
+            a->unkCC[1] = (s16)PLAYER->unk214;
+            a->unkCC[2] = (s16)PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 3) {
             if (a->motion.mode == 0x15) {
                 func_800752C8((Obj8007618C_fdat202 *)a, 2, (s32)func_8007888C);
@@ -20611,6 +21651,16 @@ modes:
         func_800753D8((Obj8007618C_fdat202 *)a, 0x15, 1, 2, PLAYER->unk214, PLAYER->unk216, (s32)func_8007888C);
         break;
     case 0xA:
+#ifdef AC_NATIVE
+        if (a->unk3D == 2 && a->motion.mode == 0x15 && fdat203_has_analog_turn()) {
+            func_800752C8((Obj8007618C_fdat202 *)a, 3, (s32)func_800789A4);
+            a->unkCC[1] = (s16)-PLAYER->unk214;
+            a->unkCC[2] = (s16)-PLAYER->unk216;
+            a->motion.val = 1;
+            a->motion.unk2 = 1;
+            break;
+        }
+#endif
         if (a->unk3D != 2) {
             if (a->motion.mode == 0x15) {
                 func_800752C8((Obj8007618C_fdat202 *)a, 3, (s32)func_800789A4);
@@ -20827,6 +21877,20 @@ s32 func_80080FE4(Actor *a, s32 msg, ...) {
         return 0;
     }
     if (a->unk3D == 0xC0) {
+#ifdef AC_NATIVE
+        {
+            static const u8 k_boost_mode[8] = { 0x41, 0x42, 0x47, 0x45, 0x44, 0x46, 0x48, 0x43 };
+            s32 fwd = 0, left = 0, mag;
+            mag = fdat203_move_vector(&fwd, &left, NULL);
+            if (mag > 0) {
+                int oct = Ac1_MoveOctant(fwd, left);
+                if (oct >= 0) {
+                    a->mode = k_boost_mode[oct];
+                    return 0;
+                }
+            }
+        }
+#endif
         if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A0)) == (PLAYER->unk290 | PLAYER->unk2A0)) {
             a->mode = 0x42;
             return 0;
@@ -20879,6 +21943,20 @@ s32 func_80080FE4(Actor *a, s32 msg, ...) {
         a->mode = 0x40;
         return 0;
     }
+#ifdef AC_NATIVE
+    {
+        static const u8 k_walk_mode[8] = { 1, 2, 4, 7, 6, 8, 5, 3 };
+        s32 fwd = 0, left = 0, mag;
+        mag = fdat203_move_vector(&fwd, &left, NULL);
+        if (mag > 0) {
+            int oct = Ac1_MoveOctant(fwd, left);
+            if (oct >= 0) {
+                a->mode = k_walk_mode[oct];
+                return 0;
+            }
+        }
+    }
+#endif
     if ((PLAYER->unk8 & (PLAYER->unk290 | PLAYER->unk2A0)) == (PLAYER->unk290 | PLAYER->unk2A0)) {
         a->mode = 2;
         return 0;
@@ -23706,6 +24784,12 @@ void Ac1_ResetFdat203State(void) {
     g_fdat203_end_tick = 1;
     g_fdat203_vsync_mode = 0;
     g_fdat203_compass_preupdated = 0;
+    g_fdat203_rb_active = 0;
+    g_fdat203_resim = 0;
+    memset(&g_fdat203_rb_local_in, 0, sizeof(g_fdat203_rb_local_in));
+    memset(&g_fdat203_rb_remote_in, 0, sizeof(g_fdat203_rb_remote_in));
+    memset(g_fdat203_walk_speed_q8, 0, sizeof(g_fdat203_walk_speed_q8));
+    memset(g_fdat203_walk_analog, 0, sizeof(g_fdat203_walk_analog));
     Ac1Interp_Reset(&g_fdat203_interp);
 }
 #endif

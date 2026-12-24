@@ -26,10 +26,12 @@ typedef struct {
     uint64_t est_period_ns;
     uint64_t vblank_next_ns;
     uint64_t hblank_accum;
+    int64_t nudge_ns;
 } AcPacer;
 
 void AcPacer_Init(AcPacer *p);
 void AcPacer_Invalidate(AcPacer *p);
+void AcPacer_SetNudgeNs(AcPacer *p, int64_t nudge_ns);
 int AcPacer_CombatTickWaitBegin(AcPacer *p, uint64_t now_ns, int fast_mode, uint64_t *out_sleep_ns);
 int AcPacer_DrainVBlanks(AcPacer *p, uint64_t up_to_ns);
 void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on,
