@@ -536,13 +536,11 @@ void Host_MusicSetGameBgmVol(int vol127) {
 }
 
 int Host_MusicEffectiveGainQ12(void) {
-    int vol = Host_Config()->music_volume;
     int64_t gain;
-    if (vol <= 0 || g_game_bgm_vol <= 0 || g_game_mvol <= 0) {
+    if (g_game_bgm_vol <= 0 || g_game_mvol <= 0) {
         return 0;
     }
-    if (vol > 100) vol = 100;
-    gain = ((int64_t)vol * g_game_bgm_vol * g_game_mvol * 4096LL) / (100LL * 126LL * 126LL);
+    gain = ((int64_t)g_game_bgm_vol * g_game_mvol * 4096LL) / (126LL * 126LL);
     if (gain < 0) gain = 0;
     if (gain > 4096) gain = 4096;
     return (int)gain;

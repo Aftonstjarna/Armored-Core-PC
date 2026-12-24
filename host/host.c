@@ -47,8 +47,6 @@ static Uint64 g_clock_t0;
 static const char *g_shot_dir;
 static unsigned long long g_shot_at[MAX_SHOTS];
 static int g_shot_count;
-static unsigned long long g_overlay_at_vb;
-static int g_overlay_at_tab = -1;
 
 static SDL_Window *g_window;
 static SDL_Renderer *g_renderer;
@@ -303,7 +301,9 @@ int Host_CameraDistanceStep(void) {
 void Host_Quit(const char *why) {
     printf("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
     fflush(stdout);
-    Host_OverlaySaveIfDirty();
+    if (Host_ConfigNeedsWrite()) {
+        Host_ConfigSave();
+    }
     Host_InputShutdown();
     Host_SioShutdown();
     Host_MusicShutdown();
@@ -396,11 +396,7 @@ static void pump_events(void) {
         if (ev.type == SDL_EVENT_QUIT) {
             Host_Quit("window closed");
         }
-        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE && !Host_OverlayIsEditing()) {
-            Host_OverlayToggle();
-            continue;
-        }
-        if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && ev.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
             continue;
         }
@@ -622,9 +618,6 @@ static float host_display_hz(void) {
 static void host_vblank_tick_core(void) {
     g_vblank_count++;
     Host_OverlayTick();
-    if (g_overlay_at_tab >= 0 && g_vblank_count == g_overlay_at_vb) {
-        Host_OverlayOpen(g_overlay_at_tab);
-    }
     Host_SioPoll(0);
     Psyq_VBlank();
     Host_AudioFeed();
@@ -1067,16 +1060,8 @@ int main(int argc, char **argv) {
             g_shot_dir = argv[++i];
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--overlay-at") == 0 && i + 1 < argc) {
-            const char *spec = argv[++i];
-            unsigned long long vb = 0;
-            int tab = 0;
-            if (sscanf(spec, "%llu:%d", &vb, &tab) >= 1) {
-                g_overlay_at_vb = vb;
-                g_overlay_at_tab = tab;
-            }
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--overlay-at V[:TAB]] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--save-dir DIR] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             return 1;
         }
     }

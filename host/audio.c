@@ -61,6 +61,7 @@ static void render(int frames) {
             int seg_len = (g_chime_pos < split) ? split : (k_chime_len - split);
             double env = (local < 220) ? ((double)local / 220.0) : (1.0 - (double)(local - 220) / (double)(seg_len - 220));
             int32_t s = (int32_t)(sin(2.0 * 3.141592653589793 * freq * (double)g_chime_pos / (double)AUDIO_RATE) * 4200.0 * env);
+            s = (s * g_master_vol) / 100;
             int32_t l = (int32_t)g_mixbuf[i * 2 + 0] + s;
             int32_t r = (int32_t)g_mixbuf[i * 2 + 1] + s;
             if (l > 32767) l = 32767;
@@ -72,13 +73,6 @@ static void render(int frames) {
         }
         if (g_chime_pos >= k_chime_len) {
             g_chime_pos = -1;
-        }
-    }
-    if (g_master_vol < 100) {
-        int i, count = frames * 2;
-        int vol = g_master_vol;
-        for (i = 0; i < count; i++) {
-            g_mixbuf[i] = (int16_t)(((int)g_mixbuf[i] * vol) / 100);
         }
     }
     if (!g_wav_checked) {

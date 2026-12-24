@@ -1,16 +1,9 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-#include "backend/psxgpu_hd.h"
-#include "host/achievements.h"
-#include "host/config.h"
 #include "host/host.h"
-#include "host/music.h"
 #include "host/overlay.h"
-#include "host/sio_lan.h"
 
-#define OVL_TAB_COUNT 7
 #define OVL_TOAST_VBLANKS 240
 
 /* Crisp 8x8 ASCII bitmap font (0x20..0x7E), MSB = leftmost pixel. */
@@ -112,88 +105,32 @@ static const uint8_t k_font8x8[95][8] = {
     /* 0x7E '~' */ {0x32,0x4C,0x00,0x00,0x00,0x00,0x00,0x00},
 };
 
-static const char *const k_tab_short[OVL_TAB_COUNT] = {
-    "SYS", "DISP", "CTRL", "LINK", "AUD", "CHT", "ACH"
-};
-static const char *const k_tab_titles[OVL_TAB_COUNT] = {
-    "System", "Display", "Controls", "Link VS", "Audio", "Cheats", "Achievements"
-};
-static const int k_scales[6] = { 1, 2, 3, 4, 6, 8 };
-static const char *const k_filter_names[3] = { "Nearest", "Pixel Art", "Linear" };
-static const char *const k_scanline_names[4] = { "Off", "Light", "Medium", "Strong" };
-static const char *const k_fps_names[5] = { "Original", "30 FPS", "60 FPS", "120 FPS", "Unlocked" };
-static const char *const k_cam_names[5] = { "100%", "125%", "150%", "175%", "200%" };
-static const char *const k_ip_chars = "0123456789.";
-
-static int g_open;
-static int g_tab;
-static int g_row;
-static int g_scroll;
-static int g_dirty;
-static int g_edit_mode; /* 0 = none, 1 = host IP, 2 = TCP port */
-static char g_edit_buf[64];
+static int g_exit_open;
+static int g_exit_choice = 1; /* 0 = YES, 1 = NO */
 
 static char g_toast_title[48];
 static char g_toast_desc[64];
 static int g_toast_timer;
 
-static int tab_row_count(int tab) {
-    switch (tab) {
-    case 0: return 4;  /* Resume, Portable Mode, Save Settings, Quit Game */
-    case 1: return 17; /* Renderer, Resolution, Filtering..PGXP Geometry, PGXP Textures, PGXP Z-Buffer..Frame Rate..Chase Camera */
-    case 2: return 4;  /* Deadzone, Curve, Preset Analog, Preset Original */
-    case 3: return 7;  /* Local IP, TCP Port, Host IP, Host, Join, Disconnect, Status */
-    case 4: return 6;  /* Master Vol, Custom Music, Music Vol, Shuffle, Loop, Music Folder */
-    case 5: return Host_SioIsEnabled() ? 1 : 9;
-    case 6: {
-        int n = Host_AchCount();
-        return n > 0 ? n : 1;
-    }
-    default: return 1;
-    }
-}
-
-void Host_OverlayOpen(int tab) {
-    if (tab < 0) tab = 0;
-    if (tab >= OVL_TAB_COUNT) tab = OVL_TAB_COUNT - 1;
-    g_open = 1;
-    g_tab = tab;
-    g_row = 0;
-    g_scroll = 0;
-    g_edit_mode = 0;
-}
-
-void Host_OverlaySaveIfDirty(void) {
-    if (g_dirty) {
-        Host_ConfigSave();
-        g_dirty = 0;
-    }
-}
-
 void Host_OverlayClose(void) {
-    Host_OverlaySaveIfDirty();
-    g_edit_mode = 0;
-    g_open = 0;
+    g_exit_open = 0;
 }
 
 void Host_OverlayToggle(void) {
-    if (g_open) {
-        Host_OverlayClose();
+    if (g_exit_open) {
+        g_exit_open = 0;
     } else {
-        Host_OverlayOpen(g_tab);
+        g_exit_open = 1;
+        g_exit_choice = 1;
     }
 }
 
 int Host_OverlayIsOpen(void) {
-    return g_open;
+    return g_exit_open;
 }
 
 int Host_OverlayIsVisible(void) {
-    return g_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]));
-}
-
-int Host_OverlayIsEditing(void) {
-    return g_open && g_edit_mode != 0;
+    return g_exit_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]));
 }
 
 void Host_OverlayToast(const char *title, const char *desc) {
@@ -208,332 +145,51 @@ void Host_OverlayTick(void) {
     }
 }
 
-static void switch_tab(int delta) {
-    g_edit_mode = 0;
-    g_tab = (g_tab + delta + OVL_TAB_COUNT) % OVL_TAB_COUNT;
-    g_row = 0;
-    g_scroll = 0;
-}
-
-static void move_row(int delta) {
-    int count = tab_row_count(g_tab);
-    if (count <= 0) {
-        g_row = 0;
-        return;
-    }
-    g_row = (g_row + delta + count) % count;
-}
-
-static void adjust_scale(int delta) {
-    AcConfig *c = Host_Config();
-    int i, idx = 0;
-    for (i = 0; i < 6; i++) {
-        if (k_scales[i] == c->scale) {
-            idx = i;
-            break;
-        }
-    }
-    idx = (idx + delta + 6) % 6;
-    c->scale = k_scales[idx];
-    g_dirty = 1;
-    Host_ConfigApply();
-}
-
-static void commit_edit(void) {
-    AcConfig *c = Host_Config();
-    if (g_edit_mode == 1) {
-        if (g_edit_buf[0]) {
-            snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", g_edit_buf);
-            g_dirty = 1;
-        }
-    } else if (g_edit_mode == 2) {
-        int p = atoi(g_edit_buf);
-        if (p > 0 && p <= 65535) {
-            c->lan_port = p;
-            g_dirty = 1;
-        }
-    }
-    g_edit_mode = 0;
-}
-
-static void begin_edit(int mode) {
-    AcConfig *c = Host_Config();
-    g_edit_mode = mode;
-    if (mode == 1) {
-        snprintf(g_edit_buf, sizeof(g_edit_buf), "%s", c->lan_host_ip);
-    } else if (mode == 2) {
-        snprintf(g_edit_buf, sizeof(g_edit_buf), "%d", c->lan_port);
-    }
-}
-
-static void adjust_row(int delta) {
-    AcConfig *c = Host_Config();
-    if (g_tab == 0 && g_row == 1) {
-        Host_SetPortable(!Host_IsPortable());
-        g_dirty = 0;
-        Host_OverlayToast("Portable Mode", Host_IsPortable() ? "Enabled" : "Disabled");
-        return;
-    }
-    if (g_tab == 1) {
-        switch (g_row) {
-        case 0: c->gpu_renderer = !c->gpu_renderer; break;
-        case 1: adjust_scale(delta); return;
-        case 2: c->scale_filter = (c->scale_filter + delta + 3) % 3; break;
-        case 3: c->wide = !c->wide; break;
-        case 4: c->pgxp = !c->pgxp; break;
-        case 5: c->pgxp_tex = !c->pgxp_tex; break;
-        case 6: c->pgxp_zbuf = !c->pgxp_zbuf; break;
-        case 7:
-            c->sharpen += delta * 10;
-            if (c->sharpen < 0) c->sharpen = 0;
-            if (c->sharpen > 100) c->sharpen = 100;
-            break;
-        case 8: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 9: c->framerate = (c->framerate + delta + 5) % 5; break;
-        case 10: c->fullscreen = !c->fullscreen; break;
-        case 11: c->vsync = !c->vsync; break;
-        case 12: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
-        case 13: c->skip_startup_all = !c->skip_startup_all; break;
-        case 14: c->skip_fmvs = !c->skip_fmvs; break;
-        case 15: c->custom_cutscenes = !c->custom_cutscenes; break;
-        case 16: c->camera_step = (c->camera_step + delta + 5) % 5; break;
-        default: return;
-        }
-        g_dirty = 1;
-        Host_ConfigApply();
-    } else if (g_tab == 2) {
-        if (g_row == 0) {
-            c->deadzone_pct += delta * 5;
-            if (c->deadzone_pct < 0) c->deadzone_pct = 0;
-            if (c->deadzone_pct > 50) c->deadzone_pct = 50;
-            g_dirty = 1;
-            Host_ConfigApply();
-        } else if (g_row == 1) {
-            c->analog_curve = !c->analog_curve;
-            g_dirty = 1;
-            Host_ConfigApply();
-        }
-    } else if (g_tab == 3 && g_row == 1) {
-        int p = c->lan_port + delta;
-        if (p < 1) p = 1;
-        if (p > 65535) p = 65535;
-        c->lan_port = p;
-        g_dirty = 1;
-    } else if (g_tab == 4) {
-        switch (g_row) {
-        case 0:
-            c->master_volume += delta * 5;
-            if (c->master_volume < 0) c->master_volume = 0;
-            if (c->master_volume > 100) c->master_volume = 100;
-            break;
-        case 1: c->custom_music = !c->custom_music; break;
-        case 2:
-            c->music_volume += delta * 5;
-            if (c->music_volume < 0) c->music_volume = 0;
-            if (c->music_volume > 100) c->music_volume = 100;
-            break;
-        case 3: c->music_shuffle = !c->music_shuffle; break;
-        case 4: c->music_loop = !c->music_loop; break;
-        default: return;
-        }
-        g_dirty = 1;
-        Host_ConfigApply();
-    } else if (g_tab == 5 && !Host_SioIsEnabled()) {
-        if (g_row == 0) {
-            c->cheats_enabled = !c->cheats_enabled;
-        } else {
-            unsigned int bit = 1u << (unsigned int)(g_row - 1);
-            c->cheat_flags ^= bit;
-        }
-        g_dirty = 1;
-    }
-}
-
-static void activate_row(void) {
-    AcConfig *c = Host_Config();
-    if (g_tab == 0) {
-        if (g_row == 0) {
-            Host_OverlayClose();
-        } else if (g_row == 1) {
-            Host_SetPortable(!Host_IsPortable());
-            g_dirty = 0;
-            Host_OverlayToast("Portable Mode", Host_IsPortable() ? "Enabled" : "Disabled");
-        } else if (g_row == 2) {
-            Host_ConfigSave();
-            g_dirty = 0;
-            Host_OverlayToast("Settings Saved", "Saved to settings.ini");
-        } else if (g_row == 3) {
-            if (g_dirty) {
-                Host_ConfigSave();
-                g_dirty = 0;
-            }
-            Host_Quit("quit from overlay");
-        }
-    } else if (g_tab == 1) {
-        adjust_row(1);
-    } else if (g_tab == 2) {
-        if (g_row == 2) {
-            Ac1_ApplyControlPreset(1);
-            Host_OverlayToast("Preset Applied", "Analog (L1 Boost)");
-        } else if (g_row == 3) {
-            Ac1_ApplyControlPreset(0);
-            Host_OverlayToast("Preset Applied", "Original PS1");
-        } else {
-            adjust_row(1);
-        }
-    } else if (g_tab == 3) {
-        if (g_row == 1) {
-            begin_edit(2);
-        } else if (g_row == 2) {
-            begin_edit(1);
-        } else if (g_row == 3) {
-            Host_ConfigSave();
-            g_dirty = 0;
-            if (Host_SioConfigureHost(c->lan_port) == 0) {
-                Host_OverlayToast("Link VS", "Hosting on LAN");
-            } else {
-                Host_OverlayToast("Link VS Error", "Could not bind port");
-            }
-        } else if (g_row == 4) {
-            char addr[96];
-            Host_ConfigSave();
-            g_dirty = 0;
-            snprintf(addr, sizeof(addr), "%s:%d", c->lan_host_ip, c->lan_port);
-            if (Host_SioConfigureJoin(addr) == 0) {
-                Host_OverlayToast("Link VS", "Connecting to host");
-            } else {
-                Host_OverlayToast("Link VS Error", "Invalid host address");
-            }
-        } else if (g_row == 5) {
-            Host_SioShutdown();
-            Host_OverlayToast("Link VS", "Disconnected");
-        }
-    } else if (g_tab == 4 || g_tab == 5) {
-        adjust_row(1);
-    }
-}
-
-static void edit_cycle_char(int delta) {
-    size_t len = strlen(g_edit_buf);
-    const char *chars = (g_edit_mode == 1) ? k_ip_chars : "0123456789";
-    int nchars = (int)strlen(chars);
-    int idx = 0;
-    const char *p;
-
-    if (len == 0) {
-        g_edit_buf[0] = '0';
-        g_edit_buf[1] = '\0';
-        return;
-    }
-    p = strchr(chars, g_edit_buf[len - 1]);
-    if (p) {
-        idx = (int)(p - chars);
-    }
-    idx = (idx + delta + nchars) % nchars;
-    g_edit_buf[len - 1] = chars[idx];
-}
-
-static void edit_append_char(char ch) {
-    size_t len = strlen(g_edit_buf);
-    size_t max_len = (g_edit_mode == 1) ? 45u : 5u;
-    if (len >= max_len) {
-        return;
-    }
-    if (g_edit_mode == 1 && !((ch >= '0' && ch <= '9') || ch == '.')) {
-        return;
-    }
-    if (g_edit_mode == 2 && !(ch >= '0' && ch <= '9')) {
-        return;
-    }
-    g_edit_buf[len] = ch;
-    g_edit_buf[len + 1] = '\0';
-}
-
-static void edit_backspace(void) {
-    size_t len = strlen(g_edit_buf);
-    if (len > 0) {
-        g_edit_buf[len - 1] = '\0';
-    }
-}
-
 int Host_OverlayHandleEvent(const SDL_Event *ev) {
-    if (!g_open || !ev) {
+    if (!g_exit_open || !ev) {
         return 0;
     }
     if (ev->type == SDL_EVENT_KEY_DOWN) {
         SDL_Scancode sc = ev->key.scancode;
-        if (g_edit_mode) {
-            if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) {
-                commit_edit();
-            } else if (sc == SDL_SCANCODE_ESCAPE) {
-                g_edit_mode = 0;
-            } else if (sc == SDL_SCANCODE_BACKSPACE) {
-                edit_backspace();
-            } else if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) {
-                edit_append_char((char)('1' + (sc - SDL_SCANCODE_1)));
-            } else if (sc == SDL_SCANCODE_0 || sc == SDL_SCANCODE_KP_0) {
-                edit_append_char('0');
-            } else if (sc >= SDL_SCANCODE_KP_1 && sc <= SDL_SCANCODE_KP_9) {
-                edit_append_char((char)('1' + (sc - SDL_SCANCODE_KP_1)));
-            } else if (sc == SDL_SCANCODE_PERIOD || sc == SDL_SCANCODE_KP_PERIOD) {
-                edit_append_char('.');
-            } else if (sc == SDL_SCANCODE_UP) {
-                edit_cycle_char(1);
-            } else if (sc == SDL_SCANCODE_DOWN) {
-                edit_cycle_char(-1);
-            } else if (sc == SDL_SCANCODE_RIGHT) {
-                edit_append_char('0');
-            }
-            return 1;
-        }
-        if (sc == SDL_SCANCODE_ESCAPE) {
-            Host_OverlayClose();
-        } else if (sc == SDL_SCANCODE_TAB) {
-            switch_tab((ev->key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
-        } else if (sc == SDL_SCANCODE_Q || sc == SDL_SCANCODE_PAGEUP) {
-            switch_tab(-1);
-        } else if (sc == SDL_SCANCODE_E || sc == SDL_SCANCODE_PAGEDOWN) {
-            switch_tab(1);
-        } else if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_W) {
-            move_row(-1);
-        } else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_S) {
-            move_row(1);
-        } else if (sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
-            adjust_row(-1);
+        if (sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
+            g_exit_choice = 0;
         } else if (sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_D) {
-            adjust_row(1);
-        } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_SPACE) {
-            activate_row();
-        } else if (sc == SDL_SCANCODE_BACKSPACE) {
-            Host_OverlayClose();
+            g_exit_choice = 1;
+        } else if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_TAB) {
+            g_exit_choice = !g_exit_choice;
+        } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                   sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
+            if (g_exit_choice == 0) {
+                Host_Quit("user exit");
+            } else {
+                g_exit_open = 0;
+            }
+        } else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
+            g_exit_open = 0;
         }
         return 1;
     }
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         SDL_GamepadButton btn = (SDL_GamepadButton)ev->gbutton.button;
-        if (g_edit_mode) {
-            if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP) edit_cycle_char(1);
-            else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN) edit_cycle_char(-1);
-            else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) edit_append_char('0');
-            else if (btn == SDL_GAMEPAD_BUTTON_WEST || btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) edit_backspace();
-            else if (btn == SDL_GAMEPAD_BUTTON_SOUTH || btn == SDL_GAMEPAD_BUTTON_START) commit_edit();
-            else if (btn == SDL_GAMEPAD_BUTTON_EAST) g_edit_mode = 0;
-            return 1;
+        if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
+            g_exit_choice = 0;
+        } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+            g_exit_choice = 1;
+        } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
+            if (g_exit_choice == 0) {
+                Host_Quit("user exit");
+            } else {
+                g_exit_open = 0;
+            }
+        } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
+            g_exit_open = 0;
         }
-        if (btn == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) switch_tab(-1);
-        else if (btn == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) switch_tab(1);
-        else if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP) move_row(-1);
-        else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN) move_row(1);
-        else if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) adjust_row(-1);
-        else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) adjust_row(1);
-        else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) activate_row();
-        else if (btn == SDL_GAMEPAD_BUTTON_EAST) Host_OverlayClose();
         return 1;
     }
     return 1;
 }
 
-/* ---- Software XRGB8888 rendering helpers ---- */
+/* ---- Software XRGB8888 / ARGB8888 rendering helpers ---- */
 
 static uint32_t blend_px(uint32_t dst, uint32_t src, int alpha256) {
     int inv = 256 - alpha256;
@@ -627,145 +283,18 @@ static void draw_text(uint32_t *px, int w, int h, int x, int y, int s, const cha
     }
 }
 
-static void get_row_text(int tab, int row, char *label, size_t lsz, char *val, size_t vsz) {
-    AcConfig *c = Host_Config();
-    label[0] = '\0';
-    val[0] = '\0';
-    switch (tab) {
-    case 0:
-        if (row == 0) { snprintf(label, lsz, "Resume"); snprintf(val, vsz, ""); }
-        else if (row == 1) { snprintf(label, lsz, "Portable Mode"); snprintf(val, vsz, Host_IsPortable() ? "On" : "Off"); }
-        else if (row == 2) { snprintf(label, lsz, "Save Settings"); snprintf(val, vsz, g_dirty ? "*" : ""); }
-        else { snprintf(label, lsz, "Quit Game"); snprintf(val, vsz, ""); }
-        break;
-    case 1:
-        switch (row) {
-        case 0:
-            snprintf(label, lsz, "Renderer");
-            snprintf(val, vsz, "%s", PsxHd_Gpu() ? "Vulkan" : (c->gpu_renderer ? "Soft (N/A)" : "Software"));
-            break;
-        case 1: snprintf(label, lsz, "Resolution"); snprintf(val, vsz, "%dx", c->scale); break;
-        case 2: snprintf(label, lsz, "Filtering"); snprintf(val, vsz, "%s", k_filter_names[(c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0]); break;
-        case 3: snprintf(label, lsz, "Aspect Ratio"); snprintf(val, vsz, c->wide ? "16:9" : "4:3"); break;
-        case 4: snprintf(label, lsz, "PGXP Geometry"); snprintf(val, vsz, c->pgxp ? "On" : "Off"); break;
-        case 5: snprintf(label, lsz, "PGXP Textures"); snprintf(val, vsz, c->pgxp_tex ? "On" : "Off"); break;
-        case 6: snprintf(label, lsz, "PGXP Z-Buffer"); snprintf(val, vsz, c->pgxp_zbuf ? "On" : "Off"); break;
-        case 7: snprintf(label, lsz, "Sharpening"); snprintf(val, vsz, "%d%%", c->sharpen); break;
-        case 8: snprintf(label, lsz, "Scanlines"); snprintf(val, vsz, "%s", k_scanline_names[c->scanlines & 3]); break;
-        case 9: snprintf(label, lsz, "Frame Rate"); snprintf(val, vsz, "%s", k_fps_names[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]); break;
-        case 10: snprintf(label, lsz, "Fullscreen"); snprintf(val, vsz, c->fullscreen ? "On" : "Off"); break;
-        case 11: snprintf(label, lsz, "VSync"); snprintf(val, vsz, c->vsync ? "On" : "Off"); break;
-        case 12: snprintf(label, lsz, "Skip Startup FMVs"); snprintf(val, vsz, c->skip_startup_fmvs ? "On" : "Off"); break;
-        case 13: snprintf(label, lsz, "Skip Startup All"); snprintf(val, vsz, c->skip_startup_all ? "On" : "Off"); break;
-        case 14: snprintf(label, lsz, "Skip All FMVs"); snprintf(val, vsz, c->skip_fmvs ? "On" : "Off"); break;
-        case 15: snprintf(label, lsz, "Custom Cutscenes"); snprintf(val, vsz, c->custom_cutscenes ? "On" : "Off"); break;
-        case 16: snprintf(label, lsz, "Chase Camera"); snprintf(val, vsz, "%s", k_cam_names[c->camera_step % 5]); break;
-        }
-        break;
-    case 2:
-        switch (row) {
-        case 0: snprintf(label, lsz, "Stick Deadzone"); snprintf(val, vsz, "%d%%", c->deadzone_pct); break;
-        case 1: snprintf(label, lsz, "Analog Curve"); snprintf(val, vsz, c->analog_curve ? "Blended" : "Linear"); break;
-        case 2: snprintf(label, lsz, "Preset: Analog"); snprintf(val, vsz, "L1 Boost"); break;
-        case 3: snprintf(label, lsz, "Preset: Original"); snprintf(val, vsz, "PS1"); break;
-        }
-        break;
-    case 3:
-        switch (row) {
-        case 0:
-            snprintf(label, lsz, "Local IP");
-            Host_SioGetLocalIp(val, vsz);
-            break;
-        case 1:
-            snprintf(label, lsz, "TCP Port");
-            if (g_edit_mode == 2) snprintf(val, vsz, "[%s_]", g_edit_buf);
-            else snprintf(val, vsz, "%d", c->lan_port);
-            break;
-        case 2:
-            snprintf(label, lsz, "Host IP");
-            if (g_edit_mode == 1) snprintf(val, vsz, "[%s_]", g_edit_buf);
-            else snprintf(val, vsz, "%s", c->lan_host_ip);
-            break;
-        case 3: snprintf(label, lsz, "Host (Serve)"); snprintf(val, vsz, ""); break;
-        case 4: snprintf(label, lsz, "Join (Connect)"); snprintf(val, vsz, ""); break;
-        case 5: snprintf(label, lsz, "Disconnect"); snprintf(val, vsz, ""); break;
-        case 6:
-            snprintf(label, lsz, "Status");
-            Host_SioGetStatus(val, vsz);
-            break;
-        }
-        break;
-    case 4:
-        switch (row) {
-        case 0: snprintf(label, lsz, "Master Volume"); snprintf(val, vsz, "%d%%", c->master_volume); break;
-        case 1: snprintf(label, lsz, "Custom Music"); snprintf(val, vsz, c->custom_music ? "On" : "Off"); break;
-        case 2: snprintf(label, lsz, "Music Volume"); snprintf(val, vsz, "%d%%", c->music_volume); break;
-        case 3: snprintf(label, lsz, "Shuffle"); snprintf(val, vsz, c->music_shuffle ? "On" : "Off"); break;
-        case 4: snprintf(label, lsz, "Loop"); snprintf(val, vsz, c->music_loop ? "On" : "Off"); break;
-        case 5: {
-            snprintf(label, lsz, "Music Folder");
-            if (!c->music_dir[0]) {
-                snprintf(val, vsz, "%s", Host_MusicIsCompanion() ? "music/" : "Default");
-            } else {
-                const char *end = c->music_dir + strlen(c->music_dir);
-                const char *p;
-                while (end > c->music_dir && (end[-1] == '/' || end[-1] == '\\')) {
-                    end--;
-                }
-                p = end;
-                while (p > c->music_dir && p[-1] != '/' && p[-1] != '\\') {
-                    p--;
-                }
-                snprintf(val, vsz, "%.*s", (int)(end - p), p);
-            }
-            break;
-        }
-        }
-        break;
-    case 5:
-        if (Host_SioIsEnabled()) {
-            snprintf(label, lsz, "Disabled in LAN VS");
-            snprintf(val, vsz, "");
-        } else {
-            static const char *const k_cheats[8] = {
-                "Max Credits", "Infinite AP", "Infinite Energy", "Infinite Ammo",
-                "Unlock All Parts", "Human Plus", "Unlimited Time", "Weak Enemies",
-            };
-            if (row == 0) {
-                snprintf(label, lsz, "Enable Cheats");
-                snprintf(val, vsz, c->cheats_enabled ? "On" : "Off");
-            } else {
-                unsigned int bit = 1u << (unsigned int)(row - 1);
-                snprintf(label, lsz, "%s", k_cheats[row - 1]);
-                snprintf(val, vsz, (c->cheat_flags & bit) ? "On" : "Off");
-            }
-        }
-        break;
-    case 6: {
-        int n = Host_AchCount();
-        if (n <= 0) {
-            snprintf(label, lsz, "No achievements loaded");
-            snprintf(val, vsz, "");
-        } else {
-            const char *t = NULL, *d = NULL;
-            int unlocked = 0;
-            Host_AchInfo(row, &t, &d, &unlocked);
-            snprintf(label, lsz, "%s", t ? t : "");
-            snprintf(val, vsz, unlocked ? "Unlocked" : "Locked");
-        }
-        break;
-    }
-    }
-}
-
 static void render_overlay(uint32_t *px, int w, int h, int argb) {
+    const uint32_t ground = 0x000000u;
+    const uint32_t ink = 0xFFFFFFu;
+    const uint32_t ink_muted = 0xB8B0B0u;
+    const uint32_t metal_hi = 0x7B7373u;
+    const uint32_t metal_light = 0x736B6Bu;
+    const uint32_t metal_mid = 0x524A4Au;
+    const uint32_t metal_dark = 0x292121u;
+    const uint32_t accent = 0xDE5A00u;
+    const uint32_t accent_hi = 0xBD846Bu;
+    const uint32_t accent_dark = 0x4A1800u;
     int s;
-    const uint32_t col_bg = 0x0B0E14u;
-    const uint32_t col_panel = 0x141923u;
-    const uint32_t col_border = 0x4A5568u;
-    const uint32_t col_amber = 0xE08A1Eu;
-    const uint32_t col_text = 0xF0F4F8u;
-    const uint32_t col_muted = 0x9AA5B1u;
 
     if (!px || w <= 0 || h <= 0) {
         return;
@@ -773,106 +302,48 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
     s = h / 240;
     if (s < 1) s = 1;
 
-    if (g_open) {
-        int pw = 304 * s;
-        int ph = 216 * s;
-        int px0, py0;
-        int tab_w, i;
-        int list_y, row_h, vis_rows, count;
+    if (g_exit_open) {
+        static const char *const k_prompt = "Exit the Game?";
+        static const char *const k_btns[2] = { "YES", "NO" };
+        int pw = 144 * s;
+        int ph = 48 * s;
+        int px0 = (w - pw) / 2;
+        int py0 = (h - ph) / 2;
+        int prompt_w = (int)strlen(k_prompt) * 8 * s;
+        int i;
 
-        if (pw > w - 8 * s) pw = w - 8 * s;
-        if (ph > h - 8 * s) ph = h - 8 * s;
-        px0 = (w - pw) / 2;
-        py0 = (h - ph) / 2;
+        fill_rect(px, w, h, 0, 0, w, h, ground, 128, argb);
+        fill_rect(px, w, h, px0, py0, pw, ph, ground, 256, argb);
+        /* 2px outer metallic bevel + 1px inner frame (matches AC1 native windows). */
+        fill_rect(px, w, h, px0, py0, pw, 2 * s, metal_light, 256, argb);
+        fill_rect(px, w, h, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 256, argb);
+        fill_rect(px, w, h, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 256, argb);
+        fill_rect(px, w, h, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 256, argb);
+        stroke_rect(px, w, h, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, argb);
 
-        fill_rect(px, w, h, 0, 0, w, h, col_bg, 200, argb);
-        fill_rect(px, w, h, px0, py0, pw, ph, col_panel, 245, argb);
-        stroke_rect(px, w, h, px0, py0, pw, ph, s, col_border, argb);
+        draw_text(px, w, h, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 0, argb);
 
-        /* Tab bar */
-        tab_w = pw / OVL_TAB_COUNT;
-        for (i = 0; i < OVL_TAB_COUNT; i++) {
-            int tx = px0 + i * tab_w;
-            int active = (i == g_tab);
-            int tw = (i == OVL_TAB_COUNT - 1) ? (px0 + pw - tx) : tab_w;
-            int lbl_px = (int)strlen(k_tab_short[i]) * 8 * s;
-            int lx = tx + (tw - lbl_px) / 2;
-            if (active) {
-                fill_rect(px, w, h, tx, py0, tw, 18 * s, col_amber, 256, argb);
-            }
-            draw_text(px, w, h, lx, py0 + 5 * s, s, k_tab_short[i], active ? col_bg : col_muted, 0, argb);
-        }
-        fill_rect(px, w, h, px0, py0 + 18 * s, pw, s, col_border, 256, argb);
-
-        /* Tab heading */
-        if (g_tab == 6 && Host_AchCount() > 0) {
-            char heading[64];
-            snprintf(heading, sizeof(heading), "Achievements [%s] %d/%d (%d%%)",
-                     Host_AchSlotLabel(), Host_AchUnlockedCount(), Host_AchCount(), Host_AchPercent());
-            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, heading, col_amber, 36, argb);
-        } else {
-            draw_text(px, w, h, px0 + 10 * s, py0 + 25 * s, s, k_tab_titles[g_tab], col_amber, 0, argb);
-        }
-        fill_rect(px, w, h, px0 + 10 * s, py0 + 36 * s, pw - 20 * s, s, col_border, 160, argb);
-
-        /* Scrollable rows */
-        list_y = py0 + 42 * s;
-        row_h = 13 * s;
-        vis_rows = (ph - (g_tab == 6 ? 76 : 62) * s) / row_h;
-        if (vis_rows < 1) vis_rows = 1;
-        count = tab_row_count(g_tab);
-        if (g_row < g_scroll) g_scroll = g_row;
-        if (g_row >= g_scroll + vis_rows) g_scroll = g_row - vis_rows + 1;
-
-        for (i = 0; i < vis_rows && (g_scroll + i) < count; i++) {
-            int r = g_scroll + i;
-            int ry = list_y + i * row_h;
-            int sel = (r == g_row);
-            char lbl[64], val[64];
-
-            get_row_text(g_tab, r, lbl, sizeof(lbl), val, sizeof(val));
+        for (i = 0; i < 2; i++) {
+            int bx = px0 + (i == 0 ? 7 : 75) * s;
+            int by = py0 + 23 * s;
+            int bw = 62 * s;
+            int bh = 18 * s;
+            int sel = (i == g_exit_choice);
+            int lw = (int)strlen(k_btns[i]) * 8 * s;
+            stroke_rect(px, w, h, bx, by, bw, bh, s, metal_mid, argb);
             if (sel) {
-                fill_rect(px, w, h, px0 + 6 * s, ry, pw - 12 * s, row_h - s, col_amber, 220, argb);
-            }
-            draw_text(px, w, h, px0 + 10 * s, ry + 2 * s, s, lbl, sel ? col_bg : col_text, 20, argb);
-            if (val[0]) {
-                int vlen = (int)strlen(val);
-                int max_v = (pw / (8 * s)) - (int)strlen(lbl) - 4;
-                if (max_v < 8) max_v = 8;
-                if (vlen > max_v) vlen = max_v;
-                draw_text(px, w, h, px0 + pw - 10 * s - vlen * 8 * s, ry + 2 * s, s,
-                          val, sel ? col_bg : col_muted, max_v, argb);
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 256, argb);
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, s, accent_hi, 256, argb);
+                fill_rect(px, w, h, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 256, argb);
+                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 0, argb);
+            } else {
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 256, argb);
+                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 0, argb);
             }
         }
-
-        /* Achievement description line */
-        if (g_tab == 6 && Host_AchCount() > 0) {
-            const char *t = NULL, *d = NULL;
-            int unlocked = 0;
-            Host_AchInfo(g_row, &t, &d, &unlocked);
-            if (d && d[0]) {
-                fill_rect(px, w, h, px0 + 6 * s, py0 + ph - 30 * s, pw - 12 * s, s, col_border, 140, argb);
-                draw_text(px, w, h, px0 + 10 * s, py0 + ph - 26 * s, s, d, col_text, 36, argb);
-            }
-        }
-
-        /* Footer */
-        fill_rect(px, w, h, px0, py0 + ph - 16 * s, pw, s, col_border, 256, argb);
-        draw_text(px, w, h, px0 + 10 * s, py0 + ph - 12 * s, s,
-                  g_edit_mode ? "Type/UpDn Enter:OK Esc:Cancel" : "L1/R1:Tab Enter:Set Esc:Close",
-                  col_muted, 36, argb);
     }
 
     if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
-        const uint32_t toast_ground = 0x000000u;
-        const uint32_t toast_ink = 0xFFFFFFu;
-        const uint32_t toast_metal_hi = 0x7B7373u;
-        const uint32_t toast_metal_light = 0x736B6Bu;
-        const uint32_t toast_metal_mid = 0x524A4Au;
-        const uint32_t toast_metal_dark = 0x292121u;
-        const uint32_t toast_accent = 0xDE5A00u;
-        const uint32_t toast_accent_hi = 0xBD846Bu;
-        const uint32_t toast_accent_dark = 0x4A1800u;
         int tw = 196 * s;
         int th = 28 * s;
         int tx = w - tw - 8 * s;
@@ -881,17 +352,17 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
             tw = w - 16 * s;
             tx = 8 * s;
         }
-        fill_rect(px, w, h, tx, ty, tw, th, toast_ground, 256, argb);
-        stroke_rect(px, w, h, tx + s, ty + s, tw - 2 * s, th - 2 * s, s, toast_metal_mid, argb);
-        fill_rect(px, w, h, tx, ty, tw, s, toast_metal_light, 256, argb);
-        fill_rect(px, w, h, tx, ty + s, s, th - s, toast_metal_hi, 256, argb);
-        fill_rect(px, w, h, tx, ty + th - s, tw, s, toast_metal_dark, 256, argb);
-        fill_rect(px, w, h, tx + tw - s, ty, s, th, toast_metal_dark, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, 12 * s, toast_accent, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, toast_accent_hi, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, toast_accent_dark, 256, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, toast_ink, 22, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toast_desc, toast_ink, 22, argb);
+        fill_rect(px, w, h, tx, ty, tw, th, ground, 256, argb);
+        stroke_rect(px, w, h, tx + s, ty + s, tw - 2 * s, th - 2 * s, s, metal_mid, argb);
+        fill_rect(px, w, h, tx, ty, tw, s, metal_light, 256, argb);
+        fill_rect(px, w, h, tx, ty + s, s, th - s, metal_hi, 256, argb);
+        fill_rect(px, w, h, tx, ty + th - s, tw, s, metal_dark, 256, argb);
+        fill_rect(px, w, h, tx + tw - s, ty, s, th, metal_dark, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, 12 * s, accent, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, accent_hi, 256, argb);
+        fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, accent_dark, 256, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, ink, 22, argb);
+        draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toast_desc, ink, 22, argb);
     }
 }
 

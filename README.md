@@ -14,7 +14,8 @@ runtime later.
 ## Current Features (WIP — Playtesting Ongoing)
 
 - **Game coverage:** Full campaign mission overlays, AC Test, split-screen VS Mode, and UDP LAN VS
-  multiplayer (replacing the PlayStation Link Cable).
+  multiplayer (replacing the PlayStation Link Cable, configurable directly under Title Screen
+  **VS Mode → LAN VS**).
 - **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
   1x–8x internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`, `Linear`), 16:9
   widescreen, PGXP geometry/textures/Z-buffer, sharpening, scanlines, and a framerate stepper
@@ -24,9 +25,11 @@ runtime later.
   optional separate Digital Strafe and Analog Strafe binds, configurable deadzone and response
   curve, and New Game control presets (`Analog`, `Original`, `Custom`).
 - **Native menus & quality of life:** Title Screen `Options` and `Exit Game`, Nest `System` menu
-  with `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native per-playthrough
-  Achievements viewer tied to `Overall %`, per-save Human+ toggle, autosave toggle, startup FMV
-  skip options, and an optional `F1` overlay.
+  with `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native `MASTER VOLUME` and
+  `BGM VOLUME` sliders synced directly with `settings.ini`, native per-playthrough Achievements
+  viewer tied to `Overall %` (with native-styled unlock toasts), per-save Human+ toggle, autosave
+  toggle, startup FMV skip options, and a native-styled `Esc` exit confirmation dialog. Cheats are
+  configured in `settings.ini`.
 - **Saves & companion media:** Playthrough-paged 99-slot save system with a dedicated auto slot,
   Square delete confirmation, automatic migration of PS1 `.mcd` memory cards placed in `saves/mcd/`,
   custom soundtrack replacement (FLAC/OGG/WAV via `ffmpeg` if installed), custom cutscenes, and
@@ -74,7 +77,7 @@ and `Custom` (preserving changes made in Title Screen `Options`).
 | L1 / R1 | `Q` / `E` |
 | L2 / R2 | `1` or `Tab` / `3` or `Left Shift` |
 | Start / Select | `Enter` / `Space` or `Backspace` |
-| Overlay / Quit | `F1` / `Esc` |
+| Exit prompt | `Esc` |
 
 ## Advanced Install
 

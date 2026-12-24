@@ -159,6 +159,10 @@ static void test_bgm_vol_music(void) {
     check(g0 == 0, "Music gain at BGM 0 is 0");
     check(g63 == 2048, "Music gain at BGM 63 is 2048");
     check(g126 == 4096, "Music gain at BGM 126 is 4096");
+
+    Host_Config()->music_volume = 50;
+    Host_MusicSetGameBgmVol(63);
+    check(Host_MusicEffectiveGainQ12() == 2048, "Config music_volume does not double-scale BGM gain");
 }
 
 static void test_live_seq_vol_and_cc7(void) {

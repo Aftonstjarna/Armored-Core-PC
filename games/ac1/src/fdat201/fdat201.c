@@ -5,6 +5,7 @@
 #ifdef AC_NATIVE
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
+#include "host/audio.h"
 #include "host/card.h"
 #include "host/cheats.h"
 #include "host/config.h"
@@ -45,6 +46,26 @@ static void ac1_eval_nest_achievements(int in_nest) {
 }
 
 static void ac1_autosave_now(const char *reason);
+
+static u8 ac1_pct_to_vol63(int pct) {
+    if (pct <= 0) return 0;
+    if (pct >= 100) return 0x3F;
+    return (u8)((pct * 63 + 50) / 100);
+}
+
+static int ac1_vol63_to_pct(u8 v) {
+    if (v == 0) return 0;
+    if (v >= 0x3F) return 100;
+    return ((int)v * 100 + 31) / 63;
+}
+
+static void ac1_sync_audio_from_config(void) {
+    AcConfig *c = Host_Config();
+    D_80048661 = ac1_pct_to_vol63(c->master_volume);
+    D_80048662 = ac1_pct_to_vol63(c->music_volume);
+    D_80041BB8 = D_80048661 * 2;
+    D_80041BBA = D_80048662 * 2;
+}
 #endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
@@ -3264,6 +3285,8 @@ static void ac1_sav_exec_load(Obj8004DEB0 *arg0) {
         ac1_save_unpack_buffer(buf, s_sav_page_run_id)) {
         u8 cad = D_80039CAD;
         u8 cab = D_80039CAB;
+        ac1_sync_audio_from_config();
+        func_800AE838();
         *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
         func_80083A58();
         func_80074A18();
@@ -27757,6 +27780,9 @@ void func_8009B414(void) {
     }
     func_8009B3D8(D_801A25E8);
     func_80050BBC();
+#ifdef AC_NATIVE
+    ac1_sync_audio_from_config();
+#endif
     func_80050C18();
     func_80050CE0();
     func_80050A54(0, 0);
@@ -29673,6 +29699,7 @@ void func_800A2D04(void) {
 #ifdef AC_NATIVE
 static Obj80056EF4 *s_title_opt_lbl = NULL;
 static u8 s_title_return_to_opt = 0;
+static u8 s_title_return_to_vs = 0;
 static u8 s_skip_startup_fmv_once = 0;
 
 static void ac1_title_option_return(Obj8004DEB0 *arg0) {
@@ -29680,6 +29707,455 @@ static void ac1_title_option_return(Obj8004DEB0 *arg0) {
     ((Obj800A3D30 *)arg0)->unk9F = 1;
     s_title_return_to_opt = 1;
     arg0->unk74 = func_800A304C;
+}
+
+static void ac1_vs_mode_draw(Obj8004DEB0 *arg0);
+static void ac1_vs_mode_input(Obj8004DEB0 *arg0);
+void func_800A3814(s32 arg0);
+static void ac1_vs_return_wait(Obj8004DEB0 *arg0);
+static void ac1_vs_launch_split_wait(Obj8004DEB0 *arg0);
+static void ac1_lan_launch_link_wait(Obj8004DEB0 *arg0);
+static void ac1_lan_page_open(Obj8004DEB0 *arg0);
+static void ac1_lan_page_draw(Obj8004DEB0 *arg0);
+static void ac1_lan_page_input(Obj8004DEB0 *arg0);
+static void ac1_lan_page_close(Obj8004DEB0 *arg0);
+
+#define AC1_LAN_ROW_COUNT 7
+
+static u8 s_lan_sel;
+static u8 s_lan_dirty;
+static u8 s_lan_ip_edit;
+static u8 s_lan_ip_octet;
+static u8 s_lan_octets[4];
+static char s_lan_lbl_buf[AC1_LAN_ROW_COUNT][16];
+static char s_lan_val_buf[AC1_LAN_ROW_COUNT][24];
+static char s_lan_prev_status[24];
+static char s_lan_prev_ip[24];
+static DrawEnv201 *s_lan_lbl_env[AC1_LAN_ROW_COUNT];
+static DrawEnv201 *s_lan_val_env[AC1_LAN_ROW_COUNT];
+static DrawEnv201 *s_lan_cur_env;
+
+static void ac1_lan_set_desc(const char *msg) {
+    func_800506EC(6);
+    func_8005CB94((u8 *)msg, 8, 4, 6);
+}
+
+static const char *ac1_lan_row_desc(int row) {
+    static const char *const k_desc[AC1_LAN_ROW_COUNT] = {
+        "This machine's LAN IP.>",
+        "TCP port (L/R +/-1, L1/R1 +/-100).>",
+        "Press confirm to edit host IP.>",
+        "Listen for an incoming player.>",
+        "Connect to host IP and port.>",
+        "Close active LAN connection.>",
+        "Current link status.>",
+    };
+    if (s_lan_ip_edit) {
+        return "L/R octet, U/D value, OK save.>";
+    }
+    return (row >= 0 && row < AC1_LAN_ROW_COUNT) ? k_desc[row] : ">";
+}
+
+static void ac1_lan_parse_ip(const char *ip, u8 out[4]) {
+    int a = 127, b = 0, c = 0, d = 1;
+    if (ip && sscanf(ip, "%d.%d.%d.%d", &a, &b, &c, &d) == 4) {
+        if (a < 0) a = 0;
+        if (a > 255) a = 255;
+        if (b < 0) b = 0;
+        if (b > 255) b = 255;
+        if (c < 0) c = 0;
+        if (c > 255) c = 255;
+        if (d < 0) d = 0;
+        if (d > 255) d = 255;
+    }
+    out[0] = (u8)a;
+    out[1] = (u8)b;
+    out[2] = (u8)c;
+    out[3] = (u8)d;
+}
+
+static void ac1_lan_format_val(int row, char *out, size_t out_sz) {
+    AcConfig *c = Host_Config();
+    switch (row) {
+    case 0:
+        Host_SioGetLocalIp(out, out_sz);
+        break;
+    case 1:
+        snprintf(out, out_sz, "%d", c->lan_port);
+        break;
+    case 2:
+        if (s_lan_ip_edit) {
+            int k, pos = 0;
+            for (k = 0; k < 4 && pos < (int)out_sz - 6; k++) {
+                if (k > 0) out[pos++] = '.';
+                if (k == s_lan_ip_octet) {
+                    pos += snprintf(out + pos, out_sz - (size_t)pos, "[%u]", (unsigned)s_lan_octets[k]);
+                } else {
+                    pos += snprintf(out + pos, out_sz - (size_t)pos, "%u", (unsigned)s_lan_octets[k]);
+                }
+            }
+        } else {
+            snprintf(out, out_sz, "%s", c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1");
+        }
+        break;
+    case 3:
+        snprintf(out, out_sz, "HOST");
+        break;
+    case 4:
+        snprintf(out, out_sz, "JOIN");
+        break;
+    case 5:
+        snprintf(out, out_sz, "CLOSE");
+        break;
+    case 6:
+        Host_SioGetStatus(out, out_sz);
+        break;
+    default:
+        out[0] = '\0';
+        break;
+    }
+}
+
+static void ac1_lan_page_refresh(int update_desc) {
+    static const char *const k_lbl[AC1_LAN_ROW_COUNT] = {
+        "LOCAL IP",
+        "TCP PORT",
+        "HOST IP",
+        "HOST GAME",
+        "JOIN GAME",
+        "DISCONNECT",
+        "STATUS",
+    };
+    int i;
+    for (i = 0; i < AC1_LAN_ROW_COUNT; i++) {
+        int len;
+        snprintf(s_lan_lbl_buf[i], sizeof(s_lan_lbl_buf[i]), "%s", k_lbl[i]);
+        ac1_lan_format_val(i, s_lan_val_buf[i], sizeof(s_lan_val_buf[i]));
+        len = (int)strlen(s_lan_val_buf[i]);
+        if (s_lan_lbl_env[i]) s_lan_lbl_env[i]->mode = 0x15;
+        if (s_lan_val_env[i]) {
+            s_lan_val_env[i]->mode = 0x15;
+            s_lan_val_env[i]->x = (s16)(0xF8 - len * 8);
+        }
+    }
+    snprintf(s_lan_prev_ip, sizeof(s_lan_prev_ip), "%s", s_lan_val_buf[0]);
+    snprintf(s_lan_prev_status, sizeof(s_lan_prev_status), "%s", s_lan_val_buf[6]);
+    if (s_lan_cur_env) {
+        s_lan_cur_env->y = (s16)(s_lan_sel * 0x18);
+    }
+    if (update_desc) {
+        ac1_lan_set_desc(ac1_lan_row_desc(s_lan_sel));
+    }
+}
+
+static void ac1_vs_mode_draw(Obj8004DEB0 *arg0) {
+    if (func_800517C8() == 0 && func_80050078(func_8005BA2C) == &D_801BC4F8) {
+        func_8005DD38(0x3C0, 0x10, 0xF);
+        func_8005DE08(0x3C0, 0x28, 0xF);
+        func_8005D754(3, D_800BDC44, 0, 0, 4);
+        func_8005D754(3, D_800BDC44, 0, 0x18, 4);
+        func_800A3814((s32)((u8 *)arg0 + 0x9E));
+        func_8005CB94("SPLIT SCREEN>", 0x10, 4, 4)->unk14 = 2;
+        func_8005CB94("LAN VS>", 0x10, 0x1C, 4)->unk14 = 2;
+        arg0->unk74 = ac1_vs_mode_input;
+    }
+}
+
+static void ac1_vs_mode_input(Obj8004DEB0 *arg0) {
+    u8 *sel = (u8 *)arg0 + 0x9E;
+    if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        *sel = (u8)(*sel == 0 ? 1 : 0);
+    } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        *sel = (u8)(*sel == 0 ? 1 : 0);
+    } else if ((D_801A2568 & 0x20) && !(D_801A256C & 0x20)) {
+        D_801A2550 |= 0x20;
+        SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        func_800506EC(4);
+        func_8005015C(3)->unk1 = 1;
+        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        arg0->unk74 = ac1_vs_return_wait;
+    } else if ((D_801A2568 & 0x40) && !(D_801A256C & 0x40)) {
+        D_801A2550 |= 0x40;
+        SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+        func_800506EC(4);
+        func_8005015C(3)->unk1 = 1;
+        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        if (*sel == 0) {
+            arg0->unk74 = ac1_vs_launch_split_wait;
+        } else {
+            arg0->unk74 = ac1_lan_page_open;
+        }
+    }
+}
+
+static void ac1_vs_return_wait(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_80050804(4, 0);
+        ((Obj800A3D30 *)arg0)->unk9F = 1;
+        s_title_return_to_vs = 1;
+        arg0->unk74 = func_800A304C;
+    }
+}
+
+static void ac1_vs_launch_split_wait(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_800689E0();
+        func_8005AE8C();
+        arg0->unk1 = 1;
+        func_80050804(4, 0);
+        D_80039C5E = 1;
+        func_800A4F44();
+    }
+}
+
+static void ac1_lan_launch_link_wait(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_800689E0();
+        func_8005AE8C();
+        arg0->unk1 = 1;
+        func_80050804(4, 0);
+        D_80039C5E = 2;
+        func_800A88F8();
+    }
+}
+
+static void ac1_lan_page_open(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        s_lan_sel = 0;
+        s_lan_dirty = 0;
+        s_lan_ip_edit = 0;
+        s_lan_ip_octet = 0;
+        s_lan_prev_status[0] = '\0';
+        s_lan_prev_ip[0] = '\0';
+        func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
+        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        arg0->unk74 = ac1_lan_page_draw;
+    }
+}
+
+static void ac1_lan_page_draw(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
+        int i;
+        func_8005DD38(0x3C0, 0x80, 0x1E);
+        func_8005DE08(0x3C0, 0x98, 0x1E);
+        DrawSync(0);
+        for (i = 0; i < AC1_LAN_ROW_COUNT; i++) {
+            s16 bar_y = (s16)(i * 0x18);
+            s16 txt_y = (s16)(bar_y + 4);
+            s_lan_lbl_buf[i][0] = '\0';
+            s_lan_val_buf[i][0] = '\0';
+            func_8005D754(3, D_800B8A74, 0, bar_y, 8);
+            s_lan_lbl_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_lan_lbl_buf[i], 0x10, 8, txt_y, 8);
+            s_lan_val_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_lan_val_buf[i], 0x10, 0xB8, txt_y, 8);
+        }
+        s_lan_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
+        ac1_lan_page_refresh(1);
+        arg0->unk74 = ac1_lan_page_input;
+    }
+}
+
+static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
+    AcConfig *c = Host_Config();
+    char cur_ip[24];
+    char cur_status[24];
+
+    if (Host_SioIsConnected() || (((s32 (*)())func_800309A8)(0, 0, 0) & 0x80)) {
+        if (s_lan_dirty) {
+            Host_ConfigSave();
+            s_lan_dirty = 0;
+        }
+        s_lan_ip_edit = 0;
+        func_800506EC(8);
+        func_800506EC(6);
+        func_8005015C(7)->unk1 = 1;
+        func_8005015C(5)->unk1 = 1;
+        func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
+        func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+        arg0->unk74 = ac1_lan_launch_link_wait;
+        return;
+    }
+
+    Host_SioGetLocalIp(cur_ip, sizeof(cur_ip));
+    Host_SioGetStatus(cur_status, sizeof(cur_status));
+    if (strcmp(cur_ip, s_lan_prev_ip) != 0 || strcmp(cur_status, s_lan_prev_status) != 0) {
+        ac1_lan_page_refresh(0);
+    }
+
+    if (s_lan_ip_edit) {
+        if ((D_801A2550_pad.press & 0x8000) && !(D_801A2550_pad.prev & 0x8000)) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_ip_octet = (u8)((s_lan_ip_octet + 3) & 3);
+            ac1_lan_page_refresh(0);
+        } else if ((D_801A2550_pad.press & 0x2000) && !(D_801A2550_pad.prev & 0x2000)) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_ip_octet = (u8)((s_lan_ip_octet + 1) & 3);
+            ac1_lan_page_refresh(0);
+        } else if (D_801A2550_pad.press & 0x1000) {
+            D_801A2550_pad.rep |= 0x1000;
+            D_801A2550_pad.delay = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+            if (!(D_801A2550_pad.prev & 0x1000)) {
+                D_801A2550_pad.delay2 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 1) & 0xFF);
+            ac1_lan_page_refresh(0);
+        } else if (D_801A2550_pad.press & 0x4000) {
+            D_801A2550 |= 0x4000;
+            D_801A2554 = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+            if (!(D_801A256C & 0x4000)) {
+                D_801A2556 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 0xFF) & 0xFF);
+            ac1_lan_page_refresh(0);
+        } else if ((D_801A2550_pad.press & 0x4) && !(D_801A2550_pad.prev & 0x4)) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 246) & 0xFF);
+            ac1_lan_page_refresh(0);
+        } else if ((D_801A2550_pad.press & 0x8) && !(D_801A2550_pad.prev & 0x8)) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 10) & 0xFF);
+            ac1_lan_page_refresh(0);
+        } else if (D_801A2550_pad.press & 0x40) {
+            D_801A2550 |= 0x40;
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%u.%u.%u.%u",
+                     (unsigned)s_lan_octets[0], (unsigned)s_lan_octets[1],
+                     (unsigned)s_lan_octets[2], (unsigned)s_lan_octets[3]);
+            Host_ConfigSave();
+            s_lan_dirty = 0;
+            s_lan_ip_edit = 0;
+            ac1_lan_page_refresh(1);
+        } else if (D_801A2550_pad.press & 0x20) {
+            D_801A2550 |= 0x20;
+            SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+            s_lan_ip_edit = 0;
+            ac1_lan_page_refresh(1);
+        }
+        return;
+    }
+
+    if (D_801A2550_pad.press & 0x1000) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        D_801A2550_pad.rep |= 0x1000;
+        D_801A2550_pad.delay = (D_801A2574 != 0) ? (6 / D_801A2574) : 6;
+        if (!(D_801A2550_pad.prev & 0x1000)) {
+            D_801A2550_pad.delay2 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+        }
+        s_lan_sel = (u8)(s_lan_sel == 0 ? AC1_LAN_ROW_COUNT - 1 : s_lan_sel - 1);
+        ac1_lan_page_refresh(1);
+    } else if (D_801A2550_pad.press & 0x4000) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        D_801A2550 |= 0x4000;
+        D_801A2554 = (D_801A2574 != 0) ? (6 / D_801A2574) : 6;
+        if (!(D_801A256C & 0x4000)) {
+            D_801A2556 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+        }
+        s_lan_sel = (u8)((s_lan_sel + 1 >= AC1_LAN_ROW_COUNT) ? 0 : s_lan_sel + 1);
+        ac1_lan_page_refresh(1);
+    } else if (s_lan_sel == 1 && (D_801A2550_pad.press & 0x8000)) {
+        D_801A2550 |= 0x8000;
+        D_801A2554 = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+        if (!(D_801A256C & 0x8000)) D_801A2556 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+        if (c->lan_port > 1) {
+            c->lan_port--;
+            s_lan_dirty = 1;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_lan_page_refresh(0);
+        }
+    } else if (s_lan_sel == 1 && (D_801A2550_pad.press & 0x2000)) {
+        D_801A2550_pad.rep |= 0x2000;
+        D_801A2550_pad.delay = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
+        if (!(D_801A2550_pad.prev & 0x2000)) D_801A2550_pad.delay2 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
+        if (c->lan_port < 65535) {
+            c->lan_port++;
+            s_lan_dirty = 1;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_lan_page_refresh(0);
+        }
+    } else if (s_lan_sel == 1 && ((D_801A2550_pad.press & 0xF) && !(D_801A2550_pad.prev & 0xF))) {
+        int step = 0;
+        if (D_801A2550_pad.press & 0x4) step = -100;
+        else if (D_801A2550_pad.press & 0x8) step = 100;
+        else if (D_801A2550_pad.press & 0x1) step = -1000;
+        else if (D_801A2550_pad.press & 0x2) step = 1000;
+        if (step != 0) {
+            int p = c->lan_port + step;
+            if (p < 1) p = 1;
+            if (p > 65535) p = 65535;
+            if (p != c->lan_port) {
+                c->lan_port = p;
+                s_lan_dirty = 1;
+                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+                ac1_lan_page_refresh(0);
+            }
+        }
+    } else if (D_801A2550_pad.press & 0x40) {
+        D_801A2550 |= 0x40;
+        if (s_lan_sel == 2) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            ac1_lan_parse_ip(c->lan_host_ip, s_lan_octets);
+            s_lan_ip_edit = 1;
+            s_lan_ip_octet = 0;
+            ac1_lan_page_refresh(1);
+        } else if (s_lan_sel == 3) {
+            Host_ConfigSave();
+            s_lan_dirty = 0;
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            if (Host_SioConfigureHost(c->lan_port) == 0) {
+                ac1_lan_page_refresh(0);
+                ac1_lan_set_desc("Hosting on LAN...>");
+            } else {
+                ac1_lan_page_refresh(0);
+                ac1_lan_set_desc("Could not bind port.>");
+            }
+        } else if (s_lan_sel == 4) {
+            char addr[96];
+            Host_ConfigSave();
+            s_lan_dirty = 0;
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            snprintf(addr, sizeof(addr), "%s:%d",
+                     c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1", c->lan_port);
+            if (Host_SioConfigureJoin(addr) == 0) {
+                ac1_lan_page_refresh(0);
+                ac1_lan_set_desc("Connecting to host...>");
+            } else {
+                ac1_lan_page_refresh(0);
+                ac1_lan_set_desc("Invalid host address.>");
+            }
+        } else if (s_lan_sel == 5) {
+            SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+            Host_SioShutdown();
+            ac1_lan_page_refresh(0);
+            ac1_lan_set_desc("Disconnected.>");
+        }
+    } else if (D_801A2550_pad.press & 0x20) {
+        D_801A2550 |= 0x20;
+        SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        if (s_lan_dirty) {
+            Host_ConfigSave();
+            s_lan_dirty = 0;
+        }
+        func_800506EC(8);
+        func_800506EC(6);
+        func_8005015C(7)->unk1 = 1;
+        func_8005015C(5)->unk1 = 1;
+        func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
+        func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+        arg0->unk74 = ac1_lan_page_close;
+    }
+}
+
+static void ac1_lan_page_close(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        ((u8 *)arg0)[0x9E] = 1;
+        arg0->unk74 = ac1_vs_mode_draw;
+    }
 }
 #endif
 
@@ -29837,6 +30313,9 @@ void func_800A310C(Obj800A3088 *arg0) {
         if (s_title_return_to_opt != 0) {
             sub->unk14->unk4C = 0xD0;
             s_title_return_to_opt = 0;
+        } else if (s_title_return_to_vs != 0) {
+            sub->unk14->unk4C = 0xC0;
+            s_title_return_to_vs = 0;
         }
 #endif
         arg0->unk74 = (void (*)())func_800A3334;
@@ -30002,6 +30481,23 @@ void func_800A3564(Obj800A3564 *arg0) {
             D_80039C5E = 2;
             func_800A88F8();
         } else {
+#ifdef AC_NATIVE
+            (&D_80039D20)[0] = 0;
+            (&D_80039D20)[1] = 0;
+            (&D_80039D20)[2] = 0;
+            (&D_80039D20)[3] = 0;
+            (&D_80039D20)[4] = 0;
+            (&D_80039D20)[5] = 0;
+            (&D_80039D20)[6] = 0;
+            func_800506EC(2);
+            func_80050804(4, 0);
+            func_80050804(4, 1);
+            func_80050804(4, 4);
+            func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+            SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+            arg0->unk9E = 0;
+            arg0->unk74 = ac1_vs_mode_draw;
+#else
             func_800689E0();
             func_8005AE8C();
             (&D_80039D20)[0] = 0;
@@ -30016,6 +30512,7 @@ void func_800A3564(Obj800A3564 *arg0) {
             func_80050804(4, 0);
             D_80039C5E = 1;
             func_800A4F44();
+#endif
         }
 #ifdef AC_NATIVE
     } else if (arg0->unk90->unk4C == 0xD0) {
@@ -33880,6 +34377,9 @@ void func_800AE7A4(void) {
     D_80048663 = 0;
     D_80048664 = 0;
     D_80041BBA = 0x3E;
+#ifdef AC_NATIVE
+    ac1_sync_audio_from_config();
+#endif
 }
 
 /* Applies the settings: the twelve button mappings, the music and effect volumes (doubled) and the vibration flag, then sets the master and the playing sequence's volume. */
@@ -33974,7 +34474,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
 #define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 16
+#define AC1_OPT_GAME_COUNT 15
 
 static u8 s_opt_page_kind;   /* 0 = Graphics, 1 = Gameplay */
 static u8 s_opt_sel;
@@ -34052,7 +34552,6 @@ static const char *ac1_opt_row_label(int row) {
         "SKIP ALL FMVS",
         "CUSTOM MOVIES",
         "CUSTOM MUSIC",
-        "MUSIC VOLUME",
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
         "PORTABLE MODE",
@@ -34091,7 +34590,6 @@ static const char *ac1_opt_row_desc(int row) {
         "Skip all FMV cutscenes.>",
         "Play custom MP4 cutscenes.>",
         "Play custom soundtrack.>",
-        "Custom soundtrack volume.>",
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
         "Store data next to binary.>",
@@ -34103,7 +34601,7 @@ static const char *ac1_opt_row_desc(int row) {
     if (s_opt_page_kind == 0) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
     }
-    if (row == 13 && !Host_AchHasActiveSave()) {
+    if (row == 12 && !Host_AchHasActiveSave()) {
         return "Load or start a save first.>";
     }
     return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
@@ -34181,29 +34679,26 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
             return;
         case 8:
-            ac1_opt_fmt_uint(out, out_sz, c->music_volume, "%");
-            return;
-        case 9:
             ac1_opt_copy_str(out, out_sz, c->music_shuffle ? "ON" : "OFF");
             return;
-        case 10:
+        case 9:
             ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
             return;
-        case 11:
+        case 10:
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
             return;
-        case 12:
+        case 11:
             ac1_opt_copy_str(out, out_sz, c->autosave ? "ON" : "OFF");
             return;
-        case 13:
+        case 12:
             if (!Host_AchHasActiveSave()) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
             }
             return;
+        case 13:
         case 14:
-        case 15:
             ac1_opt_copy_str(out, out_sz, "APPLY");
             return;
         }
@@ -34300,31 +34795,26 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     case 5: c->skip_fmvs = !c->skip_fmvs; break;
     case 6: c->custom_cutscenes = !c->custom_cutscenes; break;
     case 7: c->custom_music = !c->custom_music; break;
-    case 8:
-        c->music_volume += delta * 5;
-        if (c->music_volume < 0) c->music_volume = 0;
-        if (c->music_volume > 100) c->music_volume = 100;
-        break;
-    case 9: c->music_shuffle = !c->music_shuffle; break;
-    case 10: c->music_loop = !c->music_loop; break;
-    case 11:
+    case 8: c->music_shuffle = !c->music_shuffle; break;
+    case 9: c->music_loop = !c->music_loop; break;
+    case 10:
         Host_SetPortable(!Host_IsPortable());
         s_opt_dirty = 0;
         return 1;
-    case 12:
+    case 11:
         c->autosave = !c->autosave;
         break;
-    case 13:
+    case 12:
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
-    case 14:
+    case 13:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(1);
         s_title_opts_touched = 1;
         ac1_opt_set_desc("Analog preset applied.>");
         return 2;
-    case 15:
+    case 14:
         if (!is_confirm) return 0;
         Ac1_ApplyControlPreset(0);
         s_title_opts_touched = 1;
@@ -35045,6 +35535,9 @@ void func_800B0048(Obj8004DEB0 *arg0) {
         }
         if (sub[8] == 'M') {
             SsSetMVol(sub[9] * 2, sub[9] * 2);
+#ifdef AC_NATIVE
+            Host_AudioSetMasterVolume(ac1_vol63_to_pct(sub[9]));
+#endif
         } else {
 #ifdef AC_NATIVE
             Host_MusicSetGameBgmVol(sub[9] * 2);
@@ -35074,6 +35567,9 @@ void func_800B0048(Obj8004DEB0 *arg0) {
         }
         if (sub[8] == 'M') {
             SsSetMVol(sub[9] * 2, sub[9] * 2);
+#ifdef AC_NATIVE
+            Host_AudioSetMasterVolume(ac1_vol63_to_pct(sub[9]));
+#endif
         } else {
 #ifdef AC_NATIVE
             Host_MusicSetGameBgmVol(sub[9] * 2);
@@ -35098,6 +35594,15 @@ void func_800B0048(Obj8004DEB0 *arg0) {
             D_80048662 = arg0->unk85;
         }
         func_800AE838();
+#ifdef AC_NATIVE
+        if (arg0->unk84 == 'M') {
+            Host_Config()->master_volume = ac1_vol63_to_pct(D_80048661);
+            Host_AudioSetMasterVolume(Host_Config()->master_volume);
+        } else {
+            Host_Config()->music_volume = ac1_vol63_to_pct(D_80048662);
+        }
+        Host_ConfigSave();
+#endif
         arg0->unk74 = func_800B02D0;
     }
 }
@@ -35117,6 +35622,9 @@ void func_800B02D0(Obj8004DEB0 *arg0) {
 #endif
         mvol = D_80048661 * 2;
         SsSetMVol(mvol, mvol);
+#ifdef AC_NATIVE
+        Host_AudioSetMasterVolume(ac1_vol63_to_pct(D_80048661));
+#endif
     } else {
 #ifdef AC_NATIVE
         func_8005C2D0(0xA8, 0x22, 0x50, 0x10, 7);

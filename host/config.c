@@ -110,7 +110,7 @@ void Host_ConfigDefaults(AcConfig *c) {
 
     c->master_volume = 100;
     c->custom_music = 0;
-    c->music_volume = 100;
+    c->music_volume = 50;
     c->music_shuffle = 0;
     c->music_loop = 1;
 
