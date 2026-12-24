@@ -16,7 +16,6 @@ void Psyq_VBlank(void) {
     vblank_count++;
     Psyq_PadVBlank();
     Psyq_CardVBlank();
-    Snd_HwVBlank();
     Psyq_CdVBlank();
     Psyq_FireVBlankEvents();
     if (vsync_cb != 0) {

@@ -9,6 +9,8 @@
 #include "psyq/libsnd.h"
 
 extern void Snd_HwVBlank(void);
+extern int Snd_SamplesUntilSeqTick(void);
+extern void Snd_StepSamples(int frames);
 
 static AcConfig g_test_cfg = { .music_volume = 100 };
 
@@ -251,10 +253,85 @@ static void test_live_seq_vol_and_cc7(void) {
     SsEnd();
 }
 
+static void test_seq_sample_clock_tempo(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[16];
+    /* pQES header matching MENU_VAB.T: res=480 (0x01E0), tempo=476190 (0x07441E = 126.000 BPM).
+     * Body:
+     *   delta 0:   Note On ch0, note 60, vel 127
+     *   delta 480 (VLQ 0x83 0x60): CC7 ch0 = 0 (1 quarter note = 0.47619 s = 21000 samples @ 44.1 kHz)
+     *   delta 528 (VLQ 0x84 0x10): End of Track (total 1008 ticks = 1.000 s = 60 ticks @ 60 Hz)
+     */
+    static const uint8_t seq_data[] = {
+        'p', 'Q', 'E', 'S',
+        0x00, 0x00, 0x00, 0x01,
+        0x01, 0xE0,
+        0x07, 0x44, 0x1E,
+        0x04, 0x02,
+        0x00, 0x90, 0x3C, 0x7F,
+        0x83, 0x60, 0xB0, 0x07, 0x00,
+        0x84, 0x10, 0xFF, 0x2F, 0x00
+    };
+    static const int chunks[] = { 128, 512, 735, 1024 };
+    short vabid, seq;
+    int total = 0, ci = 0, cc0_at = -1;
+    uint16_t vl_init, vr_init;
+
+    PsxSpu_Reset();
+    SsInit();
+    Host_Config()->custom_music = 0;
+
+    build_test_vab(vab_hdr, vab_body);
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "Tempo test SsVabOpenHead succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "Tempo test SsVabTransBody succeeded");
+
+    seq = SsSeqOpen((u_long *)(uintptr_t)seq_data, vabid);
+    check(seq >= 0, "Tempo test SsSeqOpen succeeded");
+    SsSeqSetVol(seq, 126, 126);
+    SsSeqPlay(seq, 1, 1);
+
+    /* First 735 samples trigger tick 1 (Note On at delta 0). */
+    Snd_StepSamples(735);
+    total = 735;
+    vl_init = PsxSpu_Read16(0);
+    vr_init = PsxSpu_Read16(2);
+    check(vl_init > 0 && vr_init > 0, "Tempo test voice active after first 735-sample tick");
+
+    while (total < 44100) {
+        int step = chunks[ci++ & 3];
+        if (total + step > 44100) {
+            step = 44100 - total;
+        }
+        while (step > 0) {
+            int to_tick = Snd_SamplesUntilSeqTick();
+            int part = step < to_tick ? step : to_tick;
+            Snd_StepSamples(part);
+            total += part;
+            step -= part;
+            if (cc0_at < 0 && PsxSpu_Read16(0) == 0 && PsxSpu_Read16(2) == 0) {
+                cc0_at = total;
+            }
+        }
+    }
+
+    printf("[audio_vol_test] Sample-clocked 126 BPM CC7=0 at sample %d / 44100 (expected ~21000)\n", cc0_at);
+    check(cc0_at >= 20500 && cc0_at <= 21500,
+          "126 BPM quarter-note event fires within [20500..21500] samples (1 tick of 21000)");
+    check(Snd_SamplesUntilSeqTick() == 735,
+          "44100 samples lands cleanly on exact 60-tick boundary");
+
+    SsSeqStop(seq);
+    SsSeqClose(seq);
+    SsVabClose(vabid);
+    SsEnd();
+}
+
 int main(void) {
     test_master_vol_spu_and_music();
     test_bgm_vol_music();
     test_live_seq_vol_and_cc7();
+    test_seq_sample_clock_tempo();
 
     if (g_fails != 0) {
         fprintf(stderr, "audio_vol_test: %d failure(s)\n", g_fails);

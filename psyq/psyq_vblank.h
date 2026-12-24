@@ -11,6 +11,9 @@ void Psyq_PadVBlank(void);
 void Psyq_CardVBlank(void);
 /* libsnd / libspu hardware: DMA channel 4 completion delivered (psyq/snd_hw.c). */
 void Snd_HwVBlank(void);
+/* libsnd sample-clocked SEQ stepping (44100 Hz / 60 Hz = 735 samples per tick). */
+int Snd_SamplesUntilSeqTick(void);
+void Snd_StepSamples(int frames);
 /* libcd: the timed CD stream's VBlank step (XA audio sectors into the decoder, PR.5). */
 void Psyq_CdVBlank(void);
 /* libcd: 1 while XA audio streams, 2 while a movie plays, else 0 (PR.28: movies hold the speed-up). */

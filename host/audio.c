@@ -7,6 +7,7 @@
 #include "backend/psxspu.h"
 #include "host/audio.h"
 #include "host/music.h"
+#include "psyq/psyq_vblank.h"
 
 #define AUDIO_RATE  44100
 #define FRAME_BYTES 4 /* s16 stereo */
@@ -49,8 +50,22 @@ static void wav_header(void) {
     fseek(g_wav, 0, SEEK_END);
 }
 
+static void render_spu_clocked(int16_t *out, int frames) {
+    int done = 0;
+    while (done < frames) {
+        int to_tick = Snd_SamplesUntilSeqTick();
+        int chunk = frames - done;
+        if (chunk > to_tick) {
+            chunk = to_tick;
+        }
+        PsxSpu_Render(out + done * 2, chunk);
+        Snd_StepSamples(chunk);
+        done += chunk;
+    }
+}
+
 static void render(int frames) {
-    PsxSpu_Render(g_mixbuf, frames);
+    render_spu_clocked(g_mixbuf, frames);
     Host_MusicMix(g_mixbuf, frames);
     if (g_chime_pos >= 0) {
         int i;

@@ -749,17 +749,17 @@ void Host_VBlank(void) {
     host_vblank_tick_core();
     pump_events();
     if (use_vsync_60) {
-        Uint64 t_before = SDL_GetTicksNS();
-        Uint64 t_after;
+        Uint64 target = g_clock_t0 + g_vblank_count * AC_VBLANK_PERIOD_NS;
+        Uint64 now;
         present_frame();
-        t_after = SDL_GetTicksNS();
-        if (t_after - t_before < 4000000ULL) {
-            Uint64 elapsed = t_after - t_before;
-            if (AC_VBLANK_PERIOD_NS > elapsed) {
-                SDL_DelayPrecise(AC_VBLANK_PERIOD_NS - elapsed);
-            }
+        now = SDL_GetTicksNS();
+        if (now + 500000ULL < target) {
+            SDL_DelayPrecise(target - now);
+        } else if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
+            Host_ResetVBlankClock();
+        } else if (now >= target) {
+            g_clock_t0 = now - g_vblank_count * AC_VBLANK_PERIOD_NS;
         }
-        Host_ResetVBlankClock();
     } else {
         present_frame();
     }

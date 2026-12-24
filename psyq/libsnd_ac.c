@@ -7,6 +7,7 @@
 #include "host/music.h"
 #include "psyq/libsnd.h"
 #include "psyq/psyq_log.h"
+#include "psyq/psyq_vblank.h"
 
 /* Clean, self-contained PsyQ libsnd/libspu runtime driving backend/psxspu.c directly.
  * Zero retail addresses or embedded blobs. */
@@ -17,6 +18,7 @@
 #define AC_SPU_RAM_BASE 0x1010u
 #define AC_SPU_RAM_END  0x6FF00u /* keep 0x70000..0x7FFFF clear for reverb if ever enabled */
 #define AC_MAX_BLOCKS   64
+#define AC_SEQ_TICK_SAMPLES 735 /* 44100 Hz / 60 Hz, exact */
 
 typedef struct {
     uint8_t tones;
@@ -105,6 +107,7 @@ static uint32_t g_voice_age;
 static uint16_t g_spucnt;
 static int g_reverb_type;
 static short g_reverb_l, g_reverb_r;
+static int g_seq_sample_accum;
 
 static int clamp_int(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -210,6 +213,7 @@ void SsInit(void) {
     g_voice_age = 0;
     g_reverb_type = 0;
     g_reverb_l = g_reverb_r = 0;
+    g_seq_sample_accum = 0;
 
     PsxSpu_Write16(0x180, 0x3FFF);
     PsxSpu_Write16(0x182, 0x3FFF);
@@ -243,6 +247,7 @@ void SsEnd(void) {
     PsxSpu_Write16(0x180, 0);
     PsxSpu_Write16(0x182, 0);
     Host_MusicSetGameMasterVol(0);
+    g_seq_sample_accum = 0;
 }
 
 void SsSetTableSize(char *table, short s_max, short t_max) {
@@ -898,7 +903,7 @@ static void seq_tick(short idx) {
         seq_stop_voices(idx);
         return;
     }
-    add_ticks = (16667.0 * (double)s->resolution) / (double)(s->tempo ? s->tempo : 500000u);
+    add_ticks = ((1000000.0 / 60.0) * (double)s->resolution) / (double)(s->tempo ? s->tempo : 500000u);
     s->tick_accum += add_ticks;
 
     while (s->playing && events++ < 256) {
@@ -1064,5 +1069,21 @@ void Snd_HwVBlank(void) {
         if (g_seqs[i].used && g_seqs[i].playing) {
             seq_tick(i);
         }
+    }
+}
+
+int Snd_SamplesUntilSeqTick(void) {
+    int rem = AC_SEQ_TICK_SAMPLES - g_seq_sample_accum;
+    return rem > 0 ? rem : 1;
+}
+
+void Snd_StepSamples(int frames) {
+    if (frames <= 0) {
+        return;
+    }
+    g_seq_sample_accum += frames;
+    while (g_seq_sample_accum >= AC_SEQ_TICK_SAMPLES) {
+        g_seq_sample_accum -= AC_SEQ_TICK_SAMPLES;
+        Snd_HwVBlank();
     }
 }
