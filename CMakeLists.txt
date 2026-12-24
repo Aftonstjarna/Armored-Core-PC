@@ -17,7 +17,7 @@ if(WIN32)
     set(AC_ARCH_FLAGS -m64 -fno-strict-aliasing -fwrapv -fno-common -Wall)
     set(AC_MATH_LIB "")
     set(AC_WIN_IMAGE_BASE "0x01000000" CACHE STRING "PE image base below 2 GB")
-    set(AC_WIN_ARENA_PAD "0" CACHE STRING "Optional BSS pad bytes before Ps1_Ram to keep 16 MB OT window")
+    set(AC_WIN_ARENA_PAD "0x400000" CACHE STRING "Optional BSS pad bytes before Ps1_Ram to keep 16 MB OT window")
     set(AC_LOW_LINK_FLAGS
         -m64
         -fuse-ld=lld
