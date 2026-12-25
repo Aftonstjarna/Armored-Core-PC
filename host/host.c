@@ -575,8 +575,8 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
-             c->framerate, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+             c->framerate, c->ps1_slowdown, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->unlock_draw_distance, c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
@@ -1010,7 +1010,17 @@ static void host_fire_vblanks(int n) {
 
 void Host_CombatTickWait(void) {
     uint64_t sleep_ns = 0;
+    uint64_t gpu_cycles = PsxGpu_TakeCycles();
+    uint64_t gte_cycles = Gte_TakeCycles();
     int vbs;
+
+    if (!g_fast && Host_Config()->ps1_slowdown &&
+        Host_Config()->framerate == AC_FPS_ORIGINAL && !Host_RollbackIsActive()) {
+        uint64_t prev_gpu = g_pacer.clock_valid ? gpu_cycles : 0ULL;
+        AcPacer_SetCombatTickNs(&g_pacer, AcPacer_EstimatePs1TickNs(gte_cycles, prev_gpu));
+    } else {
+        AcPacer_SetCombatTickNs(&g_pacer, 0);
+    }
 
     vbs = AcPacer_CombatTickWaitBegin(&g_pacer, SDL_GetTicksNS(), g_fast, &sleep_ns);
     if (g_fast) {
@@ -1102,6 +1112,8 @@ void Host_VBlank(void) {
 
     if (g_pacer.clock_valid) {
         AcPacer_Invalidate(&g_pacer);
+        PsxGpu_ResetCycles();
+        Gte_ResetCycles();
         Host_ResetVBlankClock();
     }
     if (!g_fast) {
@@ -1621,6 +1633,10 @@ int main(int argc, char **argv) {
             cfg->framerate = AC_FPS_60;
         } else if (strcmp(argv[i], "--no-smooth-60") == 0) {
             cfg->framerate = AC_FPS_ORIGINAL;
+        } else if (strcmp(argv[i], "--ps1-slowdown") == 0) {
+            cfg->ps1_slowdown = 1;
+        } else if (strcmp(argv[i], "--no-ps1-slowdown") == 0) {
+            cfg->ps1_slowdown = 0;
         } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
             if (v <= 4 && v >= 0) cfg->camera_step = v;
@@ -1689,7 +1705,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }

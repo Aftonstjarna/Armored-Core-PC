@@ -25,6 +25,7 @@ uint16_t PsxGpu_Vram[PSXGPU_VRAM_H][PSXGPU_VRAM_W];
 uintptr_t PsxHd_Packet; /* PR.34: set by libgpu's DrawOTag (backend/psxgpu_hd.h) */
 
 static PsxGpuState st;
+static uint64_t g_gpu_cycles;
 
 static struct {
     int x, y, w, h, rgb24, on;
@@ -48,11 +49,22 @@ static int sign11(uint32_t v) {
 
 void PsxGpu_Reset(int display) {
     memset(&st, 0, sizeof(st));
+    g_gpu_cycles = 0;
     st.clip_x1 = PSXGPU_VRAM_W - 1;
     st.clip_y1 = PSXGPU_VRAM_H - 1;
     if (display) {
         disp.on = 0;
     }
+}
+
+uint64_t PsxGpu_TakeCycles(void) {
+    uint64_t c = g_gpu_cycles;
+    g_gpu_cycles = 0;
+    return c;
+}
+
+void PsxGpu_ResetCycles(void) {
+    g_gpu_cycles = 0;
 }
 
 /* ---- pixels ---- */
@@ -205,6 +217,18 @@ static void triangle(const Vtx *v0, const Vtx *v1, const Vtx *v2, int gouraud, c
     if (miny < st.clip_y0) miny = st.clip_y0;
     if (maxx > st.clip_x1) maxx = st.clip_x1;
     if (maxy > st.clip_y1) maxy = st.clip_y1;
+    {
+        uint64_t setup = 46ULL + (gouraud ? 18ULL : 0ULL) + (t != NULL ? 18ULL : 0ULL);
+        uint64_t px = 0;
+        if (minx <= maxx && miny <= maxy) {
+            uint64_t tri_px = (uint64_t)(area >> 1);
+            uint64_t clip_box = (uint64_t)(maxx - minx + 1) * (uint64_t)(maxy - miny + 1);
+            px = tri_px < clip_box ? tri_px : clip_box;
+        }
+        uint64_t rate2 = (t != NULL ? 4ULL : 2ULL) + (gouraud ? 1ULL : 0ULL) +
+                         ((t != NULL && t->mode >= 1) ? 1ULL : 0ULL) + (semi ? 4ULL : 0ULL);
+        g_gpu_cycles += setup + ((px * rate2) >> 1);
+    }
     tl0 = top_left(v1, v2);
     tl1 = top_left(v2, v0);
     tl2 = top_left(v0, v1);
@@ -377,6 +401,15 @@ static void rectangle(const uint32_t *w, int op) {
     } else {
         rw = rh = size;
     }
+    {
+        int cx0 = x0 < st.clip_x0 ? st.clip_x0 : x0;
+        int cy0 = y0 < st.clip_y0 ? st.clip_y0 : y0;
+        int cx1 = (x0 + rw - 1) > st.clip_x1 ? st.clip_x1 : (x0 + rw - 1);
+        int cy1 = (y0 + rh - 1) > st.clip_y1 ? st.clip_y1 : (y0 + rh - 1);
+        uint64_t px = (cx0 <= cx1 && cy0 <= cy1) ? (uint64_t)(cx1 - cx0 + 1) * (uint64_t)(cy1 - cy0 + 1) : 0ULL;
+        uint64_t rate2 = (textured ? 4ULL : 2ULL) + ((textured && tex.mode >= 1) ? 1ULL : 0ULL) + (semi ? 4ULL : 0ULL);
+        g_gpu_cycles += 40ULL + ((px * rate2) >> 1);
+    }
     for (y = 0; y < rh; y++) {
         int py = y0 + y;
         if (py < st.clip_y0 || py > st.clip_y1) {
@@ -406,6 +439,7 @@ void PsxGpu_Fill(int x, int y, int w, int h, uint32_t rgb24) {
     if (PsxHd_On()) {
         PsxHd_Sync();
     }
+    g_gpu_cycles += 46ULL + ((uint64_t)w * (uint64_t)h) / 2ULL;
     for (j = 0; j < h; j++) {
         uint16_t *row = PsxGpu_Vram[(y + j) & (PSXGPU_VRAM_H - 1)];
         for (i = 0; i < w; i++) {
@@ -423,6 +457,7 @@ void PsxGpu_LoadImage(int x, int y, int w, int h, const uint16_t *src) {
     if (PsxHd_On()) {
         PsxHd_Sync();
     }
+    g_gpu_cycles += 46ULL + (uint64_t)w * (uint64_t)h * 2ULL;
     for (j = 0; j < h; j++) {
         uint16_t *row = PsxGpu_Vram[(y + j) & (PSXGPU_VRAM_H - 1)];
         for (i = 0; i < w; i++) {
@@ -455,6 +490,7 @@ void PsxGpu_MoveImage(int sx, int sy, int dx, int dy, int w, int h) {
     if (PsxHd_On()) {
         PsxHd_Sync();
     }
+    g_gpu_cycles += 46ULL + (uint64_t)w * (uint64_t)h * 2ULL;
     /* Row order chosen so an overlapping copy reads each row before it is overwritten. */
     for (j = 0; j < h; j++) {
         int jj = dy > sy ? h - 1 - j : j;
@@ -487,6 +523,7 @@ static void line_seg(const Vtx *a, const Vtx *b, int gouraud, int semi, int abr)
     if (adx >= 1024 || ady >= 512) {
         return;
     }
+    g_gpu_cycles += 32ULL + (uint64_t)(n + 1) * (uint64_t)(semi ? 3ULL : 2ULL);
     for (i = 0; i <= n; i++) {
         /* 16.16 fixed point, rounded to the nearest pixel */
         int x = n == 0 ? a->x : a->x + (int)(((long long)dx * i * 65536 / n + 32768) >> 16);

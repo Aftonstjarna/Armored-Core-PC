@@ -35788,7 +35788,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
-#define AC1_OPT_GFX_COUNT 15
+#define AC1_OPT_GFX_COUNT 16
 #define AC1_OPT_GAME_COUNT 14
 
 enum {
@@ -35960,6 +35960,7 @@ static const char *ac1_opt_row_label(int row) {
         "VSYNC",
         "MOVIE FILTER",
         "DRAW DISTANCE",
+        "PS1 SLOWDOWN",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
@@ -36025,6 +36026,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Sync frames with display.>",
         "Scaling filter for FMV movies.>",
         "Unlock terrain and actor range.>",
+        "PS1 frame lag (Original FPS).>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
@@ -36237,6 +36239,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case 14:
             ac1_opt_copy_str(out, out_sz, c->unlock_draw_distance ? "UNLOCKED" : "DEFAULT");
+            return;
+        case 15:
+            ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? "ON" : "OFF");
             return;
         }
     } else {
@@ -36546,6 +36551,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 12: c->vsync = !c->vsync; break;
         case 13: c->movie_filter = !c->movie_filter; break;
         case 14: c->unlock_draw_distance = !c->unlock_draw_distance; break;
+        case 15: c->ps1_slowdown = !c->ps1_slowdown; break;
         default: return 0;
         }
         s_opt_dirty = 1;

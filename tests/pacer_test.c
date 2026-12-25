@@ -247,6 +247,40 @@ static void test_mailbox_guard(void) {
     }
 }
 
+static void test_ps1_slowdown(void) {
+    AcPacer p;
+    uint64_t now = 0;
+    uint64_t vblanks = 0;
+    uint64_t t_quiet = AcPacer_EstimatePs1TickNs(40000ULL, 900000ULL);
+    uint64_t t_gpu = AcPacer_EstimatePs1TickNs(40000ULL, 3500000ULL);
+    uint64_t t_cpu = AcPacer_EstimatePs1TickNs(180000ULL, 900000ULL);
+    uint64_t t_clamp = AcPacer_EstimatePs1TickNs(10000000ULL, 50000000ULL);
+    int i;
+
+    printf("[PS1 slowdown] quiet=%.2f ms gpu=%.2f ms cpu=%.2f ms clamp=%.2f ms\n",
+           (double)t_quiet / 1e6, (double)t_gpu / 1e6, (double)t_cpu / 1e6, (double)t_clamp / 1e6);
+    check(t_quiet == AC_COMBAT_TICK_NS, "quiet frame stays at 22.00 Hz");
+    check(t_gpu >= 64000000ULL && t_gpu <= 66000000ULL, "heavy GPU explosion load stretches tick to ~65 ms");
+    check(t_cpu >= 63000000ULL && t_cpu <= 66000000ULL, "heavy CPU+GTE load stretches tick to ~64 ms");
+    check(t_clamp == AC_PS1_SLOWDOWN_MAX_TICK_NS, "extreme load clamps at 250 ms safety floor");
+
+    AcPacer_Init(&p);
+    AcPacer_SetCombatTickNs(&p, t_gpu);
+    for (i = 0; i < 20; i++) {
+        uint64_t sleep_ns = 0;
+        (void)AcPacer_CombatTickWaitBegin(&p, now, 0, &sleep_ns);
+        now += sleep_ns;
+        vblanks += (uint64_t)AcPacer_DrainVBlanks(&p, p.tick_end_ns);
+    }
+    {
+        double expected_vb = 20.0 * (double)t_gpu / (double)AC_VBLANK_PERIOD_NS;
+        double err = fabs((double)vblanks - expected_vb);
+        printf("[PS1 slowdown] 20 stretched ticks: %.2f ms total, vblanks=%llu (exp %.1f)\n",
+               (double)now / 1e6, (unsigned long long)vblanks, expected_vb);
+        check(err <= 2.0, "stretched ticks drain expected vblanks without drops");
+    }
+}
+
 int main(void) {
     int modes[] = { AC_FPS_30, AC_FPS_60, AC_FPS_120, AC_FPS_UNLOCKED };
     float hz_list[] = { 59.94006f, 60.0f, 120.0f, 144.0f, 165.0f };
@@ -265,6 +299,7 @@ int main(void) {
 
     test_stall_recovery();
     test_mailbox_guard();
+    test_ps1_slowdown();
 
     if (g_fails == 0) {
         printf("pacer_test: ALL CHECKS PASSED\n");

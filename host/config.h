@@ -61,6 +61,7 @@ typedef struct {
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
     int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */
+    int ps1_slowdown;  /* 0 = Off, 1 = PS1 hardware-budget slowdown at Original FPS (default 0) */
     int fullscreen;    /* 0/1 (default 0) */
     int vsync;         /* 0/1 (default 1) */
     int skip_startup_fmvs; /* 0/1 (default 0) */

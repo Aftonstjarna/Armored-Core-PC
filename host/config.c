@@ -37,6 +37,7 @@ enum {
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
     CFG_KEY_FRAMERATE,
+    CFG_KEY_PS1_SLOWDOWN,
     CFG_KEY_FULLSCREEN,
     CFG_KEY_VSYNC,
     CFG_KEY_SKIP_STARTUP_FMVS,
@@ -129,6 +130,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->sharpen = 0;
     c->scanlines = 0;
     c->framerate = AC_FPS_60;
+    c->ps1_slowdown = 0;
     c->fullscreen = 0;
     c->vsync = 1;
     c->skip_startup_fmvs = 0;
@@ -300,6 +302,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "framerate") == 0) {
             c->framerate = clamp_int(atoi(val), 0, AC_FPS_COUNT - 1);
             seen[CFG_KEY_FRAMERATE] = 1;
+        } else if (strcmp(key, "ps1_slowdown") == 0) {
+            c->ps1_slowdown = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_PS1_SLOWDOWN] = 1;
         } else if (strcmp(key, "smooth_60fps") == 0) {
             legacy_smooth = atoi(val) != 0;
         } else if (strcmp(key, "lock_30fps") == 0) {
@@ -539,6 +544,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
     fprintf(fp, "# Frame rate: 0 = Original, 1 = 30 FPS, 2 = 60 FPS, 3 = 120 FPS, 4 = Unlocked\n");
     fprintf(fp, "framerate=%d\n", clamp_int(c->framerate, 0, AC_FPS_COUNT - 1));
+    fprintf(fp, "# Emulate PS1 hardware slowdown in Original framerate mode (0/1)\n");
+    fprintf(fp, "ps1_slowdown=%d\n", c->ps1_slowdown ? 1 : 0);
     fprintf(fp, "# Fullscreen window (0/1)\n");
     fprintf(fp, "fullscreen=%d\n", c->fullscreen ? 1 : 0);
     fprintf(fp, "# VSync (0/1)\n");

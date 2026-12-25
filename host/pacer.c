@@ -29,7 +29,43 @@ void AcPacer_Invalidate(AcPacer *p) {
     if (p) {
         p->active = 0;
         p->clock_valid = 0;
+        p->combat_tick_ns = 0;
     }
+}
+
+void AcPacer_SetCombatTickNs(AcPacer *p, uint64_t tick_ns) {
+    if (!p) {
+        return;
+    }
+    if (tick_ns == 0) {
+        p->combat_tick_ns = 0;
+    } else if (tick_ns < AC_COMBAT_TICK_NS) {
+        p->combat_tick_ns = AC_COMBAT_TICK_NS;
+    } else if (tick_ns > AC_PS1_SLOWDOWN_MAX_TICK_NS) {
+        p->combat_tick_ns = AC_PS1_SLOWDOWN_MAX_TICK_NS;
+    } else {
+        p->combat_tick_ns = tick_ns;
+    }
+}
+
+uint64_t AcPacer_EstimatePs1TickNs(uint64_t gte_cycles, uint64_t prev_gpu_cycles) {
+    uint64_t cpu_cycles = 380000ULL + (gte_cycles > 2000000ULL ? 20000000ULL : gte_cycles * 10ULL);
+    uint64_t cpu_ns = (cpu_cycles * 1000000000ULL) / AC_PS1_CPU_HZ;
+    uint64_t gpu_ns = (prev_gpu_cycles > 20000000ULL)
+        ? AC_PS1_SLOWDOWN_MAX_TICK_NS
+        : ((prev_gpu_cycles * 1000000000ULL) / AC_PS1_GPU_HZ);
+    uint64_t tick_ns = AC_COMBAT_TICK_NS;
+
+    if (cpu_ns > tick_ns) {
+        tick_ns = cpu_ns;
+    }
+    if (gpu_ns > tick_ns) {
+        tick_ns = gpu_ns;
+    }
+    if (tick_ns > AC_PS1_SLOWDOWN_MAX_TICK_NS) {
+        tick_ns = AC_PS1_SLOWDOWN_MAX_TICK_NS;
+    }
+    return tick_ns;
 }
 
 void AcPacer_SetNudgeNs(AcPacer *p, int64_t nudge_ns) {
@@ -62,16 +98,18 @@ int AcPacer_CombatTickWaitBegin(AcPacer *p, uint64_t now_ns, int fast_mode, uint
         }
         return vbs;
     }
-    if (!p->clock_valid || now_ns > p->tick_end_ns + 2ULL * AC_COMBAT_TICK_NS) {
-        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)(p->nudge_ns > 0 ? p->nudge_ns : 0);
-        p->tick_t0_ns = now_ns;
-        p->tick_end_ns = now_ns + period;
-        p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
-        p->clock_valid = 1;
-    } else {
-        uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)(p->nudge_ns > 0 ? p->nudge_ns : 0);
-        p->tick_t0_ns = p->tick_end_ns;
-        p->tick_end_ns = p->tick_t0_ns + period;
+    {
+        uint64_t base = (p->combat_tick_ns >= AC_COMBAT_TICK_NS) ? p->combat_tick_ns : AC_COMBAT_TICK_NS;
+        uint64_t period = base + (uint64_t)(p->nudge_ns > 0 ? p->nudge_ns : 0);
+        if (!p->clock_valid || now_ns > p->tick_end_ns + 2ULL * base) {
+            p->tick_t0_ns = now_ns;
+            p->tick_end_ns = now_ns + period;
+            p->vblank_next_ns = now_ns + AC_VBLANK_PERIOD_NS;
+            p->clock_valid = 1;
+        } else {
+            p->tick_t0_ns = p->tick_end_ns;
+            p->tick_end_ns = p->tick_t0_ns + period;
+        }
     }
     if (out_sleep_ns && p->tick_end_ns > now_ns) {
         *out_sleep_ns = p->tick_end_ns - now_ns;
@@ -84,7 +122,7 @@ int AcPacer_DrainVBlanks(AcPacer *p, uint64_t up_to_ns) {
     if (!p) {
         return 0;
     }
-    if (!p->clock_valid || up_to_ns > p->vblank_next_ns + 4ULL * AC_VBLANK_PERIOD_NS) {
+    if (!p->clock_valid || up_to_ns > p->vblank_next_ns + 16ULL * AC_VBLANK_PERIOD_NS) {
         p->vblank_next_ns = up_to_ns;
         p->clock_valid = 1;
     }
