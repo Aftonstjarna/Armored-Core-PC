@@ -184,6 +184,51 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->diag_collision = 0;
 }
 
+void Host_ConfigApplyPreset(AcConfig *c, int preset) {
+    if (!c) {
+        return;
+    }
+    if (preset == AC_PRESET_MODERN) {
+        c->gpu_renderer = 1;
+        c->scale = 0;
+        c->scale_filter = 0;
+        c->movie_filter = 1;
+        c->wide = 1;
+        c->ui_aspect = AC_UI_ASPECT_AUTO;
+        c->pgxp = 1;
+        c->pgxp_tex = 1;
+        c->pgxp_zbuf = 1;
+        c->unlock_draw_distance = 1;
+        c->framerate = AC_FPS_60;
+        c->ps1_slowdown = 0;
+        c->cd_load_speed = AC_CD_SPEED_INSTANT;
+        c->analog_curve = 1;
+        c->analog_360 = 1;
+        c->hq_spu_audio = 1;
+        c->autosave = 1;
+        c->emblem_tools = 1;
+    } else if (preset == AC_PRESET_ORIGINAL) {
+        c->gpu_renderer = 1;
+        c->scale = 1;
+        c->scale_filter = 0;
+        c->movie_filter = 0;
+        c->wide = 0;
+        c->ui_aspect = AC_UI_ASPECT_4_3;
+        c->pgxp = 0;
+        c->pgxp_tex = 0;
+        c->pgxp_zbuf = 0;
+        c->unlock_draw_distance = 0;
+        c->framerate = AC_FPS_ORIGINAL;
+        c->ps1_slowdown = 1;
+        c->cd_load_speed = AC_CD_SPEED_PS1;
+        c->analog_curve = 0;
+        c->analog_360 = 0;
+        c->hq_spu_audio = 0;
+        c->autosave = 0;
+        c->emblem_tools = 0;
+    }
+}
+
 AcConfig *Host_Config(void) {
     if (!g_cfg_init) {
         Host_ConfigDefaults(&g_cfg);

@@ -11,6 +11,12 @@
 #define AC_CHEAT_WEAK    (1u << 7)
 
 enum {
+    AC_PRESET_KEEP     = 0,
+    AC_PRESET_MODERN   = 1,
+    AC_PRESET_ORIGINAL = 2
+};
+
+enum {
     AC_CD_SPEED_INSTANT = 0,
     AC_CD_SPEED_FAST    = 1,
     AC_CD_SPEED_MEDIUM  = 2,
@@ -132,6 +138,7 @@ typedef struct {
 
 AcConfig *Host_Config(void);
 void Host_ConfigDefaults(AcConfig *c);
+void Host_ConfigApplyPreset(AcConfig *c, int preset);
 int Host_ConfigLoad(void);
 int Host_ConfigSave(void);
 int Host_ConfigNeedsWrite(void);

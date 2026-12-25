@@ -500,3 +500,10 @@ target_compile_options(cd_speed_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
 target_include_directories(cd_speed_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
 target_link_libraries(cd_speed_test PRIVATE ${AC_MATH_LIB})
 target_link_options(cd_speed_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless config preset test suite.
+add_executable(config_preset_test tests/config_preset_test.c host/config.c)
+target_compile_options(config_preset_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(config_preset_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(config_preset_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(config_preset_test PRIVATE ${AC_LOW_LINK_FLAGS})

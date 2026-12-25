@@ -1441,6 +1441,38 @@ static int setup_cloned_save_dir(void) {
     return 0;
 }
 
+#ifdef AC_HAVE_INSTALLER
+static void apply_installer_options(AcConfig *cfg, const AcInstallerOptions *opts,
+                                    int launching, int launch_dir, const char *chosen_path) {
+    char marker[1200];
+    if (!opts || !opts->apply_options) {
+        return;
+    }
+    snprintf(marker, sizeof(marker), "%sportable.txt", Host_ExeDir());
+    if (opts->portable) {
+        if (!Host_IsPortable() || !file_exists(marker)) {
+            Host_SetPortable(1);
+        }
+    } else if (Host_IsPortable()) {
+        Host_SetPortable(0);
+    }
+    if (opts->preset == AC_INSTALLER_PRESET_MODERN ||
+        opts->preset == AC_INSTALLER_PRESET_ORIGINAL) {
+        Host_ConfigApplyPreset(cfg, opts->preset);
+    }
+    if (launching) {
+        if (launch_dir) {
+            cfg->disc_image[0] = '\0';
+        } else if (chosen_path && chosen_path[0]) {
+            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
+        }
+    }
+    if (!g_no_window) {
+        Host_ConfigSave();
+    }
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
     const char *exe_dir;
@@ -1526,9 +1558,6 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
     Host_ConfigLoad();
-    if (!g_no_window && Host_ConfigNeedsWrite()) {
-        Host_ConfigSave();
-    }
     if (clone_saves) {
         setup_cloned_save_dir();
     }
@@ -1839,26 +1868,28 @@ int main(int argc, char **argv) {
 
     if (open_installer) {
 #ifdef AC_HAVE_INSTALLER
+        AcInstallerOptions inst_opts;
         int irc;
+        inst_opts.preset = AC_INSTALLER_PRESET_KEEP;
+        inst_opts.portable = Host_IsPortable() ? 1 : 0;
+        inst_opts.apply_options = 0;
         chosen_path[0] = '\0';
-        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0, chosen_path, sizeof(chosen_path));
+        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0,
+                                   chosen_path, sizeof(chosen_path), &inst_opts);
         if (irc == AC_INSTALLER_LAUNCH_DIR) {
             if (chosen_path[0]) {
                 assets_dir = chosen_path;
             }
-            cfg->disc_image[0] = '\0';
-            if (!g_no_window) {
-                Host_ConfigSave();
-            }
+            apply_installer_options(cfg, &inst_opts, 1, 1, chosen_path);
             direct_disc_mode = 0;
         } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
-            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
-            if (!g_no_window) {
-                Host_ConfigSave();
-            }
+            apply_installer_options(cfg, &inst_opts, 1, 0, chosen_path);
             disc_image_cli = cfg->disc_image;
             direct_disc_mode = 1;
         } else if (irc == AC_INSTALLER_CANCELLED) {
+            if (inst_opts.apply_options) {
+                apply_installer_options(cfg, &inst_opts, 0, 0, NULL);
+            }
             return 0;
         } else {
             return 1;
@@ -1904,25 +1935,30 @@ int main(int argc, char **argv) {
 
 #ifdef AC_HAVE_INSTALLER
     if (nfiles <= 0 && !g_no_window && !assets_explicit) {
+        AcInstallerOptions inst_opts;
         int irc;
+        inst_opts.preset = AC_INSTALLER_PRESET_MODERN;
+        inst_opts.portable = Host_IsPortable() ? 1 : 0;
+        inst_opts.apply_options = 0;
         chosen_path[0] = '\0';
-        irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path));
+        irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path), &inst_opts);
         if (irc == AC_INSTALLER_LAUNCH_DIR) {
             if (chosen_path[0]) {
                 assets_dir = chosen_path;
             }
-            cfg->disc_image[0] = '\0';
-            Host_ConfigSave();
+            apply_installer_options(cfg, &inst_opts, 1, 1, chosen_path);
             nfiles = Host_PakOpenDir(assets_dir);
             direct_disc_mode = 0;
             disc_source = assets_dir;
         } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
-            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
-            Host_ConfigSave();
+            apply_installer_options(cfg, &inst_opts, 1, 0, chosen_path);
             nfiles = Host_PakOpenImage(cfg->disc_image);
             direct_disc_mode = 1;
             disc_source = cfg->disc_image;
         } else if (irc == AC_INSTALLER_CANCELLED) {
+            if (inst_opts.apply_options) {
+                apply_installer_options(cfg, &inst_opts, 0, 0, NULL);
+            }
             return 0;
         } else {
             return 1;
@@ -1933,6 +1969,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[host] failed to open extracted disc at %s (run without --no-window for first-time setup, or pass --install <disc> / --disc <image>)\n", assets_dir);
         host_log_close();
         return 1;
+    }
+    if (!g_no_window && Host_ConfigNeedsWrite()) {
+        Host_ConfigSave();
     }
     Host_Log("[host] opened %s%s (%d files)\n",
              direct_disc_mode ? "disc image " : "",

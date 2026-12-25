@@ -6,13 +6,41 @@ use std::sync::Mutex;
 
 use crate::disc::{extract_chd_to_cue_bin, DirectDisc, MODE2_XA_SIZE};
 use crate::extract::{run_extract, ExtractOptions};
-use crate::gui::{run_gui_with_config, GuiConfig, GuiLaunchMode};
+use crate::gui::{run_gui_with_config, GuiConfig, GuiLaunchMode, SettingsPreset};
 use crate::manifest::SectorMode;
 
 pub const AC_INSTALLER_CANCELLED: c_int = 0;
 pub const AC_INSTALLER_LAUNCH_DIR: c_int = 1;
 pub const AC_INSTALLER_LAUNCH_DISC: c_int = 2;
 pub const AC_INSTALLER_ERROR: c_int = -1;
+
+pub const AC_INSTALLER_PRESET_KEEP: c_int = 0;
+pub const AC_INSTALLER_PRESET_MODERN: c_int = 1;
+pub const AC_INSTALLER_PRESET_ORIGINAL: c_int = 2;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AcInstallerOptions {
+    pub preset: c_int,
+    pub portable: c_int,
+    pub apply_options: c_int,
+}
+
+fn preset_from_c(v: c_int) -> SettingsPreset {
+    match v {
+        AC_INSTALLER_PRESET_MODERN => SettingsPreset::Modern,
+        AC_INSTALLER_PRESET_ORIGINAL => SettingsPreset::Original,
+        _ => SettingsPreset::Keep,
+    }
+}
+
+fn preset_to_c(p: SettingsPreset) -> c_int {
+    match p {
+        SettingsPreset::Keep => AC_INSTALLER_PRESET_KEEP,
+        SettingsPreset::Modern => AC_INSTALLER_PRESET_MODERN,
+        SettingsPreset::Original => AC_INSTALLER_PRESET_ORIGINAL,
+    }
+}
 
 struct AcDiscHandle(Mutex<DirectDisc>);
 
@@ -48,13 +76,21 @@ pub extern "C" fn ac_installer_run_gui(
     first_run: c_int,
     out_path_buf: *mut c_char,
     out_path_buf_len: usize,
+    opts: *mut AcInstallerOptions,
 ) -> c_int {
     let default_out = unsafe { cstr_to_path(default_out_dir) };
+    let (initial_preset, initial_portable) = if !opts.is_null() {
+        unsafe { (preset_from_c((*opts).preset), (*opts).portable != 0) }
+    } else {
+        (SettingsPreset::Keep, false)
+    };
     let res = catch_unwind(|| {
         let cfg = GuiConfig {
             default_out_dir: default_out,
             first_run: first_run != 0,
             embedded: true,
+            initial_preset,
+            initial_portable,
         };
         run_gui_with_config(cfg)
     });
@@ -63,6 +99,13 @@ pub extern "C" fn ac_installer_run_gui(
             if let Some(ref p) = exit.path {
                 unsafe {
                     write_cstr_buf(out_path_buf, out_path_buf_len, &p.to_string_lossy());
+                }
+            }
+            if !opts.is_null() {
+                unsafe {
+                    (*opts).preset = preset_to_c(exit.preset);
+                    (*opts).portable = if exit.portable { 1 } else { 0 };
+                    (*opts).apply_options = if exit.apply_options { 1 } else { 0 };
                 }
             }
             match exit.mode {
@@ -319,5 +362,23 @@ pub extern "C" fn ac_disc_read_sector(
     }) {
         Ok(Some(rc)) => rc,
         _ => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preset_c_roundtrip_and_fallback() {
+        assert_eq!(preset_from_c(AC_INSTALLER_PRESET_KEEP), SettingsPreset::Keep);
+        assert_eq!(preset_from_c(AC_INSTALLER_PRESET_MODERN), SettingsPreset::Modern);
+        assert_eq!(preset_from_c(AC_INSTALLER_PRESET_ORIGINAL), SettingsPreset::Original);
+        assert_eq!(preset_from_c(-1), SettingsPreset::Keep);
+        assert_eq!(preset_from_c(99), SettingsPreset::Keep);
+
+        assert_eq!(preset_to_c(SettingsPreset::Keep), AC_INSTALLER_PRESET_KEEP);
+        assert_eq!(preset_to_c(SettingsPreset::Modern), AC_INSTALLER_PRESET_MODERN);
+        assert_eq!(preset_to_c(SettingsPreset::Original), AC_INSTALLER_PRESET_ORIGINAL);
     }
 }

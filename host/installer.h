@@ -8,6 +8,16 @@
 #define AC_INSTALLER_LAUNCH_DISC 2
 #define AC_INSTALLER_ERROR       (-1)
 
+#define AC_INSTALLER_PRESET_KEEP     0
+#define AC_INSTALLER_PRESET_MODERN   1
+#define AC_INSTALLER_PRESET_ORIGINAL 2
+
+typedef struct {
+    int preset;        /* in/out: AC_INSTALLER_PRESET_* */
+    int portable;      /* in/out: 0 = standard user data dir, 1 = portable next to binary */
+    int apply_options; /* out: 1 if user launched or completed asset extraction */
+} AcInstallerOptions;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,7 +31,8 @@ int ac_installer_run_gui(
     const char *default_out_dir,
     int first_run,
     char *out_path_buf,
-    size_t out_path_buf_len
+    size_t out_path_buf_len,
+    AcInstallerOptions *opts
 );
 
 /* Extract or verify a disc image headlessly (returns 0 on success, 1 on error). */
