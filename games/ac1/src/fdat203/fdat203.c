@@ -17,6 +17,14 @@ void psyq_rand_set_seed(u32 seed);
 static inline s32 fdat203_wide_margin(void) {
     return PsxHd_Margin(320);
 }
+static inline s32 fdat203_ui_margin(void) {
+    return Host_UiMargin(320);
+}
+static inline Vec2s fdat203_ui_pos(const void *pos, s32 dx) {
+    Vec2s p = *(const Vec2s *)pos;
+    p.x = (s16)(p.x + dx);
+    return p;
+}
 static int g_fdat203_subframe;
 static int g_fdat203_flush_sfx = 1;
 static int g_fdat203_end_tick = 1;
@@ -2590,10 +2598,20 @@ void func_80050858(s32 x0, s32 z0, s32 x1, s32 z1, s32 *col) {
             return;
         }
         *(u32 *)&p->r0 = *col;
+#ifdef AC_NATIVE
+        {
+            const s32 ui_m = fdat203_ui_margin();
+            p->x0 = x0 + 0x11A + ui_m;
+            p->y0 = z0 + 0x50;
+            p->x1 = x1 + 0x11A + ui_m;
+            p->y1 = z1 + 0x50;
+        }
+#else
         p->x0 = x0 + 0x11A;
         p->y0 = z0 + 0x50;
         p->x1 = x1 + 0x11A;
         p->y1 = z1 + 0x50;
+#endif
         setlen(p, 3);
         setcode(p, 0x40);
         setlen(p, 3);
@@ -2660,7 +2678,11 @@ void func_80050AF0(SVECTOR *pos, u8 *up, u8 *base, u8 *down, s32 sn, s32 cs) {
             y = 0x1000;
         }
         LoadAverageCol(base, up, 0x1000 - y, y, &p->r0);
+#ifdef AC_NATIVE
+        p->x0 += 0x11A + fdat203_ui_margin();
+#else
         p->x0 += 0x11A;
+#endif
         p->y0 += 0x4F;
         p->x1 = p->x0 - 1;
         p->y1 = p->y0 + 1;
@@ -2672,7 +2694,11 @@ void func_80050AF0(SVECTOR *pos, u8 *up, u8 *base, u8 *down, s32 sn, s32 cs) {
             y = 0x1000;
         }
         LoadAverageCol(base, down, 0x1000 - y, y, &p->r0);
+#ifdef AC_NATIVE
+        p->x0 += 0x11A + fdat203_ui_margin();
+#else
         p->x0 += 0x11A;
+#endif
         p->y0 += 0x51;
         p->x1 = p->x0 - 1;
         p->y1 = p->y0 - 1;
@@ -2703,23 +2729,33 @@ void func_80050D78(void) {
     s32 w;
 
     low = 0;
+#ifdef AC_NATIVE
+    const s32 ui_m = fdat203_ui_margin();
+#else
+    const s32 ui_m = 0;
+#endif
     if (((MissionState *)&D_8019B480)->time >= 6) {
+#ifdef AC_NATIVE
+        Vec2s en_pos = fdat203_ui_pos(&D_80089628, -ui_m);
+        func_80060374(&en_pos, &D_8008961C, 0, D_80089744, 0xA, 0);
+#else
         func_80060374(&D_80089628, &D_8008961C, 0, D_80089744, 0xA, 0);
-        func_80051E1C(8, 0x1C, 0xA, 0x38, 0, "ENERGY");
+#endif
+        func_80051E1C(8 - ui_m, 0x1C, 0xA, 0x38, 0, "ENERGY");
         e = 157 - ((Player80039D18 *)D_80039D30)->unk1E * 157 / ((Player80039D18 *)D_80039D30)->unk264;
         t = 157 - ((Player80039D18 *)D_80039D30)->unk26A * 157 / ((Player80039D18 *)D_80039D30)->unk264;
         if (e != 0) {
-            func_8005DFF8(8, 0x25, 0xF, e + 0x25, (CVECTOR *)&D_8008962C, 0xA, 2);
+            func_8005DFF8(8 - ui_m, 0x25, 0xF - ui_m, e + 0x25, (CVECTOR *)&D_8008962C, 0xA, 2);
         }
         if (e != 157) {
             if (PLAYER->unk20 & 1) {
-                func_8005DFF8(8, e + 0x25, 0xF, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
+                func_8005DFF8(8 - ui_m, e + 0x25, 0xF - ui_m, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
             } else {
                 if (e < t) {
                     s32 u = t + 0x25;
 
-                    func_8005DFF8(8, e + 0x25, 0xF, u, (CVECTOR *)&D_80089744[9], 0xA, -1);
-                    func_8005DFF8(8, u, 0xF, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
+                    func_8005DFF8(8 - ui_m, e + 0x25, 0xF - ui_m, u, (CVECTOR *)&D_80089744[9], 0xA, -1);
+                    func_8005DFF8(8 - ui_m, u, 0xF - ui_m, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
 #ifdef AC_NATIVE
                     if (!g_fdat203_subframe) {
                         ((Player80039D18 *)D_80039D30)->unk246 = 0;
@@ -2745,7 +2781,7 @@ void func_80050D78(void) {
                         }
                     }
 #endif
-                    func_8005DFF8(8, e + 0x25, 0xF, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
+                    func_8005DFF8(8 - ui_m, e + 0x25, 0xF - ui_m, 0xC2, (CVECTOR *)&D_80089744[10], 0xA, -1);
                 }
 #ifdef AC_NATIVE
                 if (!g_fdat203_subframe) {
@@ -2756,7 +2792,14 @@ void func_80050D78(void) {
 #endif
             }
         }
+#ifdef AC_NATIVE
+        {
+            Vec2s bp = fdat203_ui_pos(&D_8008963C, -ui_m);
+            func_80060374(&bp, &D_80089630, 0, (s32 *)&D_80089630.rgb, 4, 2);
+        }
+#else
         func_80060374(&D_8008963C, &D_80089630, 0, (s32 *)&D_80089630.rgb, 4, 2);
+#endif
     }
     if (((MissionState *)&D_8019B480)->time >= 0xB) {
         Actor *o = (Actor *)D_80039D18->unk394;
@@ -2767,13 +2810,13 @@ void func_80050D78(void) {
         }
         w = (h + 3) >> 2;
         func_80012670((u8 *)hp, w, 4);
-        func_80051E1C(0x20, 0x16, 0xA, 0xDC, low, hp);
+        func_80051E1C(0x20 - ui_m, 0x16, 0xA, 0xDC, low, hp);
     }
     if (((MissionState *)&D_8019B480)->time >= 0x10 && ((MissionState *)&D_8019B480)->hold != 0) {
         s32 v;
         s32 m;
 
-        func_80051E1C(0xEE, 0x10, 0xA, 0x38, 0, "MISSION TIMER");
+        func_80051E1C(0xEE + ui_m, 0x10, 0xA, 0x38, 0, "MISSION TIMER");
         v = ((MissionState *)&D_8019B480)->hold * 100 / 22;
         m = v / 6000;
         func_80012670((u8 *)tb, m, 2);
@@ -2783,18 +2826,23 @@ void func_80050D78(void) {
         tb[6] = tb[5];
         tb[5] = 0;
         tb[2] = 'A';
-        func_80051E1C(0xE0, 0x18, 0xA, 0xDC, 0, tb);
-        func_80051E1C(0x128, 0x28, 0xA, 0x80, 0, tb + 6);
+        func_80051E1C(0xE0 + ui_m, 0x18, 0xA, 0xDC, 0, tb);
+        func_80051E1C(0x128 + ui_m, 0x28, 0xA, 0x80, 0, tb + 6);
     }
-    func_80051E1C(0x28, 0x32, 0xA, 0x38, 0, "ENEMY LIMIT");
+    func_80051E1C(0x28 - ui_m, 0x32, 0xA, 0x38, 0, "ENEMY LIMIT");
     {
         s32 c = func_800125D0(eb, (((Actor *)((Obj800781F0 *)D_80039D34)->unk394)->hp + 3) >> 2);
 
-        func_80051E1C(c * 8 + 0x28, 0x38, 0xA, 0x80, 0, eb);
+        func_80051E1C(c * 8 + 0x28 - ui_m, 0x38, 0xA, 0x80, 0, eb);
     }
     if (((Player80039D18 *)D_80039D30)->unk24E != 0) {
         if ((((Player80039D18 *)D_80039D30)->unk24E >> 2) & 3) {
+#ifdef AC_NATIVE
+            Vec2s wp = fdat203_ui_pos(&D_8008964C, ui_m);
+            func_80060374(&wp, &D_80089640, 0, D_80089744, 0xA, 2);
+#else
             func_80060374(&D_8008964C, &D_80089640, 0, D_80089744, 0xA, 2);
+#endif
         }
 #ifdef AC_NATIVE
         if (!g_fdat203_subframe) {
@@ -2806,7 +2854,12 @@ void func_80050D78(void) {
     }
     if (((Player80039D18 *)D_80039D30)->unk250 != 0) {
         if ((((Player80039D18 *)D_80039D30)->unk250 >> 2) & 3) {
+#ifdef AC_NATIVE
+            Vec2s wp = fdat203_ui_pos(&D_8008965C, ui_m);
+            func_80060374(&wp, &D_80089650, 0, &D_80089744[1], 0xA, 2);
+#else
             func_80060374(&D_8008965C, &D_80089650, 0, &D_80089744[1], 0xA, 2);
+#endif
         }
 #ifdef AC_NATIVE
         if (!g_fdat203_subframe) {
@@ -2818,7 +2871,12 @@ void func_80050D78(void) {
     }
     if ((*(u16 *)((Player80039D18 *)D_80039D30)->unk10 & 3) == 1) {
         if (((Player80039D18 *)D_80039D30)->unk24A >= ((Player80039D18 *)D_80039D30)->unk24C) {
+#ifdef AC_NATIVE
+            Vec2s wp = fdat203_ui_pos(&D_8008966C, ui_m);
+            func_80060374(&wp, &D_80089660, 0, &D_80089744[1], 0xA, 2);
+#else
             func_80060374(&D_8008966C, &D_80089660, 0, &D_80089744[1], 0xA, 2);
+#endif
         }
 #ifdef AC_NATIVE
         if (!g_fdat203_subframe && --((Player80039D18 *)D_80039D30)->unk24A == -1) {
@@ -2896,13 +2954,23 @@ void func_80050D78(void) {
 #endif
         }
         if (k < 5) {
+#ifdef AC_NATIVE
+            Vec2s wp = fdat203_ui_pos(&D_8008967C, ui_m);
+            func_80060374(&wp, &D_80089670, 0, &D_80089744[1], 0xA, 2);
+#else
             func_80060374(&D_8008967C, &D_80089670, 0, &D_80089744[1], 0xA, 2);
+#endif
         }
     }
     if (PLAYER->unk20 & 1) {
         k = (D_801A3DA4 + 3) & 7;
         if (k < 5) {
+#ifdef AC_NATIVE
+            Vec2s wp = fdat203_ui_pos(&D_8008968C, ui_m);
+            func_80060374(&wp, &D_80089680, 0, &D_80089744[1], 0xA, 2);
+#else
             func_80060374(&D_8008968C, &D_80089680, 0, &D_80089744[1], 0xA, 2);
+#endif
             if (k == 0) {
 #ifdef AC_NATIVE
                 if (!g_fdat203_subframe) {
@@ -2920,9 +2988,9 @@ void func_80050D78(void) {
         if (PLAYER->unk270 != 0) {
             Sub8005218C pts[5];
             s32 h = 80000 / PLAYER->unk270;
-            s32 x0 = 0x11A - h;
+            s32 x0 = 0x11A + ui_m - h;
             s32 y0 = 0x4F - h;
-            s32 x1 = h + 0x11B;
+            s32 x1 = h + 0x11B + ui_m;
             s32 y1 = h + 0x4F;
 
             pts[0].unk0 = x0;
@@ -2935,7 +3003,14 @@ void func_80050D78(void) {
             pts[3].unk2 = y1;
             pts[4] = pts[0];
             func_800608C4(pts, D_800896A4, 4, 3, 0);
+#ifdef AC_NATIVE
+            {
+                Vec2s rp = fdat203_ui_pos(&D_80089690, ui_m);
+                func_80060374(&rp, &D_800895E0[PLAYER->unk277[2]], 0, D_80089694, 0xF, 2);
+            }
+#else
             func_80060374(&D_80089690, &D_800895E0[PLAYER->unk277[2]], 0, D_80089694, 0xF, 2);
+#endif
             func_80050AF0(&((Actor *)((Obj800781F0 *)D_80039D34)->unk394)->unk8, D_80089698, D_8008969C, D_800896A0, sn, cs);
             if (PLAYER->unk277[0] & 1) {
                 func_800506A4(sn, cs);
@@ -2945,7 +3020,12 @@ void func_80050D78(void) {
                 func_80050998(&((Player80039D18 *)D_80039D30)->unk226[2], D_800896AC, sn, cs);
             }
         } else {
+#ifdef AC_NATIVE
+            Vec2s rp = fdat203_ui_pos(&D_80089690, ui_m);
+            func_80060374(&rp, &D_80089610, 0, D_80089694, 0xF, 2);
+#else
             func_80060374(&D_80089690, &D_80089610, 0, D_80089694, 0xF, 2);
+#endif
             if (*(u16 *)((Player80039D18 *)D_80039D30)->unk10 & 1) {
                 PLAYER->unk270 = 5000;
                 func_80050998(&((Player80039D18 *)D_80039D30)->unk226[0], D_800896B0, sn, cs);
@@ -2967,17 +3047,17 @@ void func_80050D78(void) {
             if (r->unk10 == 0) {
                 col = 1;
             }
-            func_80051E1C(0xD6, 0x70, 0xA, 0x80, col, (char *)r->unk20 + 0xA);
+            func_80051E1C(0xD6 + ui_m, 0x70, 0xA, 0x80, col, (char *)r->unk20 + 0xA);
             w = func_800125D0(buf, r->unk10);
             y = 0x82;
             buf[w] = '/';
             buf[w + 1] = 0;
-            func_80051E1C((4 - w) * 6 + 0x100, 0x78, 0xA, 0x80, col, buf);
+            func_80051E1C((4 - w) * 6 + 0x100 + ui_m, 0x78, 0xA, 0x80, col, buf);
             {
                 s32 v = 4 - func_800125D0(buf, r->unkE);
 
                 r++;
-                func_80051E1C(v * 6 + 0x11E, 0x78, 0xA, 0x80, col, buf);
+                func_80051E1C(v * 6 + 0x11E + ui_m, 0x78, 0xA, 0x80, col, buf);
             }
             j = PLAYER->unk19 + 1;
             n = PLAYER->unk2D8;
@@ -2988,12 +3068,12 @@ void func_80050D78(void) {
                     j = 0;
                 }
                 col = r->unk10 == 0;
-                func_80051E1C(0xE2, y, 0xA, 0x38, col, (char *)r->unk20 + 0xA);
+                func_80051E1C(0xE2 + ui_m, y, 0xA, 0x38, col, (char *)r->unk20 + 0xA);
                 {
                     s32 u = func_800125D0(buf, r->unk10) * 4;
 
                     r++;
-                    func_80051E1C(0x136 - u, y, 0xA, 0x38, col, buf);
+                    func_80051E1C(0x136 + ui_m - u, y, 0xA, 0x38, col, buf);
                 }
                 y += 8;
                 j++;

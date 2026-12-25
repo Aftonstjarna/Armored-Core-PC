@@ -437,6 +437,29 @@ void Host_UpdateAutoScale(void) {
     }
 }
 
+int Host_UiMargin(int w) {
+    int screen_m = PsxHd_Margin(w);
+    int ui_aspect = Host_Config()->ui_aspect;
+    int ui_mode, ui_m;
+
+    if (screen_m <= 0) {
+        return 0;
+    }
+    switch (ui_aspect) {
+    case AC_UI_ASPECT_4_3:   ui_mode = PSXHD_ASPECT_4_3;   break;
+    case AC_UI_ASPECT_16_10: ui_mode = PSXHD_ASPECT_16_10; break;
+    case AC_UI_ASPECT_16_9:  ui_mode = PSXHD_ASPECT_16_9;  break;
+    case AC_UI_ASPECT_21_9:  ui_mode = PSXHD_ASPECT_21_9;  break;
+    case AC_UI_ASPECT_AUTO:
+    default:
+        return screen_m;
+    }
+    ui_m = PsxHd_MarginForMode(ui_mode, w);
+    if (ui_m < 0) ui_m = 0;
+    if (ui_m > screen_m) ui_m = screen_m;
+    return ui_m;
+}
+
 void Host_RequestLanDisconnect(void) {
     g_lan_disconnect_pending = 1;
 }
@@ -552,8 +575,8 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
-             c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
+    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+             c->framerate, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
@@ -1538,6 +1561,22 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "[host] invalid --aspect value (expected 4:3, 16:10, 16:9, or 21:9): %s\n", a);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--ui-aspect") == 0 && i + 1 < argc) {
+            const char *a = argv[++i];
+            if (SDL_strcasecmp(a, "auto") == 0 || strcmp(a, "0") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_AUTO;
+            } else if (strcmp(a, "4:3") == 0 || strcmp(a, "1") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_4_3;
+            } else if (strcmp(a, "16:10") == 0 || strcmp(a, "2") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_16_10;
+            } else if (strcmp(a, "16:9") == 0 || strcmp(a, "3") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_16_9;
+            } else if (strcmp(a, "21:9") == 0 || strcmp(a, "4") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_21_9;
+            } else {
+                fprintf(stderr, "[host] invalid --ui-aspect value (expected auto, 4:3, 16:10, 16:9, or 21:9): %s\n", a);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--pgxp") == 0) {
             cfg->pgxp = 1;
         } else if (strcmp(argv[i], "--no-pgxp") == 0) {
@@ -1646,7 +1685,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }

@@ -17,6 +17,14 @@ static inline s32 fdat204_half_margin(void) {
     s32 m = PsxHd_Margin(320);
     return m > 0 ? ((m + 1) / 2) + 2 : 0;
 }
+static inline s32 fdat204_ui_margin(void) {
+    return Host_UiMargin(320);
+}
+static inline Vec2s fdat204_ui_pos(const void *pos, s32 dx) {
+    Vec2s p = *(const Vec2s *)pos;
+    p.x = (s16)(p.x + dx);
+    return p;
+}
 static int g_fdat204_subframe;
 static int g_fdat204_flush_sfx = 1;
 static int g_fdat204_end_tick = 1;
@@ -2029,22 +2037,31 @@ void func_80050888(void) {
     s32 k;
 
     if (D_801B4104 != 0) {
+#ifdef AC_NATIVE
+        const s32 wide_m = fdat204_wide_margin();
+        const s32 ui_m = fdat204_ui_margin();
+        const s32 bar_dx = (D_80039D18 == &D_80040FA0[0]) ? ((wide_m / 2) - ui_m) : -(wide_m / 2);
+        Vec2s en_pos = fdat204_ui_pos(&D_8008942C, bar_dx);
+        func_8005FB00(&en_pos, &D_80089420, 0, D_800894C0, 0xF, 0);
+#else
+        const s32 bar_dx = 0;
         func_8005FB00(&D_8008942C, &D_80089420, 0, D_800894C0, 0xF, 0);
-        func_8005145C(8, 0xA, 0x10, 0x38, 0, "ENERGY");
+#endif
+        func_8005145C(8 + bar_dx, 0xA, 0x10, 0x38, 0, "ENERGY");
         e = 60 - PLAYER->unk1E * 60 / PLAYER->unk264;
         t = 60 - PLAYER->unk26A * 60 / PLAYER->unk264;
         if (e != 0) {
-            func_8005D784(9, 0x1D, 0xD, e + 0x1D, (CVECTOR *)&D_80089430, 0xF, 2);
+            func_8005D784(9 + bar_dx, 0x1D, 0xD + bar_dx, e + 0x1D, (CVECTOR *)&D_80089430, 0xF, 2);
         }
         if (e != 60) {
             if (PLAYER->unk20 & 1) {
-                func_8005D784(9, e + 0x1D, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
             } else {
                 if (e < t) {
                     s32 u = t + 0x1D;
 
-                    func_8005D784(9, e + 0x1D, 0xD, u, (CVECTOR *)&D_800894C0[9], 0xF, -1);
-                    func_8005D784(9, u, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                    func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, u, (CVECTOR *)&D_800894C0[9], 0xF, -1);
+                    func_8005D784(9 + bar_dx, u, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
 #ifdef AC_NATIVE
                     if (!g_fdat204_subframe) {
                         PLAYER->unk246 = 0;
@@ -2070,7 +2087,7 @@ void func_80050888(void) {
                         }
                     }
 #endif
-                    func_8005D784(9, e + 0x1D, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                    func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
                 }
 #ifdef AC_NATIVE
                 if (!g_fdat204_subframe) {

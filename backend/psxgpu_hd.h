@@ -60,6 +60,7 @@ enum {
 };
 void PsxHd_SetWide(int mode);
 int PsxHd_Wide(void);
+int PsxHd_MarginForMode(int mode, int w);
 int PsxHd_Margin(int w);
 void PsxHd_PillarboxFrame(void);
 void PsxHd_BeginFrame(void);

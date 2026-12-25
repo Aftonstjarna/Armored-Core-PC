@@ -29,6 +29,7 @@ enum {
     CFG_KEY_SCALE_FILTER,
     CFG_KEY_MOVIE_FILTER,
     CFG_KEY_WIDE,
+    CFG_KEY_UI_ASPECT,
     CFG_KEY_PGXP,
     CFG_KEY_PGXP_TEX,
     CFG_KEY_PGXP_ZBUF,
@@ -119,6 +120,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->scale_filter = 0;
     c->movie_filter = 1;
     c->wide = 0;
+    c->ui_aspect = AC_UI_ASPECT_AUTO;
     c->pgxp = 1;
     c->pgxp_tex = 1;
     c->pgxp_zbuf = 1;
@@ -260,6 +262,21 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "wide") == 0) {
             c->wide = clamp_int(atoi(val), 0, 3);
             seen[CFG_KEY_WIDE] = 1;
+        } else if (strcmp(key, "ui_aspect") == 0) {
+            if (SDL_strcasecmp(val, "auto") == 0) {
+                c->ui_aspect = AC_UI_ASPECT_AUTO;
+            } else if (strcmp(val, "4:3") == 0) {
+                c->ui_aspect = AC_UI_ASPECT_4_3;
+            } else if (strcmp(val, "16:10") == 0) {
+                c->ui_aspect = AC_UI_ASPECT_16_10;
+            } else if (strcmp(val, "16:9") == 0) {
+                c->ui_aspect = AC_UI_ASPECT_16_9;
+            } else if (strcmp(val, "21:9") == 0) {
+                c->ui_aspect = AC_UI_ASPECT_21_9;
+            } else {
+                c->ui_aspect = clamp_int(atoi(val), 0, AC_UI_ASPECT_COUNT - 1);
+            }
+            seen[CFG_KEY_UI_ASPECT] = 1;
         } else if (strcmp(key, "pgxp") == 0) {
             c->pgxp = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_PGXP] = 1;
@@ -501,6 +518,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "movie_filter=%d\n", c->movie_filter ? 1 : 0);
     fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = 21:9\n");
     fprintf(fp, "wide=%d\n", clamp_int(c->wide, 0, 3));
+    fprintf(fp, "# UI/HUD aspect ratio: 0 = Auto (match screen), 1 = 4:3, 2 = 16:10, 3 = 16:9, 4 = 21:9\n");
+    fprintf(fp, "ui_aspect=%d\n", clamp_int(c->ui_aspect, 0, AC_UI_ASPECT_COUNT - 1));
     fprintf(fp, "# PGXP geometry precision (0/1)\n");
     fprintf(fp, "pgxp=%d\n", c->pgxp ? 1 : 0);
     fprintf(fp, "# Perspective-correct 3D textures to fix PS1 texture warping (0/1)\n");

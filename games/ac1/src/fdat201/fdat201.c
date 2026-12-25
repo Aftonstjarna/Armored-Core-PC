@@ -35788,7 +35788,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
-#define AC1_OPT_GFX_COUNT 13
+#define AC1_OPT_GFX_COUNT 14
 #define AC1_OPT_GAME_COUNT 14
 
 enum {
@@ -35949,6 +35949,7 @@ static const char *ac1_opt_row_label(int row) {
         "RESOLUTION",
         "FILTERING",
         "ASPECT RATIO",
+        "UI ASPECT",
         "PGXP GEOMETRY",
         "PGXP TEXTURES",
         "PGXP Z-BUFFER",
@@ -36012,6 +36013,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Internal 3D resolution scale.>",
         "Output scaling filter mode.>",
         "Aspect ratio: 4:3, 16:10, 16:9, 21:9.>",
+        "HUD aspect: Auto or fixed ratio.>",
         "Reduce 3D wobble and jitter.>",
         "Fix 3D texture warping.>",
         "Fix 3D polygon overlap order.>",
@@ -36198,31 +36200,37 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case 3:
             ac1_opt_copy_str(out, out_sz, c->wide == 3 ? "21:9" : (c->wide == 2 ? "16:10" : (c->wide == 1 ? "16:9" : "4:3")));
             return;
-        case 4:
+        case 4: {
+            static const char *const k_ui_aspect[AC_UI_ASPECT_COUNT] = { "AUTO", "4:3", "16:10", "16:9", "21:9" };
+            int ua = (c->ui_aspect >= 0 && c->ui_aspect < AC_UI_ASPECT_COUNT) ? c->ui_aspect : 0;
+            ac1_opt_copy_str(out, out_sz, k_ui_aspect[ua]);
+            return;
+        }
+        case 5:
             ac1_opt_copy_str(out, out_sz, c->pgxp ? "ON" : "OFF");
             return;
-        case 5:
+        case 6:
             ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? "ON" : "OFF");
             return;
-        case 6:
+        case 7:
             ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? "ON" : "OFF");
             return;
-        case 7:
+        case 8:
             ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
             return;
-        case 8:
+        case 9:
             ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
             return;
-        case 9:
+        case 10:
             ac1_opt_copy_str(out, out_sz, k_fps[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]);
             return;
-        case 10:
+        case 11:
             ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
             return;
-        case 11:
+        case 12:
             ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
             return;
-        case 12:
+        case 13:
             ac1_opt_copy_str(out, out_sz, c->movie_filter ? "LINEAR" : "NEAREST");
             return;
         }
@@ -36518,19 +36526,20 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->wide = k_aspect[idx];
             break;
         }
-        case 4: c->pgxp = !c->pgxp; break;
-        case 5: c->pgxp_tex = !c->pgxp_tex; break;
-        case 6: c->pgxp_zbuf = !c->pgxp_zbuf; break;
-        case 7:
+        case 4: c->ui_aspect = (c->ui_aspect + delta + AC_UI_ASPECT_COUNT) % AC_UI_ASPECT_COUNT; break;
+        case 5: c->pgxp = !c->pgxp; break;
+        case 6: c->pgxp_tex = !c->pgxp_tex; break;
+        case 7: c->pgxp_zbuf = !c->pgxp_zbuf; break;
+        case 8:
             c->sharpen += delta * 10;
             if (c->sharpen < 0) c->sharpen = 0;
             if (c->sharpen > 100) c->sharpen = 100;
             break;
-        case 8: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 9: c->framerate = (c->framerate + delta + 5) % 5; break;
-        case 10: c->fullscreen = !c->fullscreen; break;
-        case 11: c->vsync = !c->vsync; break;
-        case 12: c->movie_filter = !c->movie_filter; break;
+        case 9: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case 10: c->framerate = (c->framerate + delta + 5) % 5; break;
+        case 11: c->fullscreen = !c->fullscreen; break;
+        case 12: c->vsync = !c->vsync; break;
+        case 13: c->movie_filter = !c->movie_filter; break;
         default: return 0;
         }
         s_opt_dirty = 1;

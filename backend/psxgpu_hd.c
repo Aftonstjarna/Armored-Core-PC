@@ -470,17 +470,21 @@ int PsxHd_Wide(void) {
     return wide;
 }
 
-int PsxHd_Margin(int w) {
-    if (wide == PSXHD_ASPECT_16_9) {
+int PsxHd_MarginForMode(int mode, int w) {
+    if (mode == PSXHD_ASPECT_16_9) {
         return (w + 3) / 6;
     }
-    if (wide == PSXHD_ASPECT_16_10) {
+    if (mode == PSXHD_ASPECT_16_10) {
         return (w + 5) / 10;
     }
-    if (wide == PSXHD_ASPECT_21_9) {
+    if (mode == PSXHD_ASPECT_21_9) {
         return (w * 3 + 4) / 8;
     }
     return 0;
+}
+
+int PsxHd_Margin(int w) {
+    return PsxHd_MarginForMode(wide, w);
 }
 
 void PsxHd_PillarboxFrame(void) {

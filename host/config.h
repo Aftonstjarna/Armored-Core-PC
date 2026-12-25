@@ -20,6 +20,15 @@ enum {
 };
 
 enum {
+    AC_UI_ASPECT_AUTO  = 0,
+    AC_UI_ASPECT_4_3   = 1,
+    AC_UI_ASPECT_16_10 = 2,
+    AC_UI_ASPECT_16_9  = 3,
+    AC_UI_ASPECT_21_9  = 4,
+    AC_UI_ASPECT_COUNT = 5
+};
+
+enum {
     AC_NETCODE_ORIGINAL = 0,
     AC_NETCODE_ROLLBACK = 1,
     AC_NETCODE_RB_FAST  = 2,
@@ -44,6 +53,7 @@ typedef struct {
     int scale_filter;  /* 0 = Nearest, 1 = Pixel Art, 2 = Linear (default 0) */
     int movie_filter;  /* 0 = Nearest, 1 = Linear (default 1) */
     int wide;          /* 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = 21:9 (default 0) */
+    int ui_aspect;     /* AC_UI_ASPECT_*: 0 = Auto (match screen), 1 = 4:3, 2 = 16:10, 3 = 16:9, 4 = 21:9 */
     int pgxp;          /* 0/1 (default 1) */
     int pgxp_tex;      /* 0/1: perspective-correct textures (default 1) */
     int pgxp_zbuf;     /* 0/1: reversed-Z depth buffer for opaque 3D polygons (default 1) */
