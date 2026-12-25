@@ -31,6 +31,8 @@ void Host_PakClose(void);
 int Host_PakFind(const char *ps1_path, int *lba_out, int *size_out);
 int Host_PakFileAt(int lba, int *sectors_out);
 const char *Host_PakFilePath(int file_id);
+int Host_PakEntryCount(void);
+int Host_PakGetEntry(int index, int *lba_out, int *sectors_out, int *is_xa_out, char *path_out, size_t path_out_sz);
 int Host_PakSector(int lba, unsigned char *body);
 
 #endif /* HOST_DISC_FS_H */

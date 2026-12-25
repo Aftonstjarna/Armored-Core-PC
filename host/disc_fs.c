@@ -290,6 +290,25 @@ const char *Host_PakFilePath(int file_id) {
     return g_entries[file_id].rel_path;
 }
 
+int Host_PakEntryCount(void) {
+    return g_count;
+}
+
+int Host_PakGetEntry(int index, int *lba_out, int *sectors_out, int *is_xa_out, char *path_out, size_t path_out_sz) {
+    const DiscEntry *e;
+    if (index < 0 || index >= g_count) {
+        return -1;
+    }
+    e = &g_entries[index];
+    if (lba_out) *lba_out = e->lba;
+    if (sectors_out) *sectors_out = e->sectors;
+    if (is_xa_out) *is_xa_out = e->is_xa;
+    if (path_out && path_out_sz > 0) {
+        snprintf(path_out, path_out_sz, "%s", e->rel_path ? e->rel_path : "");
+    }
+    return 0;
+}
+
 static FILE *open_cached(int file_id) {
     int i;
     int lru = 0;

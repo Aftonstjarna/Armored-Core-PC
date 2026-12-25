@@ -45,6 +45,7 @@ typedef void (*CdlCB)(u_char status, u_char *result);
 
 int CdInit(void);
 void Psyq_CdReset(void);
+int Psyq_CdStreaming(void);
 int CdSetDebug(int level);
 int CdPosToInt(CdlLOC *p);
 CdlLOC *CdIntToPos(int i, CdlLOC *p);

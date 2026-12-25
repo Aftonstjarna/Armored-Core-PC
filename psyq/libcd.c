@@ -528,11 +528,13 @@ int CdRead2(int mode) {
             stem[len] = '\0';
         }
         if (Host_CutscenePlay(stem, st_lba)) {
+            Host_CutsceneLogMovie(stem, st_lba, 1);
             st_on = 0;
             st_end = 0x7FFFFFFF;
             xs_stop("custom cutscene");
             return 1;
         }
+        Host_CutsceneLogMovie(stem, st_lba, 0);
         st_on = st_file >= 0;
         st_pos = 0;
         st_frames = 0;
