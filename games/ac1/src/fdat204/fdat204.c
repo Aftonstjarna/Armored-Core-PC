@@ -12917,6 +12917,12 @@ s32 func_8006D65C(s32 area, SVECTOR *pos) {
 s32 func_8006D990(s32 arg0, Obj8008800C *arg1) {
     Elem8007229C *r;
 
+#ifdef AC_NATIVE
+    arg0 = (s16)arg0;
+    if (arg0 < 0 || arg0 >= D_801EC48C) {
+        arg0 = -1;
+    }
+#endif
     if (arg0 == -1) {
         r = (Elem8007229C *)func_8006D65C(0, (SVECTOR *)arg1);
     } else {
