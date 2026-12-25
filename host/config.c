@@ -64,6 +64,17 @@ enum {
     CFG_KEY_LAN_ROLLBACK,
     CFG_KEY_LAN_INPUT_DELAY,
     CFG_KEY_LAN_NETGRAPH,
+    CFG_KEY_EMBLEM_TOOLS,
+    CFG_KEY_EMBLEM_UNDO,
+    CFG_KEY_EMBLEM_MIRROR,
+    CFG_KEY_EMBLEM_PICK,
+    CFG_KEY_EMBLEM_PAN,
+    CFG_KEY_EMBLEM_GRID,
+    CFG_KEY_EMBLEM_HINT,
+    CFG_KEY_EMBLEM_SAMPLES,
+    CFG_KEY_EMBLEM_IMPORT,
+    CFG_KEY_EMBLEM_LIBRARY,
+    CFG_KEY_EMBLEM_FOLDER,
     CFG_KEY_DIAG_LOG,
     CFG_KEY_DIAG_INPUT,
     CFG_KEY_DIAG_COLLISION,
@@ -132,6 +143,17 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->lan_rollback = AC_NETCODE_ROLLBACK;
     c->lan_input_delay = -1;
     c->lan_netgraph = AC_NETGRAPH_OFF;
+
+    c->emblem_tools = 1;
+    c->emblem_undo = 1;
+    c->emblem_mirror = 1;
+    c->emblem_pick = 1;
+    c->emblem_pan = 1;
+    c->emblem_grid = 0;
+    c->emblem_hint = 1;
+    c->emblem_samples = 1;
+    c->emblem_import = 1;
+    c->emblem_library = 1;
 
     c->diag_log = 0;
     c->diag_input = 0;
@@ -336,6 +358,39 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "lan_netgraph") == 0) {
             c->lan_netgraph = clamp_int(atoi(val), 0, AC_NETGRAPH_COUNT - 1);
             seen |= 1ULL << CFG_KEY_LAN_NETGRAPH;
+        } else if (strcmp(key, "emblem_tools") == 0) {
+            c->emblem_tools = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_TOOLS;
+        } else if (strcmp(key, "emblem_undo") == 0) {
+            c->emblem_undo = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_UNDO;
+        } else if (strcmp(key, "emblem_mirror") == 0) {
+            c->emblem_mirror = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_MIRROR;
+        } else if (strcmp(key, "emblem_pick") == 0) {
+            c->emblem_pick = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_PICK;
+        } else if (strcmp(key, "emblem_pan") == 0) {
+            c->emblem_pan = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_PAN;
+        } else if (strcmp(key, "emblem_grid") == 0) {
+            c->emblem_grid = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_GRID;
+        } else if (strcmp(key, "emblem_hint") == 0) {
+            c->emblem_hint = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_HINT;
+        } else if (strcmp(key, "emblem_samples") == 0) {
+            c->emblem_samples = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_SAMPLES;
+        } else if (strcmp(key, "emblem_import") == 0) {
+            c->emblem_import = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_IMPORT;
+        } else if (strcmp(key, "emblem_library") == 0) {
+            c->emblem_library = clamp_int(atoi(val), 0, 1);
+            seen |= 1ULL << CFG_KEY_EMBLEM_LIBRARY;
+        } else if (strcmp(key, "emblem_folder") == 0) {
+            snprintf(c->emblem_folder, sizeof(c->emblem_folder), "%s", val);
+            seen |= 1ULL << CFG_KEY_EMBLEM_FOLDER;
         } else if (strcmp(key, "diag_log") == 0) {
             c->diag_log = clamp_int(atoi(val), 0, 1);
             seen |= 1ULL << CFG_KEY_DIAG_LOG;
@@ -464,6 +519,30 @@ int Host_ConfigSave(void) {
     fprintf(fp, "lan_input_delay=%d\n", clamp_int(c->lan_input_delay, -1, 4));
     fprintf(fp, "# Link VS netgraph overlay: 0 = Off, 1 = Compact, 2 = Graph (F3 cycles in-game)\n");
     fprintf(fp, "lan_netgraph=%d\n", clamp_int(c->lan_netgraph, 0, AC_NETGRAPH_COUNT - 1));
+
+    fprintf(fp, "\n[Garage]\n");
+    fprintf(fp, "# Enable garage emblem editor tools; 0 = original editor (0/1)\n");
+    fprintf(fp, "emblem_tools=%d\n", c->emblem_tools ? 1 : 0);
+    fprintf(fp, "# Undo and redo: right stick left/right or Ctrl+Z / Ctrl+Y (0/1)\n");
+    fprintf(fp, "emblem_undo=%d\n", c->emblem_undo ? 1 : 0);
+    fprintf(fp, "# Mirror drawing: R3 or M (0/1)\n");
+    fprintf(fp, "emblem_mirror=%d\n", c->emblem_mirror ? 1 : 0);
+    fprintf(fp, "# Pick color under cursor: L3 or N (0/1)\n");
+    fprintf(fp, "emblem_pick=%d\n", c->emblem_pick ? 1 : 0);
+    fprintf(fp, "# Pan zoomed canvas: right stick up/down (0/1)\n");
+    fprintf(fp, "emblem_pan=%d\n", c->emblem_pan ? 1 : 0);
+    fprintf(fp, "# Pixel grid at 4x and 8x zoom (0/1)\n");
+    fprintf(fp, "emblem_grid=%d\n", c->emblem_grid ? 1 : 0);
+    fprintf(fp, "# Show button hints below the emblem canvas (0/1)\n");
+    fprintf(fp, "emblem_hint=%d\n", c->emblem_hint ? 1 : 0);
+    fprintf(fp, "# Extra sample pages for Ravens and mission emblems (0/1)\n");
+    fprintf(fp, "emblem_samples=%d\n", c->emblem_samples ? 1 : 0);
+    fprintf(fp, "# Import image into emblem via IMPORT menu, Ctrl+O, or drag-and-drop (0/1)\n");
+    fprintf(fp, "emblem_import=%d\n", c->emblem_import ? 1 : 0);
+    fprintf(fp, "# SAVE menu row and saved emblems sample pages under emblems/ (0/1)\n");
+    fprintf(fp, "emblem_library=%d\n", c->emblem_library ? 1 : 0);
+    fprintf(fp, "# Last folder used by emblem image browser, under Desktop or Downloads\n");
+    fprintf(fp, "emblem_folder=%s\n", c->emblem_folder);
 
     fprintf(fp, "\n[Diagnostics]\n");
     fprintf(fp, "# Write diagnostic log file ac1.log next to the binary or data dir (0/1)\n");

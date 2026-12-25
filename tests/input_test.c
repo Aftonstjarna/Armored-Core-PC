@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,7 @@
 unsigned long long Host_VBlankCount(void) { return 0; }
 int Host_DiagInput(void) { return 0; }
 void Host_Log(const char *fmt, ...) { (void)fmt; }
+int Host_EmblemHoldsKeyboard(const bool *keys) { (void)keys; return 0; }
 
 static void test_deadzone(void) {
     int dz_pct = 10;
