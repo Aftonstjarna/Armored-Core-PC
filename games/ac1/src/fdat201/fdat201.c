@@ -43,6 +43,9 @@ static void ac1_eval_nest_achievements(int in_nest) {
         }
     }
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
+    if (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) != 0) {
+        Host_AchOnControlsChanged();
+    }
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
                       hidden, parts, func_800867C4(), final_cleared,
                       (int)D_80039D20, in_nest, cleared_mask);
@@ -22053,6 +22056,9 @@ void func_80088730(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8008AF0C) == &D_801BC4F8) {
         func_8009C964(0);
 #ifdef AC_NATIVE
+        if (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) != 0) {
+            Host_AchOnControlsChanged();
+        }
         Host_AchOnMissionStart((int)D_80039D20, Host_AchHumanPlusDisabled());
 #endif
         func_8005E92C();
@@ -32063,6 +32069,7 @@ static void ac1_newgame_preset_input(Obj8004DEB0 *arg0) {
         } else if (m[0x22] == 1) {
             D_80048630 = D_800BDDA0;
         }
+        Host_AchOnNewGamePreset(m[0x22] == 1 ? 1 : 0);
         func_800AE838();
         s_title_opts_touched = 1;
         if (!s_preset_from_load) {
@@ -38098,6 +38105,9 @@ static void ac1_key_apply_preset_ui(int analog) {
     s16 i;
     if (!*(u8 *)&D_801A2570) {
         Ac1_ApplyControlPreset(analog);
+        if (analog) {
+            Host_AchOnControlsChanged();
+        }
     } else {
         D_80048630 = analog ? k_ac1_analog_preset : D_800BDDA0;
     }
@@ -38393,6 +38403,10 @@ void func_800B146C(Obj8004DEB0 *arg0) {
 
     idx = ((u8 *)arg0)[0x7D] + ((u8 *)arg0)[0x7C] * 8;
 #ifdef AC_NATIVE
+    {
+        int is_p1 = (*(u8 *)&D_801A2570 == 0);
+        int target_slot = (idx == 12 || idx == 13) ? (4 + idx - 12) : idx;
+        s32 prev_bind = (target_slot >= 0 && target_slot < 12) ? D_80048630.w[target_slot] : 0;
     if (idx == 12 || idx == 13) {
         int ai = idx - 12;
         int target = 4 + ai;
@@ -38516,6 +38530,10 @@ void func_800B146C(Obj8004DEB0 *arg0) {
         }
     }
 bound:
+        if (is_p1 && target_slot >= 0 && target_slot < 12 && D_80048630.w[target_slot] != prev_bind) {
+            Host_AchOnControlsChanged();
+        }
+    }
 #else
     if (D_801A2550_pad.press & 0x1000) {
         D_80048630.w[idx] = 0x1000;

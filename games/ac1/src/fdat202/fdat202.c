@@ -322,7 +322,8 @@ s32 func_8004C340(void) {
             Host_AchOnMissionWin((int)Ps1_Ram[0x411F8u],
                                  ((Actor *)D_801A26B8)->hp,
                                  ((Actor *)D_801A26B8)->unk162,
-                                 (init_ammo > end_ammo) ? (init_ammo - end_ammo) : 0);
+                                 (init_ammo > end_ammo) ? (init_ammo - end_ammo) : 0,
+                                 (int)Ps1_Ram[0x39D20u]);
         }
     }
 #endif

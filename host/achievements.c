@@ -43,12 +43,16 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
     { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
+    { "organic",          "Organic",            "Finish the playthrough without H+" },
+    { "veteran",          "Veteran",            "Finish on Original, no rebinds" },
     { "core_pride",       "Core Pride",         "Unlock all other achievements" },
 };
 
 #define AC_ACH_VS_IDX 24
 #define AC_ACH_STRUGGLER_IDX 25
-#define AC_ACH_ALL_IDX 26
+#define AC_ACH_ORGANIC_IDX 26
+#define AC_ACH_VETERAN_IDX 27
+#define AC_ACH_ALL_IDX 28
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -62,6 +66,10 @@ static uint64_t g_struggler_mask;
 static uint8_t g_struggler_tainted;
 static uint64_t g_saved_struggler_mask;
 static uint8_t g_saved_struggler_tainted;
+static uint8_t g_veteran_eligible;
+static uint8_t g_veteran_tainted;
+static uint8_t g_saved_veteran_eligible;
+static uint8_t g_saved_veteran_tainted;
 static uint8_t g_mission_hp_clean;
 static int g_slot_mode = ACH_SLOT_NONE;
 static int g_run_id = 0;
@@ -125,6 +133,16 @@ static void load_ach_file(const char *path, int vs_only) {
                 g_saved_struggler_tainted = g_struggler_tainted;
                 continue;
             }
+            if (strcmp(line, "veteran_eligible") == 0) {
+                g_veteran_eligible = (eq[1] == '1') ? 1 : 0;
+                g_saved_veteran_eligible = g_veteran_eligible;
+                continue;
+            }
+            if (strcmp(line, "veteran_tainted") == 0) {
+                g_veteran_tainted = (eq[1] == '1') ? 1 : 0;
+                g_saved_veteran_tainted = g_veteran_tainted;
+                continue;
+            }
         }
         if (eq[1] != '1') {
             continue;
@@ -173,6 +191,12 @@ static void save_ach_file(const char *path, int vs_only) {
         if (g_saved_struggler_tainted) {
             fprintf(fp, "struggler_tainted=1\n");
         }
+        if (g_saved_veteran_eligible) {
+            fprintf(fp, "veteran_eligible=1\n");
+        }
+        if (g_saved_veteran_tainted) {
+            fprintf(fp, "veteran_tainted=1\n");
+        }
     }
     fclose(fp);
 }
@@ -193,6 +217,10 @@ static void clear_per_save_state(void) {
     g_struggler_tainted = 0;
     g_saved_struggler_mask = 0;
     g_saved_struggler_tainted = 0;
+    g_veteran_eligible = 0;
+    g_veteran_tainted = 0;
+    g_saved_veteran_eligible = 0;
+    g_saved_veteran_tainted = 0;
     g_mission_hp_clean = 0;
 }
 
@@ -252,6 +280,8 @@ void Host_AchSaveToRun(int run_id) {
     g_slot_letter = '\0';
     g_saved_struggler_mask = g_struggler_mask;
     g_saved_struggler_tainted = g_struggler_tainted;
+    g_saved_veteran_eligible = g_veteran_eligible;
+    g_saved_veteran_tainted = g_veteran_tainted;
     snprintf(g_slot_label, sizeof(g_slot_label), "Run %02d", run_id);
     Host_AchSave();
     printf("[ach] saved playthrough: %s (%d/%d, %d%%)\n",
@@ -305,6 +335,8 @@ void Host_AchSaveToSlot(int slot, char letter) {
     g_slot_letter = letter;
     g_saved_struggler_mask = g_struggler_mask;
     g_saved_struggler_tainted = g_struggler_tainted;
+    g_saved_veteran_eligible = g_veteran_eligible;
+    g_saved_veteran_tainted = g_veteran_tainted;
     snprintf(g_slot_label, sizeof(g_slot_label), "S%d-%c", slot + 1, letter);
     Host_AchSave();
     printf("[ach] saved slot: %s (%d/%d, %d%%)\n",
@@ -364,6 +396,27 @@ void Host_AchOnCampaignMissionClear(int mission_id, int human_plus) {
         g_struggler_tainted = 1;
     }
     g_mission_hp_clean = 0;
+}
+
+void Host_AchOnNewGamePreset(int is_original) {
+    if (g_slot_mode == ACH_SLOT_NONE) {
+        return;
+    }
+    g_veteran_eligible = is_original ? 1 : 0;
+    g_veteran_tainted = 0;
+    g_saved_veteran_eligible = g_veteran_eligible;
+    g_saved_veteran_tainted = 0;
+}
+
+void Host_AchOnControlsChanged(void) {
+    if (g_slot_mode == ACH_SLOT_NONE || !g_veteran_eligible || g_veteran_tainted) {
+        return;
+    }
+    g_veteran_tainted = 1;
+    g_saved_veteran_tainted = 1;
+    if (g_slot_mode == ACH_SLOT_BOUND) {
+        Host_AchSave();
+    }
 }
 
 const char *Host_AchSlotLabel(void) {
@@ -521,6 +574,8 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(!g_struggler_tainted && human_plus >= 1 && all_missions &&
               cleared_mask != 0 && cleared_mask == g_struggler_mask,
               AC_ACH_STRUGGLER_IDX);
+    CHECK_ACH(final_cleared && human_plus == 0, AC_ACH_ORGANIC_IDX);
+    CHECK_ACH(final_cleared && g_veteran_eligible && !g_veteran_tainted, AC_ACH_VETERAN_IDX);
     CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
 
 #undef CHECK_ACH
@@ -539,16 +594,40 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     }
 }
 
-void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent) {
-    Host_AchUnlock(1);
-    if (max_hp > 0 && hp * 100 >= max_hp * 95) {
-        Host_AchUnlock(21);
-    }
-    if (ammo_spent == 0) {
-        Host_AchUnlock(22);
-    }
+void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent, int human_plus) {
+    int count = 0;
+    int last_idx = -1;
+
+#define CHECK_ACH(cond, idx) do { \
+    if ((cond) && ach_try_unlock_quiet(idx)) { \
+        count++; \
+        last_idx = (idx); \
+    } \
+} while (0)
+
+    CHECK_ACH(1, 1);
+    CHECK_ACH(max_hp > 0 && hp * 100 >= max_hp * 95, 21);
+    CHECK_ACH(ammo_spent == 0, 22);
     if (mission_id == 0x30 || mission_id == 0x31) {
-        Host_AchUnlock(23);
+        CHECK_ACH(1, 23);
+        CHECK_ACH(human_plus == 0, AC_ACH_ORGANIC_IDX);
+        CHECK_ACH(g_veteran_eligible && !g_veteran_tainted, AC_ACH_VETERAN_IDX);
+    }
+    CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
+
+#undef CHECK_ACH
+
+    if (count > 0) {
+        Host_AchSave();
+        Host_AudioPlayChime();
+        if (count == 1) {
+            Host_OverlayToast(k_ach[last_idx].title, k_ach[last_idx].desc);
+        } else {
+            char desc[96];
+            snprintf(desc, sizeof(desc), "%d unlocked (%d/%d, %d%%)",
+                     count, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+            Host_OverlayToast("Achievements Synced", desc);
+        }
     }
 }
 
