@@ -95,6 +95,9 @@ static int g_shot_count;
 
 static SDL_Window *g_window;
 static SDL_Renderer *g_renderer;
+static int g_win_minimized;
+static int g_win_hidden;
+static int g_win_occluded;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
 static uint32_t *g_frame_buf;
@@ -331,12 +334,31 @@ static void apply_texture_scale_mode(SDL_Texture *tex, int scale_filter) {
     }
 }
 
+static int host_window_can_present(void) {
+    SDL_WindowFlags wf;
+    int rw = 0, rh = 0;
+
+    if (g_no_window || !g_window || !g_renderer ||
+        g_win_minimized || g_win_hidden || g_win_occluded) {
+        return 0;
+    }
+    wf = SDL_GetWindowFlags(g_window);
+    if ((wf & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) != 0) {
+        return 0;
+    }
+    SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+    if (rw <= 0 || rh <= 0) {
+        return 0;
+    }
+    return 1;
+}
+
 void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
     int rw = 0, rh = 0;
     float target_ar, win_ar;
     SDL_FRect dst;
 
-    if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0) {
+    if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0 || !host_window_can_present()) {
         return;
     }
     if (!g_texture || g_tex_w != w || g_tex_h != h) {
@@ -741,6 +763,45 @@ static void pump_events(void) {
         if (ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             Host_UpdateAutoScale();
         }
+        switch (ev.type) {
+        case SDL_EVENT_WINDOW_MINIMIZED:
+            g_win_minimized = 1;
+            Host_Log("[host] window minimized\n");
+            break;
+        case SDL_EVENT_WINDOW_RESTORED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            Host_Log("[host] window restored\n");
+            break;
+        case SDL_EVENT_WINDOW_HIDDEN:
+            g_win_hidden = 1;
+            break;
+        case SDL_EVENT_WINDOW_SHOWN:
+            g_win_hidden = 0;
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            break;
+        case SDL_EVENT_WINDOW_OCCLUDED:
+            g_win_occluded = 1;
+            Host_Log("[host] window occluded\n");
+            break;
+        case SDL_EVENT_WINDOW_EXPOSED:
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            Host_InputOnFocusLost();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            Host_InputOnFocusGained();
+            Host_ResetVBlankClock();
+            break;
+        default:
+            break;
+        }
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
             continue;
@@ -841,7 +902,7 @@ static void present_frame(void) {
         }
         return;
     }
-    if (!g_renderer) {
+    if (!g_renderer || !host_window_can_present()) {
         return;
     }
     if (PsxHd_Gpu()) {
@@ -1051,7 +1112,8 @@ void Host_CombatTickWait(void) {
 }
 
 void Host_SubframeBegin(int fps_mode) {
-    AcPacer_SubframeBegin(&g_pacer, fps_mode, g_fast, Host_Config()->vsync != 0,
+    AcPacer_SubframeBegin(&g_pacer, fps_mode, g_fast,
+                          Host_Config()->vsync != 0 && host_window_can_present(),
                           host_display_hz(), SDL_GetTicksNS());
 }
 
@@ -1066,6 +1128,9 @@ void Host_SubframeSync(void) {
 
     pre_sleep_ns = AcPacer_SubframePreSleepNs(&g_pacer, SDL_GetTicksNS());
     if (pre_sleep_ns > 0) {
+        if (pre_sleep_ns > AC_COMBAT_TICK_NS) {
+            pre_sleep_ns = AC_COMBAT_TICK_NS;
+        }
         SDL_DelayPrecise(pre_sleep_ns);
     }
     pump_events();
@@ -1073,6 +1138,9 @@ void Host_SubframeSync(void) {
     Host_RollbackPollRx();
     post_sleep_ns = AcPacer_SubframeAfterPresent(&g_pacer, SDL_GetTicksNS(), &vbs);
     if (post_sleep_ns > 0) {
+        if (post_sleep_ns > AC_COMBAT_TICK_NS) {
+            post_sleep_ns = AC_COMBAT_TICK_NS;
+        }
         SDL_DelayPrecise(post_sleep_ns);
         AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
         vbs = AcPacer_DrainVBlanks(&g_pacer, SDL_GetTicksNS());
@@ -1093,7 +1161,11 @@ void Host_SubframeSync(void) {
 }
 
 void Host_SubframeFinish(void) {
-    int vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
+    int vbs;
+    if (g_pacer.sub_count == 0) {
+        pump_events();
+    }
+    vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
     host_fire_vblanks(vbs);
 }
 
@@ -1118,7 +1190,7 @@ void Host_VBlank(void) {
     }
     if (!g_fast) {
         float disp_hz = host_display_hz();
-        use_vsync_60 = (!g_no_window && g_renderer && Host_Config()->vsync != 0 &&
+        use_vsync_60 = (host_window_can_present() && Host_Config()->vsync != 0 &&
                         disp_hz >= 58.5f && disp_hz <= 61.5f);
         if (!use_vsync_60) {
             Uint64 target = g_clock_t0 + (g_vblank_count + 1ULL) * AC_VBLANK_PERIOD_NS;
@@ -1126,7 +1198,12 @@ void Host_VBlank(void) {
             if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
                 Host_ResetVBlankClock();
             } else if (target > now) {
-                SDL_DelayPrecise(target - now);
+                Uint64 wait = target - now;
+                if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                    Host_ResetVBlankClock();
+                    wait = AC_VBLANK_PERIOD_NS;
+                }
+                SDL_DelayPrecise(wait);
             }
         }
     }
@@ -1138,7 +1215,12 @@ void Host_VBlank(void) {
         present_frame();
         now = SDL_GetTicksNS();
         if (now + 500000ULL < target) {
-            SDL_DelayPrecise(target - now);
+            Uint64 wait = target - now;
+            if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                Host_ResetVBlankClock();
+                wait = AC_VBLANK_PERIOD_NS;
+            }
+            SDL_DelayPrecise(wait);
         } else if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
             Host_ResetVBlankClock();
         } else if (now >= target) {

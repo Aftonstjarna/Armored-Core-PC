@@ -16997,8 +16997,14 @@ void func_800771D0(void) {
     DrawSync(0);
     SsSetMVol(0, 0);
     c = &D_80041BC2;
+#ifdef AC_NATIVE
+    if (*c == 0xFF) {
+        *c = 0;
+    }
+#else
     while (*c == 0xFF) {
     }
+#endif
     if (D_80041BBE != 0xFFFF) {
         start = func_8001628C();
         while (CdControl(9, 0, 0) == 0) {

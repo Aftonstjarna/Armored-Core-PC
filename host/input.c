@@ -70,6 +70,8 @@ static unsigned short g_prev_log_raw;
 static unsigned int g_prev_log_ls_mask;
 static unsigned int g_prev_log_rs_mask;
 static unsigned int g_prev_log_trig_bits;
+static int g_window_focused = 1;
+static unsigned long long g_last_rescan_vb;
 
 void Host_InputResetLogBudget(void) {
     g_log_state_changes = 0;
@@ -480,12 +482,54 @@ static void open_device_by_id(SDL_JoystickID id) {
     }
 }
 
+static void rescan_devices(void) {
+    int count = 0;
+    int i;
+    SDL_JoystickID *ids;
+
+    for (i = g_gamepad_count - 1; i >= 0; i--) {
+        if (!SDL_GamepadConnected(g_gamepads[i].pad)) {
+            close_gamepad_at(i, 1);
+        }
+    }
+    for (i = g_joystick_count - 1; i >= 0; i--) {
+        if (!SDL_JoystickConnected(g_joysticks[i].joy)) {
+            close_joystick_at(i, 1);
+        }
+    }
+    ids = SDL_GetJoysticks(&count);
+    if (ids) {
+        for (i = 0; i < count; i++) {
+            open_device_by_id(ids[i]);
+        }
+        SDL_free(ids);
+    }
+}
+
+void Host_InputOnFocusLost(void) {
+    g_window_focused = 0;
+    SDL_ResetKeyboard();
+    Host_Log("[input] window focus lost\n");
+}
+
+void Host_InputOnFocusGained(void) {
+    g_window_focused = 1;
+    SDL_ResetKeyboard();
+    SDL_UpdateGamepads();
+    SDL_UpdateJoysticks();
+    rescan_devices();
+    Host_Log("[input] window focus gained (pads=%d joys=%d)\n",
+             g_gamepad_count, g_joystick_count);
+}
+
 void Host_InputInit(int split_pads) {
     int count = 0;
     int i;
     SDL_JoystickID *ids;
 
     g_split_pads = split_pads ? 1 : 0;
+    g_window_focused = 1;
+    g_last_rescan_vb = 0;
     Host_InputResetLogBudget();
     g_pad_raw_buttons[0] = 0;
     g_pad_raw_buttons[1] = 0;
@@ -710,9 +754,16 @@ void Host_InputPoll(int no_window) {
                 close_joystick_at(i, 1);
             }
         }
+        if (g_window_focused && g_gamepad_count == 0 && g_joystick_count == 0 &&
+            (vb < g_last_rescan_vb || vb - g_last_rescan_vb >= 60ULL)) {
+            g_last_rescan_vb = vb;
+            rescan_devices();
+        }
 
-        kb_btns = poll_keyboard();
-        raw[0] |= kb_btns;
+        if (g_window_focused) {
+            kb_btns = poll_keyboard();
+            raw[0] |= kb_btns;
+        }
         raw[0] |= poll_scripted(vb);
         poll_scripted_stick(vb, 0, &sx[0][0], &sy[0][0], &bind[0][0]);
         poll_scripted_stick(vb, 1, &sx[0][1], &sy[0][1], &bind[0][1]);
@@ -770,7 +821,9 @@ void Host_InputPoll(int no_window) {
             slot_idx++;
         }
 
-        poll_keyboard_rstick(&sx[0][1], &sy[0][1], &bind[0][1]);
+        if (g_window_focused) {
+            poll_keyboard_rstick(&sx[0][1], &sy[0][1], &bind[0][1]);
+        }
     }
 
     for (p = 0; p < 2; p++) {
