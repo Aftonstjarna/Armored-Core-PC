@@ -8,8 +8,33 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/interp.h"
+#include "psyq/libapi.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+static inline int fdat204_unlock_draw_dist(void) {
+    return Host_Config()->unlock_draw_distance != 0;
+}
+static inline void *fdat204_safe_ot(void *slot) {
+    u32 *base = gRenderGlobal.ot;
+    u32 *p = (u32 *)slot;
+    if (base == NULL) return slot;
+    if (p < base) {
+        if (p >= base - 0x400) return base;
+        return slot;
+    }
+    if (p > base + 0x1FFF && p < base + 0x3800) {
+        return base + 0x1FFE;
+    }
+    return slot;
+}
+static inline void fdat204_add_prim(void *ot, void *p) {
+    void *safe_ot = fdat204_safe_ot(ot);
+    setaddr(p, getaddr(safe_ot));
+    setaddr(safe_ot, p);
+    Pgxp_TagPacket(safe_ot, p);
+}
+#undef addPrim
+#define addPrim(ot, p) fdat204_add_prim((ot), (p))
 static inline s32 fdat204_wide_margin(void) {
     return PsxHd_Margin(320);
 }
@@ -4520,6 +4545,16 @@ void func_8005631C(void) {
     a = 0x21000;
     b = 0x23000;
     p = D_8013E960;
+#ifdef AC_NATIVE
+    {
+        u8 *pool = (u8 *)malloc2(0x100000);
+        if (pool != NULL) {
+            p = pool;
+            a = 0x7E000;
+            b = 0x80000;
+        }
+    }
+#endif
     D_801ADCC8 = p;
     D_801ADB7C = p;
     D_801ADB80 = p + a;
@@ -6602,7 +6637,11 @@ void func_8005BAA8(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
         rel.vx = (a->unk10 - cam->vx) << 2;
         rel.vy = (a->unk12 - cam->vy) << 2;
         rel.vz = (a->unk14 - cam->vz) << 2;
+#ifdef AC_NATIVE
+        if (!fdat204_unlock_draw_dist() && flag == 0 && (a->flags & 0x2000)) {
+#else
         if (flag == 0 && (a->flags & 0x2000)) {
+#endif
             d = (a->unk34 >> 8) & 0xFFF0;
             if (!(a->unk18 - d < cam->vx && cam->vx < a->unk20 + d && a->unk1A - d < cam->vy && cam->vy < a->unk22 + d
                   && a->unk1C - d < cam->vz && cam->vz < a->unk24 + d)) {
@@ -6724,8 +6763,14 @@ void func_8005BAA8(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
 void func_8005BFE0(void) {
     SVECTOR cam;
     u8 unused[0x20];
+#ifdef AC_NATIVE
+    DrawPart listA[513];
+    DrawPart listB[513];
+    const int unlock_dist = fdat204_unlock_draw_dist();
+#else
     DrawPart listA[129];
     DrawPart listB[193];
+#endif
     DrawPart *pA;
     DrawPart *pB;
     Area *a;
@@ -6756,7 +6801,11 @@ void func_8005BFE0(void) {
     while (--n != -1) {
         l = *links++;
         a = (Area *)&D_801D4488[l & 0x1FF];
+#ifdef AC_NATIVE
+        if (!unlock_dist && (a->flags & 0x1000)) {
+#else
         if (a->flags & 0x1000) {
+#endif
             VSCRATCH->vx = (cam.vx - a->unk10) >> 1;
             VSCRATCH->vy = (cam.vy - a->unk12) >> 1;
             VSCRATCH->vz = (cam.vz - a->unk14) >> 1;
@@ -6770,8 +6819,15 @@ void func_8005BFE0(void) {
             continue;
         }
         gRenderGlobal.visible[(l & 0x1FF) >> 5] |= 1 << (l & 0x1F);
+#ifdef AC_NATIVE
+        f = unlock_dist ? 0 : (l & 0x4000);
+        if ((pA - listA) < 512 && (pB - listB) < 512) {
+            func_8005BAA8(a, f != 0, &pA, &pB, &cam);
+        }
+#else
         f = l & 0x4000;
         func_8005BAA8(a, f != 0, &pA, &pB, &cam);
+#endif
     }
     pA->mtx = pB->mtx = -1;
     func_8005A134(listA);
@@ -8328,7 +8384,11 @@ void func_800602C8(void) {
 
     if (D_801B4F88 != 0) {
         range = 0xFFFF;
+#ifdef AC_NATIVE
+        if (!fdat204_unlock_draw_dist() && (((Area *)gRenderGlobal.area)->flags & 0x4000)) {
+#else
         if (((Area *)gRenderGlobal.area)->flags & 0x4000) {
+#endif
             range = (((Area *)gRenderGlobal.area)->unk34 & 0xFFF) << 4;
         }
         a = (Actor *)D_801AB748;
@@ -8393,7 +8453,11 @@ void func_800602C8(void) {
                     if (gRenderGlobal.visible[k >> 5] & (1 << (k & 0x1F))) {
                         SetRotMatrix(&gRenderGlobal.view);
                         SetTransMatrix((MATRIX *)((u8 *)&gRenderGlobal.viewTrans - 0x14));
+#ifdef AC_NATIVE
+                        if (func_80060B08(fdat204_unlock_draw_dist() ? range : 4000, &o->pos, 500, 500) != 0) {
+#else
                         if (func_80060B08(4000, &o->pos, 500, 500) != 0) {
+#endif
                         draw:
                             func_8005C340(o->pos.pad + 0xA0, &o->pos, &o->rot, (ModelInst * __ptr32 *)&o->model, o->part, o->unk1A, 0, 0xFF, 0, D_80039C70,
                                           (ColorRampSrc *)D_80089F44, 0, k, o->dz + 100, o->dz + 120, 0, 0);
@@ -8613,6 +8677,11 @@ void func_80060C54(s32 view) {
             } else {
                 otz += 100;
             }
+#ifdef AC_NATIVE
+            if (otz > 0x1FFE) {
+                otz = 0x1FFE;
+            }
+#endif
             addPrim(sp->ot + otz, prim);
 #ifdef AC_NATIVE
             if (!g_fdat204_subframe && e->period != 0 && gRenderGlobal.frame % e->period == 0) {

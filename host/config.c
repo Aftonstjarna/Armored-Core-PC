@@ -33,6 +33,7 @@ enum {
     CFG_KEY_PGXP,
     CFG_KEY_PGXP_TEX,
     CFG_KEY_PGXP_ZBUF,
+    CFG_KEY_UNLOCK_DRAW_DISTANCE,
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
     CFG_KEY_FRAMERATE,
@@ -124,6 +125,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->pgxp = 1;
     c->pgxp_tex = 1;
     c->pgxp_zbuf = 1;
+    c->unlock_draw_distance = 0;
     c->sharpen = 0;
     c->scanlines = 0;
     c->framerate = AC_FPS_60;
@@ -286,6 +288,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "pgxp_zbuf") == 0) {
             c->pgxp_zbuf = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_PGXP_ZBUF] = 1;
+        } else if (strcmp(key, "unlock_draw_distance") == 0) {
+            c->unlock_draw_distance = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_UNLOCK_DRAW_DISTANCE] = 1;
         } else if (strcmp(key, "sharpen") == 0) {
             c->sharpen = clamp_int(atoi(val), 0, 100);
             seen[CFG_KEY_SHARPEN] = 1;
@@ -526,6 +531,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "pgxp_tex=%d\n", c->pgxp_tex ? 1 : 0);
     fprintf(fp, "# Reversed-Z depth buffer for opaque 3D polygons to fix overlap flicker (0/1)\n");
     fprintf(fp, "pgxp_zbuf=%d\n", c->pgxp_zbuf ? 1 : 0);
+    fprintf(fp, "# Unlock draw distance to remove terrain, enemy, and object pop-in (0/1)\n");
+    fprintf(fp, "unlock_draw_distance=%d\n", c->unlock_draw_distance ? 1 : 0);
     fprintf(fp, "# Sharpening (0..100)\n");
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
     fprintf(fp, "# Scanlines: 0 = Off, 1 = Light, 2 = Medium, 3 = Strong\n");

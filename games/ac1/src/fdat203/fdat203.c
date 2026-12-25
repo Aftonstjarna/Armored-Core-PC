@@ -9,9 +9,29 @@
 #include "host/host.h"
 #include "host/interp.h"
 #include "host/rollback.h"
+#include "psyq/libapi.h"
 #include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+static inline int fdat203_unlock_draw_dist(void) {
+    return Host_Config()->unlock_draw_distance != 0;
+}
+static inline void *fdat203_safe_ot(void *slot) {
+    u32 *base = gRenderGlobal.ot;
+    u32 *p = (u32 *)slot;
+    if (base == NULL) return slot;
+    if (p < base) return base;
+    if (p > base + 0x1FFF) return base + 0x1FFE;
+    return slot;
+}
+static inline void fdat203_add_prim(void *ot, void *p) {
+    void *safe_ot = fdat203_safe_ot(ot);
+    setaddr(p, getaddr(safe_ot));
+    setaddr(safe_ot, p);
+    Pgxp_TagPacket(safe_ot, p);
+}
+#undef addPrim
+#define addPrim(ot, p) fdat203_add_prim((ot), (p))
 u32 psyq_rand_get_seed(void);
 void psyq_rand_set_seed(u32 seed);
 static inline s32 fdat203_wide_margin(void) {
@@ -5329,6 +5349,16 @@ void func_80056CA4(void) {
     size = 0x1C000;
     step = 0x1E000;
     p = D_80148730;
+#ifdef AC_NATIVE
+    {
+        u8 *pool = (u8 *)malloc2(0x100000);
+        if (pool != NULL) {
+            p = pool;
+            size = 0x7E000;
+            step = 0x80000;
+        }
+    }
+#endif
     D_8019D958 = p;
     D_8019D8C8 = p;
     D_8019D8CC = p + size;
@@ -7399,7 +7429,11 @@ void func_8005C2F4(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
         rel.vx = (a->unk10 - cam->vx) << 2;
         rel.vy = (a->unk12 - cam->vy) << 2;
         rel.vz = (a->unk14 - cam->vz) << 2;
+#ifdef AC_NATIVE
+        if (!fdat203_unlock_draw_dist() && flag == 0 && (a->flags & 0x2000)) {
+#else
         if (flag == 0 && (a->flags & 0x2000)) {
+#endif
             d = (a->unk34 >> 8) & 0xFFF0;
             if (!(a->unk18 - d < cam->vx && cam->vx < a->unk20 + d && a->unk1A - d < cam->vy && cam->vy < a->unk22 + d
                   && a->unk1C - d < cam->vz && cam->vz < a->unk24 + d)) {
@@ -7521,8 +7555,14 @@ void func_8005C2F4(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
 void func_8005C82C(void) {
     SVECTOR cam;
     u8 unused[0x20];
+#ifdef AC_NATIVE
+    DrawPart listA[513];
+    DrawPart listB[513];
+    const int unlock_dist = fdat203_unlock_draw_dist();
+#else
     DrawPart listA[129];
     DrawPart listB[193];
+#endif
     DrawPart *pA;
     DrawPart *pB;
     Area *a;
@@ -7553,7 +7593,11 @@ void func_8005C82C(void) {
     while (--n != -1) {
         l = *links++;
         a = (Area *)&D_801C40F0[l & 0x1FF];
+#ifdef AC_NATIVE
+        if (!unlock_dist && (a->flags & 0x1000)) {
+#else
         if (a->flags & 0x1000) {
+#endif
             VSCRATCH->vx = (cam.vx - a->unk10) >> 1;
             VSCRATCH->vy = (cam.vy - a->unk12) >> 1;
             VSCRATCH->vz = (cam.vz - a->unk14) >> 1;
@@ -7567,8 +7611,15 @@ void func_8005C82C(void) {
             continue;
         }
         gRenderGlobal.visible[(l & 0x1FF) >> 5] |= 1 << (l & 0x1F);
+#ifdef AC_NATIVE
+        f = unlock_dist ? 0 : (l & 0x4000);
+        if ((pA - listA) < 512 && (pB - listB) < 512) {
+            func_8005C2F4(a, f != 0, &pA, &pB, &cam);
+        }
+#else
         f = l & 0x4000;
         func_8005C2F4(a, f != 0, &pA, &pB, &cam);
+#endif
     }
     pA->mtx = pB->mtx = -1;
     func_8005A980(listA);
@@ -9112,7 +9163,11 @@ void func_80060B3C(void) {
 
     if (D_801A4BF0 != 0) {
         range = 0xFFFF;
+#ifdef AC_NATIVE
+        if (!fdat203_unlock_draw_dist() && (((Area *)gRenderGlobal.area)->flags & 0x4000)) {
+#else
         if (((Area *)gRenderGlobal.area)->flags & 0x4000) {
+#endif
             range = (((Area *)gRenderGlobal.area)->unk34 & 0xFFF) << 4;
         }
         a = (Actor *)D_8019B550;
@@ -9395,6 +9450,11 @@ void func_800614C8(s32 view) {
             } else {
                 otz += 100;
             }
+#ifdef AC_NATIVE
+            if (otz > 0x1FFE) {
+                otz = 0x1FFE;
+            }
+#endif
             addPrim(sp->ot + otz, prim);
 #ifdef AC_NATIVE
             if (!g_fdat203_subframe && e->period != 0 && gRenderGlobal.frame % e->period == 0) {

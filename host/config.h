@@ -56,7 +56,8 @@ typedef struct {
     int ui_aspect;     /* AC_UI_ASPECT_*: 0 = Auto (match screen), 1 = 4:3, 2 = 16:10, 3 = 16:9, 4 = 21:9 */
     int pgxp;          /* 0/1 (default 1) */
     int pgxp_tex;      /* 0/1: perspective-correct textures (default 1) */
-    int pgxp_zbuf;     /* 0/1: reversed-Z depth buffer for opaque 3D polygons (default 1) */
+    int pgxp_zbuf;     /* 0/1: reversed-Z depth buffer for opaque 3D polygons to fix overlap flicker (default 1) */
+    int unlock_draw_distance; /* 0 = Default, 1 = Unlocked (default 0) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
     int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */

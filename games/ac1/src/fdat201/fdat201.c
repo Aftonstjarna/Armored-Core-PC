@@ -35788,7 +35788,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
-#define AC1_OPT_GFX_COUNT 14
+#define AC1_OPT_GFX_COUNT 15
 #define AC1_OPT_GAME_COUNT 14
 
 enum {
@@ -35959,6 +35959,7 @@ static const char *ac1_opt_row_label(int row) {
         "FULLSCREEN",
         "VSYNC",
         "MOVIE FILTER",
+        "DRAW DISTANCE",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
@@ -36023,6 +36024,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Toggle fullscreen window.>",
         "Sync frames with display.>",
         "Scaling filter for FMV movies.>",
+        "Unlock terrain and actor range.>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
@@ -36232,6 +36234,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case 13:
             ac1_opt_copy_str(out, out_sz, c->movie_filter ? "LINEAR" : "NEAREST");
+            return;
+        case 14:
+            ac1_opt_copy_str(out, out_sz, c->unlock_draw_distance ? "UNLOCKED" : "DEFAULT");
             return;
         }
     } else {
@@ -36540,6 +36545,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 11: c->fullscreen = !c->fullscreen; break;
         case 12: c->vsync = !c->vsync; break;
         case 13: c->movie_filter = !c->movie_filter; break;
+        case 14: c->unlock_draw_distance = !c->unlock_draw_distance; break;
         default: return 0;
         }
         s_opt_dirty = 1;
