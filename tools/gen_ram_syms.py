@@ -38,6 +38,8 @@ EXTRA_SYMS = {
     "f203_gLinkWord8C": 0x8004A28C & 0x1FFFFF,
     "f203_gLinkWord98": 0x8004A298 & 0x1FFFFF,
     "f203_gLinkWord9C": 0x8004A29C & 0x1FFFFF,
+    "f203_gMsnNodes": 0x80194A70 & 0x1FFFFF,
+    "f203_gMsnActors": 0x8019B550 & 0x1FFFFF,
 }
 
 

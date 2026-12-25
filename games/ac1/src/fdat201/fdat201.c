@@ -32779,7 +32779,9 @@ INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004D310);
 void func_800A57F0(Obj8004DEB0 *arg0) {
     s8 *m;
     s32 v;
+#ifndef AC_NATIVE
     s32 x;
+#endif
 
     m = (s8 *)arg0 + 0x7C;
     if (D_801A2550_pad.press & 0x1000) {
@@ -32889,6 +32891,27 @@ void func_800A57F0(Obj8004DEB0 *arg0) {
                 arg0->unk74 = func_800507FC;
                 break;
             }
+#ifdef AC_NATIVE
+            {
+                const AcConfig *vs_cfg = Host_Config();
+                if (D_80048663 == 0) {
+                    unsigned char list[10];
+                    int count = Ac1_VsStageList(1, vs_cfg->vs_all_maps, list);
+                    int idx = vs_cfg->vs_link_map % count;
+                    if (idx < 0) idx = 0;
+                    v = list[idx];
+                    D_80039CAE = v;
+                } else if (D_80048663 == 1) {
+                    v = Ac1_VsStagePickRandom((u8)D_80039D14, 1, vs_cfg->vs_all_maps);
+                    D_80039CAE = v;
+                } else {
+                    D_80039CAE = Ac1_VsStageStep(D_80039CAE, 1, 1, vs_cfg->vs_all_maps);
+                    v = D_80039CAE;
+                }
+                D_800411F8 = v;
+                func_80051450(4, (u16)Ac1_VsStagePreviewTim((u8)v));
+            }
+#else
             if (D_80048663 != 2) {
                 x = (u8)D_80039D14;
                 if (x >= 0xCD) {
@@ -32911,6 +32934,7 @@ void func_800A57F0(Obj8004DEB0 *arg0) {
             }
             D_800411F8 = v;
             func_80051450(4, v - 0x26);
+#endif
             func_800A576C();
             arg0->unk74 = func_800A7028;
             break;
@@ -33437,7 +33461,11 @@ void func_800A75A0(Obj8004DEB0 *arg0) {
             D_80039CAE = D_8017F458[0];
             D_80048663_s.a = D_8017F45C;
             D_80048663_s.b = D_8017F460;
+#ifdef AC_NATIVE
+            func_80050804(4, (s16)Ac1_VsStagePreviewTim((u8)D_8017F458[0]));
+#else
             func_80050804(4, D_8017F458[0] - 0x26);
+#endif
         }
         arg0->unk74 = func_800A771C;
     }
@@ -33865,8 +33893,10 @@ void func_800A8974(Obj800A8974 *arg0) {
 
 void func_800A89C0(Obj8004DEB0 *arg0) {
     Obj80056EF4 *obj;
+#ifndef AC_NATIVE
     s32 x;
     s32 v;
+#endif
     s16 i;
     s16 k;
     Blk30 *p;
@@ -33876,6 +33906,16 @@ void func_800A89C0(Obj8004DEB0 *arg0) {
         obj = func_8005D754(1, D_800BDD70, 0x26, 0x60, 2);
         ((Task89C0 *)arg0)->unk8C = obj;
         obj->unk16 = 0xB;
+#ifdef AC_NATIVE
+        if (D_80039CAB == 0 || !Ac1_VsStageInPool(D_80039CAE, 0, Host_Config()->vs_all_maps)) {
+            D_80039CAE = 0x50;
+        }
+        if (D_80048663 == 1) {
+            D_80039CAE = Ac1_VsStagePickRandom((u8)D_80039D14, 0, Host_Config()->vs_all_maps);
+        } else if (D_80048663 == 2) {
+            D_80039CAE = Ac1_VsStageStep(D_80039CAE, 1, 0, Host_Config()->vs_all_maps);
+        }
+#else
         if (D_80039CAB == 0) {
             D_80039CAE = 0x50;
         }
@@ -33898,6 +33938,7 @@ void func_800A89C0(Obj8004DEB0 *arg0) {
                 D_80039CAE = 0x50;
             }
         }
+#endif
         if (D_80039CAB == 0) {
             func_8005AE8C();
             D_80039CA0 = 0;
@@ -33947,7 +33988,11 @@ void func_800A8FFC(Obj8004DEB0 *arg0) {
     if (func_800517C8() == 0) {
         func_80050AF4(0xF, 1);
         func_80050AF4(0x10, 2);
+#ifdef AC_NATIVE
+        func_80051450(4, (u16)Ac1_VsStagePreviewTim(D_80039CAE));
+#else
         func_80051450(4, D_80039CAE - 0x17);
+#endif
         arg0->unk74 = func_800A9070;
     }
 }
@@ -34722,27 +34767,43 @@ void func_800AB584(ObjAB584 *arg0) {
     busy = func_800517C8();
     if ((D_801A2568 & 0x2000) && busy == 0) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        D_80039CAE = Ac1_VsStageStep(D_80039CAE, 1, 0, Host_Config()->vs_all_maps);
+#else
         if (++D_80039CAE == 0x55) {
             D_80039CAE = 0x50;
         }
+#endif
         func_800AB8D8();
     } else if ((D_801A2568 & 0x8000) && busy == 0) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        D_80039CAE = Ac1_VsStageStep(D_80039CAE, -1, 0, Host_Config()->vs_all_maps);
+#else
         if (--D_80039CAE == 0x4F) {
             D_80039CAE = 0x54;
         }
+#endif
         func_800AB8D8();
     } else if ((D_801A2568 & 0x20000000) && busy == 0) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        D_80039CAE = Ac1_VsStageStep(D_80039CAE, 1, 0, Host_Config()->vs_all_maps);
+#else
         if (++D_80039CAE == 0x55) {
             D_80039CAE = 0x50;
         }
+#endif
         func_800AB8D8();
     } else if (D_801A2568 < 0 && busy == 0) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        D_80039CAE = Ac1_VsStageStep(D_80039CAE, -1, 0, Host_Config()->vs_all_maps);
+#else
         if (--D_80039CAE == 0x4F) {
             D_80039CAE = 0x54;
         }
+#endif
         func_800AB8D8();
     } else if (D_801A2568 & 0x400040) {
         if (D_801A2568 & 0x40) {
@@ -34783,7 +34844,11 @@ void func_800AB8D8(void) {
         while (func_800517C8() != 0) {
         }
     }
+#ifdef AC_NATIVE
+    func_80051450(4, (u16)Ac1_VsStagePreviewTim(D_80039CAE));
+#else
     func_80051450(4, D_80039CAE - 0x17);
+#endif
 }
 
 void func_800AB938(Obj8004DEB0 *arg0) {
@@ -35803,7 +35868,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 13
-#define AC1_OPT_VS_COUNT 13
+#define AC1_OPT_VS_COUNT 15
 #define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
 
@@ -35825,18 +35890,20 @@ enum {
 
 enum {
     AC1_VS_STAGE = 0,
-    AC1_VS_TIME = 1,
-    AC1_VS_AUTO_P2 = 2,
-    AC1_VS_LOCAL_IP = 3,
-    AC1_VS_PORT = 4,
-    AC1_VS_HOST_IP = 5,
-    AC1_VS_NETCODE = 6,
-    AC1_VS_INPUT_DELAY = 7,
-    AC1_VS_NETGRAPH = 8,
-    AC1_VS_HOST_GAME = 9,
-    AC1_VS_JOIN_GAME = 10,
-    AC1_VS_DISCONNECT = 11,
-    AC1_VS_STATUS = 12,
+    AC1_VS_MAP_POOL = 1,
+    AC1_VS_LINK_MAP = 2,
+    AC1_VS_TIME = 3,
+    AC1_VS_AUTO_P2 = 4,
+    AC1_VS_LOCAL_IP = 5,
+    AC1_VS_PORT = 6,
+    AC1_VS_HOST_IP = 7,
+    AC1_VS_NETCODE = 8,
+    AC1_VS_INPUT_DELAY = 9,
+    AC1_VS_NETGRAPH = 10,
+    AC1_VS_HOST_GAME = 11,
+    AC1_VS_JOIN_GAME = 12,
+    AC1_VS_DISCONNECT = 13,
+    AC1_VS_STATUS = 14,
 };
 
 enum {
@@ -35950,6 +36017,8 @@ static const char *ac1_opt_row_label(int row) {
     };
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
+        "VS MAPS",
+        "LINK MAP",
         "VS TIME LIMIT",
         "AUTO P2",
         "LOCAL IP",
@@ -36032,6 +36101,8 @@ static const char *ac1_opt_row_desc(int row) {
     };
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
+        "All 10 VS maps or retail 5.>",
+        "Link VS stage (when SELECT).>",
         "Change VS battle time limit.>",
         "Assign AC with fewer parts to P2.>",
     };
@@ -36173,6 +36244,17 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case AC1_VS_STAGE:
             ac1_opt_copy_str(out, out_sz, k_vs_stage[D_80048663 % 3]);
             return;
+        case AC1_VS_MAP_POOL:
+            ac1_opt_copy_str(out, out_sz, c->vs_all_maps ? "ALL 10" : "ORIGINAL");
+            return;
+        case AC1_VS_LINK_MAP: {
+            unsigned char list[10];
+            int count = Ac1_VsStageList(1, c->vs_all_maps, list);
+            int idx = c->vs_link_map % count;
+            if (idx < 0) idx = 0;
+            ac1_opt_copy_str(out, out_sz, Ac1_VsStageName(list[idx]));
+            return;
+        }
         case AC1_VS_TIME:
             ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
             return;
@@ -36495,6 +36577,19 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case AC1_VS_STAGE:
             D_80048663 = (u8)((D_80048663 + delta + 3) % 3);
             return 1;
+        case AC1_VS_MAP_POOL:
+            c->vs_all_maps = !c->vs_all_maps;
+            if (!c->vs_all_maps && c->vs_link_map >= 5) {
+                c->vs_link_map = 0;
+            }
+            s_opt_dirty = 1;
+            return 1;
+        case AC1_VS_LINK_MAP: {
+            int count = c->vs_all_maps ? 10 : 5;
+            c->vs_link_map = (c->vs_link_map + delta + count) % count;
+            s_opt_dirty = 1;
+            return 1;
+        }
         case AC1_VS_TIME:
             D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
             return 1;

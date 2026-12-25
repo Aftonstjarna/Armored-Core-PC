@@ -226,6 +226,77 @@ int main(void) {
               "auto_p2 resolve: tie fallback uses master (OFF)");
     }
 
+    /* VS map pool config defaults, presets, and pure stage helpers. */
+    {
+        unsigned char list[10];
+        int i, seen_mask, rb;
+        Host_ConfigDefaults(&c);
+        check(c.vs_all_maps == 1, "defaults: vs_all_maps == 1");
+        check(c.vs_link_map == 0, "defaults: vs_link_map == 0");
+        Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+        check(c.vs_all_maps == 1, "modern: vs_all_maps == 1");
+        Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
+        check(c.vs_all_maps == 0, "original: vs_all_maps == 0");
+
+        check(Ac1_IsValidVsStage(0x50) && Ac1_IsValidVsStage(0x54) &&
+              Ac1_IsValidVsStage(0x5A) && Ac1_IsValidVsStage(0x5E),
+              "vs stages: all 10 valid");
+        check(!Ac1_IsValidVsStage(0x4F) && !Ac1_IsValidVsStage(0x55) &&
+              !Ac1_IsValidVsStage(0x59) && !Ac1_IsValidVsStage(0x5F),
+              "vs stages: out-of-range invalid");
+
+        check(Ac1_VsStagePreviewTim(0x50) == 0x39 && Ac1_VsStagePreviewTim(0x54) == 0x3D &&
+              Ac1_VsStagePreviewTim(0x5A) == 0x34 && Ac1_VsStagePreviewTim(0x5E) == 0x38,
+              "vs stages: preview TIM indices match MENU_TIM.T");
+
+        check(Ac1_VsStageList(0, 0, list) == 5 && list[0] == 0x50 && list[4] == 0x54,
+              "vs list: split original 5");
+        check(Ac1_VsStageList(1, 0, list) == 5 && list[0] == 0x5A && list[4] == 0x5E,
+              "vs list: link original 5");
+        check(Ac1_VsStageList(0, 1, list) == 10 && list[0] == 0x50 && list[5] == 0x5A && list[9] == 0x5E,
+              "vs list: split all 10");
+        check(Ac1_VsStageList(1, 1, list) == 10 && list[0] == 0x5A && list[5] == 0x50 && list[9] == 0x54,
+              "vs list: link all 10");
+
+        check(Ac1_VsStageInPool(0x5A, 0, 0) == 0 && Ac1_VsStageInPool(0x5A, 0, 1) == 1,
+              "vs in pool: cross-mode membership (split)");
+        check(Ac1_VsStageInPool(0x50, 1, 0) == 0 && Ac1_VsStageInPool(0x50, 1, 1) == 1,
+              "vs in pool: cross-mode membership (link)");
+
+        check(Ac1_VsStageStep(0x54, 1, 0, 0) == 0x50, "vs step: split orig wrap fwd");
+        check(Ac1_VsStageStep(0x50, -1, 0, 0) == 0x54, "vs step: split orig wrap back");
+        check(Ac1_VsStageStep(0x54, 1, 0, 1) == 0x5A, "vs step: split all cross to link");
+        check(Ac1_VsStageStep(0x5E, 1, 0, 1) == 0x50, "vs step: split all wrap fwd");
+        check(Ac1_VsStageStep(0x50, -1, 0, 1) == 0x5E, "vs step: split all wrap back");
+        check(Ac1_VsStageStep(0x5E, 1, 1, 1) == 0x50, "vs step: link all cross to split");
+        check(Ac1_VsStageStep(0x5A, 1, 0, 0) == 0x50, "vs step: out-of-pool resets to list[0]");
+
+        /* Retail 5-map random thresholds */
+        check(Ac1_VsStagePickRandom(0xCD, 0, 0) == 0x50 &&
+              Ac1_VsStagePickRandom(0x9A, 0, 0) == 0x51 &&
+              Ac1_VsStagePickRandom(0x67, 0, 0) == 0x52 &&
+              Ac1_VsStagePickRandom(0x34, 0, 0) == 0x53 &&
+              Ac1_VsStagePickRandom(0x00, 0, 0) == 0x54,
+              "vs random: retail 5-map thresholds");
+
+        /* All 10 maps reachable across 0..255 */
+        seen_mask = 0;
+        Ac1_VsStageList(0, 1, list);
+        for (rb = 0; rb < 256; rb++) {
+            unsigned char s = Ac1_VsStagePickRandom((unsigned char)rb, 0, 1);
+            for (i = 0; i < 10; i++) {
+                if (list[i] == s) seen_mask |= (1 << i);
+            }
+        }
+        check(seen_mask == 0x3FF, "vs random: all 10 maps covered");
+
+        /* All 10 names non-empty and <= 15 chars */
+        for (i = 0; i < 10; i++) {
+            const char *name = Ac1_VsStageName(list[i]);
+            check(name && name[0] != '\0' && strlen(name) <= 15, "vs name: non-empty <= 15 chars");
+        }
+    }
+
     if (g_fails != 0) {
         fprintf(stderr, "config_preset_test: %d failure(s)\n", g_fails);
         return 1;

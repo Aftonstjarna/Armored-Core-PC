@@ -1724,6 +1724,14 @@ void func_8004F964(void) {
             func_800165E4(1, 0x64, q);
             func_80011FD8(q);
         }
+#ifdef AC_NATIVE
+        if (D_801AB678 >= 0x5Au && D_801AB678 <= 0x5Eu) {
+            extern void Ac1_LoadFirstTim(u32 *arg0);
+            func_800165E4(1, 0x50, q);
+            Ac1_LoadFirstTim((u32 *)q);
+            DrawSync(0);
+        }
+#endif
         func_800165E4(1, D_801AB678, q);
         func_80011FD8(q);
         p = (s32 *)gHeapTop;

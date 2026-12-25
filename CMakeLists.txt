@@ -214,6 +214,14 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat162/fdat162.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat164/fdat164.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat166/fdat166.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat160_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat162_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat164_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat166_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat180_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat182_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat184_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat186_204.c
 )
 set(AC1_LINK_STAGE_SRCS)
 foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
@@ -294,6 +302,15 @@ add_executable(ac1
     games/ac1/src/fdat164/fdat164_relocs.c
     games/ac1/src/fdat166/fdat166.c
     games/ac1/src/fdat166/fdat166_relocs.c
+    games/ac1/src/vs_cross/fdat160_203.c
+    games/ac1/src/vs_cross/fdat162_203.c
+    games/ac1/src/vs_cross/fdat164_203.c
+    games/ac1/src/vs_cross/fdat166_203.c
+    games/ac1/src/vs_cross/fdat180_204.c
+    games/ac1/src/vs_cross/fdat182_204.c
+    games/ac1/src/vs_cross/fdat184_204.c
+    games/ac1/src/vs_cross/fdat186_204.c
+    games/ac1/src/vs_cross/vs_stage_cross_relocs.c
 )
 set_source_files_properties(
     games/ac1/src/fdat202/fdat202.c

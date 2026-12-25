@@ -45,6 +45,39 @@ void func_80011FD8(u32 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+void Ac1_LoadFirstTim(u32 *arg0) {
+    MainTim tim;
+
+    OpenTIM(arg0);
+    if (ReadTIM(&tim) != NULL) {
+        if (tim.caddr != NULL) {
+            LoadImage(tim.crect, tim.caddr);
+        }
+        if (tim.paddr != NULL) {
+            LoadImage(tim.prect, tim.paddr);
+        }
+    }
+}
+
+void Ac1_LoadTimsSkipFirst(u32 *arg0) {
+    MainTim tim;
+
+    OpenTIM(arg0);
+    if (ReadTIM(&tim) == NULL) {
+        return;
+    }
+    while (ReadTIM(&tim) != NULL) {
+        if (tim.caddr != NULL) {
+            LoadImage(tim.crect, tim.caddr);
+        }
+        if (tim.paddr != NULL) {
+            LoadImage(tim.prect, tim.paddr);
+        }
+    }
+}
+#endif
+
 /* The loading screen's vsync callback: on the first quarter of every 0x100 steps of its phase (D_80049FA0, +0x40 a
    call) it redraws the 256x48 band at x 32, y 96 as a textured quad (POLY_FT4) whose grey level pulses with rsin of the phase
    (100 +- 42). The fields are written as setXY4/setUV4/setPolyFT4 would, after the clut and tpage. */

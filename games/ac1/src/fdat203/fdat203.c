@@ -2413,7 +2413,16 @@ void func_8004FE84(void) {
             func_80011FD8(q);
         }
         func_800165E4(1, D_8019B480, q);
+#ifdef AC_NATIVE
+        if (D_8019B480 >= 0x50u && D_8019B480 <= 0x54u) {
+            extern void Ac1_LoadTimsSkipFirst(u32 *arg0);
+            Ac1_LoadTimsSkipFirst((u32 *)q);
+        } else {
+            func_80011FD8(q);
+        }
+#else
         func_80011FD8(q);
+#endif
         p = (s32 *)gHeapTop;
         func_800165E4(2, 0xC8, p);
         func_80053244(0x28, p + 1);

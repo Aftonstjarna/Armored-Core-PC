@@ -84,6 +84,8 @@ enum {
     CFG_KEY_LAN_INPUT_DELAY,
     CFG_KEY_LAN_NETGRAPH,
     CFG_KEY_VS_AUTO_P2,
+    CFG_KEY_VS_ALL_MAPS,
+    CFG_KEY_VS_LINK_MAP,
     CFG_KEY_EMBLEM_TOOLS,
     CFG_KEY_EMBLEM_UNDO,
     CFG_KEY_EMBLEM_MIRROR,
@@ -145,6 +147,102 @@ int Ac1_ResolveLinkAutoP2(unsigned short local_tag, unsigned short peer_tag, int
         return (local_tag & 2u) ? (local_tag & 1) : (peer_tag & 1);
     }
     return is_master ? (local_tag & 1) : (peer_tag & 1);
+}
+
+int Ac1_IsValidVsStage(unsigned char stage_id) {
+    return (stage_id >= 0x50u && stage_id <= 0x54u) ||
+           (stage_id >= 0x5Au && stage_id <= 0x5Eu);
+}
+
+int Ac1_VsStagePreviewTim(unsigned char stage_id) {
+    if (stage_id >= 0x5Au && stage_id <= 0x5Eu) {
+        return (int)stage_id - 0x26;
+    }
+    if (stage_id >= 0x50u && stage_id <= 0x54u) {
+        return (int)stage_id - 0x17;
+    }
+    return 0x39;
+}
+
+int Ac1_VsStageList(int is_link, int all_maps, unsigned char *out_ids) {
+    static const unsigned char k_split[5] = { 0x50, 0x51, 0x52, 0x53, 0x54 };
+    static const unsigned char k_link[5]  = { 0x5A, 0x5B, 0x5C, 0x5D, 0x5E };
+    const unsigned char *first = is_link ? k_link : k_split;
+    const unsigned char *second = is_link ? k_split : k_link;
+    int i;
+    if (out_ids) {
+        for (i = 0; i < 5; i++) {
+            out_ids[i] = first[i];
+        }
+        if (all_maps) {
+            for (i = 0; i < 5; i++) {
+                out_ids[5 + i] = second[i];
+            }
+        }
+    }
+    return all_maps ? 10 : 5;
+}
+
+int Ac1_VsStageInPool(unsigned char stage_id, int is_link, int all_maps) {
+    unsigned char list[10];
+    int count = Ac1_VsStageList(is_link, all_maps, list);
+    int i;
+    for (i = 0; i < count; i++) {
+        if (list[i] == stage_id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+unsigned char Ac1_VsStageStep(unsigned char cur, int delta, int is_link, int all_maps) {
+    unsigned char list[10];
+    int count = Ac1_VsStageList(is_link, all_maps, list);
+    int idx = -1;
+    int i;
+    for (i = 0; i < count; i++) {
+        if (list[i] == cur) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        return list[0];
+    }
+    idx = (idx + delta) % count;
+    if (idx < 0) {
+        idx += count;
+    }
+    return list[idx];
+}
+
+unsigned char Ac1_VsStagePickRandom(unsigned char rand_byte, int is_link, int all_maps) {
+    unsigned char list[10];
+    int count = Ac1_VsStageList(is_link, all_maps, list);
+    if (count == 5) {
+        if (rand_byte >= 0xCDu) return list[0];
+        if (rand_byte >= 0x9Au) return list[1];
+        if (rand_byte >= 0x67u) return list[2];
+        if (rand_byte >= 0x34u) return list[3];
+        return list[4];
+    }
+    return list[((unsigned int)rand_byte * (unsigned int)count) >> 8];
+}
+
+const char *Ac1_VsStageName(unsigned char stage_id) {
+    switch (stage_id) {
+    case 0x50: return "MINEFIELD";
+    case 0x51: return "SEWERAGE";
+    case 0x52: return "STEEL FRAME";
+    case 0x53: return "NIGHT CITY";
+    case 0x54: return "CAVE";
+    case 0x5A: return "OFFSHORE BASE";
+    case 0x5B: return "CHROME BASE";
+    case 0x5C: return "DESERT BASE";
+    case 0x5D: return "NIGHT SNOW";
+    case 0x5E: return "TEST GROUND 6";
+    default:   return "UNKNOWN";
+    }
 }
 
 static int clamp_int(int v, int lo, int hi) {
@@ -212,6 +310,8 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->lan_input_delay = -1;
     c->lan_netgraph = AC_NETGRAPH_OFF;
     c->vs_auto_p2 = 1;
+    c->vs_all_maps = 1;
+    c->vs_link_map = 0;
 
     c->emblem_tools = 1;
     c->emblem_undo = 1;
@@ -254,6 +354,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->hq_spu_audio = 1;
         c->autosave = 1;
         c->emblem_tools = 1;
+        c->vs_all_maps = 1;
     } else if (preset == AC_PRESET_ORIGINAL) {
         c->gpu_renderer = 1;
         c->scale = 1;
@@ -275,6 +376,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->hq_spu_audio = 0;
         c->autosave = 0;
         c->emblem_tools = 0;
+        c->vs_all_maps = 0;
     }
 }
 
@@ -564,6 +666,12 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "vs_auto_p2") == 0) {
             c->vs_auto_p2 = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_VS_AUTO_P2] = 1;
+        } else if (strcmp(key, "vs_all_maps") == 0) {
+            c->vs_all_maps = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_VS_ALL_MAPS] = 1;
+        } else if (strcmp(key, "vs_link_map") == 0) {
+            c->vs_link_map = clamp_int(atoi(val), 0, 9);
+            seen[CFG_KEY_VS_LINK_MAP] = 1;
         } else if (strcmp(key, "emblem_tools") == 0) {
             c->emblem_tools = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_EMBLEM_TOOLS] = 1;
@@ -770,6 +878,10 @@ int Host_ConfigSave(void) {
     fprintf(fp, "lan_netgraph=%d\n", clamp_int(c->lan_netgraph, 0, AC_NETGRAPH_COUNT - 1));
     fprintf(fp, "# Assign the AC with fewer equipped parts to Player 2 in Link/Splitscreen VS (0/1)\n");
     fprintf(fp, "vs_auto_p2=%d\n", c->vs_auto_p2 ? 1 : 0);
+    fprintf(fp, "# Merge Splitscreen and Link VS into a shared 10-map pool (0 = Original 5, 1 = All 10)\n");
+    fprintf(fp, "vs_all_maps=%d\n", c->vs_all_maps ? 1 : 0);
+    fprintf(fp, "# Link VS stage index (0..9) used when VS STAGE is set to SELECT\n");
+    fprintf(fp, "vs_link_map=%d\n", clamp_int(c->vs_link_map, 0, 9));
 
     fprintf(fp, "\n[Garage]\n");
     fprintf(fp, "# Enable garage emblem editor tools; 0 = original editor (0/1)\n");

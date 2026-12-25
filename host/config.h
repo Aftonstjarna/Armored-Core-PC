@@ -122,6 +122,8 @@ typedef struct {
     int lan_input_delay; /* -1 = AUTO, 0..4 combat ticks (default -1) */
     int lan_netgraph;    /* AC_NETGRAPH_*: 0 = Off, 1 = Compact, 2 = Graph (default 0) */
     int vs_auto_p2;      /* 0 = Off, 1 = Assign AC with fewer equipped parts to P2 (default 1) */
+    int vs_all_maps;     /* 0 = Original 5-map pool, 1 = All 10 VS maps in both modes (default 1) */
+    int vs_link_map;     /* 0..9: Link VS stage index when VS STAGE is SELECT (default 0) */
 
     /* Garage: the emblem editor tools (docs/EMBLEM_TOOLS.md), each 0/1 (default 1, the grid 0) */
     int emblem_tools;
@@ -152,5 +154,12 @@ void Host_ConfigApply(void);
 
 int Ac1_CountEquippedParts(const unsigned char *ac_spec);
 int Ac1_ResolveLinkAutoP2(unsigned short local_tag, unsigned short peer_tag, int is_master);
+int Ac1_IsValidVsStage(unsigned char stage_id);
+int Ac1_VsStagePreviewTim(unsigned char stage_id);
+int Ac1_VsStageList(int is_link, int all_maps, unsigned char *out_ids);
+int Ac1_VsStageInPool(unsigned char stage_id, int is_link, int all_maps);
+unsigned char Ac1_VsStageStep(unsigned char cur, int delta, int is_link, int all_maps);
+unsigned char Ac1_VsStagePickRandom(unsigned char rand_byte, int is_link, int all_maps);
+const char *Ac1_VsStageName(unsigned char stage_id);
 
 #endif /* HOST_CONFIG_H */
