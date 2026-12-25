@@ -2110,6 +2110,9 @@ void func_800161F8(void) {
 /* The vertical-blank callback: counts frames in D_80049F94 and calls the hook in D_80049F98 when one is set. */
 void func_80016220(void) {
     D_80049F94++;
+#ifdef AC_NATIVE
+    Host_SioResetSpinTick();
+#endif
     if (D_80049F98 != 0) {
 #ifdef AC_NATIVE
         ((void (*)(void))(uptr)D_80049F98)();
@@ -2137,6 +2140,9 @@ s32 func_80016278(s32 arg0) {
 s32 func_8001628C(void) {
     volatile s32 *counter;
 
+#ifdef AC_NATIVE
+    Host_SioResetSpinTick();
+#endif
     counter = &D_80049F94;
     return *counter;
 }

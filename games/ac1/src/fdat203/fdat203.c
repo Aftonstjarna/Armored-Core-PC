@@ -625,6 +625,10 @@ s32 func_8004BF94(void) {
         D_800895C4 = func_8001628C();
         while (((s32 (*)())func_800309A8)(3, 1, 0) == 0) {
             if (func_80016278(D_800895C4) >= 0x708) {
+#ifdef AC_NATIVE
+                Host_Log("[vs] link post-load handshake timeout (waiting for peer ready, connected=%d)\n",
+                         Host_SioIsConnected());
+#endif
                 D_800895C8 = 1;
                 goto out;
             }
@@ -632,9 +636,17 @@ s32 func_8004BF94(void) {
         D_800895C4 = func_8001628C();
         func_80029B80(D_80049F90[0].wfd, D_80049F90[0].tx, 8);
         if (D_800895C8 != 0) {
+#ifdef AC_NATIVE
+            Host_Log("[vs] link post-load handshake aborted during tx (connected=%d)\n",
+                     Host_SioIsConnected());
+#endif
             goto out;
         }
         if (func_8004BEB0() == 0) {
+#ifdef AC_NATIVE
+            Host_Log("[vs] link post-load handshake rx timeout (connected=%d)\n",
+                     Host_SioIsConnected());
+#endif
             goto out;
         }
         gLinkWord8C = D_8004A290 = D_8004A294 = *(volatile s32 *)D_80049F90[0].tx = gLinkWord9C = D_8004A2A0 = 0;
@@ -2198,6 +2210,10 @@ top:
     D_800895C4 = func_8001628C();
     while (((s32 (*)())func_800309A8)(3, 1, 0) == 0) {
         if (func_80016278(D_800895C4) >= 0x708) {
+#ifdef AC_NATIVE
+            Host_Log("[vs] link handshake timeout (waiting for peer ready, connected=%d)\n",
+                     Host_SioIsConnected());
+#endif
             D_800895C8 = 1;
             return;
         }
@@ -2206,15 +2222,27 @@ top:
     D_800895C4 = func_8001628C();
     func_80029B80(D_80049F90[0].wfd, D_80049F90[0].tx, 8);
     if (D_800895C8 != 0) {
+#ifdef AC_NATIVE
+        Host_Log("[vs] link handshake aborted during tx (connected=%d)\n",
+                 Host_SioIsConnected());
+#endif
         return;
     }
     if (func_8004BEB0() == 0) {
+#ifdef AC_NATIVE
+        Host_Log("[vs] link handshake rx timeout (connected=%d)\n",
+                 Host_SioIsConnected());
+#endif
         return;
     }
     if ((D_8004A28D == 'M' || D_8004A28D == 'S') && D_8004A28D != D_8004A299) {
         goto agreed;
     }
+#ifdef AC_NATIVE
+    VSync(((rand() + (Host_SioIsHost() ? 0 : 7)) & 0xF) + 3);
+#else
     VSync((rand() & 0xF) + 3);
+#endif
     goto top;
 agreed:
 #ifdef AC_NATIVE
@@ -2249,6 +2277,9 @@ agreed:
         Host_Log("[vs] link auto_p2=%d parts=(p1:%d, p2:%d) swapped=%d local_slot=%d\n",
                  use_auto_p2, parts0, parts1, swapped,
                  (D_80039D30 == (void *)&D_80040FA0[1]) ? 2 : 1);
+    } else {
+        Host_Log("[vs] link build exchange aborted (connected=%d)\n",
+                 Host_SioIsConnected());
     }
 #endif
     gLinkWord8C = D_8004A290 = D_8004A294 = gLinkWord98 = gLinkWord9C = D_8004A2A0 = 0;

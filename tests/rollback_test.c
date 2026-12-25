@@ -431,8 +431,45 @@ static void test_helpers(void) {
     }
 }
 
+static void test_sio_spin_clock(void) {
+    uint64_t last_ms = 0;
+
+    /* First call initializes baseline and returns 0. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1000ull) == 0);
+    CHECK(last_ms == 1000ull);
+
+    /* Sub-16 ms calls return 0 and keep baseline. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1015ull) == 0);
+    CHECK(last_ms == 1000ull);
+
+    /* Normal spin intervals advance by 16 ms steps and preserve remainder. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1016ull) == 1);
+    CHECK(last_ms == 1016ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1048ull) == 2);
+    CHECK(last_ms == 1048ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1098ull) == 3);
+    CHECK(last_ms == 1096ull);
+
+    /* Stale gaps > 250 ms (e.g. after rollback match or menu idle) reset baseline instead of dumping ticks. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1347ull) == 0);
+    CHECK(last_ms == 1347ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 6347ull) == 0);
+    CHECK(last_ms == 6347ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 45347ull) == 0);
+    CHECK(last_ms == 45347ull);
+
+    /* Clock regression / wrap resets baseline and returns 0. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 100ull) == 0);
+    CHECK(last_ms == 100ull);
+
+    /* NULL pointer is ignored safely. */
+    CHECK(Host_SioSpinClockAdvance(NULL, 500ull) == 0);
+    printf("[PASS] sio_spin_clock\n");
+}
+
 int main(void) {
     test_helpers();
+    test_sio_spin_clock();
     run_sim_scenario("zero_latency",       120, 0, 6, 0, 0,  0, -1);
     run_sim_scenario("zero_lat_delay1",    120, 1, 6, 0, 0,  0, -1);
     run_sim_scenario("latency_2t",         120, 0, 6, 2, 0,  0, -1);

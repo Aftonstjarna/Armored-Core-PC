@@ -22,8 +22,33 @@ int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len);
 void Host_SioGetStatus(char *out, size_t out_sz);
 void Host_SioGetLocalIp(char *out, size_t out_sz);
 
+static inline int Host_SioSpinClockAdvance(uint64_t *last_ms, uint64_t now_ms) {
+    uint64_t diff;
+    uint64_t steps;
+    if (!last_ms) {
+        return 0;
+    }
+    if (*last_ms == 0 || now_ms < *last_ms) {
+        *last_ms = now_ms;
+        return 0;
+    }
+    diff = now_ms - *last_ms;
+    if (diff > 250ull) {
+        /* Gap > 250 ms means we were not in an active spin-wait (e.g. rollback match, menu, or stage load). */
+        *last_ms = now_ms;
+        return 0;
+    }
+    if (diff >= 16ull) {
+        steps = diff / 16ull;
+        *last_ms += steps * 16ull;
+        return (int)steps;
+    }
+    return 0;
+}
+
 void Host_SioPoll(int wait_ms);
 int Host_SioSpinTick(void);
+void Host_SioResetSpinTick(void);
 void Host_SioShutdown(void);
 
 int Host_SioIsFd(int fd);

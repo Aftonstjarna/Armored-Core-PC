@@ -1,4 +1,5 @@
 #include "host/sio_lan.h"
+#include "host/host.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -101,6 +102,7 @@ static int g_connecting = 0;
 static int g_connected = 0;
 static uint64_t g_last_connect_try_ms = 0;
 static uint64_t g_last_tick_ms = 0;
+static uint64_t g_last_pump_ms = 0;
 
 /* Local/peer serial control state (RTS/DTR/CTS/mode/baud). */
 static uint8_t g_local_dtr = 0;
@@ -156,6 +158,14 @@ static int g_tcp_jitter_q4 = 0;
 
 static uint64_t now_ms(void) {
     return (uint64_t)SDL_GetTicks();
+}
+
+static void sio_maybe_pump_host(void) {
+    uint64_t t = now_ms();
+    if (g_last_pump_ms == 0 || t < g_last_pump_ms || t - g_last_pump_ms >= 16ull) {
+        g_last_pump_ms = t;
+        Host_PumpNetworkTick();
+    }
 }
 
 static void set_nonblock(sio_sock_t fd) {
@@ -261,6 +271,7 @@ static void disconnect_peer(const char *reason) {
     frame_decoder_reset();
     Host_SioClearRbFrames();
     sio_reset_latency();
+    Host_SioResetSpinTick();
     if (had_rx) {
         DeliverEvent(SIO_EV_CLASS, SIO_EV_ERROR);
     }
@@ -850,23 +861,17 @@ void Host_SioPoll(int wait_ms) {
     }
 }
 
+void Host_SioResetSpinTick(void) {
+    g_last_tick_ms = 0;
+}
+
 int Host_SioSpinTick(void) {
-    uint64_t t;
     if (g_mode == SIO_MODE_OFF) {
         return 0;
     }
     Host_SioPoll(1);
-    t = now_ms();
-    if (g_last_tick_ms == 0) {
-        g_last_tick_ms = t;
-        return 0;
-    }
-    if (t - g_last_tick_ms >= 16ull) {
-        uint64_t steps = (t - g_last_tick_ms) / 16ull;
-        g_last_tick_ms += steps * 16ull;
-        return (int)steps;
-    }
-    return 0;
+    sio_maybe_pump_host();
+    return Host_SioSpinClockAdvance(&g_last_tick_ms, now_ms());
 }
 
 void Host_SioShutdown(void) {
@@ -881,6 +886,7 @@ void Host_SioShutdown(void) {
     g_peer_rx_credits = 0;
     g_poll_cb = NULL;
     g_last_tick_ms = 0;
+    g_last_pump_ms = 0;
     Host_SioClearRbFrames();
     sio_reset_latency();
 }
@@ -931,6 +937,7 @@ int Host_SioRead(int fd, void *buf, int len) {
                 return 0;
             }
             Host_SioPoll(1);
+            sio_maybe_pump_host();
         }
         (void)ring_pop((uint8_t *)buf, len);
         set_local_rts(0, 0);
@@ -968,6 +975,7 @@ int Host_SioWrite(int fd, const void *buf, int len) {
                 return (off > 0) ? off : -1;
             }
             Host_SioPoll(1);
+            sio_maybe_pump_host();
         }
         g_peer_rx_credits -= chunk;
         pkt[0] = SIO_MSG_DATA;
@@ -1062,6 +1070,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             g_rx_pending_len = 0;
             g_peer_rts_latched = 0;
             ring_reset();
+            Host_SioResetSpinTick();
             return 0;
         case 1:
         case 2:
@@ -1073,6 +1082,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             g_rx_pending_buf = NULL;
             g_rx_pending_len = 0;
             set_local_rts(0, 0);
+            Host_SioResetSpinTick();
             return 0;
         default:
             return 0;
@@ -1085,6 +1095,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
         case 1:
             if (g_connected && !g_peer_rts && !g_peer_rts_latched) {
                 Host_SioPoll(1);
+                sio_maybe_pump_host();
             }
             if (g_connected && (g_peer_rts || g_peer_rts_latched)) {
                 g_peer_rts_latched = 0;
