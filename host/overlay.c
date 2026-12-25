@@ -5,6 +5,7 @@
 #include "host/host.h"
 #include "host/overlay.h"
 #include "host/rollback.h"
+#include "host/sio_lan.h"
 
 #define OVL_TOAST_VBLANKS 240
 
@@ -108,7 +109,8 @@ static const uint8_t k_font8x8[95][8] = {
 };
 
 static int g_exit_open;
-static int g_exit_choice = 1; /* 0 = YES, 1 = NO */
+static int g_exit_choice = 1; /* normal: 0 = YES, 1 = NO; LAN VS: 0 = RESUME, 1 = DISCONNECT, 2 = EXIT GAME */
+static int g_exit_lan_mode;
 
 static char g_toast_title[48];
 static char g_toast_desc[64];
@@ -123,7 +125,8 @@ void Host_OverlayToggle(void) {
         g_exit_open = 0;
     } else {
         g_exit_open = 1;
-        g_exit_choice = 1;
+        g_exit_lan_mode = Host_SioIsEnabled() ? 1 : 0;
+        g_exit_choice = g_exit_lan_mode ? 0 : 1;
     }
 }
 
@@ -157,12 +160,45 @@ void Host_OverlayTick(void) {
     }
 }
 
+static void overlay_confirm(void) {
+    if (g_exit_lan_mode) {
+        if (g_exit_choice == 0) {
+            g_exit_open = 0;
+        } else if (g_exit_choice == 1) {
+            g_exit_open = 0;
+            Host_RequestLanDisconnect();
+        } else {
+            Host_Quit("user exit");
+        }
+    } else {
+        if (g_exit_choice == 0) {
+            Host_Quit("user exit");
+        } else {
+            g_exit_open = 0;
+        }
+    }
+}
+
 int Host_OverlayHandleEvent(const SDL_Event *ev) {
     if (!g_exit_open || !ev) {
         return 0;
     }
     if (ev->type == SDL_EVENT_KEY_DOWN) {
         SDL_Scancode sc = ev->key.scancode;
+        if (g_exit_lan_mode) {
+            if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_W || sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
+                g_exit_choice = (g_exit_choice + 2) % 3;
+            } else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_S || sc == SDL_SCANCODE_RIGHT ||
+                       sc == SDL_SCANCODE_D || sc == SDL_SCANCODE_TAB) {
+                g_exit_choice = (g_exit_choice + 1) % 3;
+            } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                       sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
+                overlay_confirm();
+            } else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
+                g_exit_open = 0;
+            }
+            return 1;
+        }
         if (sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
             g_exit_choice = 0;
         } else if (sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_D) {
@@ -171,11 +207,7 @@ int Host_OverlayHandleEvent(const SDL_Event *ev) {
             g_exit_choice = !g_exit_choice;
         } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
                    sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
-            if (g_exit_choice == 0) {
-                Host_Quit("user exit");
-            } else {
-                g_exit_open = 0;
-            }
+            overlay_confirm();
         } else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
             g_exit_open = 0;
         }
@@ -183,16 +215,24 @@ int Host_OverlayHandleEvent(const SDL_Event *ev) {
     }
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         SDL_GamepadButton btn = (SDL_GamepadButton)ev->gbutton.button;
+        if (g_exit_lan_mode) {
+            if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP || btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
+                g_exit_choice = (g_exit_choice + 2) % 3;
+            } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN || btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+                g_exit_choice = (g_exit_choice + 1) % 3;
+            } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
+                overlay_confirm();
+            } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
+                g_exit_open = 0;
+            }
+            return 1;
+        }
         if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
             g_exit_choice = 0;
         } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
             g_exit_choice = 1;
         } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
-            if (g_exit_choice == 0) {
-                Host_Quit("user exit");
-            } else {
-                g_exit_open = 0;
-            }
+            overlay_confirm();
         } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
             g_exit_open = 0;
         }
@@ -314,7 +354,45 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
     s = h / 240;
     if (s < 1) s = 1;
 
-    if (g_exit_open) {
+    if (g_exit_open && g_exit_lan_mode) {
+        static const char *const k_prompt = "LAN VS Session";
+        static const char *const k_btns[3] = { "RESUME", "DISCONNECT", "EXIT GAME" };
+        int pw = 148 * s;
+        int ph = 88 * s;
+        int px0 = (w - pw) / 2;
+        int py0 = (h - ph) / 2;
+        int prompt_w = (int)strlen(k_prompt) * 8 * s;
+        int i;
+
+        fill_rect(px, w, h, 0, 0, w, h, ground, 128, argb);
+        fill_rect(px, w, h, px0, py0, pw, ph, ground, 256, argb);
+        fill_rect(px, w, h, px0, py0, pw, 2 * s, metal_light, 256, argb);
+        fill_rect(px, w, h, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 256, argb);
+        fill_rect(px, w, h, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 256, argb);
+        fill_rect(px, w, h, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 256, argb);
+        stroke_rect(px, w, h, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, argb);
+
+        draw_text(px, w, h, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 0, argb);
+
+        for (i = 0; i < 3; i++) {
+            int bx = px0 + 10 * s;
+            int by = py0 + (22 + i * 20) * s;
+            int bw = pw - 20 * s;
+            int bh = 16 * s;
+            int sel = (i == g_exit_choice);
+            int lw = (int)strlen(k_btns[i]) * 8 * s;
+            stroke_rect(px, w, h, bx, by, bw, bh, s, metal_mid, argb);
+            if (sel) {
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 256, argb);
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, s, accent_hi, 256, argb);
+                fill_rect(px, w, h, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 256, argb);
+                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 0, argb);
+            } else {
+                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 256, argb);
+                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 0, argb);
+            }
+        }
+    } else if (g_exit_open) {
         static const char *const k_prompt = "Exit the Game?";
         static const char *const k_btns[2] = { "YES", "NO" };
         int pw = 144 * s;

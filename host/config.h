@@ -40,8 +40,9 @@ typedef struct {
 
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */
-    int scale;         /* 1..8 (default 1) */
+    int scale;         /* 0 = AUTO, 1..12 (default 1) */
     int scale_filter;  /* 0 = Nearest, 1 = Pixel Art, 2 = Linear (default 0) */
+    int movie_filter;  /* 0 = Nearest, 1 = Linear (default 1) */
     int wide;          /* 0 = 4:3, 1 = 16:9, 2 = 16:10 (default 0) */
     int pgxp;          /* 0/1 (default 1) */
     int pgxp_tex;      /* 0/1: perspective-correct textures (default 1) */
@@ -64,12 +65,19 @@ typedef struct {
     int analog_360;    /* 0 = OG 8-way, 1 = 360 analog (default 1) */
 
     /* Audio & Music */
-    int master_volume; /* 0..100 (default 100) */
-    int custom_music;  /* 0/1 (default 0) */
-    int music_volume;  /* 0..100 (default 100) */
-    int music_shuffle; /* 0/1 (default 0) */
-    int music_loop;    /* 0/1 (default 1) */
-    char music_dir[512]; /* empty = default <save_dir>/music/ */
+    int master_volume;       /* 0..100 (default 100) */
+    int hq_spu_audio;        /* 0 = Retail PS1 Gaussian, 1 = HQ Cubic (default 0) */
+    int custom_music;        /* 0/1 (default 0) */
+    int music_volume;        /* 0..100 (default 100) */
+    int music_shuffle;       /* 0/1 (default 0) */
+    int music_loop;          /* 0/1 (default 1) */
+    int music_include_orig;  /* 0/1: include original disc/Nest track in random rotation (default 0) */
+    int music_live_reload;   /* 0/1: reload changed active music files while playing (default 0) */
+    int music_seamless_loop; /* 0/1: crossfade loop seam when repeating a track (default 0) */
+    int music_crossfade;     /* 0..5 seconds crossfade when switching tracks (default 0) */
+    int music_finish_track;  /* 0/1: finish current replacement track before switching slots (default 0) */
+    int music_normalize;     /* 0/1: RMS loudness normalization for replacement tracks (default 0) */
+    char music_dir[512];     /* empty = default <save_dir>/music/ */
 
     /* Single-player cheats (disabled in VS/LAN) */
     int cheats_enabled;

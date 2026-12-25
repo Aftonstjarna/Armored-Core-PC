@@ -11,6 +11,7 @@
 #include "host/emblem/emblem_mirror.h"
 #include "host/cheats.h"
 #include "host/config.h"
+#include "host/cutscene.h"
 #include "host/host.h"
 #include "host/music.h"
 #include "host/overlay.h"
@@ -34677,17 +34678,25 @@ enum {
     AC1_OPT_PAGE_GAMEPLAY = 3,
 };
 
-#define AC1_OPT_AUDIO_COUNT 5
+#define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
-#define AC1_OPT_GFX_COUNT 12
-#define AC1_OPT_GAME_COUNT 13
+#define AC1_OPT_GFX_COUNT 13
+#define AC1_OPT_GAME_COUNT 14
 
 enum {
     AC1_AUDIO_MASTER = 0,
     AC1_AUDIO_BGM = 1,
-    AC1_AUDIO_CUSTOM_MUSIC = 2,
-    AC1_AUDIO_MUSIC_SHUFFLE = 3,
-    AC1_AUDIO_MUSIC_LOOP = 4,
+    AC1_AUDIO_HQ_SPU = 2,
+    AC1_AUDIO_CUSTOM_MUSIC = 3,
+    AC1_AUDIO_MUSIC_SHUFFLE = 4,
+    AC1_AUDIO_MUSIC_LOOP = 5,
+    AC1_AUDIO_SEAMLESS_LOOP = 6,
+    AC1_AUDIO_CROSSFADE = 7,
+    AC1_AUDIO_FINISH_TRACK = 8,
+    AC1_AUDIO_ORIG_IN_MIX = 9,
+    AC1_AUDIO_NORMALIZE = 10,
+    AC1_AUDIO_LIVE_RELOAD = 11,
+    AC1_AUDIO_NEXT_TRACK = 12,
 };
 
 enum {
@@ -34715,16 +34724,21 @@ enum {
     AC1_GAME_SKIP_STARTUP = 6,
     AC1_GAME_SKIP_ALL = 7,
     AC1_GAME_CUSTOM_MOVIES = 8,
-    AC1_GAME_PORTABLE = 9,
-    AC1_GAME_AUTOSAVE = 10,
-    AC1_GAME_HPLUS = 11,
-    AC1_GAME_DIAG_LOG = 12,
+    AC1_GAME_DUMP_FMVS = 9,
+    AC1_GAME_PORTABLE = 10,
+    AC1_GAME_AUTOSAVE = 11,
+    AC1_GAME_HPLUS = 12,
+    AC1_GAME_DIAG_LOG = 13,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
 static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
+static u8 s_dump_fmv_raw;
+static int s_prev_music_active = -1;
+static char s_np_desc_buf[64];
+static char s_dump_desc_buf[64];
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][24];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][24];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
@@ -34796,9 +34810,17 @@ static const char *ac1_opt_row_label(int row) {
     static const char *const k_audio_lbl[AC1_OPT_AUDIO_COUNT] = {
         "MASTER VOLUME",
         "BGM VOLUME",
+        "HQ SPU AUDIO",
         "CUSTOM MUSIC",
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
+        "SEAMLESS LOOP",
+        "CROSSFADE",
+        "FINISH TRACK",
+        "ORIG IN MIX",
+        "NORMALIZE VOL",
+        "LIVE RELOAD",
+        "NEXT TRACK",
     };
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
@@ -34827,6 +34849,7 @@ static const char *ac1_opt_row_label(int row) {
         "FRAMERATE",
         "FULLSCREEN",
         "VSYNC",
+        "MOVIE FILTER",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
@@ -34838,6 +34861,7 @@ static const char *ac1_opt_row_label(int row) {
         "SKIP STARTUP",
         "SKIP ALL FMVS",
         "CUSTOM MOVIES",
+        "DUMP FMVS",
         "PORTABLE MODE",
         "AUTOSAVE",
         "HUMAN PLUS FX",
@@ -34859,9 +34883,17 @@ static const char *ac1_opt_row_desc(int row) {
     static const char *const k_audio_desc[AC1_OPT_AUDIO_COUNT] = {
         "Adjust overall sound volume.>",
         "Adjust background music volume.>",
+        "PS1 Gaussian or HQ cubic SPU.>",
         "Play custom soundtrack.>",
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
+        "Blend single-track loop seam.>",
+        "Fade length on track switch.>",
+        "Finish song before slot change.>",
+        "Include retail BGM in rotation.>",
+        "RMS loudness balance for tracks.>",
+        "Reload changed music files live.>",
+        "Skip to next custom music track.>",
     };
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
@@ -34880,6 +34912,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Target frame rate for 3D play.>",
         "Toggle fullscreen window.>",
         "Sync frames with display.>",
+        "Scaling filter for FMV movies.>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
@@ -34891,6 +34924,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Skip splash and intro to menu.>",
         "Skip all FMV cutscenes.>",
         "Play custom MP4 cutscenes.>",
+        "Dump disc FMVs (X to run).>",
         "Store data next to binary.>",
         "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
@@ -34898,6 +34932,15 @@ static const char *ac1_opt_row_desc(int row) {
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
+        if (row == AC1_AUDIO_NEXT_TRACK) {
+            char np[48];
+            np[0] = '\0';
+            Host_MusicGetNowPlaying(np, sizeof(np));
+            if (np[0]) {
+                snprintf(s_np_desc_buf, sizeof(s_np_desc_buf), "%.30s>", np);
+                return s_np_desc_buf;
+            }
+        }
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
     case AC1_OPT_PAGE_VS:
         switch (row) {
@@ -34943,6 +34986,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case AC1_AUDIO_BGM:
             ac1_opt_fmt_uint(out, out_sz, c->music_volume, "%");
             return;
+        case AC1_AUDIO_HQ_SPU:
+            ac1_opt_copy_str(out, out_sz, c->hq_spu_audio ? "CUBIC" : "GAUSSIAN");
+            return;
         case AC1_AUDIO_CUSTOM_MUSIC:
             ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
             return;
@@ -34951,6 +34997,31 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_AUDIO_MUSIC_LOOP:
             ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_SEAMLESS_LOOP:
+            ac1_opt_copy_str(out, out_sz, c->music_seamless_loop ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_CROSSFADE:
+            if (c->music_crossfade <= 0) {
+                ac1_opt_copy_str(out, out_sz, "OFF");
+            } else {
+                ac1_opt_fmt_uint(out, out_sz, c->music_crossfade, "S");
+            }
+            return;
+        case AC1_AUDIO_FINISH_TRACK:
+            ac1_opt_copy_str(out, out_sz, c->music_finish_track ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_ORIG_IN_MIX:
+            ac1_opt_copy_str(out, out_sz, c->music_include_orig ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_NORMALIZE:
+            ac1_opt_copy_str(out, out_sz, c->music_normalize ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_LIVE_RELOAD:
+            ac1_opt_copy_str(out, out_sz, c->music_live_reload ? "ON" : "OFF");
+            return;
+        case AC1_AUDIO_NEXT_TRACK:
+            ac1_opt_copy_str(out, out_sz, "PRESS X");
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
@@ -35007,7 +35078,11 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, PsxHd_Gpu() ? "VULKAN" : (c->gpu_renderer ? "SOFT N/A" : "SOFTWARE"));
             return;
         case 1:
-            ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
+            if (c->scale == 0) {
+                snprintf(out, (size_t)out_sz, "AUTO (%dX)", Host_ResolveAutoScale());
+            } else {
+                ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
+            }
             return;
         case 2:
             ac1_opt_copy_str(out, out_sz, k_filter[(c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0]);
@@ -35038,6 +35113,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case 11:
             ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
+            return;
+        case 12:
+            ac1_opt_copy_str(out, out_sz, c->movie_filter ? "LINEAR" : "NEAREST");
             return;
         }
     } else {
@@ -35072,6 +35150,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_GAME_CUSTOM_MOVIES:
             ac1_opt_copy_str(out, out_sz, c->custom_cutscenes ? "ON" : "OFF");
+            return;
+        case AC1_GAME_DUMP_FMVS:
+            ac1_opt_copy_str(out, out_sz, s_dump_fmv_raw ? "RAW STR" : "MP4");
             return;
         case AC1_GAME_PORTABLE:
             ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
@@ -35147,7 +35228,7 @@ static void ac1_opt_page_refresh(int update_desc) {
 }
 
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
-    static const int k_scales[6] = { 1, 2, 3, 4, 6, 8 };
+    static const int k_scales[9] = { 0, 1, 2, 3, 4, 6, 8, 10, 12 };
     AcConfig *c = Host_Config();
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         int nv;
@@ -35169,10 +35250,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->music_volume = nv;
             ac1_sync_audio_from_config();
             Host_MusicSetGameBgmVol(D_80048662 * 2);
-            if (D_801BC44C != 0) {
-                int sv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
-                SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
-            }
+            break;
+        case AC1_AUDIO_HQ_SPU:
+            c->hq_spu_audio = !c->hq_spu_audio;
             break;
         case AC1_AUDIO_CUSTOM_MUSIC:
             c->custom_music = !c->custom_music;
@@ -35183,11 +35263,46 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case AC1_AUDIO_MUSIC_LOOP:
             c->music_loop = !c->music_loop;
             break;
+        case AC1_AUDIO_SEAMLESS_LOOP:
+            c->music_seamless_loop = !c->music_seamless_loop;
+            break;
+        case AC1_AUDIO_CROSSFADE:
+            nv = c->music_crossfade + delta;
+            if (nv < 0) nv = 5;
+            if (nv > 5) nv = 0;
+            c->music_crossfade = nv;
+            break;
+        case AC1_AUDIO_FINISH_TRACK:
+            c->music_finish_track = !c->music_finish_track;
+            break;
+        case AC1_AUDIO_ORIG_IN_MIX:
+            c->music_include_orig = !c->music_include_orig;
+            break;
+        case AC1_AUDIO_NORMALIZE:
+            c->music_normalize = !c->music_normalize;
+            break;
+        case AC1_AUDIO_LIVE_RELOAD:
+            c->music_live_reload = !c->music_live_reload;
+            break;
+        case AC1_AUDIO_NEXT_TRACK:
+            if (!is_confirm) return 0;
+            Host_MusicNextTrack();
+            if (D_801BC44C != 0) {
+                int sv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
+                SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
+            }
+            s_prev_music_active = Host_MusicIsActive() ? 1 : 0;
+            return 1;
         default:
             return 0;
         }
         s_opt_dirty = 1;
         Host_ConfigApply();
+        if (D_801BC44C != 0) {
+            int sv = Host_MusicIsActive() ? 0 : (D_80048662 * 2);
+            SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
+        }
+        s_prev_music_active = Host_MusicIsActive() ? 1 : 0;
         return 1;
     }
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
@@ -35271,13 +35386,13 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             break;
         case 1: {
             int i, idx = 0;
-            for (i = 0; i < 6; i++) {
+            for (i = 0; i < 9; i++) {
                 if (k_scales[i] == c->scale) {
                     idx = i;
                     break;
                 }
             }
-            idx = (idx + delta + 6) % 6;
+            idx = (idx + delta + 9) % 9;
             c->scale = k_scales[idx];
             break;
         }
@@ -35307,6 +35422,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 9: c->framerate = (c->framerate + delta + 5) % 5; break;
         case 10: c->fullscreen = !c->fullscreen; break;
         case 11: c->vsync = !c->vsync; break;
+        case 12: c->movie_filter = !c->movie_filter; break;
         default: return 0;
         }
         s_opt_dirty = 1;
@@ -35331,6 +35447,23 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     case AC1_GAME_SKIP_STARTUP: c->skip_startup_all = !c->skip_startup_all; break;
     case AC1_GAME_SKIP_ALL: c->skip_fmvs = !c->skip_fmvs; break;
     case AC1_GAME_CUSTOM_MOVIES: c->custom_cutscenes = !c->custom_cutscenes; break;
+    case AC1_GAME_DUMP_FMVS:
+        if (!is_confirm) {
+            s_dump_fmv_raw = !s_dump_fmv_raw;
+            return 1;
+        } else {
+            int dumped = 0, skipped = 0, rc;
+            char out_dir[1024];
+            out_dir[0] = '\0';
+            rc = Host_CutsceneDumpAll(s_dump_fmv_raw, &dumped, &skipped, out_dir, sizeof(out_dir));
+            if (rc == 0) {
+                snprintf(s_dump_desc_buf, sizeof(s_dump_desc_buf), "Dumped %d FMV(s) (%d skipped).>", dumped, skipped);
+            } else {
+                snprintf(s_dump_desc_buf, sizeof(s_dump_desc_buf), "FMV dump failed.>");
+            }
+            ac1_opt_set_desc(s_dump_desc_buf);
+            return 2;
+        }
     case AC1_GAME_PORTABLE:
         Host_SetPortable(!Host_IsPortable());
         s_opt_dirty = 0;
@@ -35388,6 +35521,7 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
+        s_prev_music_active = -1;
         s_lan_ip_edit = 0;
         s_lan_ip_octet = 0;
         s_lan_prev_ip[0] = '\0';
@@ -35438,6 +35572,17 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
 static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
     int total = ac1_opt_page_count();
     AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
+        int cur_active = Host_MusicIsActive() ? 1 : 0;
+        if (s_prev_music_active >= 0 && cur_active != s_prev_music_active && D_801BC44C != 0) {
+            int sv = cur_active ? 0 : (D_80048662 * 2);
+            SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
+            if (s_opt_sel == AC1_AUDIO_NEXT_TRACK) {
+                ac1_opt_set_desc(ac1_opt_row_desc(AC1_AUDIO_NEXT_TRACK));
+            }
+        }
+        s_prev_music_active = cur_active;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         char cur_ip[24];
         char cur_status[24];

@@ -6,6 +6,7 @@
 
 #include "backend/pgxp.h"
 #include "backend/psxgpu_hd.h"
+#include "backend/psxspu.h"
 #include "host/audio.h"
 #include "host/card.h"
 #include "host/config.h"
@@ -26,6 +27,7 @@ enum {
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_SCALE_FILTER,
+    CFG_KEY_MOVIE_FILTER,
     CFG_KEY_WIDE,
     CFG_KEY_PGXP,
     CFG_KEY_PGXP_TEX,
@@ -45,10 +47,17 @@ enum {
     CFG_KEY_ANALOG_CURVE,
     CFG_KEY_ANALOG_360,
     CFG_KEY_MASTER_VOLUME,
+    CFG_KEY_HQ_SPU_AUDIO,
     CFG_KEY_CUSTOM_MUSIC,
     CFG_KEY_MUSIC_VOLUME,
     CFG_KEY_MUSIC_SHUFFLE,
     CFG_KEY_MUSIC_LOOP,
+    CFG_KEY_MUSIC_INCLUDE_ORIG,
+    CFG_KEY_MUSIC_LIVE_RELOAD,
+    CFG_KEY_MUSIC_SEAMLESS_LOOP,
+    CFG_KEY_MUSIC_CROSSFADE,
+    CFG_KEY_MUSIC_FINISH_TRACK,
+    CFG_KEY_MUSIC_NORMALIZE,
     CFG_KEY_MUSIC_DIR,
     CFG_KEY_CHEATS_ENABLED,
     CFG_KEY_CHEAT_CREDITS,
@@ -81,8 +90,6 @@ enum {
     CFG_KEY_COUNT
 };
 
-#define CFG_ALL_KEYS_MASK ((1ULL << CFG_KEY_COUNT) - 1ULL)
-
 static void set_cheat_bit(AcConfig *c, unsigned int bit, int on) {
     if (on) {
         c->cheat_flags |= bit;
@@ -110,6 +117,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->gpu_renderer = 1;
     c->scale = 1;
     c->scale_filter = 0;
+    c->movie_filter = 1;
     c->wide = 0;
     c->pgxp = 1;
     c->pgxp_tex = 1;
@@ -130,10 +138,17 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->analog_360 = 1;
 
     c->master_volume = 100;
+    c->hq_spu_audio = 0;
     c->custom_music = 0;
     c->music_volume = 50;
     c->music_shuffle = 0;
     c->music_loop = 1;
+    c->music_include_orig = 0;
+    c->music_live_reload = 0;
+    c->music_seamless_loop = 0;
+    c->music_crossfade = 0;
+    c->music_finish_track = 0;
+    c->music_normalize = 0;
 
     c->cheats_enabled = 0;
     c->cheat_flags = 0;
@@ -185,10 +200,12 @@ int Host_ConfigLoad(void) {
     char path[1200];
     char line[1024];
     FILE *fp;
-    uint64_t seen = 0;
+    uint8_t seen[CFG_KEY_COUNT];
+    int all_seen = 1;
     int legacy_smooth = -1;
     int legacy_lock30 = -1;
 
+    memset(seen, 0, sizeof(seen));
     Host_ConfigDefaults(c);
     config_path(path, sizeof(path));
     fp = fopen(path, "r");
@@ -217,200 +234,237 @@ int Host_ConfigLoad(void) {
         while (*val == ' ' || *val == '\t') val++;
 
         if (strcmp(key, "portable") == 0) {
-            seen |= 1ULL << CFG_KEY_PORTABLE;
+            seen[CFG_KEY_PORTABLE] = 1;
         } else if (strcmp(key, "autosave") == 0) {
             c->autosave = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_AUTOSAVE;
+            seen[CFG_KEY_AUTOSAVE] = 1;
         } else if (strcmp(key, "disc_image") == 0) {
             snprintf(c->disc_image, sizeof(c->disc_image), "%s", val);
-            seen |= 1ULL << CFG_KEY_DISC_IMAGE;
+            seen[CFG_KEY_DISC_IMAGE] = 1;
         } else if (strcmp(key, "gpu_renderer") == 0) {
             c->gpu_renderer = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_GPU_RENDERER;
+            seen[CFG_KEY_GPU_RENDERER] = 1;
         } else if (strcmp(key, "scale") == 0) {
-            c->scale = clamp_int(atoi(val), 1, 8);
-            seen |= 1ULL << CFG_KEY_SCALE;
+            if (SDL_strcasecmp(val, "auto") == 0) {
+                c->scale = 0;
+            } else {
+                c->scale = clamp_int(atoi(val), 0, 12);
+            }
+            seen[CFG_KEY_SCALE] = 1;
         } else if (strcmp(key, "scale_filter") == 0) {
             c->scale_filter = clamp_int(atoi(val), 0, 2);
-            seen |= 1ULL << CFG_KEY_SCALE_FILTER;
+            seen[CFG_KEY_SCALE_FILTER] = 1;
+        } else if (strcmp(key, "movie_filter") == 0) {
+            c->movie_filter = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MOVIE_FILTER] = 1;
         } else if (strcmp(key, "wide") == 0) {
             c->wide = clamp_int(atoi(val), 0, 2);
-            seen |= 1ULL << CFG_KEY_WIDE;
+            seen[CFG_KEY_WIDE] = 1;
         } else if (strcmp(key, "pgxp") == 0) {
             c->pgxp = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_PGXP;
+            seen[CFG_KEY_PGXP] = 1;
         } else if (strcmp(key, "pgxp_tex") == 0) {
             c->pgxp_tex = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_PGXP_TEX;
+            seen[CFG_KEY_PGXP_TEX] = 1;
         } else if (strcmp(key, "pgxp_zbuf") == 0) {
             c->pgxp_zbuf = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_PGXP_ZBUF;
+            seen[CFG_KEY_PGXP_ZBUF] = 1;
         } else if (strcmp(key, "sharpen") == 0) {
             c->sharpen = clamp_int(atoi(val), 0, 100);
-            seen |= 1ULL << CFG_KEY_SHARPEN;
+            seen[CFG_KEY_SHARPEN] = 1;
         } else if (strcmp(key, "scanlines") == 0) {
             c->scanlines = clamp_int(atoi(val), 0, 3);
-            seen |= 1ULL << CFG_KEY_SCANLINES;
+            seen[CFG_KEY_SCANLINES] = 1;
         } else if (strcmp(key, "framerate") == 0) {
             c->framerate = clamp_int(atoi(val), 0, AC_FPS_COUNT - 1);
-            seen |= 1ULL << CFG_KEY_FRAMERATE;
+            seen[CFG_KEY_FRAMERATE] = 1;
         } else if (strcmp(key, "smooth_60fps") == 0) {
             legacy_smooth = atoi(val) != 0;
         } else if (strcmp(key, "lock_30fps") == 0) {
             legacy_lock30 = atoi(val) != 0;
         } else if (strcmp(key, "fullscreen") == 0) {
             c->fullscreen = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_FULLSCREEN;
+            seen[CFG_KEY_FULLSCREEN] = 1;
         } else if (strcmp(key, "vsync") == 0) {
             c->vsync = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_VSYNC;
+            seen[CFG_KEY_VSYNC] = 1;
         } else if (strcmp(key, "skip_startup_fmvs") == 0) {
             c->skip_startup_fmvs = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_SKIP_STARTUP_FMVS;
+            seen[CFG_KEY_SKIP_STARTUP_FMVS] = 1;
         } else if (strcmp(key, "skip_startup_all") == 0) {
             c->skip_startup_all = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_SKIP_STARTUP_ALL;
+            seen[CFG_KEY_SKIP_STARTUP_ALL] = 1;
         } else if (strcmp(key, "skip_fmvs") == 0) {
             c->skip_fmvs = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_SKIP_FMVS;
+            seen[CFG_KEY_SKIP_FMVS] = 1;
         } else if (strcmp(key, "custom_cutscenes") == 0) {
             c->custom_cutscenes = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_CUSTOM_CUTSCENES;
+            seen[CFG_KEY_CUSTOM_CUTSCENES] = 1;
         } else if (strcmp(key, "cutscenes_dir") == 0) {
             snprintf(c->cutscenes_dir, sizeof(c->cutscenes_dir), "%s", val);
-            seen |= 1ULL << CFG_KEY_CUTSCENES_DIR;
+            seen[CFG_KEY_CUTSCENES_DIR] = 1;
         } else if (strcmp(key, "camera_step") == 0) {
             c->camera_step = clamp_int(atoi(val), 0, 4);
-            seen |= 1ULL << CFG_KEY_CAMERA_STEP;
+            seen[CFG_KEY_CAMERA_STEP] = 1;
         } else if (strcmp(key, "deadzone_pct") == 0) {
             c->deadzone_pct = clamp_int(atoi(val), 0, 50);
-            seen |= 1ULL << CFG_KEY_DEADZONE_PCT;
+            seen[CFG_KEY_DEADZONE_PCT] = 1;
         } else if (strcmp(key, "analog_curve") == 0) {
             c->analog_curve = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_ANALOG_CURVE;
+            seen[CFG_KEY_ANALOG_CURVE] = 1;
         } else if (strcmp(key, "analog_360") == 0) {
             c->analog_360 = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_ANALOG_360;
+            seen[CFG_KEY_ANALOG_360] = 1;
         } else if (strcmp(key, "master_volume") == 0) {
             c->master_volume = clamp_int(atoi(val), 0, 100);
-            seen |= 1ULL << CFG_KEY_MASTER_VOLUME;
+            seen[CFG_KEY_MASTER_VOLUME] = 1;
+        } else if (strcmp(key, "hq_spu_audio") == 0) {
+            c->hq_spu_audio = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_HQ_SPU_AUDIO] = 1;
         } else if (strcmp(key, "custom_music") == 0) {
             c->custom_music = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_CUSTOM_MUSIC;
+            seen[CFG_KEY_CUSTOM_MUSIC] = 1;
         } else if (strcmp(key, "music_volume") == 0) {
             c->music_volume = clamp_int(atoi(val), 0, 100);
-            seen |= 1ULL << CFG_KEY_MUSIC_VOLUME;
+            seen[CFG_KEY_MUSIC_VOLUME] = 1;
         } else if (strcmp(key, "music_shuffle") == 0) {
             c->music_shuffle = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_MUSIC_SHUFFLE;
+            seen[CFG_KEY_MUSIC_SHUFFLE] = 1;
         } else if (strcmp(key, "music_loop") == 0) {
             c->music_loop = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_MUSIC_LOOP;
+            seen[CFG_KEY_MUSIC_LOOP] = 1;
+        } else if (strcmp(key, "music_include_orig") == 0) {
+            c->music_include_orig = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MUSIC_INCLUDE_ORIG] = 1;
+        } else if (strcmp(key, "music_live_reload") == 0) {
+            c->music_live_reload = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MUSIC_LIVE_RELOAD] = 1;
+        } else if (strcmp(key, "music_seamless_loop") == 0) {
+            c->music_seamless_loop = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MUSIC_SEAMLESS_LOOP] = 1;
+        } else if (strcmp(key, "music_crossfade") == 0) {
+            c->music_crossfade = clamp_int(atoi(val), 0, 5);
+            seen[CFG_KEY_MUSIC_CROSSFADE] = 1;
+        } else if (strcmp(key, "music_finish_track") == 0) {
+            c->music_finish_track = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MUSIC_FINISH_TRACK] = 1;
+        } else if (strcmp(key, "music_normalize") == 0) {
+            c->music_normalize = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MUSIC_NORMALIZE] = 1;
         } else if (strcmp(key, "music_dir") == 0) {
             snprintf(c->music_dir, sizeof(c->music_dir), "%s", val);
-            seen |= 1ULL << CFG_KEY_MUSIC_DIR;
+            seen[CFG_KEY_MUSIC_DIR] = 1;
         } else if (strcmp(key, "cheats_enabled") == 0) {
             c->cheats_enabled = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_CHEATS_ENABLED;
+            seen[CFG_KEY_CHEATS_ENABLED] = 1;
         } else if (strcmp(key, "cheat_flags") == 0) {
             c->cheat_flags = (unsigned int)strtoul(val, NULL, 0);
         } else if (strcmp(key, "cheat_max_credits") == 0) {
             set_cheat_bit(c, AC_CHEAT_CREDITS, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_CREDITS;
+            seen[CFG_KEY_CHEAT_CREDITS] = 1;
         } else if (strcmp(key, "cheat_infinite_ap") == 0) {
             set_cheat_bit(c, AC_CHEAT_ARMOR, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_ARMOR;
+            seen[CFG_KEY_CHEAT_ARMOR] = 1;
         } else if (strcmp(key, "cheat_infinite_energy") == 0) {
             set_cheat_bit(c, AC_CHEAT_ENERGY, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_ENERGY;
+            seen[CFG_KEY_CHEAT_ENERGY] = 1;
         } else if (strcmp(key, "cheat_infinite_ammo") == 0) {
             set_cheat_bit(c, AC_CHEAT_AMMO, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_AMMO;
+            seen[CFG_KEY_CHEAT_AMMO] = 1;
         } else if (strcmp(key, "cheat_unlock_all_parts") == 0) {
             set_cheat_bit(c, AC_CHEAT_PARTS, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_PARTS;
+            seen[CFG_KEY_CHEAT_PARTS] = 1;
         } else if (strcmp(key, "cheat_human_plus") == 0) {
             set_cheat_bit(c, AC_CHEAT_PLUS, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_PLUS;
+            seen[CFG_KEY_CHEAT_PLUS] = 1;
         } else if (strcmp(key, "cheat_unlimited_time") == 0) {
             set_cheat_bit(c, AC_CHEAT_TIME, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_TIME;
+            seen[CFG_KEY_CHEAT_TIME] = 1;
         } else if (strcmp(key, "cheat_weak_enemies") == 0) {
             set_cheat_bit(c, AC_CHEAT_WEAK, atoi(val) != 0);
-            seen |= 1ULL << CFG_KEY_CHEAT_WEAK;
+            seen[CFG_KEY_CHEAT_WEAK] = 1;
         } else if (strcmp(key, "lan_port") == 0) {
             int p = atoi(val);
             c->lan_port = (p > 0 && p <= 65535) ? p : HOST_SIO_DEFAULT_PORT;
-            seen |= 1ULL << CFG_KEY_LAN_PORT;
+            seen[CFG_KEY_LAN_PORT] = 1;
         } else if (strcmp(key, "lan_host_ip") == 0) {
             snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", val[0] ? val : "127.0.0.1");
-            seen |= 1ULL << CFG_KEY_LAN_HOST_IP;
+            seen[CFG_KEY_LAN_HOST_IP] = 1;
         } else if (strcmp(key, "lan_rollback") == 0) {
             c->lan_rollback = clamp_int(atoi(val), 0, AC_NETCODE_COUNT - 1);
-            seen |= 1ULL << CFG_KEY_LAN_ROLLBACK;
+            seen[CFG_KEY_LAN_ROLLBACK] = 1;
         } else if (strcmp(key, "lan_input_delay") == 0) {
             if (SDL_strcasecmp(val, "auto") == 0) {
                 c->lan_input_delay = -1;
             } else {
                 c->lan_input_delay = clamp_int(atoi(val), -1, 4);
             }
-            seen |= 1ULL << CFG_KEY_LAN_INPUT_DELAY;
+            seen[CFG_KEY_LAN_INPUT_DELAY] = 1;
         } else if (strcmp(key, "lan_netgraph") == 0) {
             c->lan_netgraph = clamp_int(atoi(val), 0, AC_NETGRAPH_COUNT - 1);
-            seen |= 1ULL << CFG_KEY_LAN_NETGRAPH;
+            seen[CFG_KEY_LAN_NETGRAPH] = 1;
         } else if (strcmp(key, "emblem_tools") == 0) {
             c->emblem_tools = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_TOOLS;
+            seen[CFG_KEY_EMBLEM_TOOLS] = 1;
         } else if (strcmp(key, "emblem_undo") == 0) {
             c->emblem_undo = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_UNDO;
+            seen[CFG_KEY_EMBLEM_UNDO] = 1;
         } else if (strcmp(key, "emblem_mirror") == 0) {
             c->emblem_mirror = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_MIRROR;
+            seen[CFG_KEY_EMBLEM_MIRROR] = 1;
         } else if (strcmp(key, "emblem_pick") == 0) {
             c->emblem_pick = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_PICK;
+            seen[CFG_KEY_EMBLEM_PICK] = 1;
         } else if (strcmp(key, "emblem_pan") == 0) {
             c->emblem_pan = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_PAN;
+            seen[CFG_KEY_EMBLEM_PAN] = 1;
         } else if (strcmp(key, "emblem_grid") == 0) {
             c->emblem_grid = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_GRID;
+            seen[CFG_KEY_EMBLEM_GRID] = 1;
         } else if (strcmp(key, "emblem_hint") == 0) {
             c->emblem_hint = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_HINT;
+            seen[CFG_KEY_EMBLEM_HINT] = 1;
         } else if (strcmp(key, "emblem_samples") == 0) {
             c->emblem_samples = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_SAMPLES;
+            seen[CFG_KEY_EMBLEM_SAMPLES] = 1;
         } else if (strcmp(key, "emblem_import") == 0) {
             c->emblem_import = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_IMPORT;
+            seen[CFG_KEY_EMBLEM_IMPORT] = 1;
         } else if (strcmp(key, "emblem_library") == 0) {
             c->emblem_library = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_EMBLEM_LIBRARY;
+            seen[CFG_KEY_EMBLEM_LIBRARY] = 1;
         } else if (strcmp(key, "emblem_folder") == 0) {
             snprintf(c->emblem_folder, sizeof(c->emblem_folder), "%s", val);
-            seen |= 1ULL << CFG_KEY_EMBLEM_FOLDER;
+            seen[CFG_KEY_EMBLEM_FOLDER] = 1;
         } else if (strcmp(key, "diag_log") == 0) {
             c->diag_log = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_DIAG_LOG;
+            seen[CFG_KEY_DIAG_LOG] = 1;
         } else if (strcmp(key, "diag_input") == 0) {
             c->diag_input = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_DIAG_INPUT;
+            seen[CFG_KEY_DIAG_INPUT] = 1;
         } else if (strcmp(key, "diag_collision") == 0) {
             c->diag_collision = clamp_int(atoi(val), 0, 1);
-            seen |= 1ULL << CFG_KEY_DIAG_COLLISION;
+            seen[CFG_KEY_DIAG_COLLISION] = 1;
         }
     }
     fclose(fp);
-    if (!(seen & (1ULL << CFG_KEY_FRAMERATE))) {
+    if (!seen[CFG_KEY_FRAMERATE]) {
         if (legacy_smooth == 1) {
             c->framerate = AC_FPS_60;
         } else if (legacy_smooth == 0) {
             c->framerate = (legacy_lock30 == 1) ? AC_FPS_30 : AC_FPS_ORIGINAL;
         }
     }
-    g_needs_write = ((seen & CFG_ALL_KEYS_MASK) != CFG_ALL_KEYS_MASK);
+    {
+        int k;
+        for (k = 0; k < CFG_KEY_COUNT; k++) {
+            if (!seen[k]) {
+                all_seen = 0;
+                break;
+            }
+        }
+    }
+    g_needs_write = !all_seen;
     printf("[config] loaded %s (scale=%d wide=%d pgxp=%d cam=%d dz=%d)\n",
            path, c->scale, c->wide, c->pgxp, c->camera_step, c->deadzone_pct);
     fflush(stdout);
@@ -439,10 +493,12 @@ int Host_ConfigSave(void) {
     fprintf(fp, "\n[Display]\n");
     fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");
     fprintf(fp, "gpu_renderer=%d\n", c->gpu_renderer ? 1 : 0);
-    fprintf(fp, "# Resolution scale (1, 2, 3, 4, 6, 8)\n");
-    fprintf(fp, "scale=%d\n", clamp_int(c->scale, 1, 8));
+    fprintf(fp, "# Resolution scale (0 = Auto, 1..12)\n");
+    fprintf(fp, "scale=%d\n", clamp_int(c->scale, 0, 12));
     fprintf(fp, "# Output scaling filter: 0 = Nearest, 1 = Pixel Art, 2 = Linear\n");
     fprintf(fp, "scale_filter=%d\n", clamp_int(c->scale_filter, 0, 2));
+    fprintf(fp, "# Movie scaling filter: 0 = Nearest, 1 = Linear\n");
+    fprintf(fp, "movie_filter=%d\n", c->movie_filter ? 1 : 0);
     fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9, 2 = 16:10\n");
     fprintf(fp, "wide=%d\n", clamp_int(c->wide, 0, 2));
     fprintf(fp, "# PGXP geometry precision (0/1)\n");
@@ -485,6 +541,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "\n[Audio]\n");
     fprintf(fp, "# Master volume (0..100)\n");
     fprintf(fp, "master_volume=%d\n", clamp_int(c->master_volume, 0, 100));
+    fprintf(fp, "# High-quality cubic SPU interpolation: 0 = Retail PS1 Gaussian, 1 = HQ Cubic\n");
+    fprintf(fp, "hq_spu_audio=%d\n", c->hq_spu_audio ? 1 : 0);
     fprintf(fp, "# Load replacement music from music_dir or companion music/ (0/1)\n");
     fprintf(fp, "custom_music=%d\n", c->custom_music ? 1 : 0);
     fprintf(fp, "# Custom music volume (0..100)\n");
@@ -493,6 +551,18 @@ int Host_ConfigSave(void) {
     fprintf(fp, "music_shuffle=%d\n", c->music_shuffle ? 1 : 0);
     fprintf(fp, "# Loop custom music tracks (0/1)\n");
     fprintf(fp, "music_loop=%d\n", c->music_loop ? 1 : 0);
+    fprintf(fp, "# Include original disc/Nest track in random music rotation (0/1)\n");
+    fprintf(fp, "music_include_orig=%d\n", c->music_include_orig ? 1 : 0);
+    fprintf(fp, "# Reload active music file if added or modified while playing (0/1)\n");
+    fprintf(fp, "music_live_reload=%d\n", c->music_live_reload ? 1 : 0);
+    fprintf(fp, "# Crossfade loop seam when repeating a single music track (0/1)\n");
+    fprintf(fp, "music_seamless_loop=%d\n", c->music_seamless_loop ? 1 : 0);
+    fprintf(fp, "# Crossfade duration when switching music tracks in seconds (0..5)\n");
+    fprintf(fp, "music_crossfade=%d\n", clamp_int(c->music_crossfade, 0, 5));
+    fprintf(fp, "# Finish current replacement music track before switching slots (0/1)\n");
+    fprintf(fp, "music_finish_track=%d\n", c->music_finish_track ? 1 : 0);
+    fprintf(fp, "# RMS loudness normalization for replacement music tracks (0/1)\n");
+    fprintf(fp, "music_normalize=%d\n", c->music_normalize ? 1 : 0);
     fprintf(fp, "# Optional override folder for custom music (empty = companion music/)\n");
     fprintf(fp, "music_dir=%s\n", c->music_dir);
 
@@ -560,13 +630,14 @@ int Host_ConfigSave(void) {
 void Host_ConfigApply(void) {
     AcConfig *c = Host_Config();
     PsxHd_SetGpu(c->gpu_renderer);
-    PsxHd_SetScale(c->scale);
+    PsxHd_SetScale(c->scale == 0 ? Host_ResolveAutoScale() : c->scale);
     PsxHd_SetWide(c->wide);
     PsxHd_SetPgxp(c->pgxp);
     PsxHd_SetPgxpTex(c->pgxp_tex);
     PsxHd_SetPgxpZbuf(c->pgxp_zbuf);
     Gte_PreciseHook = ((c->pgxp || c->pgxp_tex || c->pgxp_zbuf) && PsxHd_On()) ? Pgxp_Record : NULL;
     PsxHd_SetSharpen(c->sharpen);
+    PsxSpu_SetHqAudio(c->hq_spu_audio);
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
     Host_AudioSetMasterVolume(c->master_volume);

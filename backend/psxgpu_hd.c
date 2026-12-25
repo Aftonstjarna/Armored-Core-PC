@@ -127,11 +127,20 @@ static void gpu_copy(Surf *s, int x, int y, int w, int h);
 static int ensure(Surf *s) {
     if (gpu) {
         if (s->tex == NULL) {
-            s->m = PsxHd_Margin(s->w);
-            s->tex = PsxHw_Create(PITCH(s), s->h * scale);
-            if (s->tex == NULL) {
-                printf("[gpu] HD surface %dx%d at %dx: no GPU texture\n", s->w, s->h, scale);
-                return 0;
+            for (;;) {
+                s->m = PsxHd_Margin(s->w);
+                s->tex = PsxHw_Create(PITCH(s), s->h * scale);
+                if (s->tex != NULL) {
+                    break;
+                }
+                if (scale <= 1) {
+                    printf("[gpu] HD surface %dx%d at %dx: no GPU texture\n", s->w, s->h, scale);
+                    return 0;
+                }
+                release_all();
+                scale--;
+                serial++;
+                printf("[gpu] HD surface %dx%d: stepped down to %dx (GPU limit)\n", s->w, s->h, scale);
             }
             /* margins black, the buffer from the 1x VRAM (which holds everything drawn so far) */
             PsxHw_MarkDirty(s->y, s->h);
@@ -141,11 +150,20 @@ static int ensure(Surf *s) {
         return 1;
     }
     if (s->px == NULL) {
-        s->m = PsxHd_Margin(s->w);
-        s->px = calloc((size_t)PITCH(s) * s->h * scale, sizeof(uint16_t));
-        if (s->px == NULL) {
-            printf("[gpu] HD surface %dx%d at %dx: out of memory\n", s->w, s->h, scale);
-            return 0;
+        for (;;) {
+            s->m = PsxHd_Margin(s->w);
+            s->px = calloc((size_t)PITCH(s) * (size_t)s->h * (size_t)scale, sizeof(uint16_t));
+            if (s->px != NULL) {
+                break;
+            }
+            if (scale <= 1) {
+                printf("[gpu] HD surface %dx%d at %dx: out of memory\n", s->w, s->h, scale);
+                return 0;
+            }
+            release_all();
+            scale--;
+            serial++;
+            printf("[gpu] HD surface %dx%d: stepped down to %dx (out of memory)\n", s->w, s->h, scale);
         }
         copy_from_vram(s, s->x, s->y, s->w, s->h);
     }
@@ -402,7 +420,7 @@ void PsxHd_Sync(void) {
 }
 
 void PsxHd_SetScale(int s) {
-    s = s < 1 ? 1 : s > 8 ? 8 : s;
+    s = s < 1 ? 1 : s > 12 ? 12 : s;
     if (s != scale) {
         flush();
         release_all();

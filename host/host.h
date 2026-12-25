@@ -33,6 +33,9 @@ int Host_SkipStartupAll(void);
 int Host_SoftResetConsumeSkipStartup(void);
 int Host_CameraDistanceStep(void);
 void Host_ApplyWindowConfig(void);
+int Host_ResolveAutoScale(void);
+void Host_UpdateAutoScale(void);
+void Host_RequestLanDisconnect(void);
 void Ac1_ApplyControlPreset(int analog);
 
 #define AC_KEY_RS_UP       0x00010000u
