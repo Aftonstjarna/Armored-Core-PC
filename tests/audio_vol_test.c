@@ -12,6 +12,7 @@
 #endif
 
 #include "backend/psxspu.h"
+#include "host/audio.h"
 #include "host/config.h"
 #include "host/music.h"
 #include "psyq/libsnd.h"
@@ -26,6 +27,7 @@ AcConfig *Host_Config(void) { return &g_test_cfg; }
 const char *Host_CardGetDir(void) { return ""; }
 const char *Host_ExeDir(void) { return ""; }
 int Host_IsPortable(void) { return 0; }
+void Host_Log(const char *fmt, ...) { (void)fmt; }
 
 static int g_fails;
 
@@ -604,6 +606,141 @@ static void test_music_modes_with_temp_wavs(void) {
     SDL_RemovePath(dir);
 }
 
+static void test_audio_target_frames(void) {
+    int base = Host_AudioCalcTargetFrames(0, 0);
+    int f_1024 = Host_AudioCalcTargetFrames(48000, 1024);
+    int f_2048 = Host_AudioCalcTargetFrames(48000, 2048);
+    int f_8192 = Host_AudioCalcTargetFrames(48000, 8192);
+    int dev_44k_2048 = (int)(((int64_t)2048 * 44100 + 47999) / 48000);
+
+    printf("[audio_vol_test] target_frames: base=%d 48k/1024=%d 48k/2048=%d 48k/8192=%d\n",
+           base, f_1024, f_2048, f_8192);
+    check(base == 4416, "Host_AudioCalcTargetFrames(0, 0) returns 6 VBlanks (4416)");
+    check(f_1024 >= 4416, "Host_AudioCalcTargetFrames(48000, 1024) >= 4416");
+    check(f_2048 >= dev_44k_2048 * 2 + 1472,
+          "Host_AudioCalcTargetFrames(48000, 2048) scales for device period");
+    check(f_8192 == 8832, "Host_AudioCalcTargetFrames(48000, 8192) clamps at 12 VBlanks (8832)");
+}
+
+static void build_key_status_vab(uint8_t *hdr, uint8_t *body) {
+    uint8_t *prog0;
+    uint8_t *tone0;
+    uint8_t *tone1;
+    uint8_t *sz_tbl;
+    int i;
+
+    memset(hdr, 0, 0x820 + 16 * 32 + 512);
+    memcpy(hdr, "pBAV", 4);
+    wr_le32(hdr + 4, 7u); /* v7 => vag_mul = 8 */
+    wr_le16(hdr + 18, 1); /* ps = 1 prog */
+    wr_le16(hdr + 20, 2); /* ts = 2 tones */
+    wr_le16(hdr + 22, 2); /* vs = 2 vags */
+    hdr[24] = 127;
+    hdr[25] = 64;
+
+    prog0 = hdr + 0x20;
+    prog0[0] = 2;   /* tones */
+    prog0[1] = 127; /* mvol */
+    prog0[4] = 64;  /* mpan */
+
+    /* Tone 0: one-shot VAG 1 (1 block = 16 bytes) */
+    tone0 = hdr + 0x820;
+    tone0[2] = 127;
+    tone0[3] = 64;
+    tone0[4] = 60;
+    tone0[6] = 0;
+    tone0[7] = 127;
+    wr_le16(tone0 + 16, 0x00FFu); /* fast attack, max sustain level */
+    wr_le16(tone0 + 18, 0x1FC0u); /* flat sustain, fast release */
+    wr_le16(tone0 + 20, 0);
+    wr_le16(tone0 + 22, 1);
+
+    /* Tone 1: looping VAG 2 (2 blocks = 32 bytes), slower release */
+    tone1 = hdr + 0x820 + 32;
+    tone1[2] = 127;
+    tone1[3] = 64;
+    tone1[4] = 60;
+    tone1[6] = 0;
+    tone1[7] = 127;
+    wr_le16(tone1 + 16, 0x00FFu); /* fast attack, max sustain level */
+    wr_le16(tone1 + 18, 0x1FC8u); /* flat sustain, release shift=8 (~512 samples) */
+    wr_le16(tone1 + 20, 0);
+    wr_le16(tone1 + 22, 2);
+
+    sz_tbl = hdr + 0x820 + 16 * 32;
+    wr_le16(sz_tbl + 2, 2); /* VAG 1: 2 * 8 = 16 bytes (1 block) */
+    wr_le16(sz_tbl + 4, 4); /* VAG 2: 4 * 8 = 32 bytes (2 blocks) */
+
+    memset(body, 0, 48);
+    /* VAG 1: one-shot end flag */
+    body[0] = 0x00;
+    body[1] = 0x01;
+    for (i = 2; i < 16; i++) body[i] = 0x77;
+
+    /* VAG 2 block 0: loop start */
+    body[16] = 0x00;
+    body[17] = 0x04;
+    for (i = 18; i < 32; i++) body[i] = 0x77;
+
+    /* VAG 2 block 1: loop end + repeat */
+    body[32] = 0x00;
+    body[33] = 0x03;
+    for (i = 34; i < 48; i++) body[i] = 0x77;
+}
+
+static void test_spu_key_status(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[48];
+    int16_t buf[1024 * 2];
+    char status[24];
+    short vabid;
+    long v0, v1;
+    uint32_t endx;
+
+    PsxSpu_Reset();
+    SsInit();
+    build_key_status_vab(vab_hdr, vab_body);
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "key_status VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "key_status VAB body upload succeeded");
+
+    v0 = SsUtKeyOnV(0, vabid, 0, 0, 60, 0, 127, 127);
+    v1 = SsUtKeyOnV(1, vabid, 0, 1, 60, 0, 127, 127);
+    check(v0 == 0 && v1 == 1, "SsUtKeyOnV keyed voices 0 and 1");
+
+    /* Before first render: active=1, endx=0, envx=0 -> must report 1 (SPU_ON). */
+    SpuGetAllKeysStatus(status);
+    check(status[0] == 1 && status[1] == 1, "SpuGetAllKeysStatus reports 1 immediately after key-on");
+
+    /* Render past end of both VAGs (28 samples for VAG 1, 56 samples for VAG 2). */
+    PsxSpu_Render(buf, 256);
+    endx = (uint32_t)PsxSpu_Read16(0x19C) | ((uint32_t)PsxSpu_Read16(0x19E) << 16);
+    check((endx & 0x3u) == 0x3u, "Both one-shot and looping VAG set ENDX after first pass");
+
+    SpuGetAllKeysStatus(status);
+    check(status[0] == 0, "One-shot voice reports 0 (SPU_OFF) after ENDX and ENVX==0");
+    check(status[1] == 1, "Looping voice stays 1 (SPU_ON) despite ENDX while ENVX>0");
+
+    /* Key off looping voice: releasing with ENVX>0 must report 2 (SPU_OFF_ENV_ON). */
+    check(SsUtKeyOffV(1) == 0, "SsUtKeyOffV succeeded on looping voice");
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 2, "Keyed-off voice with ENVX>0 reports 2 (SPU_OFF_ENV_ON)");
+
+    PsxSpu_Render(buf, 1024);
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 0, "Keyed-off voice drops to 0 (SPU_OFF) after release finishes");
+
+    /* Also confirm SsUtAllKeyOff clears immediately or after release. */
+    v1 = SsUtKeyOnV(1, vabid, 0, 1, 60, 0, 127, 127);
+    PsxSpu_Render(buf, 128);
+    SsUtAllKeyOff(0);
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 0, "SsUtAllKeyOff clears ENVX and reports 0");
+
+    SsVabClose(vabid);
+    SsEnd();
+}
+
 int main(void) {
     test_master_vol_spu_and_music();
     test_bgm_vol_music();
@@ -612,6 +749,8 @@ int main(void) {
     test_hq_spu_audio();
     test_music_norm_gain();
     test_music_modes_with_temp_wavs();
+    test_audio_target_frames();
+    test_spu_key_status();
 
     if (g_fails != 0) {
         fprintf(stderr, "audio_vol_test: %d failure(s)\n", g_fails);

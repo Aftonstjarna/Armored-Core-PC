@@ -1071,6 +1071,31 @@ static void host_fire_vblanks(int n) {
     }
 }
 
+static void host_sleep_ns(uint64_t ns) {
+    Host_AudioTopUp();
+    if (ns == 0) {
+        return;
+    }
+    if (ns <= 8000000ULL || !Host_AudioIsOpen()) {
+        SDL_DelayPrecise(ns);
+        return;
+    }
+    {
+        uint64_t end_ns = SDL_GetTicksNS() + ns;
+        for (;;) {
+            uint64_t now = SDL_GetTicksNS();
+            if (now >= end_ns) {
+                break;
+            }
+            {
+                uint64_t rem = end_ns - now;
+                SDL_DelayPrecise(rem > 8000000ULL ? 8000000ULL : rem);
+            }
+            Host_AudioTopUp();
+        }
+    }
+}
+
 void Host_CombatTickWait(void) {
     uint64_t sleep_ns = 0;
     uint64_t gpu_cycles = PsxGpu_TakeCycles();
@@ -1093,12 +1118,14 @@ void Host_CombatTickWait(void) {
         return;
     }
     if (sleep_ns > 0) {
-        SDL_DelayPrecise(sleep_ns);
+        host_sleep_ns(sleep_ns);
     }
     vbs = AcPacer_DrainVBlanks(&g_pacer, g_pacer.tick_end_ns);
     host_fire_vblanks(vbs);
     pump_events();
+    Host_AudioTopUp();
     present_frame();
+    Host_AudioTopUp();
     AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
     Host_RollbackPollRx();
 
@@ -1110,6 +1137,8 @@ void Host_CombatTickWait(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
     }
 }
 
@@ -1133,9 +1162,10 @@ void Host_SubframeSync(void) {
         if (pre_sleep_ns > AC_COMBAT_TICK_NS) {
             pre_sleep_ns = AC_COMBAT_TICK_NS;
         }
-        SDL_DelayPrecise(pre_sleep_ns);
+        host_sleep_ns(pre_sleep_ns);
     }
     pump_events();
+    Host_AudioTopUp();
     present_frame();
     Host_RollbackPollRx();
     post_sleep_ns = AcPacer_SubframeAfterPresent(&g_pacer, SDL_GetTicksNS(), &vbs);
@@ -1143,11 +1173,12 @@ void Host_SubframeSync(void) {
         if (post_sleep_ns > AC_COMBAT_TICK_NS) {
             post_sleep_ns = AC_COMBAT_TICK_NS;
         }
-        SDL_DelayPrecise(post_sleep_ns);
+        host_sleep_ns(post_sleep_ns);
         AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
         vbs = AcPacer_DrainVBlanks(&g_pacer, SDL_GetTicksNS());
     }
     host_fire_vblanks(vbs);
+    Host_AudioTopUp();
 
     if (!g_no_window && Host_OverlayIsOpen()) {
         while (!g_no_window && Host_OverlayIsOpen()) {
@@ -1157,6 +1188,8 @@ void Host_SubframeSync(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
         g_pacer.tick_end_ns = SDL_GetTicksNS();
         g_pacer.sub_count = g_pacer.max_subs;
     }
@@ -1169,6 +1202,7 @@ void Host_SubframeFinish(void) {
     }
     vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
     host_fire_vblanks(vbs);
+    Host_AudioTopUp();
 }
 
 void Host_PacerSetNudgeNs(int64_t nudge_ns) {
@@ -1205,7 +1239,7 @@ void Host_VBlank(void) {
                     Host_ResetVBlankClock();
                     wait = AC_VBLANK_PERIOD_NS;
                 }
-                SDL_DelayPrecise(wait);
+                host_sleep_ns(wait);
             }
         }
     }
@@ -1215,6 +1249,7 @@ void Host_VBlank(void) {
         Uint64 target = g_clock_t0 + g_vblank_count * AC_VBLANK_PERIOD_NS;
         Uint64 now;
         present_frame();
+        Host_AudioTopUp();
         now = SDL_GetTicksNS();
         if (now + 500000ULL < target) {
             Uint64 wait = target - now;
@@ -1222,7 +1257,7 @@ void Host_VBlank(void) {
                 Host_ResetVBlankClock();
                 wait = AC_VBLANK_PERIOD_NS;
             }
-            SDL_DelayPrecise(wait);
+            host_sleep_ns(wait);
         } else if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
             Host_ResetVBlankClock();
         } else if (now >= target) {
@@ -1230,6 +1265,7 @@ void Host_VBlank(void) {
         }
     } else {
         present_frame();
+        Host_AudioTopUp();
     }
 
     if (!g_no_window && Host_OverlayIsOpen()) {
@@ -1240,6 +1276,8 @@ void Host_VBlank(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
     }
 
     host_vblank_post();

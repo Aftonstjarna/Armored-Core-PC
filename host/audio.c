@@ -6,12 +6,15 @@
 
 #include "backend/psxspu.h"
 #include "host/audio.h"
+#include "host/host.h"
 #include "host/music.h"
 #include "psyq/psyq_vblank.h"
 
-#define AUDIO_RATE  44100
-#define FRAME_BYTES 4 /* s16 stereo */
-#define QUEUE_BYTES (4 * (AUDIO_RATE * 1001 / 60000 + 1) * FRAME_BYTES)
+#define AUDIO_RATE              44100
+#define FRAME_BYTES             4 /* s16 stereo */
+#define AUDIO_VBLANK_FRAMES     (AUDIO_RATE * 1001 / 60000 + 1)
+#define AUDIO_MIN_TARGET_FRAMES (6 * AUDIO_VBLANK_FRAMES)
+#define AUDIO_MAX_TARGET_FRAMES (12 * AUDIO_VBLANK_FRAMES)
 
 static SDL_AudioStream *g_stream;
 static int16_t g_mixbuf[1024 * 2];
@@ -20,7 +23,28 @@ static uint32_t g_wav_bytes;
 static int g_wav_checked;
 static int g_master_vol = 100;
 static int g_chime_pos = -1;
+static int g_target_frames = AUDIO_MIN_TARGET_FRAMES;
+static int g_expect_empty = 1;
+static uint32_t g_underrun_count;
 static const int k_chime_len = (AUDIO_RATE * 24) / 100; /* 240 ms */
+
+int Host_AudioCalcTargetFrames(int dev_freq, int dev_sample_frames) {
+    int target = AUDIO_MIN_TARGET_FRAMES;
+    if (dev_freq > 0 && dev_sample_frames > 0) {
+        int64_t dev_44k = ((int64_t)dev_sample_frames * AUDIO_RATE + dev_freq - 1) / dev_freq;
+        int64_t need = dev_44k * 2 + 2 * AUDIO_VBLANK_FRAMES;
+        if (need > target) {
+            target = (int)need;
+        }
+    }
+    if (target < AUDIO_MIN_TARGET_FRAMES) {
+        target = AUDIO_MIN_TARGET_FRAMES;
+    }
+    if (target > AUDIO_MAX_TARGET_FRAMES) {
+        target = AUDIO_MAX_TARGET_FRAMES;
+    }
+    return target;
+}
 
 void Host_AudioSetMasterVolume(int pct) {
     if (pct < 0) pct = 0;
@@ -107,13 +131,16 @@ static void render(int frames) {
 
 void Host_AudioOpen(int no_window) {
     SDL_AudioSpec spec;
+    SDL_AudioSpec dev_spec;
+    SDL_AudioDeviceID dev_id;
+    int dev_frames = 0;
+    bool fmt_ok;
 
     if (no_window) {
         return;
     }
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        printf("[audio] no audio: %s\n", SDL_GetError());
-        fflush(stdout);
+        Host_Log("[audio] no audio: %s\n", SDL_GetError());
         return;
     }
     spec.format = SDL_AUDIO_S16;
@@ -121,22 +148,28 @@ void Host_AudioOpen(int no_window) {
     spec.freq = AUDIO_RATE;
     g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!g_stream) {
-        printf("[audio] no audio device: %s\n", SDL_GetError());
-        fflush(stdout);
+        Host_Log("[audio] no audio device: %s\n", SDL_GetError());
         return;
     }
+    dev_id = SDL_GetAudioStreamDevice(g_stream);
+    SDL_zero(dev_spec);
+    fmt_ok = SDL_GetAudioDeviceFormat(dev_id, &dev_spec, &dev_frames);
+    g_target_frames = Host_AudioCalcTargetFrames(fmt_ok ? dev_spec.freq : 0, fmt_ok ? dev_frames : 0);
+    g_expect_empty = 1;
+    g_underrun_count = 0;
     Host_AudioFeed();
     SDL_ResumeAudioStreamDevice(g_stream);
-    printf("[audio] driver %s, device \"%s\", 44100 Hz stereo s16\n",
-           SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "unknown",
-           SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(g_stream))
-               ? SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(g_stream))
-               : "default");
-    fflush(stdout);
+    Host_Log("[audio] driver %s, device \"%s\", 44100 Hz stereo s16 (device=%dHz/%dfr, target=%dfr ~%dms)\n",
+             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "unknown",
+             SDL_GetAudioDeviceName(dev_id) ? SDL_GetAudioDeviceName(dev_id) : "default",
+             fmt_ok ? dev_spec.freq : 0,
+             fmt_ok ? dev_frames : 0,
+             g_target_frames,
+             (g_target_frames * 1000) / AUDIO_RATE);
 }
 
 void Host_AudioFeed(void) {
-    int queued;
+    int queued, target_bytes;
 
     if (!g_stream) {
         /* Headless / no audio device: keep SPU/XA advancing at ~59.94 Hz (735.735 frames/vblank). */
@@ -151,8 +184,28 @@ void Host_AudioFeed(void) {
         return;
     }
     queued = SDL_GetAudioStreamQueued(g_stream);
-    while (queued >= 0 && queued < QUEUE_BYTES) {
-        int n = QUEUE_BYTES - queued;
+    if (queued == 0) {
+        if (g_expect_empty) {
+            g_expect_empty = 0;
+        } else {
+            g_underrun_count++;
+            if (g_target_frames < AUDIO_MAX_TARGET_FRAMES) {
+                g_target_frames += AUDIO_VBLANK_FRAMES;
+                if (g_target_frames > AUDIO_MAX_TARGET_FRAMES) {
+                    g_target_frames = AUDIO_MAX_TARGET_FRAMES;
+                }
+            }
+            if (g_underrun_count <= 8u || (g_underrun_count & (g_underrun_count - 1u)) == 0u) {
+                Host_Log("[audio] underrun #%u, raised target to %dfr (~%dms)\n",
+                         g_underrun_count, g_target_frames, (g_target_frames * 1000) / AUDIO_RATE);
+            }
+        }
+    } else if (queued > 0) {
+        g_expect_empty = 0;
+    }
+    target_bytes = g_target_frames * FRAME_BYTES;
+    while (queued >= 0 && queued < target_bytes) {
+        int n = target_bytes - queued;
         if (n > (int)sizeof(g_mixbuf)) {
             n = (int)sizeof(g_mixbuf);
         }
@@ -166,6 +219,16 @@ void Host_AudioFeed(void) {
     }
 }
 
+void Host_AudioTopUp(void) {
+    if (g_stream) {
+        Host_AudioFeed();
+    }
+}
+
+int Host_AudioIsOpen(void) {
+    return g_stream != NULL ? 1 : 0;
+}
+
 void Host_AudioClose(void) {
     if (g_wav) {
         wav_header();
@@ -176,12 +239,16 @@ void Host_AudioClose(void) {
         SDL_DestroyAudioStream(g_stream);
         g_stream = NULL;
     }
+    g_target_frames = AUDIO_MIN_TARGET_FRAMES;
+    g_expect_empty = 1;
+    g_underrun_count = 0;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 void Host_AudioClear(void) {
     if (g_stream) {
         SDL_ClearAudioStream(g_stream);
+        g_expect_empty = 1;
     }
 }
 
