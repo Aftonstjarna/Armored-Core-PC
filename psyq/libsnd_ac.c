@@ -899,7 +899,7 @@ static void seq_tick(short idx) {
     if (!s->used || !s->playing || !s->start) {
         return;
     }
-    if (Host_MusicIsActive()) {
+    if (Host_MusicShouldMuteOrig()) {
         seq_stop_voices(idx);
         return;
     }

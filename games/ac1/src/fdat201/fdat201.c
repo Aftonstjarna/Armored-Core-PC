@@ -36681,14 +36681,20 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
     int total = ac1_opt_page_count();
     AcConfig *c = Host_Config();
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
+        static char s_prev_now_playing[64];
+        char cur_np[64];
         int cur_active = Host_MusicIsActive() ? 1 : 0;
+        Host_MusicGetNowPlaying(cur_np, sizeof(cur_np));
         if (s_prev_music_active >= 0 && cur_active != s_prev_music_active && D_801BC44C != 0) {
             int sv = cur_active ? 0 : (D_80048662 * 2);
             SsSeqSetVol(D_801BC450.seq[D_801BC450.unk20], sv, sv);
-            if (s_opt_sel == AC1_AUDIO_NEXT_TRACK) {
-                ac1_opt_set_desc(ac1_opt_row_desc(AC1_AUDIO_NEXT_TRACK));
-            }
         }
+        if (s_opt_sel == AC1_AUDIO_NEXT_TRACK &&
+            (strcmp(cur_np, s_prev_now_playing) != 0 ||
+             (s_prev_music_active >= 0 && cur_active != s_prev_music_active))) {
+            ac1_opt_set_desc(ac1_opt_row_desc(AC1_AUDIO_NEXT_TRACK));
+        }
+        snprintf(s_prev_now_playing, sizeof(s_prev_now_playing), "%s", cur_np);
         s_prev_music_active = cur_active;
     }
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {

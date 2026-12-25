@@ -154,7 +154,7 @@ static void xa_advance(void) {
         if ((d_mode & 0x08) && (body[0] != d_file || body[1] != d_chan)) {
             continue;
         }
-        if (!xs_is_bgm || !Host_MusicIsActive()) {
+        if (!xs_is_bgm || !Host_MusicShouldMuteOrig()) {
             XaDec_Sector(body);
         }
         xs_audio++;

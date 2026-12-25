@@ -504,6 +504,7 @@ static void test_music_modes_with_temp_wavs(void) {
 
     /* 1. Normalization: compare unnormalized vs normalized amplitude after fade-in. */
     Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
     check(Host_MusicIsActive() == 1, "Custom track BGM00_00 started");
     mix_discard(45000);
     c->music_normalize = 0;
@@ -529,8 +530,10 @@ static void test_music_modes_with_temp_wavs(void) {
     c->music_seamless_loop = 0;
     c->music_crossfade = 1;
     Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
     mix_discard(45000);
     Host_MusicOnXaStart(0, 1);
+    Host_MusicWaitIdle();
     check(Host_MusicIsActive() == 1, "Crossfade switch keeps music active");
     mix_discard(22050); /* halfway through 1s crossfade */
     memset(buf, 0, sizeof(buf));
@@ -541,13 +544,16 @@ static void test_music_modes_with_temp_wavs(void) {
     c->music_crossfade = 0;
     c->music_finish_track = 0;
     Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
     c->music_finish_track = 1;
     Host_MusicGetNowPlaying(np, sizeof(np));
     check(strstr(np, "BGM00_00") != NULL, "Now playing reports BGM00_00 before deferred switch");
     Host_MusicOnXaStart(0, 1);
+    Host_MusicWaitIdle();
     Host_MusicGetNowPlaying(np, sizeof(np));
     check(strstr(np, "BGM00_00") != NULL, "music_finish_track keeps BGM00_00 playing immediately");
     mix_discard(66200);
+    Host_MusicWaitIdle();
     Host_MusicGetNowPlaying(np, sizeof(np));
     check(strstr(np, "BGM00_01") != NULL, "music_finish_track switches to BGM00_01 at track end");
 
@@ -558,6 +564,7 @@ static void test_music_modes_with_temp_wavs(void) {
     for (i = 0; i < 64; i++) {
         Host_MusicOnXaStop();
         Host_MusicOnXaStart(0, 0);
+        Host_MusicWaitIdle();
         if (!Host_MusicIsActive()) {
             saw_orig = 1;
             break;
@@ -566,6 +573,28 @@ static void test_music_modes_with_temp_wavs(void) {
     printf("[audio_vol_test] music_include_orig selected orig within 64 tries: %d\n", saw_orig);
     check(saw_orig == 1, "music_include_orig allows selecting original track in rotation");
 
+    /* 6. Async live reload: modifying the playing WAV triggers an off-thread reload. */
+    c->music_include_orig = 0;
+    c->music_shuffle = 0;
+    c->music_normalize = 0;
+    c->music_seamless_loop = 1;
+    c->music_live_reload = 1;
+    Host_MusicOnXaStop();
+    Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
+    check(Host_MusicIsActive() == 1, "Live reload test BGM00_00 started");
+    check(write_test_wav(wav0, 66154, 9000, 66154, 9000), "Rewrite temp BGM00_00.wav for live reload");
+    mix_discard(90000); /* > 2s MUSIC_RELOAD_CHECK_FRAMES */
+    Host_MusicWaitIdle();
+    mix_discard(45000); /* past 1s fade-in */
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 1024);
+    p_raw = peak_abs(buf, 1024);
+    printf("[audio_vol_test] music_live_reload peak=%d (expected ~9000)\n", p_raw);
+    check(p_raw > 6000, "music_live_reload swaps in updated WAV asynchronously");
+
+    c->music_live_reload = 0;
+    c->music_seamless_loop = 0;
     Host_MusicShutdown();
     c->custom_music = 0;
     c->music_include_orig = 0;
