@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.1.2`** (early release — playtesting ongoing).
+Current version: **`v0.2.0`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -14,7 +14,7 @@ Current version: **`v0.1.2`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.1.2-linux-x86_64.tar.gz` (Linux) or `ac1-v0.1.2-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.2.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.2.0-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -34,15 +34,17 @@ Current version: **`v0.1.2`** (early release — playtesting ongoing).
 
 - **Game coverage:** Full campaign mission overlays, AC Test, split-screen VS Mode, and UDP LAN VS
   multiplayer (replacing the PlayStation Link Cable, configurable directly under Title Screen
-  **VS Mode → LAN VS**).
+  **VS Mode → LAN VS**) with rollback netcode (`ROLLBACK`, `RB-FAST`, `ORIGINAL` lockstep),
+  `AUTO` / `0–4` input delay, and an `F3` netgraph telemetry overlay.
 - **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
   1x–8x internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`, `Linear`), 4:3,
   16:10, and 16:9 aspect ratios, PGXP geometry/textures/Z-buffer, sharpening, scanlines, and a
   framerate stepper (`Original`, `30`, `60`, `120`, `Unlocked`) keeping combat ticks at native 22 Hz.
-- **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls,
-  separate `ANALOG STRAFE` and `DIGITAL STRAFE` binds, configurable deadzone and response curve,
-  New Game presets (`Analog`, `Original`, `Custom`), and `PRESET ANALOG` / `PRESET ORIGINAL` in
-  **Control Config**.
+- **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls
+  with 360° analog movement (`360 DEG` / `OG 8-WAY`), radial deadzone, and smooth aiming across
+  single-player, split-screen VS, and LAN VS; separate `ANALOG STRAFE` and `DIGITAL STRAFE` binds,
+  configurable deadzone and response curve, New Game presets (`Analog`, `Original`, `Custom`), and
+  `PRESET ANALOG` / `PRESET ORIGINAL` in **Control Config**.
 - **Native menus & quality of life:** Title Screen `Options` and `Exit Game`, Nest `System` menu
   with `Audio`, `VS`, `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native
   `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, per-playthrough Achievements
@@ -51,7 +53,7 @@ Current version: **`v0.1.2`** (early release — playtesting ongoing).
   configured in `settings.ini`.
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
   saved emblems in the garage's emblem editor (see [docs/EMBLEM_TOOLS.md](docs/EMBLEM_TOOLS.md);
-  pending human playtesting).
+  verified on Linux, Windows playtesting pending).
 - **Saves & companion media:** Playthrough-paged 99-slot save system with a dedicated auto slot,
   Square delete confirmation, automatic migration of PS1 `.mcd` memory cards placed in `saves/mcd/`,
   custom soundtrack replacement (FLAC/OGG/WAV via `ffmpeg` if installed), custom cutscenes, and
@@ -118,6 +120,8 @@ cmake --build build/linux64
 ./build/linux64/pacer_test
 ./build/linux64/audio_vol_test
 ./build/linux64/save_test
+./build/linux64/rollback_test
+./build/linux64/input_test
 for t in convert disc history mirror png; do ./build/linux64/emblem_${t}_test; done
 
 # Run
@@ -149,15 +153,18 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 - **Input & camera:** `--camera-dist <100..200>`, `--deadzone <0..50>`, `--split-pads`
 - **Audio & FMVs:** `--volume <0..100>`, `--custom-music`, `--music-dir DIR`, `--custom-cutscenes`,
   `--cutscenes-dir DIR`, `--movies`, `--skip-startup-movies`, `--skip-startup-all`, `--skip-movies`
-- **LAN VS:** `--lan-host [PORT]`, `--lan-join <HOST[:PORT]>`
+- **LAN VS:** `--lan-host [PORT]`, `--lan-join <HOST[:PORT]>`, `--lan-rollback`,
+  `--lan-rollback-fast`, `--lan-lockstep`, `--lan-delay <auto|0..4>`,
+  `--lan-netgraph <off|compact|graph|0..2>`
 
 ## Credits & Contributors
 
 - **[Wyrelade](https://github.com/Wyrelade)** — `DW2-PC` (CC0 1.0) native PsyQ, GTE core,
   SPU/XA/MDEC, and SDL3/Vulkan HD/PGXP rendering backend, plus the original `Armored-Core-Decomp`
   foundation.
-- **[nin9ball](https://github.com/nin9ball)** — completed matching C decompilations of
-  `Armored-Core-Decomp`, `Armored-Core-PP-Decomp`, and `Armored-Core-MoA-Decomp` (CC0 1.0).
+- **[nin9ball](https://github.com/nin9ball)** — completed matching C decompilations
+  of `Armored-Core-Decomp`, `Armored-Core-PP-Decomp`, and `Armored-Core-MoA-Decomp` (CC0 1.0), and
+  contributed the garage emblem editor tools.
 - **SDL3** (zlib license) for windowing, GPU, audio, and controller input.
 - **[chd-rs](https://github.com/SnowflakePowered/chd-rs)** (BSD-3-Clause),
   **[eframe / egui](https://github.com/emilk/egui)** (MIT/Apache-2.0), and

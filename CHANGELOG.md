@@ -2,10 +2,14 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
+
+Early release; playtesting ongoing.
 
 ### Changes
-- **Garage emblem editor tools (pending human playtesting):** Added undo/redo, mirror drawing, color pick, canvas panning, an optional pixel grid, extra sample pages (the Ravens and mission emblems), importing a picture as an emblem (`IMPORT`, `Ctrl+O`, or drag-and-drop), and saved emblems (`SAVE`, kept as PNG files in `emblems/`). Each can be turned off under `[Garage]` in `settings.ini`; `emblem_tools=0` restores the original editor. See `docs/EMBLEM_TOOLS.md`.
+- **LAN VS rollback netcode & telemetry:** Added UDP rollback netcode (`ROLLBACK`, `RB-FAST`, and `ORIGINAL` lockstep), configurable input delay (`AUTO` or `0–4` ticks), a `cl_netgraph`-style telemetry overlay (`OFF` / `COMPACT` / `GRAPH`, toggled with `F3`), and wire v2 packets carrying quantized dual-stick analog inputs. Fixed the LAN VS lock-on/hit-debris crash, missing LAN VS menu routing, and missing title screen text after exiting VS. Verified cross-machine between Linux host and Windows client. Note: both LAN VS peers must run `v0.2.0` due to the wire v2 packet format.
+- **360° analog movement & aiming:** Replaced axial stick snapping with a pure radial deadzone, true 8-octant (`±22.5°`) movement sector selection, per-tick biped/reverse-joint analog walk steering, smooth standing turn response, and an `ANALOG MOVEMENT` (`360 DEG` / `OG 8-WAY`) setting across single-player, split-screen VS, and LAN VS.
+- **Garage emblem editor tools:** Added undo/redo, mirror drawing, color pick, canvas panning, an optional pixel grid, extra sample pages (the Ravens and mission emblems), image import (`IMPORT`, `Ctrl+O`, or drag-and-drop), and saved emblems (`SAVE`, stored as PNG files in `emblems/`). Each tool can be toggled under `[Garage]` in `settings.ini`; `emblem_tools=0` restores the original editor. See `docs/EMBLEM_TOOLS.md`. Contributed by [nin9ball](https://github.com/nin9ball). Verified on Linux; Windows WIC/Recycle Bin playtesting pending.
 
 ## [0.1.2] - 2026-12-24
 
