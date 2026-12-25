@@ -12,7 +12,9 @@ Current version: **`v0.2.0`** (early release — playtesting ongoing).
 > **Bring your own disc.** This repository contains no ROMs, disc images, retail tables, or
 > copyrighted game assets.
 
-[![Armored Core PC Gameplay](https://img.youtube.com/vi/4HQ_yV-N_tU/maxresdefault.jpg)](https://www.youtube.com/watch?v=4HQ_yV-N_tU)
+[![Watch gameplay on YouTube](https://markdown-videos-api.jorgenkh.no/youtube/4HQ_yV-N_tU)](https://www.youtube.com/watch?v=4HQ_yV-N_tU)
+
+*[Watch gameplay on YouTube](https://www.youtube.com/watch?v=4HQ_yV-N_tU)*
 
 ## Download & First Run
 
