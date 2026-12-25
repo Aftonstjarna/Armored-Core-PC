@@ -44,7 +44,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
     { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
     { "organic",          "Organic",            "Finish the playthrough without H+" },
-    { "veteran",          "Veteran",            "Finish on Original, no rebinds" },
+    { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
     { "core_pride",       "Core Pride",         "Unlock all other achievements" },
 };
 

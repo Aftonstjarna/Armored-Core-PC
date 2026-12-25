@@ -274,8 +274,8 @@ static void test_organic_and_veteran_achievements(void) {
     check(Host_AchCount() == 29, "achievement count is 29");
     check(Host_AchInfo(26, &title, NULL, &unlocked) && strcmp(title, "Organic") == 0,
           "index 26 is Organic");
-    check(Host_AchInfo(27, &title, NULL, &unlocked) && strcmp(title, "Veteran") == 0,
-          "index 27 is Veteran");
+    check(Host_AchInfo(27, &title, NULL, &unlocked) && strcmp(title, "Veteran Raven") == 0,
+          "index 27 is Veteran Raven");
     check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
           "index 28 is Core Pride");
 
