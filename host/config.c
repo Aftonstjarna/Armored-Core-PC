@@ -35,6 +35,11 @@ enum {
     CFG_KEY_PGXP,
     CFG_KEY_PGXP_TEX,
     CFG_KEY_PGXP_ZBUF,
+    CFG_KEY_MIPMAPS,
+    CFG_KEY_ANISOTROPY,
+    CFG_KEY_HD_TEXTURES,
+    CFG_KEY_DUMP_TEXTURES,
+    CFG_KEY_TEXTURES_DIR,
     CFG_KEY_UNLOCK_DRAW_DISTANCE,
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
@@ -129,6 +134,10 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->pgxp = 1;
     c->pgxp_tex = 1;
     c->pgxp_zbuf = 1;
+    c->mipmaps = 0;
+    c->anisotropy = 1;
+    c->hd_textures = 0;
+    c->dump_textures = 0;
     c->unlock_draw_distance = 0;
     c->sharpen = 0;
     c->scanlines = 0;
@@ -198,6 +207,8 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp = 1;
         c->pgxp_tex = 1;
         c->pgxp_zbuf = 1;
+        c->mipmaps = 1;
+        c->anisotropy = 16;
         c->unlock_draw_distance = 1;
         c->framerate = AC_FPS_60;
         c->ps1_slowdown = 0;
@@ -217,6 +228,8 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp = 0;
         c->pgxp_tex = 0;
         c->pgxp_zbuf = 0;
+        c->mipmaps = 0;
+        c->anisotropy = 1;
         c->unlock_draw_distance = 0;
         c->framerate = AC_FPS_ORIGINAL;
         c->ps1_slowdown = 1;
@@ -352,6 +365,26 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "pgxp_zbuf") == 0) {
             c->pgxp_zbuf = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_PGXP_ZBUF] = 1;
+        } else if (strcmp(key, "mipmaps") == 0) {
+            c->mipmaps = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MIPMAPS] = 1;
+        } else if (strcmp(key, "anisotropy") == 0) {
+            int av = atoi(val);
+            if (av >= 16) c->anisotropy = 16;
+            else if (av >= 8) c->anisotropy = 8;
+            else if (av >= 4) c->anisotropy = 4;
+            else if (av >= 2) c->anisotropy = 2;
+            else c->anisotropy = 1;
+            seen[CFG_KEY_ANISOTROPY] = 1;
+        } else if (strcmp(key, "hd_textures") == 0) {
+            c->hd_textures = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_HD_TEXTURES] = 1;
+        } else if (strcmp(key, "dump_textures") == 0) {
+            c->dump_textures = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_DUMP_TEXTURES] = 1;
+        } else if (strcmp(key, "textures_dir") == 0) {
+            snprintf(c->textures_dir, sizeof(c->textures_dir), "%s", val);
+            seen[CFG_KEY_TEXTURES_DIR] = 1;
         } else if (strcmp(key, "unlock_draw_distance") == 0) {
             c->unlock_draw_distance = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_UNLOCK_DRAW_DISTANCE] = 1;
@@ -600,6 +633,16 @@ int Host_ConfigSave(void) {
     fprintf(fp, "pgxp_tex=%d\n", c->pgxp_tex ? 1 : 0);
     fprintf(fp, "# Reversed-Z depth buffer for opaque 3D polygons to fix overlap flicker (0/1)\n");
     fprintf(fp, "pgxp_zbuf=%d\n", c->pgxp_zbuf ? 1 : 0);
+    fprintf(fp, "# Generate Vulkan mipmaps for decoded 3D textures (0/1)\n");
+    fprintf(fp, "mipmaps=%d\n", c->mipmaps ? 1 : 0);
+    fprintf(fp, "# Hardware anisotropic filtering level: 1 (Off), 2, 4, 8, or 16\n");
+    fprintf(fp, "anisotropy=%d\n", c->anisotropy >= 16 ? 16 : (c->anisotropy >= 8 ? 8 : (c->anisotropy >= 4 ? 4 : (c->anisotropy >= 2 ? 2 : 1))));
+    fprintf(fp, "# Load hash-based HD replacement PNG packs from textures_dir or textures/ (0/1)\n");
+    fprintf(fp, "hd_textures=%d\n", c->hd_textures ? 1 : 0);
+    fprintf(fp, "# Dump seen VRAM textures as PNGs into <textures_dir>/dumps/ (0/1)\n");
+    fprintf(fp, "dump_textures=%d\n", c->dump_textures ? 1 : 0);
+    fprintf(fp, "# Optional override folder for HD texture packs (empty = companion textures/ or data dir)\n");
+    fprintf(fp, "textures_dir=%s\n", c->textures_dir);
     fprintf(fp, "# Unlock draw distance to remove terrain, enemy, and object pop-in (0/1)\n");
     fprintf(fp, "unlock_draw_distance=%d\n", c->unlock_draw_distance ? 1 : 0);
     fprintf(fp, "# Sharpening (0..100)\n");
@@ -732,6 +775,26 @@ void Host_ConfigApply(void) {
     PsxHd_SetPgxp(c->pgxp);
     PsxHd_SetPgxpTex(c->pgxp_tex);
     PsxHd_SetPgxpZbuf(c->pgxp_zbuf);
+    PsxHd_SetMipmaps(c->mipmaps);
+    PsxHd_SetAnisotropy(c->anisotropy);
+    PsxHd_SetHdTextures(c->hd_textures);
+    PsxHd_SetDumpTextures(c->dump_textures);
+    if (c->textures_dir[0]) {
+        PsxHd_SetTexturesDir(c->textures_dir);
+    } else {
+        char exe_tex[1024];
+        SDL_PathInfo pi;
+        const char *exe_dir = Host_ExeDir();
+        const char *data_dir = Host_DataDir();
+        snprintf(exe_tex, sizeof(exe_tex), "%stextures", exe_dir ? exe_dir : "");
+        if (Host_IsPortable() || (SDL_GetPathInfo(exe_tex, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY)) {
+            PsxHd_SetTexturesDir(exe_tex);
+        } else {
+            char data_tex[1024];
+            snprintf(data_tex, sizeof(data_tex), "%stextures", data_dir ? data_dir : "");
+            PsxHd_SetTexturesDir(data_tex);
+        }
+    }
     Gte_PreciseHook = ((c->pgxp || c->pgxp_tex || c->pgxp_zbuf) && PsxHd_On()) ? Pgxp_Record : NULL;
     PsxHd_SetSharpen(c->sharpen);
     PsxSpu_SetHqAudio(c->hq_spu_audio);

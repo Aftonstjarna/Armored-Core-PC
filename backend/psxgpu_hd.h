@@ -74,6 +74,17 @@ int PsxHd_PgxpTex(void);
 void PsxHd_SetPgxpZbuf(int on);
 int PsxHd_PgxpZbuf(void);
 
+/* Mipmap emulation, anisotropic filtering (1..16x), and hash-based HD texture packs. */
+void PsxHd_SetMipmaps(int on);
+int PsxHd_Mipmaps(void);
+void PsxHd_SetAnisotropy(int level);
+int PsxHd_Anisotropy(void);
+void PsxHd_SetHdTextures(int on);
+int PsxHd_HdTextures(void);
+void PsxHd_SetDumpTextures(int on);
+int PsxHd_DumpTextures(void);
+void PsxHd_SetTexturesDir(const char *dir);
+
 /* PR.2b sharpening of the HD picture (contrast adaptive, strength 0..100, 0 = off): applied by
  * PsxHd_ReadDisplay and by the host's GPU publish (PsxHw_Sharpen), only with a scale above 1
  * (PsxHd_SharpenActive is 0 at scale 1: the 1x picture is never sharpened). A change bumps

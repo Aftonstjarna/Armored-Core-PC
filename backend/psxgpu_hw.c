@@ -8,6 +8,7 @@
 #include "backend/psxgpu_hd.h"
 #include "backend/psxgpu_hd_int.h"
 #include "backend/psxgpu_hw_spv.h"
+#include "backend/psxgpu_tex.h"
 
 /* GPU renderer for the HD surfaces (PG.10b), the DuckStation GPU_HW model on SDL_GPU (Vulkan,
  * SPIR-V from backend/shaders/). The queue of backend/psxgpu_hd.c is turned into triangles: each
@@ -37,6 +38,9 @@ typedef struct {
     PsxHdSurf *s;
     int pipe; /* 0 opaque, 1 + abr blended */
     int ztest;
+    SDL_GPUTexture *tex; /* NULL = dummy_tex (SSBO path) */
+    int tex_slot;        /* >= 0 if texture was pending UploadPending */
+    SDL_GPUSampler *smp; /* NULL = dummy_smp */
     SDL_Rect scissor;
     Uint32 first, count;
 } Draw;
@@ -45,7 +49,15 @@ typedef struct {
 #define FENCES 8 /* PR.36: submissions in flight per thread before a submit waits */
 #define ROW_BYTES (PSXGPU_VRAM_W * 2)
 
-enum { F_DITHER = 1, F_BLOCK = 2, F_CLAMP = 0x200, F_SETMASK = 0x100 };
+enum {
+    F_DITHER     = 1,
+    F_BLOCK      = 2,
+    F_SETMASK    = 0x100,
+    F_CLAMP      = 0x200,
+    F_HWTEX      = 0x400,
+    F_HWTEX_SEMI = 0x800,
+    F_HWTEX_HD   = 0x1000
+};
 #define F_PASS(p) ((uint32_t)(p) << 2)
 #define F_ABR(a) ((uint32_t)(a) << 4)
 #define F_KIND(k) ((uint32_t)(k) << 6)
@@ -76,12 +88,61 @@ static SDL_GPUTexture *win_ztex;
 static int win_zw, win_zh;
 static SDL_GPUGraphicsPipeline *sharpen_pipe; /* PR.2b */
 static SDL_GPUSampler *sharpen_sampler;
+static SDL_GPUTexture *dummy_tex;
+static SDL_GPUSampler *dummy_smp;
+static SDL_GPUSampler *smp_ps1_clamp;
+static SDL_GPUSampler *smp_ps1_repeat;
+static SDL_GPUSampler *smp_hd_clamp;
+static SDL_GPUSampler *smp_hd_repeat;
+static int smp_mipmaps = -1;
+static int smp_aniso = -1;
 static int dirty_y0, dirty_y1 = PSXGPU_VRAM_H; /* VRAM rows to upload before the next batch */
 static Ctx game_ctx = { .alpha = 1.0f }, win_ctx = { .alpha = 1.0f };
 
 static void drain_ctx(Ctx *x);
 
-static SDL_GPUShader *make_shader(const uint32_t *code, size_t size, SDL_GPUShaderStage stage, int storage) {
+static SDL_GPUSampler *make_tex_sampler(int linear_mag, int repeat, int mipmaps, int aniso) {
+    SDL_GPUSamplerCreateInfo smp;
+    SDL_zero(smp);
+    smp.min_filter = SDL_GPU_FILTER_LINEAR;
+    smp.mag_filter = linear_mag ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+    smp.mipmap_mode = mipmaps ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    smp.address_mode_u = repeat ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    smp.address_mode_v = repeat ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    smp.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    smp.min_lod = 0.0f;
+    smp.max_lod = mipmaps ? 16.0f : 0.0f;
+    smp.enable_anisotropy = (aniso > 1);
+    smp.max_anisotropy = (float)(aniso > 1 ? aniso : 1);
+    return SDL_CreateGPUSampler(dev, &smp);
+}
+
+static void release_tex_samplers(void) {
+    if (smp_ps1_clamp)  { SDL_ReleaseGPUSampler(dev, smp_ps1_clamp);  smp_ps1_clamp = NULL; }
+    if (smp_ps1_repeat) { SDL_ReleaseGPUSampler(dev, smp_ps1_repeat); smp_ps1_repeat = NULL; }
+    if (smp_hd_clamp)   { SDL_ReleaseGPUSampler(dev, smp_hd_clamp);   smp_hd_clamp = NULL; }
+    if (smp_hd_repeat)  { SDL_ReleaseGPUSampler(dev, smp_hd_repeat);  smp_hd_repeat = NULL; }
+    smp_mipmaps = -1;
+    smp_aniso = -1;
+}
+
+static void ensure_tex_samplers(void) {
+    int m = PsxTex_Mipmaps();
+    int a = PsxTex_Anisotropy();
+    if (smp_ps1_clamp && smp_mipmaps == m && smp_aniso == a) {
+        return;
+    }
+    release_tex_samplers();
+    smp_ps1_clamp  = make_tex_sampler(0, 0, m, a);
+    smp_ps1_repeat = make_tex_sampler(0, 1, m, a);
+    smp_hd_clamp   = make_tex_sampler(1, 0, m, a);
+    smp_hd_repeat  = make_tex_sampler(1, 1, m, a);
+    smp_mipmaps = m;
+    smp_aniso = a;
+}
+
+static SDL_GPUShader *make_shader(const uint32_t *code, size_t size, SDL_GPUShaderStage stage,
+                                  int samplers, int storage) {
     SDL_GPUShaderCreateInfo si;
 
     SDL_zero(si);
@@ -90,6 +151,7 @@ static SDL_GPUShader *make_shader(const uint32_t *code, size_t size, SDL_GPUShad
     si.entrypoint = "main";
     si.format = SDL_GPU_SHADERFORMAT_SPIRV;
     si.stage = stage;
+    si.num_samplers = (Uint32)samplers;
     si.num_storage_buffers = (Uint32)storage;
     si.num_uniform_buffers = 1;
     return SDL_CreateGPUShader(dev, &si);
@@ -159,8 +221,8 @@ int PsxHw_Init(void *device) {
     int i;
 
     dev = device;
-    vs = make_shader(spv_hd_vert, sizeof(spv_hd_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    fs = make_shader(spv_hd_frag, sizeof(spv_hd_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    vs = make_shader(spv_hd_vert, sizeof(spv_hd_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    fs = make_shader(spv_hd_frag, sizeof(spv_hd_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     if (vs == NULL || fs == NULL) {
         printf("[gpu] GPU renderer: shaders failed: %s\n", SDL_GetError());
         dev = NULL;
@@ -257,6 +319,33 @@ int PsxHw_Init(void *device) {
         dev = NULL;
         return 0;
     }
+    {
+        SDL_GPUTextureCreateInfo tci;
+        SDL_GPUSamplerCreateInfo sci;
+        SDL_zero(tci);
+        tci.type = SDL_GPU_TEXTURETYPE_2D;
+        tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        tci.width = 1;
+        tci.height = 1;
+        tci.layer_count_or_depth = 1;
+        tci.num_levels = 1;
+        dummy_tex = SDL_CreateGPUTexture(dev, &tci);
+        SDL_zero(sci);
+        sci.min_filter = SDL_GPU_FILTER_NEAREST;
+        sci.mag_filter = SDL_GPU_FILTER_NEAREST;
+        sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        sci.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sci.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        dummy_smp = SDL_CreateGPUSampler(dev, &sci);
+        if (!dummy_tex || !dummy_smp) {
+            printf("[gpu] GPU renderer: dummy texture/sampler failed: %s\n", SDL_GetError());
+            dev = NULL;
+            return 0;
+        }
+    }
+    ensure_tex_samplers();
     dirty_y0 = 0;
     dirty_y1 = PSXGPU_VRAM_H;
     printf("[gpu] GPU renderer: SDL_GPU %s\n", SDL_GetGPUDeviceDriver(dev));
@@ -293,6 +382,16 @@ void PsxHw_Shutdown(void) {
     SDL_ReleaseGPUSampler(dev, sharpen_sampler);
     sharpen_pipe = NULL;
     sharpen_sampler = NULL;
+    PsxTex_ShutdownGpu(dev);
+    release_tex_samplers();
+    if (dummy_tex != NULL) {
+        SDL_ReleaseGPUTexture(dev, dummy_tex);
+        dummy_tex = NULL;
+    }
+    if (dummy_smp != NULL) {
+        SDL_ReleaseGPUSampler(dev, dummy_smp);
+        dummy_smp = NULL;
+    }
     SDL_ReleaseGPUBuffer(dev, vram_buf);
     SDL_ReleaseGPUTransferBuffer(dev, vram_tb);
     if (read_tb != NULL) {
@@ -374,7 +473,9 @@ void PsxHw_MarkDirty(int y, int h) {
 
 /* ---- queue to triangles ---- */
 
-static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest, const SDL_Rect *scin, const Vert *v, int n) {
+static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest,
+                 SDL_GPUTexture *tex, int tex_slot, SDL_GPUSampler *smp,
+                 const SDL_Rect *scin, const Vert *v, int n) {
     Draw *d = x->ndraws > 0 ? &x->draws[x->ndraws - 1] : NULL;
     SDL_Rect scr = *scin, *sc = &scr;
     int i;
@@ -408,7 +509,9 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest, const SDL_Rect *scin
         x->verts = nv;
         x->verts_cap = cap;
     }
-    if (d == NULL || d->s != s || d->pipe != pipe || d->ztest != ztest || d->scissor.x != sc->x || d->scissor.y != sc->y ||
+    if (d == NULL || d->s != s || d->pipe != pipe || d->ztest != ztest ||
+        d->tex != tex || d->tex_slot != tex_slot || d->smp != smp ||
+        d->scissor.x != sc->x || d->scissor.y != sc->y ||
         d->scissor.w != sc->w || d->scissor.h != sc->h) {
         if (x->ndraws == x->draws_cap) {
             int cap = x->draws_cap ? x->draws_cap * 2 : 1024;
@@ -423,6 +526,9 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest, const SDL_Rect *scin
         d->s = s;
         d->pipe = pipe;
         d->ztest = ztest;
+        d->tex = tex;
+        d->tex_slot = tex_slot;
+        d->smp = smp;
         d->scissor = *sc;
         d->first = (Uint32)x->nverts;
         d->count = 0;
@@ -438,7 +544,8 @@ static void emit(Ctx *x, PsxHdSurf *s, int pipe, int ztest, const SDL_Rect *scin
 
 /* Emits n vertices once, or twice for a textured semi-transparent primitive (opaque texels, then
  * semi-transparent texels blended). */
-static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int textured, int ztest) {
+static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int textured, int ztest,
+                      SDL_GPUTexture *tex, int tex_slot, SDL_GPUSampler *smp) {
     SDL_Rect sc;
     int x0, y0, x1, y1, i;
 
@@ -451,14 +558,14 @@ static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int 
     sc.w = x1 - x0 + 1;
     sc.h = y1 - y0 + 1;
     if (!c->semi) {
-        emit(x, c->s, 0, ztest, &sc, v, n);
+        emit(x, c->s, 0, ztest, tex, tex_slot, smp, &sc, v, n);
         return;
     }
     if (textured) {
         for (i = 0; i < n; i++) {
             v[i].par[2] |= F_PASS(1);
         }
-        emit(x, c->s, 0, ztest, &sc, v, n);
+        emit(x, c->s, 0, ztest, tex, tex_slot, smp, &sc, v, n);
         for (i = 0; i < n; i++) {
             v[i].par[2] = (v[i].par[2] ^ (F_PASS(1) ^ F_PASS(2))) | F_ABR(c->abr & 3);
         }
@@ -467,7 +574,7 @@ static void emit_prim(Ctx *x, const PsxHdCmd *c, int scale, Vert *v, int n, int 
             v[i].par[2] |= F_PASS(2) | F_ABR(c->abr & 3);
         }
     }
-    emit(x, c->s, 1 + c->abr, 0, &sc, v, n);
+    emit(x, c->s, 1 + c->abr, 0, tex, tex_slot, smp, &sc, v, n);
 }
 
 static uint32_t tex_bits(const PsxTex *t) {
@@ -562,8 +669,44 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
         v[i].b = (uint8_t)q->b;
         v[i].a = 0;
     }
+    SDL_GPUTexture *hw_tex = NULL;
+    SDL_GPUSampler *hw_smp = NULL;
+    int hw_slot = -1;
+    if (t != NULL && x == &game_ctx) {
+        int want_filter = (!block) && (PsxTex_Mipmaps() || PsxTex_Anisotropy() > 1);
+        int want_hd = PsxTex_HdEnabled();
+        int want_dump = PsxTex_DumpEnabled();
+        if (want_filter || want_hd || want_dump) {
+            int umin = p[0].u, umax = p[0].u, vmin = p[0].v, vmax = p[0].v;
+            PsxTexResolved res;
+            int rc;
+            for (i = 1; i < 3; i++) {
+                if (p[i].u < umin) umin = p[i].u;
+                if (p[i].u > umax) umax = p[i].u;
+                if (p[i].v < vmin) vmin = p[i].v;
+                if (p[i].v > vmax) vmax = p[i].v;
+            }
+            rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                       st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                       umin, vmin, umax, vmax,
+                                       !want_filter, want_dump, &res);
+            if (rc > 0 && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
+                fl |= F_HWTEX;
+                if (res.semi_class == PSXTEX_SEMI_ALL) fl |= F_HWTEX_SEMI;
+                if (res.is_hd || want_filter) fl |= F_HWTEX_HD;
+                for (i = 0; i < 3; i++) {
+                    v[i].u = (v[i].u - (float)res.rx) / (float)res.rw;
+                    v[i].v = (v[i].v - (float)res.ry) / (float)res.rh;
+                }
+                hw_tex = (SDL_GPUTexture *)res.gpu_tex;
+                hw_slot = (rc >= 2) ? (rc - 2) : -1;
+                hw_smp = res.is_hd ? (res.wrap ? smp_hd_repeat : smp_hd_clamp)
+                                   : (res.wrap ? smp_ps1_repeat : smp_ps1_clamp);
+            }
+        }
+    }
     set_par(v, 3, t != NULL ? tex_bits(t) : 0, win_bits(st), fl, lim);
-    emit_prim(x, c, scale, v, 3, t != NULL, ztest);
+    emit_prim(x, c, scale, v, 3, t != NULL, ztest, hw_tex, hw_slot, hw_smp);
 }
 
 /* Two triangles of the quad a b c d (a b on one side, c d on the other). */
@@ -622,8 +765,33 @@ static void rect(Ctx *x, const PsxHdCmd *c, int scale) {
             lim = (uint32_t)(c->u0 & 255) | (uint32_t)((c->u0 + c->w - 1) & 255) << 8;
         }
     }
-    set_par(v, 6, t != NULL ? tex_bits(t) : 0, win_bits(st), fl | (st->set_mask ? F_SETMASK : 0), lim);
-    emit_prim(x, c, scale, v, 6, t != NULL, 0);
+    {
+        SDL_GPUTexture *hw_tex = NULL;
+        SDL_GPUSampler *hw_smp = NULL;
+        int hw_slot = -1;
+        uint32_t rfl = fl | (st->set_mask ? F_SETMASK : 0);
+        if (t != NULL && x == &game_ctx && (PsxTex_HdEnabled() || PsxTex_DumpEnabled())) {
+            int u0 = (int)(ul < ur ? ul : ur), u1 = (int)(ul > ur ? ul : ur);
+            int v0 = (int)(vt < vb ? vt : vb), v1 = (int)(vt > vb ? vt : vb);
+            PsxTexResolved res;
+            int rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                           st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                           u0, v0, u1, v1, 1, 1, &res);
+            if (rc > 0 && res.is_hd && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
+                rfl = (rfl & ~F_BLOCK) | F_HWTEX | F_HWTEX_HD;
+                if (res.semi_class == PSXTEX_SEMI_ALL) rfl |= F_HWTEX_SEMI;
+                for (int j = 0; j < 6; j++) {
+                    v[j].u = (v[j].u - (float)res.rx) / (float)res.rw;
+                    v[j].v = (v[j].v - (float)res.ry) / (float)res.rh;
+                }
+                hw_tex = (SDL_GPUTexture *)res.gpu_tex;
+                hw_slot = (rc >= 2) ? (rc - 2) : -1;
+                hw_smp = res.wrap ? smp_hd_repeat : smp_hd_clamp;
+            }
+        }
+        set_par(v, 6, t != NULL ? tex_bits(t) : 0, win_bits(st), rfl, lim);
+        emit_prim(x, c, scale, v, 6, t != NULL, 0, hw_tex, hw_slot, hw_smp);
+    }
 }
 
 /* A line S pixels thick: a parallelogram from the first end pixel's block to the last one's
@@ -675,7 +843,7 @@ static void line(Ctx *x, const PsxHdCmd *c, int scale) {
     }
     quad(v, &k[0], &k[1], &k[2], &k[3]);
     set_par(v, 6, 0, 0, (st->dither && c->gouraud ? F_DITHER : 0) | (st->set_mask ? F_SETMASK : 0), 0);
-    emit_prim(x, c, scale, v, 6, 0, 0);
+    emit_prim(x, c, scale, v, 6, 0, 0, NULL, -1, NULL);
 }
 
 /* Fill (kind 1, colour in VRAM format) or VRAM copy (kind 2) of the surface pixel rect x0, y0,
@@ -699,7 +867,7 @@ static void transfer(Ctx *x, const PsxHdCmd *c, int scale) {
     corner(&k[3], x1, y1, u1, v1, r, g, b);
     quad(v, &k[0], &k[1], &k[2], &k[3]);
     set_par(v, 6, 0, 0, F_KIND(c->type == PSXHD_FILL ? 1 : 2) | F_BLOCK, 0);
-    emit(x, s, 0, 0, &sc, v, 6);
+    emit(x, s, 0, 0, NULL, -1, NULL, &sc, v, 6);
 }
 
 /* ---- batch ---- */
@@ -847,11 +1015,15 @@ static void build(Ctx *x, const PsxHdCmd *q, int n, int scale) {
 static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuffer *vram, void *target, int tw, int th) {
     SDL_GPURenderPass *pass = NULL;
     PsxHdSurf *cur = NULL;
+    SDL_GPUTexture *cur_tex = NULL;
+    SDL_GPUSampler *cur_smp = NULL;
     int curpipe = -1, cur_depth = 0, i;
     int want_depth = PsxHd_PgxpZbuf();
 
     for (i = 0; i < x->ndraws; i++) {
         const Draw *d = &x->draws[i];
+        SDL_GPUTexture *btex;
+        SDL_GPUSampler *bsmp;
         int pkey;
 
         if (pass == NULL || (target == NULL && d->s != cur)) {
@@ -919,6 +1091,19 @@ static void draw_built(Ctx *x, SDL_GPUCommandBuffer *cmd, int scale, SDL_GPUBuff
             SDL_PushGPUVertexUniformData(cmd, 0, size, sizeof(size));
             SDL_PushGPUFragmentUniformData(cmd, 0, par, sizeof(par));
             curpipe = -1;
+            cur_tex = NULL;
+            cur_smp = NULL;
+        }
+        btex = d->tex ? d->tex : (d->tex_slot >= 0 ? (SDL_GPUTexture *)PsxTex_GetGpuTex(d->tex_slot) : NULL);
+        if (!btex) btex = dummy_tex;
+        bsmp = d->smp ? d->smp : dummy_smp;
+        if (btex != cur_tex || bsmp != cur_smp) {
+            SDL_GPUTextureSamplerBinding tsb;
+            tsb.texture = btex;
+            tsb.sampler = bsmp;
+            SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+            cur_tex = btex;
+            cur_smp = bsmp;
         }
         pkey = cur_depth ? (d->pipe | (d->ztest ? 16 : 0)) : d->pipe;
         if (pkey != curpipe) {
@@ -947,6 +1132,8 @@ void PsxHw_Flush(const PsxHdCmd *q, int n, int scale) {
     if (dev == NULL) {
         return;
     }
+    ensure_tex_samplers();
+    PsxTex_BeginFrame();
     build(x, q, n, scale);
     cmd = SDL_AcquireGPUCommandBuffer(dev);
     if (cmd == NULL) {
@@ -957,7 +1144,9 @@ void PsxHw_Flush(const PsxHdCmd *q, int n, int scale) {
     if (!upload(x, copy, 1)) {
         x->ndraws = 0;
     }
+    PsxTex_UploadPending(dev, copy);
     SDL_EndGPUCopyPass(copy);
+    PsxTex_GenerateMipmaps(cmd);
     draw_built(x, cmd, scale, vram_buf, NULL, 0, 0);
     submit(cmd);
 }

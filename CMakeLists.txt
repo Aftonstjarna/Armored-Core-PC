@@ -93,6 +93,7 @@ add_library(ac_backend STATIC
     backend/psxgpu.c
     backend/psxgpu_hd.c
     backend/psxgpu_hw.c
+    backend/psxgpu_tex.c
     backend/psxspu.c
     backend/sharpen.c
     backend/xadec.c
@@ -507,3 +508,10 @@ target_compile_options(config_preset_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(config_preset_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(config_preset_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(config_preset_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless VRAM texture cache, hashing, and HD pack test suite.
+add_executable(tex_cache_test tests/tex_cache_test.c backend/psxgpu_tex.c)
+target_compile_options(tex_cache_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(tex_cache_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(tex_cache_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(tex_cache_test PRIVATE ${AC_LOW_LINK_FLAGS})

@@ -597,9 +597,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
-             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->unlock_draw_distance, c->deadzone_pct, c->analog_curve,
+             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->mipmaps, c->anisotropy, c->hd_textures, c->dump_textures,
+             c->unlock_draw_distance, c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
@@ -1713,6 +1714,27 @@ int main(int argc, char **argv) {
             cfg->pgxp_zbuf = 1;
         } else if (strcmp(argv[i], "--no-pgxp-zbuf") == 0) {
             cfg->pgxp_zbuf = 0;
+        } else if (strcmp(argv[i], "--mipmaps") == 0) {
+            cfg->mipmaps = 1;
+        } else if (strcmp(argv[i], "--no-mipmaps") == 0) {
+            cfg->mipmaps = 0;
+        } else if (strcmp(argv[i], "--anisotropy") == 0 && i + 1 < argc) {
+            int av = atoi(argv[++i]);
+            if (av >= 16) cfg->anisotropy = 16;
+            else if (av >= 8) cfg->anisotropy = 8;
+            else if (av >= 4) cfg->anisotropy = 4;
+            else if (av >= 2) cfg->anisotropy = 2;
+            else cfg->anisotropy = 1;
+        } else if (strcmp(argv[i], "--hd-textures") == 0) {
+            cfg->hd_textures = 1;
+        } else if (strcmp(argv[i], "--no-hd-textures") == 0) {
+            cfg->hd_textures = 0;
+        } else if (strcmp(argv[i], "--textures-dir") == 0 && i + 1 < argc) {
+            snprintf(cfg->textures_dir, sizeof(cfg->textures_dir), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--dump-textures") == 0) {
+            cfg->dump_textures = 1;
+        } else if (strcmp(argv[i], "--no-dump-textures") == 0) {
+            cfg->dump_textures = 0;
         } else if (strcmp(argv[i], "--unlock-draw-distance") == 0) {
             cfg->unlock_draw_distance = 1;
         } else if (strcmp(argv[i], "--no-unlock-draw-distance") == 0) {

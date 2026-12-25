@@ -10,7 +10,8 @@
  * v_par.z flags: 0 dither, 1 sprite-like (sample at the 1x pixel), 2-3 pass (0 all, 1 opaque
  *         texels only, 2 semi-transparent texels / pixels only), 4-5 abr, 6-7 kind (0 primitive,
  *         1 fill: colour = 5-bit value << 3, 2 VRAM copy: uv = VRAM position), 8 set mask,
- *         9 clamp u to the limits
+ *         9 clamp u to the limits, 10 sample u_tex (F_HWTEX), 11 u_tex is all semi-transparent
+ *         (F_HWTEX_SEMI), 12 smooth 8-bit modulation without 5-bit quantization/dither (F_HWTEX_HD)
  * v_par.w u limits: min | max << 8 */
 
 layout(location = 0) in vec2 v_uv;
@@ -19,7 +20,9 @@ layout(location = 2) flat in uvec4 v_par;
 
 layout(location = 0) out vec4 o_col;
 
-layout(std430, set = 2, binding = 0) readonly buffer Vram {
+/* SDL3 SPIR-V Set 2 layout: sampled textures first (binding 0), read-only storage buffers next (binding 1). */
+layout(set = 2, binding = 0) uniform sampler2D u_tex;
+layout(std430, set = 2, binding = 1) readonly buffer Vram {
     uint px[];
 } vram;
 
@@ -74,43 +77,70 @@ void main() {
     }
     int d = (fl & 1u) != 0u ? dither_tbl[((P.y / S) & 3) * 4 + ((P.x / S) & 3)] : 0;
     if ((tex & 8u) != 0u) {
-        int u, v, tx, ty, cx, cy;
-        uint t;
-        int mx = int(win & 31u) * 8, my = int((win >> 5) & 31u) * 8;
-        int ox = int((win >> 10) & 31u) * 8, oy = int((win >> 15) & 31u) * 8;
+        if ((fl & 0x400u) != 0u) {
+            vec4 ts = texture(u_tex, uv);
+            if (ts.a < 0.5) {
+                discard;
+            }
+            bool tsemi = (fl & 0x800u) != 0u;
+            if ((pass == 1 && tsemi) || (pass == 2 && !tsemi)) {
+                discard;
+            }
+            mask = mask || tsemi;
+            if ((fl & 0x1000u) != 0u) {
+                vec3 rgb = ts.rgb;
+                if ((tex & 4u) == 0u) {
+                    rgb = clamp(rgb * (v_col / 128.0), 0.0, 1.0);
+                }
+                if (pass == 2 && abr == 3) {
+                    rgb *= 0.25;
+                }
+                o_col = vec4(rgb, mask ? 1.0 : 0.0);
+                return;
+            }
+            c5 = clamp(ivec3(round(ts.rgb * 31.0)), 0, 31);
+            if ((tex & 4u) == 0u) {
+                c5 = to5((c5 * col) >> 4, d);
+            }
+        } else {
+            int u, v, tx, ty, cx, cy;
+            uint t;
+            int mx = int(win & 31u) * 8, my = int((win >> 5) & 31u) * 8;
+            int ox = int((win >> 10) & 31u) * 8, oy = int((win >> 15) & 31u) * 8;
 
-        if ((fl & 0x200u) != 0u) {
-            iuv.x = clamp(iuv.x, int(v_par.w & 255u), int((v_par.w >> 8) & 255u));
+            if ((fl & 0x200u) != 0u) {
+                iuv.x = clamp(iuv.x, int(v_par.w & 255u), int((v_par.w >> 8) & 255u));
+            }
+            u = ((iuv.x & ~mx) | (ox & mx)) & 255;
+            v = ((iuv.y & ~my) | (oy & my)) & 255;
+            tx = int((tex >> 4) & 15u) * 64;
+            ty = int((tex >> 8) & 1u) * 256;
+            cx = int((tex >> 9) & 63u) * 16;
+            cy = int((tex >> 15) & 511u);
+            switch (tex & 3u) {
+            case 0u:
+                t = vram16(cx + int((vram16(tx + (u >> 2), ty + v) >> ((u & 3) * 4)) & 15u), cy);
+                break;
+            case 1u:
+                t = vram16(cx + int((vram16(tx + (u >> 1), ty + v) >> ((u & 1) * 8)) & 255u), cy);
+                break;
+            default:
+                t = vram16(tx + u, ty + v);
+                break;
+            }
+            if (t == 0u) {
+                discard;
+            }
+            bool tsemi = (t & 0x8000u) != 0u;
+            if ((pass == 1 && tsemi) || (pass == 2 && !tsemi)) {
+                discard;
+            }
+            c5 = ivec3(t & 31u, (t >> 5) & 31u, (t >> 10) & 31u);
+            if ((tex & 4u) == 0u) {
+                c5 = to5((c5 * col) >> 4, d);
+            }
+            mask = mask || tsemi;
         }
-        u = ((iuv.x & ~mx) | (ox & mx)) & 255;
-        v = ((iuv.y & ~my) | (oy & my)) & 255;
-        tx = int((tex >> 4) & 15u) * 64;
-        ty = int((tex >> 8) & 1u) * 256;
-        cx = int((tex >> 9) & 63u) * 16;
-        cy = int((tex >> 15) & 511u);
-        switch (tex & 3u) {
-        case 0u:
-            t = vram16(cx + int((vram16(tx + (u >> 2), ty + v) >> ((u & 3) * 4)) & 15u), cy);
-            break;
-        case 1u:
-            t = vram16(cx + int((vram16(tx + (u >> 1), ty + v) >> ((u & 1) * 8)) & 255u), cy);
-            break;
-        default:
-            t = vram16(tx + u, ty + v);
-            break;
-        }
-        if (t == 0u) {
-            discard;
-        }
-        bool tsemi = (t & 0x8000u) != 0u;
-        if ((pass == 1 && tsemi) || (pass == 2 && !tsemi)) {
-            discard;
-        }
-        c5 = ivec3(t & 31u, (t >> 5) & 31u, (t >> 10) & 31u);
-        if ((tex & 4u) == 0u) {
-            c5 = to5((c5 * col) >> 4, d);
-        }
-        mask = mask || tsemi;
     } else {
         c5 = to5(col, d);
     }

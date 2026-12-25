@@ -4,6 +4,7 @@
 #include "backend/psxgpu.h"
 #include "backend/pgxp.h"
 #include "backend/psxgpu_hd.h"
+#include "backend/psxgpu_tex.h"
 
 /* Emulated PS1 GPU (P1.4, title subset). Implemented: VRAM fill (GP0 02), polygons (GP0 20-3F:
  * flat / Gouraud, textured 4 / 8 / 15 bit with CLUT, modulated or raw, semi-transparent),
@@ -55,6 +56,7 @@ void PsxGpu_Reset(int display) {
     if (display) {
         disp.on = 0;
     }
+    PsxTex_ResetVram();
 }
 
 uint64_t PsxGpu_TakeCycles(void) {
@@ -449,6 +451,7 @@ void PsxGpu_Fill(int x, int y, int w, int h, uint32_t rgb24) {
     if (PsxHd_On()) {
         PsxHd_Fill(x, y, w, h, c);
     }
+    PsxTex_Invalidate(x, y, w, h);
 }
 
 void PsxGpu_LoadImage(int x, int y, int w, int h, const uint16_t *src) {
@@ -467,6 +470,7 @@ void PsxGpu_LoadImage(int x, int y, int w, int h, const uint16_t *src) {
     if (PsxHd_On()) {
         PsxHd_Refresh(x, y, w, h);
     }
+    PsxTex_TrackUpload(x, y, w, h);
 }
 
 void PsxGpu_StoreImage(int x, int y, int w, int h, uint16_t *dst) {
@@ -506,6 +510,7 @@ void PsxGpu_MoveImage(int sx, int sy, int dx, int dy, int w, int h) {
     if (PsxHd_On()) {
         PsxHd_Refresh(dx, dy, w, h);
     }
+    PsxTex_TrackMove(sx, sy, dx, dy, w, h);
 }
 
 /* Line from a to b (psx-spx "Line Drawing"): both end points drawn, colour interpolated along the

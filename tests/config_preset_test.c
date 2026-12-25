@@ -12,6 +12,11 @@ void PsxHd_SetWide(int wide) { (void)wide; }
 void PsxHd_SetPgxp(int on) { (void)on; }
 void PsxHd_SetPgxpTex(int on) { (void)on; }
 void PsxHd_SetPgxpZbuf(int on) { (void)on; }
+void PsxHd_SetMipmaps(int on) { (void)on; }
+void PsxHd_SetAnisotropy(int level) { (void)level; }
+void PsxHd_SetHdTextures(int on) { (void)on; }
+void PsxHd_SetDumpTextures(int on) { (void)on; }
+void PsxHd_SetTexturesDir(const char *dir) { (void)dir; }
 void PsxHd_SetSharpen(int pct) { (void)pct; }
 int PsxHd_On(void) { return 0; }
 void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
@@ -27,6 +32,7 @@ void Psyq_CdSetLoadSpeed(int speed) { (void)speed; }
 void Host_ApplyWindowConfig(void) {}
 void Host_LogSyncConfig(void) {}
 const char *Host_DataDir(void) { return ""; }
+const char *Host_ExeDir(void) { return ""; }
 int Host_IsPortable(void) { return 0; }
 int Host_ResolveAutoScale(void) { return 2; }
 
@@ -81,6 +87,7 @@ int main(void) {
     check(c.wide == 1, "modern: wide == 1 (16:9)");
     check(c.ui_aspect == AC_UI_ASPECT_AUTO, "modern: ui_aspect == AUTO");
     check(c.pgxp == 1 && c.pgxp_tex == 1 && c.pgxp_zbuf == 1, "modern: pgxp flags all on");
+    check(c.mipmaps == 1 && c.anisotropy == 16, "modern: mipmaps + 16x AF");
     check(c.unlock_draw_distance == 1, "modern: unlock_draw_distance == 1");
     check(c.framerate == AC_FPS_60, "modern: framerate == 60");
     check(c.ps1_slowdown == 0, "modern: ps1_slowdown == 0");
@@ -100,6 +107,7 @@ int main(void) {
     check(c.wide == 0, "original: wide == 0 (4:3)");
     check(c.ui_aspect == AC_UI_ASPECT_4_3, "original: ui_aspect == 4:3");
     check(c.pgxp == 0 && c.pgxp_tex == 0 && c.pgxp_zbuf == 0, "original: pgxp flags all off");
+    check(c.mipmaps == 0 && c.anisotropy == 1, "original: mipmaps off + 1x AF");
     check(c.unlock_draw_distance == 0, "original: unlock_draw_distance == 0");
     check(c.framerate == AC_FPS_ORIGINAL, "original: framerate == ORIGINAL");
     check(c.ps1_slowdown == 1, "original: ps1_slowdown == 1");

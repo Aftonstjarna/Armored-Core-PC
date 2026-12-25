@@ -60,7 +60,7 @@ impl SettingsPreset {
     pub fn summary(self) -> &'static str {
         match self {
             SettingsPreset::Modern => {
-                "HD auto scale, 16:9, 60 FPS, PGXP, unlocked draw distance, 360 analog, instant loads, HQ SPU, autosave."
+                "HD auto scale, 16:9, 60 FPS, PGXP, mipmaps + 16x AF, unlocked draw distance, 360 analog, instant loads, HQ SPU, autosave."
             }
             SettingsPreset::Original => {
                 "1x 4:3, original FPS + PS1 slowdown, PGXP off, default draw distance, 8-way analog, PS1 CD loads, Gaussian SPU."

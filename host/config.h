@@ -72,6 +72,11 @@ typedef struct {
     int pgxp;          /* 0/1 (default 1) */
     int pgxp_tex;      /* 0/1: perspective-correct textures (default 1) */
     int pgxp_zbuf;     /* 0/1: reversed-Z depth buffer for opaque 3D polygons to fix overlap flicker (default 1) */
+    int mipmaps;       /* 0/1: generate Vulkan mipmaps for decoded 3D textures (default 0) */
+    int anisotropy;    /* 1, 2, 4, 8, or 16: hardware anisotropic filtering level (default 1) */
+    int hd_textures;   /* 0/1: load hash-based HD replacement PNG packs (default 0) */
+    int dump_textures; /* 0/1: dump seen VRAM textures to <textures_dir>/dumps/ (default 0) */
+    char textures_dir[512]; /* empty = default <exe_dir>/textures/ or <data_dir>/textures/ */
     int unlock_draw_distance; /* 0 = Default, 1 = Unlocked (default 0) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */

@@ -35804,7 +35804,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
-#define AC1_OPT_GFX_COUNT 16
+#define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
 
 enum {
@@ -35978,6 +35978,10 @@ static const char *ac1_opt_row_label(int row) {
         "MOVIE FILTER",
         "DRAW DISTANCE",
         "PS1 SLOWDOWN",
+        "MIPMAPS",
+        "ANISOTROPIC",
+        "HD TEXTURES",
+        "DUMP TEXTURES",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
@@ -36045,6 +36049,10 @@ static const char *ac1_opt_row_desc(int row) {
         "Scaling filter for FMV movies.>",
         "Unlock terrain and actor range.>",
         "PS1 frame lag (Original FPS).>",
+        "Vulkan mipmaps for 3D textures.>",
+        "Anisotropic filter (up to 16x).>",
+        "Load PNG packs from textures/.>",
+        "Save seen textures to dumps/.>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
@@ -36261,6 +36269,24 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case 15:
             ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? "ON" : "OFF");
+            return;
+        case 16:
+            ac1_opt_copy_str(out, out_sz, c->mipmaps ? "ON" : "OFF");
+            return;
+        case 17:
+            switch (c->anisotropy) {
+            case 2:  ac1_opt_copy_str(out, out_sz, "2X"); break;
+            case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
+            case 8:  ac1_opt_copy_str(out, out_sz, "8X"); break;
+            case 16: ac1_opt_copy_str(out, out_sz, "16X"); break;
+            default: ac1_opt_copy_str(out, out_sz, "OFF"); break;
+            }
+            return;
+        case 18:
+            ac1_opt_copy_str(out, out_sz, c->hd_textures ? "ON" : "OFF");
+            return;
+        case 19:
+            ac1_opt_copy_str(out, out_sz, c->dump_textures ? "ON" : "OFF");
             return;
         }
     } else {
@@ -36579,6 +36605,22 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 13: c->movie_filter = !c->movie_filter; break;
         case 14: c->unlock_draw_distance = !c->unlock_draw_distance; break;
         case 15: c->ps1_slowdown = !c->ps1_slowdown; break;
+        case 16: c->mipmaps = !c->mipmaps; break;
+        case 17: {
+            static const int k_aniso[5] = { 1, 2, 4, 8, 16 };
+            int i, idx = 0;
+            for (i = 0; i < 5; i++) {
+                if (k_aniso[i] == c->anisotropy) {
+                    idx = i;
+                    break;
+                }
+            }
+            idx = (idx + delta + 5) % 5;
+            c->anisotropy = k_aniso[idx];
+            break;
+        }
+        case 18: c->hd_textures = !c->hd_textures; break;
+        case 19: c->dump_textures = !c->dump_textures; break;
         default: return 0;
         }
         s_opt_dirty = 1;

@@ -1,0 +1,1165 @@
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <SDL3/SDL.h>
+
+#include "backend/psxgpu.h"
+#include "backend/psxgpu_tex.h"
+
+/* Shared VRAM texture tracker, decoded RGBA cache, DuckStation-style hash-based HD pack loader
+ * (with background PNG decode worker), and one-shot texture dumper.
+ *
+ * Used by backend/psxgpu_hw.c to provide:
+ *   1. Real Vulkan mipmaps + up to 16x hardware anisotropic filtering on 3D textures.
+ *   2. Hash-based HD replacement PNG packs (<tex>-<clut>.png or <tex>.png) with mipmaps + AF.
+ *
+ * Note: this module deliberately avoids calling any Host_* functions so ac_backend never creates
+ * a link cycle with ac_host. */
+
+#define MAX_UPLOADS       256
+#define MAX_CACHE         256
+#define MAX_DEFERRED_REL  128
+#define MAX_MIP_QUEUE     128
+#define MAX_DUMP_SEEN     4096
+#define MAX_ASYNC_Q       64
+#define MAX_PACK_PATH     512
+#define MAX_HD_SIDE       4096
+
+/* ---- configuration ---- */
+
+static int g_mipmaps;
+static int g_aniso = 1;
+static int g_hd_on;
+static int g_dump_on;
+static char g_tex_dir[512];
+static int g_pack_scanned;
+
+static int clamp_aniso(int level) {
+    if (level >= 16) return 16;
+    if (level >= 8)  return 8;
+    if (level >= 4)  return 4;
+    if (level >= 2)  return 2;
+    return 1;
+}
+
+void PsxTex_SetMipmaps(int on) { g_mipmaps = on ? 1 : 0; }
+int  PsxTex_Mipmaps(void)      { return g_mipmaps; }
+
+void PsxTex_SetAnisotropy(int level) { g_aniso = clamp_aniso(level); }
+int  PsxTex_Anisotropy(void)         { return g_aniso; }
+
+void PsxTex_SetHdEnabled(int on) { g_hd_on = on ? 1 : 0; }
+int  PsxTex_HdEnabled(void)      { return g_hd_on; }
+
+void PsxTex_SetDumpEnabled(int on) { g_dump_on = on ? 1 : 0; }
+int  PsxTex_DumpEnabled(void)      { return g_dump_on; }
+
+static void normalize_dir(const char *in, char *out, size_t out_sz) {
+    size_t n;
+    if (!in || !in[0]) {
+        out[0] = '\0';
+        return;
+    }
+    snprintf(out, out_sz, "%s", in);
+    n = strlen(out);
+    while (n > 1 && (out[n - 1] == '/' || out[n - 1] == '\\')) {
+        out[--n] = '\0';
+    }
+}
+
+/* ---- pack directory index ---- */
+
+typedef struct {
+    uint64_t tex_hash;
+    uint64_t clut_hash;
+    int has_clut;
+    char path[MAX_PACK_PATH];
+} PackEntry;
+
+static PackEntry *g_pack;
+static int g_pack_count;
+static int g_pack_cap;
+
+static int pack_cmp(const void *a, const void *b) {
+    const PackEntry *pa = (const PackEntry *)a;
+    const PackEntry *pb = (const PackEntry *)b;
+    if (pa->tex_hash != pb->tex_hash) return pa->tex_hash < pb->tex_hash ? -1 : 1;
+    if (pa->has_clut != pb->has_clut) return pa->has_clut < pb->has_clut ? -1 : 1;
+    if (pa->clut_hash != pb->clut_hash) return pa->clut_hash < pb->clut_hash ? -1 : 1;
+    return 0;
+}
+
+static int parse_hex16(const char *s, uint64_t *out) {
+    uint64_t v = 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        char c = s[i];
+        uint64_t d;
+        if (c >= '0' && c <= '9')      d = (uint64_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint64_t)(10 + c - 'a');
+        else if (c >= 'A' && c <= 'F') d = (uint64_t)(10 + c - 'A');
+        else return 0;
+        v = (v << 4) | d;
+    }
+    *out = v;
+    return 1;
+}
+
+static int parse_pack_filename(const char *name, uint64_t *tex_h, uint64_t *clut_h, int *has_clut) {
+    size_t len;
+    if (!name) return 0;
+    len = strlen(name);
+    if (len == 20 && SDL_strcasecmp(name + 16, ".png") == 0) {
+        if (!parse_hex16(name, tex_h)) return 0;
+        *clut_h = 0;
+        *has_clut = 0;
+        return 1;
+    }
+    if (len == 37 && name[16] == '-' && SDL_strcasecmp(name + 33, ".png") == 0) {
+        if (!parse_hex16(name, tex_h) || !parse_hex16(name + 17, clut_h)) return 0;
+        *has_clut = 1;
+        return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    int depth;
+} ScanCtx;
+
+static void pack_add(uint64_t th, uint64_t ch, int has_clut, const char *full_path) {
+    if (g_pack_count == g_pack_cap) {
+        int ncap = g_pack_cap ? g_pack_cap * 2 : 64;
+        PackEntry *np = (PackEntry *)realloc(g_pack, (size_t)ncap * sizeof(PackEntry));
+        if (!np) return;
+        g_pack = np;
+        g_pack_cap = ncap;
+    }
+    g_pack[g_pack_count].tex_hash = th;
+    g_pack[g_pack_count].clut_hash = ch;
+    g_pack[g_pack_count].has_clut = has_clut;
+    snprintf(g_pack[g_pack_count].path, MAX_PACK_PATH, "%s", full_path);
+    g_pack_count++;
+}
+
+static SDL_EnumerationResult SDLCALL scan_dir_cb(void *userdata, const char *dirname, const char *fname) {
+    ScanCtx *ctx = (ScanCtx *)userdata;
+    char full[MAX_PACK_PATH];
+    SDL_PathInfo info;
+    uint64_t th = 0, ch = 0;
+    int has_clut = 0;
+
+    if (!fname || !fname[0] || fname[0] == '.') {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(full, sizeof(full), "%s%s", dirname, fname);
+    if (!SDL_GetPathInfo(full, &info)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        if (ctx->depth < 2 && SDL_strcasecmp(fname, "dumps") != 0) {
+            ScanCtx sub = { ctx->depth + 1 };
+            SDL_EnumerateDirectory(full, scan_dir_cb, &sub);
+        }
+        return SDL_ENUM_CONTINUE;
+    }
+    if (info.type == SDL_PATHTYPE_FILE && parse_pack_filename(fname, &th, &ch, &has_clut)) {
+        pack_add(th, ch, has_clut, full);
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
+int PsxTex_ScanPackDir(const char *dir) {
+    ScanCtx ctx = { 0 };
+    char norm[512];
+
+    free(g_pack);
+    g_pack = NULL;
+    g_pack_count = 0;
+    g_pack_cap = 0;
+
+    normalize_dir(dir, norm, sizeof(norm));
+    if (!norm[0]) {
+        g_pack_scanned = 1;
+        return 0;
+    }
+    SDL_EnumerateDirectory(norm, scan_dir_cb, &ctx);
+    if (g_pack_count > 1) {
+        qsort(g_pack, (size_t)g_pack_count, sizeof(PackEntry), pack_cmp);
+    }
+    g_pack_scanned = 1;
+    return g_pack_count;
+}
+
+int PsxTex_PackCount(void) {
+    return g_pack_count;
+}
+
+static int pack_find_exact(uint64_t tex_hash, uint64_t clut_hash, int has_clut) {
+    int lo = 0, hi = g_pack_count - 1;
+    PackEntry key;
+    key.tex_hash = tex_hash;
+    key.clut_hash = clut_hash;
+    key.has_clut = has_clut;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        int c = pack_cmp(&g_pack[mid], &key);
+        if (c == 0) return mid;
+        if (c < 0) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return -1;
+}
+
+int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
+                      char *out_path, int out_sz) {
+    int idx = -1;
+    if (g_pack_count == 0) return 0;
+    if (has_clut) {
+        idx = pack_find_exact(tex_hash, clut_hash, 1);
+        if (idx < 0) {
+            idx = pack_find_exact(tex_hash, 0, 0);
+        }
+    } else {
+        idx = pack_find_exact(tex_hash, 0, 0);
+    }
+    if (idx < 0) return 0;
+    if (out_path && out_sz > 0) {
+        snprintf(out_path, (size_t)out_sz, "%s", g_pack[idx].path);
+    }
+    return 1;
+}
+
+void PsxTex_SetDir(const char *dir) {
+    char norm[512];
+    normalize_dir(dir, norm, sizeof(norm));
+    if (strcmp(norm, g_tex_dir) != 0) {
+        snprintf(g_tex_dir, sizeof(g_tex_dir), "%s", norm);
+        g_pack_scanned = 0;
+    }
+}
+
+const char *PsxTex_Dir(void) {
+    return g_tex_dir;
+}
+
+/* ---- VRAM upload tracking & cache invalidation ---- */
+
+typedef struct {
+    int x, y, w, h;
+    uint32_t seq;
+} UploadRect;
+
+static UploadRect g_uploads[MAX_UPLOADS];
+static int g_upload_count;
+static uint32_t g_upload_seq;
+
+typedef struct {
+    int valid;
+    int invalid;
+    int mode;
+    int tx, ty, rx, ry, rw, rh;
+    int cx, cy;
+    int px_x, px_y, px_w, px_h;     /* VRAM halfword rect for texels */
+    int clut_x, clut_y, clut_w, clut_h; /* VRAM halfword rect for CLUT (0 if 15-bit) */
+    uint64_t tex_hash;
+    uint64_t clut_hash;
+    int semi_class;
+    int is_hd;
+    int hd_checked;
+    int hd_pending;
+    uint64_t hd_gen;
+    uint32_t last_used;
+    void *gpu_tex;
+    int gpu_w, gpu_h, mip_levels;
+    int needs_upload;
+    uint8_t *upload_rgba;
+    int upload_w, upload_h;
+} CacheEntry;
+
+static CacheEntry g_cache[MAX_CACHE];
+static uint32_t g_frame_seq = 1;
+static uint64_t g_next_gen = 1;
+static void *g_deferred_rel[MAX_DEFERRED_REL];
+static int g_deferred_count;
+static void *g_mip_queue[MAX_MIP_QUEUE];
+static int g_mip_count;
+static SDL_GPUTransferBuffer *g_stage_tb;
+static Uint32 g_stage_cap;
+
+static int rect_overlap_axis(int a0, int aw, int b0, int bw, int limit) {
+    int mask = limit - 1;
+    int ax = a0 & mask;
+    int bx = b0 & mask;
+    if (aw >= limit || bw >= limit) return 1;
+    if (ax + aw <= limit && bx + bw <= limit) {
+        return ax < bx + bw && bx < ax + aw;
+    }
+    /* Split wrapping intervals into up to two non-wrapping ranges. */
+    if (ax + aw > limit) {
+        return rect_overlap_axis(ax, limit - ax, bx, bw, limit) ||
+               rect_overlap_axis(0, ax + aw - limit, bx, bw, limit);
+    }
+    return rect_overlap_axis(ax, aw, bx, limit - bx, limit) ||
+           rect_overlap_axis(ax, aw, 0, bx + bw - limit, limit);
+}
+
+static int rects_overlap(int x0, int y0, int w0, int h0, int x1, int y1, int w1, int h1) {
+    if (w0 <= 0 || h0 <= 0 || w1 <= 0 || h1 <= 0) return 0;
+    return rect_overlap_axis(x0, w0, x1, w1, PSXGPU_VRAM_W) &&
+           rect_overlap_axis(y0, h0, y1, h1, PSXGPU_VRAM_H);
+}
+
+void PsxTex_Invalidate(int x, int y, int w, int h) {
+    int i;
+    if (w <= 0 || h <= 0) return;
+    for (i = 0; i < MAX_CACHE; i++) {
+        CacheEntry *e = &g_cache[i];
+        if (!e->valid || e->invalid) continue;
+        if (rects_overlap(e->px_x, e->px_y, e->px_w, e->px_h, x, y, w, h) ||
+            (e->clut_w > 0 && rects_overlap(e->clut_x, e->clut_y, e->clut_w, e->clut_h, x, y, w, h))) {
+            e->invalid = 1;
+        }
+    }
+}
+
+void PsxTex_TrackUpload(int x, int y, int w, int h) {
+    int i, slot = -1;
+    uint32_t oldest = UINT32_MAX;
+    if (w <= 0 || h <= 0) return;
+    PsxTex_Invalidate(x, y, w, h);
+    if (w < 2 || h < 8) {
+        return; /* Skip 1-row CLUT loads and tiny patches from the upload table. */
+    }
+    x &= (PSXGPU_VRAM_W - 1);
+    y &= (PSXGPU_VRAM_H - 1);
+    for (i = 0; i < g_upload_count; i++) {
+        if (g_uploads[i].x == x && g_uploads[i].y == y &&
+            g_uploads[i].w == w && g_uploads[i].h == h) {
+            g_uploads[i].seq = ++g_upload_seq;
+            return;
+        }
+    }
+    if (g_upload_count < MAX_UPLOADS) {
+        slot = g_upload_count++;
+    } else {
+        for (i = 0; i < MAX_UPLOADS; i++) {
+            if (g_uploads[i].seq < oldest) {
+                oldest = g_uploads[i].seq;
+                slot = i;
+            }
+        }
+    }
+    if (slot >= 0) {
+        g_uploads[slot].x = x;
+        g_uploads[slot].y = y;
+        g_uploads[slot].w = w;
+        g_uploads[slot].h = h;
+        g_uploads[slot].seq = ++g_upload_seq;
+    }
+}
+
+void PsxTex_TrackMove(int sx, int sy, int dx, int dy, int w, int h) {
+    (void)sx;
+    (void)sy;
+    PsxTex_TrackUpload(dx, dy, w, h);
+}
+
+/* ---- dump seen set ---- */
+
+typedef struct {
+    uint64_t tex_hash;
+    uint64_t clut_hash;
+} DumpKey;
+
+static DumpKey g_dumped[MAX_DUMP_SEEN];
+static int g_dumped_count;
+
+void PsxTex_ResetVram(void) {
+    int i;
+    g_upload_count = 0;
+    g_upload_seq = 0;
+    for (i = 0; i < MAX_CACHE; i++) {
+        if (g_cache[i].valid) {
+            g_cache[i].invalid = 1;
+        }
+    }
+}
+
+/* ---- sub-rect resolution ---- */
+
+static int is_pow2(int v) {
+    return v > 0 && (v & (v - 1)) == 0;
+}
+
+int PsxTex_ResolveRect(int mode, int tx, int ty,
+                       int mx, int my, int ox, int oy,
+                       int umin, int vmin, int umax, int vmax,
+                       int *rx, int *ry, int *rw, int *rh, int *wrap) {
+    int shift = (mode == 0) ? 2 : (mode == 1 ? 1 : 0);
+    int page_hw_w = 256 >> shift;
+    int bx0, by0, bx1, by1;
+    int i, best = -1;
+    int best_area = 0x7FFFFFFF;
+
+    if (mx != 0 || my != 0) {
+        int tile_w = ((~mx) & 255) + 1;
+        int tile_h = ((~my) & 255) + 1;
+        if (!is_pow2(tile_w) || !is_pow2(tile_h)) return 0;
+        if ((ox & (tile_w - 1)) != 0 || (oy & (tile_h - 1)) != 0) return 0;
+        *rx = ox & mx;
+        *ry = oy & my;
+        *rw = tile_w;
+        *rh = tile_h;
+        *wrap = PSXTEX_WRAP_REPEAT;
+        return 1;
+    }
+
+    if (umin < 0) umin = 0;
+    if (vmin < 0) vmin = 0;
+    if (umax > 255) umax = 255;
+    if (vmax > 255) vmax = 255;
+    if (umin > umax) { int t = umin; umin = umax; umax = t; }
+    if (vmin > vmax) { int t = vmin; vmin = vmax; vmax = t; }
+
+    bx0 = tx + (umin >> shift);
+    bx1 = tx + (umax >> shift) + 1;
+    by0 = ty + vmin;
+    by1 = ty + vmax + 1;
+
+    for (i = 0; i < g_upload_count; i++) {
+        const UploadRect *u = &g_uploads[i];
+        int ux0 = u->x, uy0 = u->y;
+        int ux1 = ux0 + u->w, uy1 = uy0 + u->h;
+        int area;
+        if (ux0 < tx || ux1 > tx + page_hw_w) continue;
+        if (uy0 < ty || uy1 > ty + 256) continue;
+        if (ux0 <= bx0 && ux1 >= bx1 && uy0 <= by0 && uy1 >= by1) {
+            area = u->w * u->h;
+            if (area < best_area) {
+                best_area = area;
+                best = i;
+            }
+        }
+    }
+    if (best >= 0) {
+        const UploadRect *u = &g_uploads[best];
+        int x0 = (u->x - tx) << shift;
+        int y0 = u->y - ty;
+        int w0 = u->w << shift;
+        int h0 = u->h;
+        if (x0 + w0 > 256) w0 = 256 - x0;
+        if (y0 + h0 > 256) h0 = 256 - y0;
+        if (w0 > 0 && h0 > 0) {
+            *rx = x0;
+            *ry = y0;
+            *rw = w0;
+            *rh = h0;
+            *wrap = PSXTEX_WRAP_CLAMP;
+            return 1;
+        }
+    }
+
+    *rx = 0;
+    *ry = 0;
+    *rw = 256;
+    *rh = 256;
+    *wrap = PSXTEX_WRAP_REPEAT;
+    return 1;
+}
+
+/* ---- hashing & decoding ---- */
+
+static uint64_t fnv_mix16(uint64_t h, uint16_t v) {
+    h ^= (uint64_t)(v & 0xFFu);
+    h *= 1099511628211ULL;
+    h ^= (uint64_t)(v >> 8);
+    h *= 1099511628211ULL;
+    return h;
+}
+
+static uint64_t splitmix64(uint64_t x) {
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+void PsxTex_ComputeHash(int mode, int tx, int ty, int rx, int ry, int rw, int rh,
+                        int cx, int cy, uint64_t *tex_hash, uint64_t *clut_hash) {
+    int shift = (mode == 0) ? 2 : (mode == 1 ? 1 : 0);
+    int hx0 = tx + (rx >> shift);
+    int hw  = rw >> shift;
+    int x, y;
+    uint64_t h = 14695981039346656037ULL;
+
+    h = fnv_mix16(h, (uint16_t)mode);
+    h = fnv_mix16(h, (uint16_t)rw);
+    h = fnv_mix16(h, (uint16_t)rh);
+    for (y = 0; y < rh; y++) {
+        const uint16_t *row = PsxGpu_Vram[(ty + ry + y) & (PSXGPU_VRAM_H - 1)];
+        for (x = 0; x < hw; x++) {
+            h = fnv_mix16(h, row[(hx0 + x) & (PSXGPU_VRAM_W - 1)]);
+        }
+    }
+    *tex_hash = splitmix64(h);
+
+    if (mode == 0 || mode == 1) {
+        int n = (mode == 0) ? 16 : 256;
+        uint64_t ch = 14695981039346656037ULL;
+        const uint16_t *crow = PsxGpu_Vram[cy & (PSXGPU_VRAM_H - 1)];
+        for (x = 0; x < n; x++) {
+            ch = fnv_mix16(ch, crow[(cx + x) & (PSXGPU_VRAM_W - 1)]);
+        }
+        *clut_hash = splitmix64(ch);
+    } else {
+        *clut_hash = 0;
+    }
+}
+
+static uint16_t vram_read16(int x, int y) {
+    return PsxGpu_Vram[y & (PSXGPU_VRAM_H - 1)][x & (PSXGPU_VRAM_W - 1)];
+}
+
+int PsxTex_DecodeRgba(int mode, int tx, int ty, int rx, int ry, int rw, int rh,
+                      int cx, int cy, int bleed, uint8_t *out_rgba, int *out_semi_class) {
+    int x, y;
+    int has_opaque = 0, has_semi = 0;
+    if (!out_rgba || rw <= 0 || rh <= 0) return 0;
+
+    for (y = 0; y < rh; y++) {
+        int vy = ty + ry + y;
+        for (x = 0; x < rw; x++) {
+            int u = rx + x;
+            uint16_t t;
+            uint8_t *dst = out_rgba + ((size_t)y * (size_t)rw + (size_t)x) * 4u;
+            if (mode == 0) {
+                uint16_t word = vram_read16(tx + (u >> 2), vy);
+                int idx = (word >> ((u & 3) * 4)) & 15;
+                t = vram_read16(cx + idx, cy);
+            } else if (mode == 1) {
+                uint16_t word = vram_read16(tx + (u >> 1), vy);
+                int idx = (word >> ((u & 1) * 8)) & 255;
+                t = vram_read16(cx + idx, cy);
+            } else {
+                t = vram_read16(tx + u, vy);
+            }
+            if (t == 0) {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0;
+            } else {
+                int r5 = t & 31;
+                int g5 = (t >> 5) & 31;
+                int b5 = (t >> 10) & 31;
+                dst[0] = (uint8_t)((r5 << 3) | (r5 >> 2));
+                dst[1] = (uint8_t)((g5 << 3) | (g5 >> 2));
+                dst[2] = (uint8_t)((b5 << 3) | (b5 >> 2));
+                dst[3] = 255;
+                if (t & 0x8000u) has_semi = 1;
+                else has_opaque = 1;
+            }
+        }
+    }
+
+    if (out_semi_class) {
+        if (has_semi && has_opaque) *out_semi_class = PSXTEX_SEMI_MIXED;
+        else if (has_semi)          *out_semi_class = PSXTEX_SEMI_ALL;
+        else                        *out_semi_class = PSXTEX_SEMI_NONE;
+    }
+
+    if (bleed) {
+        size_t bytes = (size_t)rw * (size_t)rh * 4u;
+        uint8_t *src = (uint8_t *)malloc(bytes);
+        if (src) {
+            memcpy(src, out_rgba, bytes);
+            for (y = 0; y < rh; y++) {
+                for (x = 0; x < rw; x++) {
+                    size_t idx = ((size_t)y * (size_t)rw + (size_t)x) * 4u;
+                    int dx, dy, rs = 0, gs = 0, bs = 0, cnt = 0;
+                    if (src[idx + 3] != 0) continue;
+                    for (dy = -1; dy <= 1; dy++) {
+                        int ny = y + dy;
+                        if (ny < 0 || ny >= rh) continue;
+                        for (dx = -1; dx <= 1; dx++) {
+                            int nx = x + dx;
+                            size_t nidx;
+                            if (nx < 0 || nx >= rw) continue;
+                            nidx = ((size_t)ny * (size_t)rw + (size_t)nx) * 4u;
+                            if (src[nidx + 3] != 0) {
+                                rs += src[nidx + 0];
+                                gs += src[nidx + 1];
+                                bs += src[nidx + 2];
+                                cnt++;
+                            }
+                        }
+                    }
+                    if (cnt > 0) {
+                        out_rgba[idx + 0] = (uint8_t)(rs / cnt);
+                        out_rgba[idx + 1] = (uint8_t)(gs / cnt);
+                        out_rgba[idx + 2] = (uint8_t)(bs / cnt);
+                        out_rgba[idx + 3] = 0;
+                    }
+                }
+            }
+            free(src);
+        }
+    }
+    return 1;
+}
+
+/* ---- PNG load & dump ---- */
+
+int PsxTex_LoadPngRgba(const char *path, uint8_t **out_rgba, int *out_w, int *out_h) {
+    SDL_Surface *raw = NULL;
+    SDL_Surface *rgba = NULL;
+    uint8_t *buf = NULL;
+    int w, h, y;
+
+    if (!path || !out_rgba || !out_w || !out_h) return 0;
+    *out_rgba = NULL;
+    *out_w = 0;
+    *out_h = 0;
+
+    raw = SDL_LoadPNG(path);
+    if (!raw) return 0;
+    if (raw->w <= 0 || raw->h <= 0 || raw->w > MAX_HD_SIDE || raw->h > MAX_HD_SIDE) {
+        SDL_DestroySurface(raw);
+        return 0;
+    }
+    rgba = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(raw);
+    if (!rgba) return 0;
+    w = rgba->w;
+    h = rgba->h;
+    buf = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    if (!buf) {
+        SDL_DestroySurface(rgba);
+        return 0;
+    }
+    for (y = 0; y < h; y++) {
+        memcpy(buf + (size_t)y * (size_t)w * 4u,
+               (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+               (size_t)w * 4u);
+    }
+    SDL_DestroySurface(rgba);
+    *out_rgba = buf;
+    *out_w = w;
+    *out_h = h;
+    return 1;
+}
+
+int PsxTex_DumpPngOnce(int mode, uint64_t tex_hash, uint64_t clut_hash,
+                       int w, int h, const uint8_t *rgba_clean) {
+    char dumps_dir[600];
+    char path[700];
+    SDL_Surface *surf;
+    int i, ok = 0;
+
+    if (!g_tex_dir[0] || !rgba_clean || w <= 0 || h <= 0) return 0;
+    for (i = 0; i < g_dumped_count; i++) {
+        if (g_dumped[i].tex_hash == tex_hash && g_dumped[i].clut_hash == clut_hash) {
+            return 0;
+        }
+    }
+    if (g_dumped_count < MAX_DUMP_SEEN) {
+        g_dumped[g_dumped_count].tex_hash = tex_hash;
+        g_dumped[g_dumped_count].clut_hash = clut_hash;
+        g_dumped_count++;
+    }
+    snprintf(dumps_dir, sizeof(dumps_dir), "%s/dumps", g_tex_dir);
+    SDL_CreateDirectory(g_tex_dir);
+    SDL_CreateDirectory(dumps_dir);
+    if (mode == 2) {
+        snprintf(path, sizeof(path), "%s/%016llx.png",
+                 dumps_dir, (unsigned long long)tex_hash);
+    } else {
+        snprintf(path, sizeof(path), "%s/%016llx-%016llx.png",
+                 dumps_dir, (unsigned long long)tex_hash, (unsigned long long)clut_hash);
+    }
+    surf = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, (void *)rgba_clean, w * 4);
+    if (surf) {
+        ok = SDL_SavePNG(surf, path) ? 1 : 0;
+        SDL_DestroySurface(surf);
+    }
+    return ok;
+}
+
+/* ---- async HD PNG worker ---- */
+
+typedef struct {
+    int slot;
+    uint64_t gen;
+    char path[MAX_PACK_PATH];
+} AsyncReq;
+
+typedef struct {
+    int slot;
+    uint64_t gen;
+    int ok;
+    int w, h;
+    uint8_t *rgba;
+} AsyncDone;
+
+static SDL_Thread *g_worker;
+static SDL_Mutex *g_lock;
+static SDL_Condition *g_cond;
+static int g_worker_stop;
+static AsyncReq g_req_q[MAX_ASYNC_Q];
+static int g_req_head, g_req_tail;
+static AsyncDone g_done_q[MAX_ASYNC_Q];
+static int g_done_head, g_done_tail;
+
+static int SDLCALL worker_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        AsyncReq req;
+        AsyncDone done;
+        int has = 0;
+
+        SDL_LockMutex(g_lock);
+        while (!g_worker_stop && g_req_head == g_req_tail) {
+            SDL_WaitCondition(g_cond, g_lock);
+        }
+        if (g_worker_stop) {
+            SDL_UnlockMutex(g_lock);
+            break;
+        }
+        req = g_req_q[g_req_head];
+        g_req_head = (g_req_head + 1) & (MAX_ASYNC_Q - 1);
+        has = 1;
+        SDL_UnlockMutex(g_lock);
+
+        if (has) {
+            memset(&done, 0, sizeof(done));
+            done.slot = req.slot;
+            done.gen = req.gen;
+            done.ok = PsxTex_LoadPngRgba(req.path, &done.rgba, &done.w, &done.h);
+
+            SDL_LockMutex(g_lock);
+            if (((g_done_tail + 1) & (MAX_ASYNC_Q - 1)) != g_done_head) {
+                g_done_q[g_done_tail] = done;
+                g_done_tail = (g_done_tail + 1) & (MAX_ASYNC_Q - 1);
+            } else {
+                free(done.rgba);
+            }
+            SDL_UnlockMutex(g_lock);
+        }
+    }
+    return 0;
+}
+
+static int ensure_worker(void) {
+    if (g_worker) return 1;
+    if (!g_lock) g_lock = SDL_CreateMutex();
+    if (!g_cond) g_cond = SDL_CreateCondition();
+    if (!g_lock || !g_cond) return 0;
+    g_worker_stop = 0;
+    g_worker = SDL_CreateThread(worker_main, "psxtex_png", NULL);
+    return g_worker != NULL;
+}
+
+static void queue_hd_load(int slot, uint64_t gen, const char *path) {
+    int next;
+    if (!ensure_worker()) return;
+    SDL_LockMutex(g_lock);
+    next = (g_req_tail + 1) & (MAX_ASYNC_Q - 1);
+    if (next != g_req_head) {
+        g_req_q[g_req_tail].slot = slot;
+        g_req_q[g_req_tail].gen = gen;
+        snprintf(g_req_q[g_req_tail].path, MAX_PACK_PATH, "%s", path);
+        g_req_tail = next;
+        SDL_SignalCondition(g_cond);
+    }
+    SDL_UnlockMutex(g_lock);
+}
+
+static void poll_hd_done(void) {
+    if (!g_lock) return;
+    SDL_LockMutex(g_lock);
+    while (g_done_head != g_done_tail) {
+        AsyncDone d = g_done_q[g_done_head];
+        g_done_head = (g_done_head + 1) & (MAX_ASYNC_Q - 1);
+        if (d.slot >= 0 && d.slot < MAX_CACHE) {
+            CacheEntry *e = &g_cache[d.slot];
+            if (e->valid && e->hd_gen == d.gen) {
+                e->hd_pending = 0;
+                if (d.ok && d.rgba) {
+                    free(e->upload_rgba);
+                    e->upload_rgba = d.rgba;
+                    e->upload_w = d.w;
+                    e->upload_h = d.h;
+                    e->is_hd = 1;
+                    e->needs_upload = 1;
+                    d.rgba = NULL;
+                }
+            }
+        }
+        free(d.rgba);
+    }
+    SDL_UnlockMutex(g_lock);
+}
+
+/* ---- GPU cache ---- */
+
+static int calc_mip_levels(int w, int h) {
+    int m = w > h ? w : h;
+    int levels = 1;
+    while (m > 1) {
+        m >>= 1;
+        levels++;
+    }
+    return levels;
+}
+
+static void queue_release_tex(void *tex) {
+    if (!tex) return;
+    if (g_deferred_count < MAX_DEFERRED_REL) {
+        g_deferred_rel[g_deferred_count++] = tex;
+    }
+}
+
+void PsxTex_BeginFrame(void) {
+    g_frame_seq++;
+    if (g_hd_on && !g_pack_scanned) {
+        PsxTex_ScanPackDir(g_tex_dir);
+    }
+    poll_hd_done();
+}
+
+static void fill_entry_ps1(CacheEntry *e, int slot) {
+    uint8_t *clean = NULL;
+    size_t bytes = (size_t)e->rw * (size_t)e->rh * 4u;
+    uint8_t *rgba = (uint8_t *)malloc(bytes);
+    if (!rgba) return;
+
+    if (g_dump_on && g_tex_dir[0]) {
+        clean = (uint8_t *)malloc(bytes);
+        if (clean) {
+            PsxTex_DecodeRgba(e->mode, e->tx, e->ty, e->rx, e->ry, e->rw, e->rh,
+                              e->cx, e->cy, 0, clean, NULL);
+            PsxTex_DumpPngOnce(e->mode, e->tex_hash, e->clut_hash, e->rw, e->rh, clean);
+            free(clean);
+        }
+    }
+    PsxTex_DecodeRgba(e->mode, e->tx, e->ty, e->rx, e->ry, e->rw, e->rh,
+                      e->cx, e->cy, 1, rgba, &e->semi_class);
+    free(e->upload_rgba);
+    e->upload_rgba = rgba;
+    e->upload_w = e->rw;
+    e->upload_h = e->rh;
+    e->is_hd = 0;
+    e->needs_upload = 1;
+    e->hd_checked = 0;
+    e->hd_pending = 0;
+
+    if (g_hd_on && g_pack_count > 0) {
+        char path[MAX_PACK_PATH];
+        e->hd_checked = 1;
+        if (PsxTex_LookupPack(e->tex_hash, e->clut_hash, e->mode != 2, path, sizeof(path))) {
+            e->hd_gen = g_next_gen++;
+            e->hd_pending = 1;
+            queue_hd_load(slot, e->hd_gen, path);
+        }
+    }
+}
+
+int PsxTex_ResolveForDraw(int mode, int tx, int ty, int cx, int cy,
+                          int mx, int my, int ox, int oy,
+                          int umin, int vmin, int umax, int vmax,
+                          int require_hd, int allow_dump,
+                          PsxTexResolved *out) {
+    int rx, ry, rw, rh, wrap;
+    int i, slot = -1;
+    uint32_t oldest = UINT32_MAX;
+    uint64_t th = 0, ch = 0;
+    int pack_hit = 0;
+    CacheEntry *e;
+
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    if (!PsxTex_ResolveRect(mode, tx, ty, mx, my, ox, oy, umin, vmin, umax, vmax,
+                            &rx, &ry, &rw, &rh, &wrap)) {
+        return 0;
+    }
+
+    if (require_hd) {
+        char p[MAX_PACK_PATH];
+        PsxTex_ComputeHash(mode, tx, ty, rx, ry, rw, rh, cx, cy, &th, &ch);
+        if (allow_dump && g_dump_on && g_tex_dir[0]) {
+            uint8_t *clean = (uint8_t *)malloc((size_t)rw * (size_t)rh * 4u);
+            if (clean) {
+                PsxTex_DecodeRgba(mode, tx, ty, rx, ry, rw, rh, cx, cy, 0, clean, NULL);
+                PsxTex_DumpPngOnce(mode, th, ch, rw, rh, clean);
+                free(clean);
+            }
+        }
+        pack_hit = g_hd_on && PsxTex_LookupPack(th, ch, mode != 2, p, sizeof(p));
+        if (!pack_hit) {
+            return 0;
+        }
+    }
+
+    for (i = 0; i < MAX_CACHE; i++) {
+        CacheEntry *c = &g_cache[i];
+        if (c->valid && c->mode == mode && c->tx == tx && c->ty == ty &&
+            c->rx == rx && c->ry == ry && c->rw == rw && c->rh == rh &&
+            (mode == 2 || (c->cx == cx && c->cy == cy))) {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot >= 0) {
+        e = &g_cache[slot];
+        e->last_used = g_frame_seq;
+        if (e->invalid) {
+            uint64_t nth = 0, nch = 0;
+            PsxTex_ComputeHash(mode, tx, ty, rx, ry, rw, rh, cx, cy, &nth, &nch);
+            e->invalid = 0;
+            if (nth != e->tex_hash || nch != e->clut_hash) {
+                e->tex_hash = nth;
+                e->clut_hash = nch;
+                e->hd_gen = g_next_gen++;
+                fill_entry_ps1(e, slot);
+            }
+        } else if (g_hd_on && g_pack_count > 0 && !e->hd_checked && !e->is_hd) {
+            char p[MAX_PACK_PATH];
+            e->hd_checked = 1;
+            if (PsxTex_LookupPack(e->tex_hash, e->clut_hash, mode != 2, p, sizeof(p))) {
+                e->hd_gen = g_next_gen++;
+                e->hd_pending = 1;
+                queue_hd_load(slot, e->hd_gen, p);
+            }
+        }
+    } else {
+        int shift = (mode == 0) ? 2 : (mode == 1 ? 1 : 0);
+        for (i = 0; i < MAX_CACHE; i++) {
+            if (!g_cache[i].valid) {
+                slot = i;
+                break;
+            }
+            if (g_cache[i].last_used < oldest) {
+                oldest = g_cache[i].last_used;
+                slot = i;
+            }
+        }
+        e = &g_cache[slot];
+        if (e->valid) {
+            queue_release_tex(e->gpu_tex);
+            free(e->upload_rgba);
+        }
+        memset(e, 0, sizeof(*e));
+        e->valid = 1;
+        e->mode = mode;
+        e->tx = tx;
+        e->ty = ty;
+        e->rx = rx;
+        e->ry = ry;
+        e->rw = rw;
+        e->rh = rh;
+        e->cx = cx;
+        e->cy = cy;
+        e->px_x = tx + (rx >> shift);
+        e->px_y = ty + ry;
+        e->px_w = rw >> shift;
+        e->px_h = rh;
+        if (mode == 0) {
+            e->clut_x = cx; e->clut_y = cy; e->clut_w = 16; e->clut_h = 1;
+        } else if (mode == 1) {
+            e->clut_x = cx; e->clut_y = cy; e->clut_w = 256; e->clut_h = 1;
+        }
+        if (!require_hd) {
+            PsxTex_ComputeHash(mode, tx, ty, rx, ry, rw, rh, cx, cy, &th, &ch);
+        }
+        e->tex_hash = th;
+        e->clut_hash = ch;
+        e->hd_gen = g_next_gen++;
+        e->last_used = g_frame_seq;
+        fill_entry_ps1(e, slot);
+    }
+
+    if (require_hd && !e->is_hd) {
+        return 0;
+    }
+
+    out->gpu_tex = e->gpu_tex;
+    out->rx = e->rx;
+    out->ry = e->ry;
+    out->rw = e->rw;
+    out->rh = e->rh;
+    out->wrap = wrap;
+    out->semi_class = e->semi_class;
+    out->is_hd = e->is_hd;
+    /* Signal pending slot when gpu_tex hasn't been created yet (resolved in UploadPending). */
+    if (!e->gpu_tex) {
+        return 2 + slot;
+    }
+    return 1;
+}
+
+void PsxTex_UploadPending(void *device, void *copy_pass) {
+    SDL_GPUDevice *dev = (SDL_GPUDevice *)device;
+    SDL_GPUCopyPass *copy = (SDL_GPUCopyPass *)copy_pass;
+    Uint32 total = 0, off = 0;
+    int i;
+    Uint8 *mapped;
+
+    if (!dev || !copy) return;
+    g_mip_count = 0;
+
+    for (i = 0; i < g_deferred_count; i++) {
+        SDL_ReleaseGPUTexture(dev, (SDL_GPUTexture *)g_deferred_rel[i]);
+    }
+    g_deferred_count = 0;
+
+    for (i = 0; i < MAX_CACHE; i++) {
+        CacheEntry *e = &g_cache[i];
+        if (e->valid && e->needs_upload && e->upload_rgba && e->upload_w > 0 && e->upload_h > 0) {
+            Uint32 bytes = (Uint32)e->upload_w * (Uint32)e->upload_h * 4u;
+            total += bytes;
+            if (!e->gpu_tex || e->gpu_w != e->upload_w || e->gpu_h != e->upload_h) {
+                SDL_GPUTextureCreateInfo tci;
+                int levels = calc_mip_levels(e->upload_w, e->upload_h);
+                if (e->gpu_tex) {
+                    SDL_ReleaseGPUTexture(dev, (SDL_GPUTexture *)e->gpu_tex);
+                }
+                SDL_zero(tci);
+                tci.type = SDL_GPU_TEXTURETYPE_2D;
+                tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+                tci.width = (Uint32)e->upload_w;
+                tci.height = (Uint32)e->upload_h;
+                tci.layer_count_or_depth = 1;
+                tci.num_levels = (Uint32)levels;
+                e->gpu_tex = SDL_CreateGPUTexture(dev, &tci);
+                e->gpu_w = e->upload_w;
+                e->gpu_h = e->upload_h;
+                e->mip_levels = levels;
+            }
+        }
+    }
+    if (total == 0) return;
+
+    if (total > g_stage_cap) {
+        SDL_GPUTransferBufferCreateInfo ti;
+        Uint32 ncap = g_stage_cap ? g_stage_cap : (4u << 20);
+        while (ncap < total) ncap *= 2u;
+        if (g_stage_tb) {
+            SDL_ReleaseGPUTransferBuffer(dev, g_stage_tb);
+        }
+        SDL_zero(ti);
+        ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        ti.size = ncap;
+        g_stage_tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+        g_stage_cap = g_stage_tb ? ncap : 0;
+        if (!g_stage_tb) return;
+    }
+
+    mapped = (Uint8 *)SDL_MapGPUTransferBuffer(dev, g_stage_tb, true);
+    if (!mapped) return;
+
+    for (i = 0; i < MAX_CACHE; i++) {
+        CacheEntry *e = &g_cache[i];
+        Uint32 bytes;
+        if (!e->valid || !e->needs_upload || !e->upload_rgba || !e->gpu_tex) continue;
+        bytes = (Uint32)e->upload_w * (Uint32)e->upload_h * 4u;
+        memcpy(mapped + off, e->upload_rgba, bytes);
+        off += bytes;
+    }
+    SDL_UnmapGPUTransferBuffer(dev, g_stage_tb);
+
+    off = 0;
+    for (i = 0; i < MAX_CACHE; i++) {
+        CacheEntry *e = &g_cache[i];
+        Uint32 bytes;
+        SDL_GPUTextureTransferInfo src;
+        SDL_GPUTextureRegion dst;
+        if (!e->valid || !e->needs_upload || !e->upload_rgba || !e->gpu_tex) continue;
+        bytes = (Uint32)e->upload_w * (Uint32)e->upload_h * 4u;
+        SDL_zero(src);
+        src.transfer_buffer = g_stage_tb;
+        src.offset = off;
+        src.pixels_per_row = (Uint32)e->upload_w;
+        src.rows_per_layer = (Uint32)e->upload_h;
+        SDL_zero(dst);
+        dst.texture = (SDL_GPUTexture *)e->gpu_tex;
+        dst.mip_level = 0;
+        dst.w = (Uint32)e->upload_w;
+        dst.h = (Uint32)e->upload_h;
+        dst.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        off += bytes;
+        if (e->mip_levels > 1 && g_mip_count < MAX_MIP_QUEUE) {
+            g_mip_queue[g_mip_count++] = e->gpu_tex;
+        }
+        free(e->upload_rgba);
+        e->upload_rgba = NULL;
+        e->needs_upload = 0;
+    }
+}
+
+void *PsxTex_GetGpuTex(int slot) {
+    if (slot < 0 || slot >= MAX_CACHE || !g_cache[slot].valid) {
+        return NULL;
+    }
+    return g_cache[slot].gpu_tex;
+}
+
+void PsxTex_GenerateMipmaps(void *cmd_buf) {
+    SDL_GPUCommandBuffer *cmd = (SDL_GPUCommandBuffer *)cmd_buf;
+    int i;
+    if (!cmd) return;
+    for (i = 0; i < g_mip_count; i++) {
+        if (g_mip_queue[i]) {
+            SDL_GenerateMipmapsForGPUTexture(cmd, (SDL_GPUTexture *)g_mip_queue[i]);
+        }
+    }
+    g_mip_count = 0;
+}
+
+void PsxTex_ShutdownGpu(void *device) {
+    SDL_GPUDevice *dev = (SDL_GPUDevice *)device;
+    int i;
+
+    if (g_worker) {
+        SDL_LockMutex(g_lock);
+        g_worker_stop = 1;
+        SDL_BroadcastCondition(g_cond);
+        SDL_UnlockMutex(g_lock);
+        SDL_WaitThread(g_worker, NULL);
+        g_worker = NULL;
+    }
+    if (g_lock) {
+        SDL_LockMutex(g_lock);
+        while (g_done_head != g_done_tail) {
+            free(g_done_q[g_done_head].rgba);
+            g_done_q[g_done_head].rgba = NULL;
+            g_done_head = (g_done_head + 1) & (MAX_ASYNC_Q - 1);
+        }
+        g_req_head = g_req_tail = 0;
+        SDL_UnlockMutex(g_lock);
+        SDL_DestroyCondition(g_cond);
+        SDL_DestroyMutex(g_lock);
+        g_cond = NULL;
+        g_lock = NULL;
+    }
+    if (dev) {
+        for (i = 0; i < g_deferred_count; i++) {
+            SDL_ReleaseGPUTexture(dev, (SDL_GPUTexture *)g_deferred_rel[i]);
+        }
+        for (i = 0; i < MAX_CACHE; i++) {
+            if (g_cache[i].gpu_tex) {
+                SDL_ReleaseGPUTexture(dev, (SDL_GPUTexture *)g_cache[i].gpu_tex);
+            }
+            free(g_cache[i].upload_rgba);
+            memset(&g_cache[i], 0, sizeof(g_cache[i]));
+        }
+        if (g_stage_tb) {
+            SDL_ReleaseGPUTransferBuffer(dev, g_stage_tb);
+            g_stage_tb = NULL;
+            g_stage_cap = 0;
+        }
+    }
+    g_deferred_count = 0;
+    g_mip_count = 0;
+}

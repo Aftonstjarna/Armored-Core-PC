@@ -10,6 +10,7 @@
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_hd.h"
 #include "backend/psxgpu_hd_int.h"
+#include "backend/psxgpu_tex.h"
 
 /* HD surfaces (PG.1). A surface is one draw / display buffer rect of VRAM kept at S x S pixels
  * per VRAM pixel in the PS1 format (15-bit BGR + mask bit). Primitives are drawn into it at
@@ -169,6 +170,16 @@ static int ensure(Surf *s) {
     }
     return 1;
 }
+
+void PsxHd_SetMipmaps(int on) { PsxTex_SetMipmaps(on); }
+int PsxHd_Mipmaps(void) { return PsxTex_Mipmaps(); }
+void PsxHd_SetAnisotropy(int level) { PsxTex_SetAnisotropy(level); }
+int PsxHd_Anisotropy(void) { return PsxTex_Anisotropy(); }
+void PsxHd_SetHdTextures(int on) { PsxTex_SetHdEnabled(on); }
+int PsxHd_HdTextures(void) { return PsxTex_HdEnabled(); }
+void PsxHd_SetDumpTextures(int on) { PsxTex_SetDumpEnabled(on); }
+int PsxHd_DumpTextures(void) { return PsxTex_DumpEnabled(); }
+void PsxHd_SetTexturesDir(const char *dir) { PsxTex_SetDir(dir); }
 
 /* ---- queue and worker threads ---- */
 
