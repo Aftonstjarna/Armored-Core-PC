@@ -52,6 +52,9 @@ static void ac1_autosave_now(const char *reason);
 
 static u8 s_shop_back_slot;
 static u8 s_shop_summary_open;
+#define AC1_SHOP_COL_GOOD  0x100
+#define AC1_SHOP_COL_BAD   0x101
+#define AC1_SHOP_COL_MUTED 0x102
 static u8 s_gar_sell_ans = 2;
 static u8 s_gar_sell_sync_slot;
 static u8 s_gar_opt_sell_ans = 2;
@@ -9807,6 +9810,21 @@ void func_800660C4(DrawEnv201 *env, u8 ch, s16 x, s16 y, u8 font, u8 alt) {
     ((SPRT *)prim)->u0 = u;
     ((SPRT *)prim)->v0 = v;
     ((SPRT *)prim)->clut = alt == 0 ? 0x3817 : 0x3C16;
+#ifdef AC_NATIVE
+    if (env->mode == AC1_SHOP_COL_GOOD) {
+        prim[4] = 0x20;
+        prim[5] = 0xC8;
+        prim[6] = 0x30;
+    } else if (env->mode == AC1_SHOP_COL_BAD) {
+        prim[4] = 0xF0;
+        prim[5] = 0x30;
+        prim[6] = 0x30;
+    } else if (env->mode == AC1_SHOP_COL_MUTED) {
+        prim[4] = 0x4C;
+        prim[5] = 0x4C;
+        prim[6] = 0x4C;
+    } else
+#endif
     if (env->mode != 0x15) {
         gte_ldv0(&D_800B8D78);
         gte_ldrgb(&D_800B8D80);
@@ -9953,6 +9971,21 @@ void func_80066614(DrawEnv201 *env, s16 x, s16 y, u16 w, u16 h, u16 u, u16 v) {
     ((SPRT *)prim)->u0 = u;
     ((SPRT *)prim)->v0 = v;
     ((SPRT *)prim)->clut = 0x3817;
+#ifdef AC_NATIVE
+    if (env->mode == AC1_SHOP_COL_GOOD) {
+        prim[4] = 0x20;
+        prim[5] = 0xC8;
+        prim[6] = 0x30;
+    } else if (env->mode == AC1_SHOP_COL_BAD) {
+        prim[4] = 0xF0;
+        prim[5] = 0x30;
+        prim[6] = 0x30;
+    } else if (env->mode == AC1_SHOP_COL_MUTED) {
+        prim[4] = 0x4C;
+        prim[5] = 0x4C;
+        prim[6] = 0x4C;
+    } else
+#endif
     if (env->mode != 0x15) {
         gte_ldv0(&D_800B8D78);
         gte_ldrgb(&D_800B8D80);
@@ -24865,7 +24898,7 @@ void func_80090C9C(void) {
 void func_80090CEC(Obj8004DEB0 *arg0) {
     if (func_8005015C(0xB) == &D_801BC4F8) {
 #ifdef AC_NATIVE
-        func_8005B648(0x18, 0x1C, 0x110, 0x90, 0xB, 1, 0)->unk8A = 1;
+        func_8005B648(8, 0x1C, 0x130, 0x90, 0xB, 1, 0)->unk8A = 1;
 #else
         func_8005B648(0x30, 0x1C, 0xE0, 0x90, 0xB, 1, 0)->unk8A = 1;
 #endif
@@ -24920,7 +24953,7 @@ static char s_shop_diff_hdr[24];
 static char s_shop_diff_eqname[24];
 static char s_shop_diff_buf[18][16];
 static char s_shop_sum_lbl[10][12];
-static char s_shop_sum_val[10][12];
+static char s_shop_sum_val[10][20];
 static char s_shop_sum_dif[10][12];
 static char s_shop_sum_hdr[28];
 static char s_shop_sum_eq[28];
@@ -25156,13 +25189,6 @@ static void ac1_gar_opt_sell_confirm_wait(Obj8004DEB0 *arg0) {
     arg0->unk74 = func_80084AE4;
 }
 
-static void ac1_shop_init_diff_colors(void) {
-    memset(&D_800B8DC4_a[0x0C], 0, sizeof(MATRIX));
-    D_800B8DC4_a[0x0C].m[0][2] = 0x0400;
-    D_800B8DC4_a[0x0C].m[1][2] = 0x1000;
-    D_800B8DC4_a[0x0C].m[2][2] = 0x0600;
-}
-
 static void ac1_shop_get_selected(s8 *out_cat, s16 *out_id) {
     if (D_8019C090_s.mode == 0) {
         s8 a = D_8019C090_s.cat;
@@ -25224,13 +25250,13 @@ static int ac1_shop_fmt_diff(char *dst, size_t dst_sz, s32 shop_v, s32 eq_v, int
     s32 d;
     if (shop_v == 0xFFFF || eq_v == 0xFFFF || shop_v == -1 || eq_v == -1) {
         dst[0] = '\0';
-        *out_col = 0x11;
+        *out_col = AC1_SHOP_COL_MUTED;
         return 0;
     }
     d = shop_v - eq_v;
     if (d == 0) {
         snprintf(dst, dst_sz, "0");
-        *out_col = 0x11;
+        *out_col = AC1_SHOP_COL_MUTED;
         return 1;
     }
     if (d > 0) {
@@ -25239,17 +25265,17 @@ static int ac1_shop_fmt_diff(char *dst, size_t dst_sz, s32 shop_v, s32 eq_v, int
         snprintf(dst, dst_sz, "%d", (int)d);
     }
     if (dir == 0) {
-        *out_col = 0x11;
+        *out_col = AC1_SHOP_COL_MUTED;
     } else if ((d > 0 && dir > 0) || (d < 0 && dir < 0)) {
-        *out_col = 0x0C;
+        *out_col = AC1_SHOP_COL_GOOD;
     } else {
-        *out_col = 0x0D;
+        *out_col = AC1_SHOP_COL_BAD;
     }
     return 1;
 }
 
 static void ac1_shop_draw_diff_text(int idx, s32 shop_v, s32 eq_v, int dir, s16 x, s16 y, s16 layer) {
-    u16 col = 0x11;
+    u16 col = AC1_SHOP_COL_MUTED;
     if (idx < 0 || idx >= 18) {
         return;
     }
@@ -25275,10 +25301,10 @@ static void ac1_shop_check_ac_fit(s8 cat, s16 id, char *out_msg, size_t out_sz, 
             *out_col = 0x15;
         } else if (left >= (int)D_800BB11C_g[id].x28) {
             snprintf(out_msg, out_sz, "SLOTS OK (%d FREE)", left);
-            *out_col = 0x0C;
+            *out_col = AC1_SHOP_COL_GOOD;
         } else {
             snprintf(out_msg, out_sz, "NO FREE SLOTS (%d)", left);
-            *out_col = 0x0D;
+            *out_col = AC1_SHOP_COL_BAD;
         }
         return;
     }
@@ -25352,22 +25378,22 @@ static void ac1_shop_check_ac_fit(s8 cat, s16 id, char *out_msg, size_t out_sz, 
     }
     if (func_800892AC()) {
         snprintf(out_msg, out_sz, "AC: INCOMPLETE");
-        *out_col = 0x11;
+        *out_col = AC1_SHOP_COL_MUTED;
     } else {
         wt_over = func_8008935C();
         en_over = func_800895D4();
         if (wt_over && en_over) {
             snprintf(out_msg, out_sz, "AC WT+EN OVER");
-            *out_col = 0x0D;
+            *out_col = AC1_SHOP_COL_BAD;
         } else if (wt_over) {
             snprintf(out_msg, out_sz, "AC WT OVER");
-            *out_col = 0x0D;
+            *out_col = AC1_SHOP_COL_BAD;
         } else if (en_over) {
             snprintf(out_msg, out_sz, "AC EN OVER");
-            *out_col = 0x0D;
+            *out_col = AC1_SHOP_COL_BAD;
         } else {
             snprintf(out_msg, out_sz, "AC FIT: OK");
-            *out_col = 0x0C;
+            *out_col = AC1_SHOP_COL_GOOD;
         }
     }
     for (i = 0; i < 12; i++) {
@@ -25380,40 +25406,39 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
     const char *slot_lbl = "";
     int st;
     int idx = 0;
-    const s16 dx = 0xB2;
+    const s16 dx = 0xE0;
     const s16 layer = 0xC;
 
     if (id < 0 || id == 0xFF) {
         return;
     }
-    ac1_shop_init_diff_colors();
     st = ac1_shop_equipped_for(cat, id, &eq_id, &slot_lbl);
     if (cat == 6) {
         const char *os = (D_80039CA0 & (1u << id)) ? "EQUIPPED"
                        : (D_80031A94[func_8008CFD4(6, (s8)id)] ? "OWNED" : "NOT OWNED");
-        u16 oc = (D_80039CA0 & (1u << id)) ? 0x0C
-               : (D_80031A94[func_8008CFD4(6, (s8)id)] ? 0x15 : 0x11);
+        u16 oc = (D_80039CA0 & (1u << id)) ? AC1_SHOP_COL_GOOD
+               : (D_80031A94[func_8008CFD4(6, (s8)id)] ? 0x15 : AC1_SHOP_COL_MUTED);
         snprintf(s_shop_diff_hdr, sizeof(s_shop_diff_hdr), "%s", os);
         func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = oc;
         return;
     }
     if (st == 0) {
         snprintf(s_shop_diff_hdr, sizeof(s_shop_diff_hdr), "EQUIPPED");
-        func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = 0x0C;
+        func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = AC1_SHOP_COL_GOOD;
         if (cat == 8) {
             snprintf(s_shop_diff_eqname, sizeof(s_shop_diff_eqname), "%s [L/R]",
                      s_shop_back_slot ? "BACK-L" : "BACK-R");
-            func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = 0x11;
+            func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = AC1_SHOP_COL_MUTED;
         }
         return;
     }
     if (st < 0) {
         snprintf(s_shop_diff_hdr, sizeof(s_shop_diff_hdr), "NO EQUIP");
-        func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = 0x11;
+        func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = AC1_SHOP_COL_MUTED;
         if (cat == 8) {
             snprintf(s_shop_diff_eqname, sizeof(s_shop_diff_eqname), "%s [L/R]",
                      s_shop_back_slot ? "BACK-L" : "BACK-R");
-            func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = 0x11;
+            func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = AC1_SHOP_COL_MUTED;
         }
         return;
     }
@@ -25421,8 +25446,8 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
     func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = 0x15;
     {
         const char *enm = (const char *)func_8008EED4((u8)cat, (u8)eq_id);
-        snprintf(s_shop_diff_eqname, sizeof(s_shop_diff_eqname), "%.14s", enm ? enm : "");
-        func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = 0x11;
+        snprintf(s_shop_diff_eqname, sizeof(s_shop_diff_eqname), "%.12s", enm ? enm : "");
+        func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = AC1_SHOP_COL_MUTED;
     }
 
     switch (cat) {
@@ -25550,7 +25575,7 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
 
 static void ac1_shop_sum_row_num(int row, const char *lbl, s32 val, int has_diff, s32 eq_val, int dir) {
     s16 y = (s16)(23 + row * 8);
-    u16 col = 0x11;
+    u16 col = AC1_SHOP_COL_MUTED;
     if (row < 0 || row >= 7) {
         return;
     }
@@ -25573,7 +25598,7 @@ static void ac1_shop_sum_row_str(int row, const char *lbl, const char *val) {
         return;
     }
     snprintf(s_shop_sum_lbl[row], sizeof(s_shop_sum_lbl[row]), "%-7s", lbl);
-    snprintf(s_shop_sum_val[row], sizeof(s_shop_sum_val[row]), "%.12s", val ? val : "");
+    snprintf(s_shop_sum_val[row], sizeof(s_shop_sum_val[row]), "%.17s", val ? val : "");
     func_8005D80C(1, (u8 *)s_shop_sum_lbl[row], 6, 6, y, 0x14)->unk16 = 0x15;
     func_8005D80C(1, (u8 *)s_shop_sum_val[row], 6, 50, y, 0x14)->unk16 = 0x15;
 }
@@ -25581,7 +25606,7 @@ static void ac1_shop_sum_row_str(int row, const char *lbl, const char *val) {
 static void ac1_shop_sum_row_str_diff(int row, const char *lbl, const char *val,
                                       int has_diff, s32 shop_rank, s32 eq_rank, int dir) {
     s16 y = (s16)(23 + row * 8);
-    u16 col = 0x11;
+    u16 col = AC1_SHOP_COL_MUTED;
     if (row < 0 || row >= 7) {
         return;
     }
@@ -25600,12 +25625,11 @@ static void ac1_shop_summary_draw(void) {
     s16 eq_id = 0xFF;
     const char *slot_lbl = "";
     int st, has_diff, row = 0;
-    u16 fit_col = 0x11;
+    u16 fit_col = AC1_SHOP_COL_MUTED;
 
     if (!s_shop_summary_open) {
         return;
     }
-    ac1_shop_init_diff_colors();
     func_800506EC(0x14);
     ac1_shop_get_selected(&cat, &id);
     if (cat < 0 || cat > 9 || id < 0 || id == 0xFF) {
@@ -25621,7 +25645,7 @@ static void ac1_shop_summary_draw(void) {
         snprintf(s_shop_sum_eq, sizeof(s_shop_sum_eq), "%s", os);
         func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = 0x15;
         func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 =
-            (D_80039CA0 & (1u << id)) ? 0x0C : 0x11;
+            (D_80039CA0 & (1u << id)) ? AC1_SHOP_COL_GOOD : AC1_SHOP_COL_MUTED;
     } else if (st == 0) {
         if (cat == 8) {
             snprintf(s_shop_sum_hdr, sizeof(s_shop_sum_hdr), "EQUIPPED  [L/R]");
@@ -25630,8 +25654,8 @@ static void ac1_shop_summary_draw(void) {
         }
         snprintf(s_shop_sum_eq, sizeof(s_shop_sum_eq), "%s",
                  cat == 8 ? (s_shop_back_slot ? "BACK-L SLOT" : "BACK-R SLOT") : "SAME AS EQUIP");
-        func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = 0x0C;
-        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = 0x11;
+        func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = AC1_SHOP_COL_GOOD;
+        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
     } else if (st < 0) {
         if (cat == 8) {
             snprintf(s_shop_sum_hdr, sizeof(s_shop_sum_hdr), "NO EQUIP  [L/R]");
@@ -25639,8 +25663,8 @@ static void ac1_shop_summary_draw(void) {
             snprintf(s_shop_sum_hdr, sizeof(s_shop_sum_hdr), "NO EQUIP");
         }
         snprintf(s_shop_sum_eq, sizeof(s_shop_sum_eq), "NONE");
-        func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = 0x11;
-        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = 0x11;
+        func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
+        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
     } else {
         const char *enm = (const char *)func_8008EED4((u8)cat, (u8)eq_id);
         if (cat == 8) {
@@ -25650,7 +25674,7 @@ static void ac1_shop_summary_draw(void) {
         }
         snprintf(s_shop_sum_eq, sizeof(s_shop_sum_eq), "%.22s", enm ? enm : "");
         func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = 0x15;
-        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = 0x11;
+        func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
     }
 
     switch (cat) {
@@ -25779,7 +25803,7 @@ static void ac1_shop_summary_draw(void) {
     if (cat == 3 && has_diff && (D_800B94F4_h[id].x42 != D_800B94F4_h[eq_id].x42)) {
         int gain = (D_800B94F4_h[id].x42 != 0);
         snprintf(s_shop_sum_extra, sizeof(s_shop_sum_extra), "%s", gain ? "JMP +1" : "JMP -1");
-        func_8005D80C(1, (u8 *)s_shop_sum_extra, 6, 112, 80, 0x14)->unk16 = gain ? 0x0C : 0x0D;
+        func_8005D80C(1, (u8 *)s_shop_sum_extra, 6, 112, 80, 0x14)->unk16 = gain ? AC1_SHOP_COL_GOOD : AC1_SHOP_COL_BAD;
     }
 }
 
@@ -29203,7 +29227,13 @@ loop:
                 } else {
                     SetLightMatrix(&D_800B8D84[0]);
                 }
+#ifdef AC_NATIVE
+                if ((u16)(*pp)->unk16 < 0x100) {
+                    SetColorMatrix(&D_800B8DC4_a[(*pp)->unk16]);
+                }
+#else
                 SetColorMatrix(&D_800B8DC4_a[(*pp)->unk16]);
+#endif
                 if ((*pp)->unk4 != 0 && (*pp)->unk5 != 0) {
                     ScaleMatrix(&(*pp)->m, &(*pp)->scale);
                 }
