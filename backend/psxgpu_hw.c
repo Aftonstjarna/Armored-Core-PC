@@ -132,6 +132,7 @@ static void ensure_tex_samplers(void) {
     if (smp_ps1_clamp && smp_mipmaps == m && smp_aniso == a) {
         return;
     }
+    PsxTex_LockReplay();
     release_tex_samplers();
     smp_ps1_clamp  = make_tex_sampler(0, 0, m, a);
     smp_ps1_repeat = make_tex_sampler(0, 1, m, a);
@@ -139,6 +140,7 @@ static void ensure_tex_samplers(void) {
     smp_hd_repeat  = make_tex_sampler(1, 1, m, a);
     smp_mipmaps = m;
     smp_aniso = a;
+    PsxTex_UnlockReplay();
 }
 
 static SDL_GPUShader *make_shader(const uint32_t *code, size_t size, SDL_GPUShaderStage stage,
@@ -671,11 +673,10 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
     }
     SDL_GPUTexture *hw_tex = NULL;
     SDL_GPUSampler *hw_smp = NULL;
-    int hw_slot = -1;
-    if (t != NULL && x == &game_ctx) {
+    if (t != NULL && (x == &game_ctx || (x == &win_ctx && smp_hd_clamp != NULL))) {
         int want_filter = (!block) && (PsxTex_Mipmaps() || PsxTex_Anisotropy() > 1);
         int want_hd = PsxTex_HdEnabled();
-        int want_dump = PsxTex_DumpEnabled();
+        int want_dump = (x == &game_ctx) && PsxTex_DumpEnabled();
         if (want_filter || want_hd || want_dump) {
             int umin = p[0].u, umax = p[0].u, vmin = p[0].v, vmax = p[0].v;
             PsxTexResolved res;
@@ -686,11 +687,18 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
                 if (p[i].v < vmin) vmin = p[i].v;
                 if (p[i].v > vmax) vmax = p[i].v;
             }
-            rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
-                                       st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
-                                       umin, vmin, umax, vmax,
-                                       !want_filter, want_dump, &res);
-            if (rc > 0 && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
+            if (x == &game_ctx) {
+                rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                           st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                           umin, vmin, umax, vmax,
+                                           !want_filter, want_dump, &res);
+            } else {
+                rc = PsxTex_ResolveForReplay(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                             st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                             umin, vmin, umax, vmax,
+                                             !want_filter, &res);
+            }
+            if (rc > 0 && res.gpu_tex != NULL && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
                 fl |= F_HWTEX;
                 if (res.semi_class == PSXTEX_SEMI_ALL) fl |= F_HWTEX_SEMI;
                 if (res.is_hd || want_filter) fl |= F_HWTEX_HD;
@@ -699,14 +707,13 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
                     v[i].v = (v[i].v - (float)res.ry) / (float)res.rh;
                 }
                 hw_tex = (SDL_GPUTexture *)res.gpu_tex;
-                hw_slot = (rc >= 2) ? (rc - 2) : -1;
                 hw_smp = res.is_hd ? (res.wrap ? smp_hd_repeat : smp_hd_clamp)
                                    : (res.wrap ? smp_ps1_repeat : smp_ps1_clamp);
             }
         }
     }
     set_par(v, 3, t != NULL ? tex_bits(t) : 0, win_bits(st), fl, lim);
-    emit_prim(x, c, scale, v, 3, t != NULL, ztest, hw_tex, hw_slot, hw_smp);
+    emit_prim(x, c, scale, v, 3, t != NULL, ztest, hw_tex, -1, hw_smp);
 }
 
 /* Two triangles of the quad a b c d (a b on one side, c d on the other). */
@@ -768,29 +775,39 @@ static void rect(Ctx *x, const PsxHdCmd *c, int scale) {
     {
         SDL_GPUTexture *hw_tex = NULL;
         SDL_GPUSampler *hw_smp = NULL;
-        int hw_slot = -1;
         uint32_t rfl = fl | (st->set_mask ? F_SETMASK : 0);
-        if (t != NULL && x == &game_ctx && (PsxTex_HdEnabled() || PsxTex_DumpEnabled())) {
-            int u0 = (int)(ul < ur ? ul : ur), u1 = (int)(ul > ur ? ul : ur);
-            int v0 = (int)(vt < vb ? vt : vb), v1 = (int)(vt > vb ? vt : vb);
-            PsxTexResolved res;
-            int rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
-                                           st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
-                                           u0, v0, u1, v1, 1, 1, &res);
-            if (rc > 0 && res.is_hd && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
-                rfl = (rfl & ~F_BLOCK) | F_HWTEX | F_HWTEX_HD;
-                if (res.semi_class == PSXTEX_SEMI_ALL) rfl |= F_HWTEX_SEMI;
-                for (int j = 0; j < 6; j++) {
-                    v[j].u = (v[j].u - (float)res.rx) / (float)res.rw;
-                    v[j].v = (v[j].v - (float)res.ry) / (float)res.rh;
+        if (t != NULL && (x == &game_ctx || (x == &win_ctx && smp_hd_clamp != NULL))) {
+            int want_hd = PsxTex_HdEnabled();
+            int want_dump = (x == &game_ctx) && PsxTex_DumpEnabled();
+            if (want_hd || want_dump) {
+                int u0 = (int)(ul < ur ? ul : ur), u1 = (int)(ul > ur ? ul : ur);
+                int v0 = (int)(vt < vb ? vt : vb), v1 = (int)(vt > vb ? vt : vb);
+                PsxTexResolved res;
+                int rc;
+                if (x == &game_ctx) {
+                    rc = PsxTex_ResolveForDraw(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                               st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                               u0, v0, u1, v1, 1, want_dump, &res);
+                } else {
+                    rc = PsxTex_ResolveForReplay(t->mode, t->tx, t->ty, t->cx, t->cy,
+                                                 st->tw_mask_x, st->tw_mask_y, st->tw_off_x, st->tw_off_y,
+                                                 u0, v0, u1, v1, 1, &res);
                 }
-                hw_tex = (SDL_GPUTexture *)res.gpu_tex;
-                hw_slot = (rc >= 2) ? (rc - 2) : -1;
-                hw_smp = res.wrap ? smp_hd_repeat : smp_hd_clamp;
+                if (rc > 0 && res.gpu_tex != NULL && res.is_hd &&
+                    !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
+                    rfl = (rfl & ~F_BLOCK) | F_HWTEX | F_HWTEX_HD;
+                    if (res.semi_class == PSXTEX_SEMI_ALL) rfl |= F_HWTEX_SEMI;
+                    for (int j = 0; j < 6; j++) {
+                        v[j].u = (v[j].u - (float)res.rx) / (float)res.rw;
+                        v[j].v = (v[j].v - (float)res.ry) / (float)res.rh;
+                    }
+                    hw_tex = (SDL_GPUTexture *)res.gpu_tex;
+                    hw_smp = res.wrap ? smp_hd_repeat : smp_hd_clamp;
+                }
             }
         }
         set_par(v, 6, t != NULL ? tex_bits(t) : 0, win_bits(st), rfl, lim);
-        emit_prim(x, c, scale, v, 6, t != NULL, 0, hw_tex, hw_slot, hw_smp);
+        emit_prim(x, c, scale, v, 6, t != NULL, 0, hw_tex, -1, hw_smp);
     }
 }
 
@@ -1213,6 +1230,7 @@ void PsxHw_Replay(const PsxHdCmd *q, int n, int scale, int ox, int oy, float alp
     Ctx *x = &win_ctx;
     SDL_GPUCommandBuffer *cmd;
     SDL_GPUCopyPass *copy;
+    int lock_tex;
 
     if (dev == NULL || vram == NULL || base == NULL || dst == NULL) {
         return;
@@ -1220,9 +1238,16 @@ void PsxHw_Replay(const PsxHdCmd *q, int n, int scale, int ox, int oy, float alp
     x->ox = ox;
     x->oy = oy;
     x->alpha = alpha;
+    lock_tex = (smp_hd_clamp != NULL) && (PsxTex_HdEnabled() || PsxTex_Mipmaps() || PsxTex_Anisotropy() > 1);
+    if (lock_tex) {
+        PsxTex_LockReplay();
+    }
     build(x, q, n, scale);
     cmd = SDL_AcquireGPUCommandBuffer(dev);
     if (cmd == NULL) {
+        if (lock_tex) {
+            PsxTex_UnlockReplay();
+        }
         return;
     }
     copy_tex(cmd, base, 0, 0, w, h, dst, 0, 0);
@@ -1232,6 +1257,9 @@ void PsxHw_Replay(const PsxHdCmd *q, int n, int scale, int ox, int oy, float alp
     }
     SDL_EndGPUCopyPass(copy);
     draw_built(x, cmd, scale, vram, dst, w, h);
+    if (lock_tex) {
+        PsxTex_UnlockReplay();
+    }
     submit_ctx(x, cmd);
 }
 

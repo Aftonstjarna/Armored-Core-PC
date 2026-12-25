@@ -182,11 +182,87 @@ static void test_pack_index_dump_and_roundtrip(void) {
     SDL_RemovePath(root);
 }
 
+static void test_resolve_cache_no_rehash_and_perf(void) {
+    PsxTexResolved res;
+    uint64_t h0, h1, h2;
+    uint64_t t0, t1;
+    int rx, ry, rw, rh, wrap;
+    int x, y, i;
+    double ms;
+
+    memset(PsxGpu_Vram, 0, sizeof(PsxGpu_Vram));
+    PsxTex_ResetVram();
+
+    /* Populate a 128x256 8-bit texture at page (320, 0) (= 64x256 halfwords) + CLUT at (0, 240). */
+    for (y = 0; y < 256; y++) {
+        for (x = 0; x < 64; x++) {
+            PsxGpu_Vram[y][320 + x] = (uint16_t)(((y + x) & 0xFFu) | (((y * 3 + x) & 0xFFu) << 8));
+        }
+    }
+    for (x = 0; x < 256; x++) {
+        PsxGpu_Vram[240][x] = rgb5(x & 31, (x >> 2) & 31, (x >> 4) & 31, 0);
+    }
+
+    /* Track multiple uploads including nested ones across different tpages. */
+    PsxTex_TrackUpload(320, 0, 64, 256);   /* tpage (320, 0): full 128x256 */
+    PsxTex_TrackUpload(320, 0, 32, 64);    /* tpage (320, 0): smaller 64x64 nested */
+    PsxTex_TrackUpload(384, 0, 64, 128);   /* tpage (384, 0): 128x128 */
+    PsxTex_TrackUpload(384, 0, 32, 32);    /* tpage (384, 0): smallest 64x32 */
+
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 60, 60, &rx, &ry, &rw, &rh, &wrap),
+          "per-tpage index resolves nested upload");
+    check(rx == 0 && ry == 0 && rw == 64 && rh == 64 && wrap == PSXTEX_WRAP_CLAMP,
+          "per-tpage index picks smallest nested rect in (320,0)");
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 120, 200, &rx, &ry, &rw, &rh, &wrap),
+          "per-tpage index resolves enclosing upload");
+    check(rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "per-tpage index picks enclosing 128x256 rect in (320,0)");
+    check(PsxTex_ResolveRect(1, 384, 0, 0, 0, 0, 0, 0, 0, 16, 16, &rx, &ry, &rw, &rh, &wrap),
+          "per-tpage index resolves nested rect in second tpage");
+    check(rx == 0 && ry == 0 && rw == 64 && rh == 32 && wrap == PSXTEX_WRAP_CLAMP,
+          "per-tpage index picks smallest 64x32 rect in (384,0)");
+
+    /* Empty pack, HD enabled, require_hd=1: 10,000 draws on a miss must hash only ONCE. */
+    PsxTex_SetDir("");
+    PsxTex_ScanPackDir("");
+    PsxTex_SetHdEnabled(1);
+    PsxTex_SetDumpEnabled(0);
+
+    h0 = PsxTex_HashCount();
+    t0 = SDL_GetTicksNS();
+    for (i = 0; i < 10000; i++) {
+        int rc = PsxTex_ResolveForDraw(1, 320, 0, 0, 240, 0, 0, 0, 0, 0, 0, 120, 200, 1, 0, &res);
+        check(rc == 0, "pack miss with require_hd=1 returns 0");
+    }
+    t1 = SDL_GetTicksNS();
+    h1 = PsxTex_HashCount();
+    ms = (double)(t1 - t0) / 1e6;
+    check(h1 - h0 == 1, "10,000 require_hd=1 calls on cached miss hash only once");
+    check(ms < 200.0, "10,000 require_hd=1 calls complete under 200ms");
+
+    /* Invalidating + changing a texel must trigger exactly 1 re-hash. */
+    PsxGpu_Vram[10][325] ^= 0x0101u;
+    PsxTex_Invalidate(325, 10, 1, 1);
+    PsxTex_ResolveForDraw(1, 320, 0, 0, 240, 0, 0, 0, 0, 0, 0, 120, 200, 1, 0, &res);
+    h2 = PsxTex_HashCount();
+    check(h2 - h1 == 1, "invalidate + resolve triggers exactly 1 re-hash");
+
+    /* Promoting the cached miss to require_hd=0 must not re-hash. */
+    PsxTex_ResolveForDraw(1, 320, 0, 0, 240, 0, 0, 0, 0, 0, 0, 120, 200, 0, 0, &res);
+    check(PsxTex_HashCount() == h2, "promoting cached miss to require_hd=0 does not re-hash");
+    check(PsxTex_ResolveForReplay(1, 320, 0, 0, 240, 0, 0, 0, 0, 0, 0, 120, 200, 0, &res) == 0,
+          "replay lookup returns 0 before gpu_tex is uploaded");
+
+    PsxTex_SetHdEnabled(0);
+    PsxTex_ShutdownGpu(NULL);
+}
+
 int main(void) {
     test_decode_modes_and_bleed();
     test_upload_resolve_rect();
     test_hashing_position_independent();
     test_pack_index_dump_and_roundtrip();
+    test_resolve_cache_no_rehash_and_perf();
     if (g_fails != 0) {
         fprintf(stderr, "tex_cache_test: %d failure(s)\n", g_fails);
         return 1;

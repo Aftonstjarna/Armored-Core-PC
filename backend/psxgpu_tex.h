@@ -64,11 +64,18 @@ int PsxTex_DumpPngOnce(int mode, uint64_t tex_hash, uint64_t clut_hash,
 
 /* GPU cache lifecycle (called from backend/psxgpu_hw.c). */
 void PsxTex_BeginFrame(void);
+void PsxTex_LockReplay(void);
+void PsxTex_UnlockReplay(void);
 int  PsxTex_ResolveForDraw(int mode, int tx, int ty, int cx, int cy,
                            int mx, int my, int ox, int oy,
                            int umin, int vmin, int umax, int vmax,
                            int require_hd, int allow_dump,
                            PsxTexResolved *out);
+int  PsxTex_ResolveForReplay(int mode, int tx, int ty, int cx, int cy,
+                             int mx, int my, int ox, int oy,
+                             int umin, int vmin, int umax, int vmax,
+                             int require_hd, PsxTexResolved *out);
+uint64_t PsxTex_HashCount(void);
 void PsxTex_UploadPending(void *device, void *copy_pass);
 void *PsxTex_GetGpuTex(int slot);
 void PsxTex_GenerateMipmaps(void *cmd_buf);
