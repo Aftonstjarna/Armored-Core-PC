@@ -24925,6 +24925,15 @@ static char s_shop_sum_dif[10][12];
 static char s_shop_sum_hdr[28];
 static char s_shop_sum_eq[28];
 static char s_shop_sum_fit[28];
+static char s_shop_sum_extra[16];
+
+static int ac1_head_comp_rank(u8 v) {
+    return (v == 1) ? 2 : ((v == 0) ? 1 : 0);
+}
+
+static int ac1_head_map_rank(u8 v) {
+    return (v == 0) ? 2 : ((v <= 2) ? 1 : 0);
+}
 
 static int ac1_gar_is_required_cat(u8 cat) {
     if (cat <= 5) {
@@ -25424,8 +25433,14 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
         ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x2C, D_800B91F4_h[eq_id].x2C, 1, dx, 0x30, layer);
         ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x2E, D_800B91F4_h[eq_id].x2E, 1, dx, 0x38, layer);
         ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x30, D_800B91F4_h[eq_id].x30, 1, dx, 0x40, layer);
-        if (D_800B91F4_h[id].x36 != 0 && D_800B91F4_h[eq_id].x36 != 0) {
-            ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x38, D_800B91F4_h[eq_id].x38, 1, dx, 0x70, layer);
+        ac1_shop_draw_diff_text(idx++, ac1_head_comp_rank(D_800B91F4_h[id].x32), ac1_head_comp_rank(D_800B91F4_h[eq_id].x32), 1, dx, 0x48, layer);
+        ac1_shop_draw_diff_text(idx++, ac1_head_map_rank(D_800B91F4_h[id].x33), ac1_head_map_rank(D_800B91F4_h[eq_id].x33), 1, dx, 0x50, layer);
+        ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x34 ? 1 : 0, D_800B91F4_h[eq_id].x34 ? 1 : 0, 1, dx, 0x58, layer);
+        ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x35 ? 1 : 0, D_800B91F4_h[eq_id].x35 ? 1 : 0, 1, dx, 0x60, layer);
+        ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x36 ? 1 : 0, D_800B91F4_h[eq_id].x36 ? 1 : 0, 1, dx, 0x68, layer);
+        if (D_800B91F4_h[id].x36 != 0) {
+            ac1_shop_draw_diff_text(idx++, D_800B91F4_h[id].x38,
+                                    D_800B91F4_h[eq_id].x36 ? D_800B91F4_h[eq_id].x38 : 0, 1, dx, 0x70, layer);
         }
         break;
     case 1:
@@ -25450,6 +25465,7 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
         ac1_shop_draw_diff_text(idx++, D_800B94F4_h[id].x32, D_800B94F4_h[eq_id].x32, 1, dx, 0x48, layer);
         ac1_shop_draw_diff_text(idx++, D_800B94F4_h[id].x36, D_800B94F4_h[eq_id].x36, 1, dx, 0x50, layer);
         ac1_shop_draw_diff_text(idx++, D_800B94F4_h[id].x40, D_800B94F4_h[eq_id].x40, 1, dx, 0x58, layer);
+        ac1_shop_draw_diff_text(idx++, D_800B94F4_h[id].x42 ? 1 : 0, D_800B94F4_h[eq_id].x42 ? 1 : 0, 1, dx, 0x60, layer);
         break;
     case 2:
         ac1_shop_draw_diff_text(idx++, D_800B9DF4_h[id].price, D_800B9DF4_h[eq_id].price, 0, dx, 0x18, layer);
@@ -25494,9 +25510,10 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
         ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].price, D_800BA3F4_h[eq_id].price, 0, dx, 0x18, layer);
         ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].x28, D_800BA3F4_h[eq_id].x28, -1, dx, 0x20, layer);
         ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].x2A, D_800BA3F4_h[eq_id].x2A, -1, dx, 0x28, layer);
-        if (r1 && r2) {
-            ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].x2E, D_800BA3F4_h[eq_id].x2E, 1, dx, 0x38, layer);
-        } else if (!r1 && !r2) {
+        ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].x2C ? 1 : 0, D_800BA3F4_h[eq_id].x2C ? 1 : 0, 1, dx, 0x30, layer);
+        if (r1) {
+            ac1_shop_draw_diff_text(idx++, D_800BA3F4_h[id].x2E, r2 ? D_800BA3F4_h[eq_id].x2E : 0, 1, dx, 0x38, layer);
+        } else if (!r2) {
             ac1_shop_draw_diff_text(idx++, D_800BB540[id].power, D_800BB540[eq_id].power, 1, dx, 0x40, layer);
             ac1_shop_draw_diff_text(idx++, D_800BB540[id].x8, D_800BB540[eq_id].x8, 1, dx, 0x48, layer);
             ac1_shop_draw_diff_text(idx++, D_800BB540[id].xC, D_800BB540[eq_id].xC, -1, dx, 0x58, layer);
@@ -25559,6 +25576,22 @@ static void ac1_shop_sum_row_str(int row, const char *lbl, const char *val) {
     snprintf(s_shop_sum_val[row], sizeof(s_shop_sum_val[row]), "%.12s", val ? val : "");
     func_8005D80C(1, (u8 *)s_shop_sum_lbl[row], 6, 6, y, 0x14)->unk16 = 0x15;
     func_8005D80C(1, (u8 *)s_shop_sum_val[row], 6, 50, y, 0x14)->unk16 = 0x15;
+}
+
+static void ac1_shop_sum_row_str_diff(int row, const char *lbl, const char *val,
+                                      int has_diff, s32 shop_rank, s32 eq_rank, int dir) {
+    s16 y = (s16)(23 + row * 8);
+    u16 col = 0x11;
+    if (row < 0 || row >= 7) {
+        return;
+    }
+    snprintf(s_shop_sum_lbl[row], sizeof(s_shop_sum_lbl[row]), "%-7s", lbl);
+    snprintf(s_shop_sum_val[row], sizeof(s_shop_sum_val[row]), "%.6s", val ? val : "");
+    func_8005D80C(1, (u8 *)s_shop_sum_lbl[row], 6, 6, y, 0x14)->unk16 = 0x15;
+    func_8005D80C(1, (u8 *)s_shop_sum_val[row], 6, 50, y, 0x14)->unk16 = 0x15;
+    if (has_diff && ac1_shop_fmt_diff(s_shop_sum_dif[row], sizeof(s_shop_sum_dif[row]), shop_rank, eq_rank, dir, &col)) {
+        func_8005D80C(1, (u8 *)s_shop_sum_dif[row], 6, 92, y, 0x14)->unk16 = col;
+    }
 }
 
 static void ac1_shop_summary_draw(void) {
@@ -25628,8 +25661,22 @@ static void ac1_shop_summary_draw(void) {
         ac1_shop_sum_row_num(row++, "SHELL", D_800B91F4_h[id].x2E, has_diff, has_diff ? D_800B91F4_h[eq_id].x2E : 0, 1);
         ac1_shop_sum_row_num(row++, "EN-DEF", D_800B91F4_h[id].x30, has_diff, has_diff ? D_800B91F4_h[eq_id].x30 : 0, 1);
         if (D_800B91F4_h[id].x36 != 0) {
-            int rd = has_diff && (D_800B91F4_h[eq_id].x36 != 0);
-            ac1_shop_sum_row_num(row++, "RADAR", D_800B91F4_h[id].x38, rd, rd ? D_800B91F4_h[eq_id].x38 : 0, 1);
+            ac1_shop_sum_row_num(row++, "RADAR", D_800B91F4_h[id].x38, has_diff,
+                                 (has_diff && D_800B91F4_h[eq_id].x36 != 0) ? D_800B91F4_h[eq_id].x38 : 0, 1);
+        } else {
+            ac1_shop_sum_row_str_diff(row++, "RADAR", "  NONE", has_diff, 0,
+                                      (has_diff && D_800B91F4_h[eq_id].x36 != 0) ? 1 : 0, 1);
+        }
+        {
+            s32 sys_id = ac1_head_comp_rank(D_800B91F4_h[id].x32)
+                       + ac1_head_map_rank(D_800B91F4_h[id].x33)
+                       + (D_800B91F4_h[id].x34 ? 1 : 0)
+                       + (D_800B91F4_h[id].x35 ? 1 : 0);
+            s32 sys_eq = has_diff ? (ac1_head_comp_rank(D_800B91F4_h[eq_id].x32)
+                                   + ac1_head_map_rank(D_800B91F4_h[eq_id].x33)
+                                   + (D_800B91F4_h[eq_id].x34 ? 1 : 0)
+                                   + (D_800B91F4_h[eq_id].x35 ? 1 : 0)) : 0;
+            ac1_shop_sum_row_num(row++, "SYSTEM", sys_id, has_diff, sys_eq, 1);
         }
         break;
     case 1:
@@ -25691,7 +25738,8 @@ static void ac1_shop_summary_draw(void) {
         ac1_shop_sum_row_num(row++, "WT", D_800BA3F4_h[id].x28, has_diff, has_diff ? D_800BA3F4_h[eq_id].x28 : 0, -1);
         ac1_shop_sum_row_num(row++, "EN", D_800BA3F4_h[id].x2A, has_diff, has_diff ? D_800BA3F4_h[eq_id].x2A : 0, -1);
         if (r1) {
-            ac1_shop_sum_row_num(row++, "RANGE", D_800BA3F4_h[id].x2E, r2, r2 ? D_800BA3F4_h[eq_id].x2E : 0, 1);
+            ac1_shop_sum_row_str_diff(row++, "RADAR", "   YES", has_diff, 1, r2 ? 1 : 0, 1);
+            ac1_shop_sum_row_num(row++, "RANGE", D_800BA3F4_h[id].x2E, has_diff, r2 ? D_800BA3F4_h[eq_id].x2E : 0, 1);
             ac1_shop_sum_row_str(row++, "TYPE", (const char *)D_800BBA8C[D_800BA3F4_h[id].x31]);
         } else {
             int wd = has_diff && !r2;
@@ -25699,6 +25747,9 @@ static void ac1_shop_summary_draw(void) {
             ac1_shop_sum_row_num(row++, "AMMO", D_800BB540[id].x8, wd, wd ? D_800BB540[eq_id].x8 : 0, 1);
             ac1_shop_sum_row_num(row++, "RANGE", D_800BB540[id].xE, wd, wd ? D_800BB540[eq_id].xE : 0, 1);
             ac1_shop_sum_row_num(row++, "RELOAD", D_800BB540[id].x11, wd, wd ? D_800BB540[eq_id].x11 : 0, -1);
+            if (has_diff && r2) {
+                ac1_shop_sum_row_str_diff(row++, "RADAR", "  NONE", 1, 0, 1, 1);
+            }
         }
         break;
     }
@@ -25725,6 +25776,11 @@ static void ac1_shop_summary_draw(void) {
 
     ac1_shop_check_ac_fit(cat, id, s_shop_sum_fit, sizeof(s_shop_sum_fit), &fit_col);
     func_8005D80C(1, (u8 *)s_shop_sum_fit, 6, 6, 80, 0x14)->unk16 = fit_col;
+    if (cat == 3 && has_diff && (D_800B94F4_h[id].x42 != D_800B94F4_h[eq_id].x42)) {
+        int gain = (D_800B94F4_h[id].x42 != 0);
+        snprintf(s_shop_sum_extra, sizeof(s_shop_sum_extra), "%s", gain ? "JMP +1" : "JMP -1");
+        func_8005D80C(1, (u8 *)s_shop_sum_extra, 6, 112, 80, 0x14)->unk16 = gain ? 0x0C : 0x0D;
+    }
 }
 
 static void ac1_shop_summary_close(void) {
