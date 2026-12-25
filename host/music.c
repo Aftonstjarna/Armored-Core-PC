@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <ctype.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,9 @@
 
 #define MUSIC_RATE 44100
 #define MUSIC_FADE_FRAMES 44100
+#define MUSIC_LOOP_XFADE (MUSIC_RATE * 15 / 100) /* 150 ms seamless loop crossfade */
+#define MUSIC_ORIG_ROTATE_FRAMES (MUSIC_RATE * 120u) /* 2 minutes before rotating off original */
+#define MUSIC_RELOAD_CHECK_FRAMES (MUSIC_RATE * 2u)
 #define MUSIC_MAX_POOL 64
 #define MUSIC_SLOT_NEST 16
 
@@ -89,14 +93,27 @@ static int contains_ci_word(const char *haystack, const char *needle) {
 }
 
 static int g_active_slot = -1;
+static int g_pending_slot = -1;
 static int g_active;
+static int g_playing_orig;
+static size_t g_orig_frames_left;
 static int g_fade_pos;
 static int g_game_mvol = 126;
 static int g_game_bgm_vol = 62;
 static int16_t *g_pcm;
 static size_t g_pcm_frames;
 static size_t g_pcm_pos;
+static int g_track_norm_q12 = 4096;
 static char g_last_path[1200];
+static Sint64 g_last_mtime;
+static Uint64 g_last_size;
+static size_t g_reload_check_frames;
+static int16_t *g_old_pcm;
+static size_t g_old_frames;
+static size_t g_old_pos;
+static int g_old_norm_q12 = 4096;
+static size_t g_xfade_pos;
+static size_t g_xfade_len;
 
 static int dir_exists(const char *path) {
     SDL_PathInfo info;
@@ -145,14 +162,61 @@ static int is_wav_file(const char *path) {
     return dot && SDL_strcasecmp(dot, ".wav") == 0;
 }
 
+static void clear_old_track(void) {
+    free(g_old_pcm);
+    g_old_pcm = NULL;
+    g_old_frames = 0;
+    g_old_pos = 0;
+    g_old_norm_q12 = 4096;
+    g_xfade_pos = 0;
+    g_xfade_len = 0;
+}
+
 static void clear_track(void) {
+    clear_old_track();
     free(g_pcm);
     g_pcm = NULL;
     g_pcm_frames = 0;
     g_pcm_pos = 0;
+    g_track_norm_q12 = 4096;
     g_active = 0;
+    g_playing_orig = 0;
+    g_orig_frames_left = 0;
     g_fade_pos = 0;
     g_last_path[0] = '\0';
+    g_last_mtime = 0;
+    g_last_size = 0;
+    g_reload_check_frames = 0;
+}
+
+int Host_MusicComputeNormGainQ12(const int16_t *pcm, size_t frames) {
+    size_t max_frames = (size_t)MUSIC_RATE * 30u;
+    size_t n = frames < max_frames ? frames : max_frames;
+    size_t i, count = 0;
+    double sum_sq = 0.0, rms, gain;
+    int q12;
+
+    if (!pcm || n == 0) {
+        return 4096;
+    }
+    for (i = 0; i < n; i += 4) {
+        double l = (double)pcm[i * 2u + 0u];
+        double r = (double)pcm[i * 2u + 1u];
+        sum_sq += l * l + r * r;
+        count += 2u;
+    }
+    if (count == 0) {
+        return 4096;
+    }
+    rms = sqrt(sum_sq / (double)count);
+    if (rms < 64.0) {
+        return 4096;
+    }
+    gain = 6500.0 / rms;
+    q12 = (int)(gain * 4096.0 + 0.5);
+    if (q12 < 1024) q12 = 1024;
+    if (q12 > 10240) q12 = 10240;
+    return q12;
 }
 
 static int load_wav_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
@@ -346,12 +410,19 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
     pool_ctx.folder = folder;
     pool_ctx.count = 0;
     if (SDL_EnumerateDirectory(folder, slot_pool_cb, &pool_ctx) && pool_ctx.count > 0) {
+        int allow_orig = Host_Config()->music_include_orig && (Host_Config()->music_shuffle || avoid_last);
+        int choices = allow_orig ? (pool_ctx.count + 1) : pool_ctx.count;
         int pick = 0;
-        if (pool_ctx.count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
-            pick = rand() % pool_ctx.count;
-            if (avoid_last && strcmp(pool_ctx.pool[pick], g_last_path) == 0) {
-                pick = (pick + 1) % pool_ctx.count;
+        if (choices > 1 && (Host_Config()->music_shuffle || avoid_last)) {
+            pick = rand() % choices;
+            if (avoid_last && pick == pool_ctx.count && g_playing_orig) {
+                pick = 0;
+            } else if (avoid_last && pick < pool_ctx.count && strcmp(pool_ctx.pool[pick], g_last_path) == 0) {
+                pick = (pick + 1) % choices;
             }
+        }
+        if (pick == pool_ctx.count) {
+            return 2;
         }
         snprintf(out, out_sz, "%s", pool_ctx.pool[pick]);
         return 1;
@@ -364,6 +435,13 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
         fp = fopen(out, "rb");
         if (fp) {
             fclose(fp);
+            if (Host_Config()->music_include_orig && (Host_Config()->music_shuffle || avoid_last)) {
+                if (!avoid_last || !g_playing_orig) {
+                    if ((rand() % 2) == 1) {
+                        return 2;
+                    }
+                }
+            }
             return 1;
         }
     }
@@ -377,11 +455,15 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
         if (match_ctx.std_count > 0 || match_ctx.alb_count > 0) {
             char (*pool)[1200] = (match_ctx.std_count > 0) ? match_ctx.std_pool : match_ctx.alb_pool;
             int count = (match_ctx.std_count > 0) ? match_ctx.std_count : match_ctx.alb_count;
+            int allow_orig = Host_Config()->music_include_orig && (Host_Config()->music_shuffle || avoid_last);
+            int choices = allow_orig ? (count + 1) : count;
             int pick = 0;
-            if (count > 1 && (Host_Config()->music_shuffle || avoid_last)) {
-                pick = rand() % count;
-                if (avoid_last && strcmp(pool[pick], g_last_path) == 0) {
-                    pick = (pick + 1) % count;
+            if (choices > 1 && (Host_Config()->music_shuffle || avoid_last)) {
+                pick = rand() % choices;
+                if (avoid_last && pick == count && g_playing_orig) {
+                    pick = 0;
+                } else if (avoid_last && pick < count && strcmp(pool[pick], g_last_path) == 0) {
+                    pick = (pick + 1) % choices;
                 }
             } else if (count > 1) {
                 int j;
@@ -391,6 +473,9 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
                     }
                 }
             }
+            if (pick == count) {
+                return 2;
+            }
             snprintf(out, out_sz, "%s", pool[pick]);
             return 1;
         }
@@ -398,33 +483,83 @@ static int find_slot_file(int slot, char *out, size_t out_sz, int avoid_last) {
     return 0;
 }
 
-static int start_slot_track(int slot, int avoid_last) {
+static int load_pcm_path(const char *path, int16_t **out_pcm, size_t *out_frames, Sint64 *out_mtime, Uint64 *out_size) {
+    SDL_PathInfo info;
+    int ok = is_wav_file(path) ? load_wav_pcm(path, out_pcm, out_frames) : load_ffmpeg_pcm(path, out_pcm, out_frames);
+    if (!ok || !*out_pcm || *out_frames == 0) {
+        return 0;
+    }
+    if (SDL_GetPathInfo(path, &info)) {
+        if (out_mtime) *out_mtime = info.modify_time;
+        if (out_size) *out_size = info.size;
+    } else {
+        if (out_mtime) *out_mtime = 0;
+        if (out_size) *out_size = 0;
+    }
+    return 1;
+}
+
+static int start_slot_track(int slot, int avoid_last, int allow_xfade) {
     char path[1200];
     int16_t *pcm = NULL;
     size_t frames = 0;
-    int ok;
+    Sint64 mtime = 0;
+    Uint64 fsize = 0;
+    int find_rc, norm_q12;
+    int xfade_sec = Host_Config()->music_crossfade;
 
     if (!Host_Config()->custom_music) {
         clear_track();
         return 0;
     }
-    if (!find_slot_file(slot, path, sizeof(path), avoid_last)) {
+    find_rc = find_slot_file(slot, path, sizeof(path), avoid_last);
+    if (find_rc == 2) {
+        clear_track();
+        g_playing_orig = 1;
+        g_orig_frames_left = MUSIC_ORIG_ROTATE_FRAMES;
+        printf("[music] slot %d playing original track (rotate in 120s)\n", slot);
+        fflush(stdout);
+        return 0;
+    }
+    if (find_rc == 0) {
         clear_track();
         return 0;
     }
-    ok = is_wav_file(path) ? load_wav_pcm(path, &pcm, &frames) : load_ffmpeg_pcm(path, &pcm, &frames);
-    if (!ok || !pcm || frames == 0) {
+    if (!load_pcm_path(path, &pcm, &frames, &mtime, &fsize)) {
         clear_track();
         return 0;
     }
-    free(g_pcm);
+    norm_q12 = Host_MusicComputeNormGainQ12(pcm, frames);
+    if (allow_xfade && xfade_sec > 0 && g_active && g_pcm && g_pcm_pos < g_pcm_frames) {
+        size_t want = (size_t)xfade_sec * MUSIC_RATE;
+        size_t rem = g_pcm_frames - g_pcm_pos;
+        if (want > rem) want = rem;
+        if (want > frames) want = frames;
+        clear_old_track();
+        g_old_pcm = g_pcm;
+        g_old_frames = g_pcm_frames;
+        g_old_pos = g_pcm_pos;
+        g_old_norm_q12 = g_track_norm_q12;
+        g_xfade_pos = 0;
+        g_xfade_len = want;
+        g_fade_pos = MUSIC_FADE_FRAMES;
+    } else {
+        clear_old_track();
+        free(g_pcm);
+        g_fade_pos = 0;
+    }
     g_pcm = pcm;
     g_pcm_frames = frames;
     g_pcm_pos = 0;
-    g_fade_pos = 0;
+    g_track_norm_q12 = norm_q12;
     g_active = 1;
+    g_playing_orig = 0;
+    g_orig_frames_left = 0;
+    g_reload_check_frames = 0;
+    g_last_mtime = mtime;
+    g_last_size = fsize;
     snprintf(g_last_path, sizeof(g_last_path), "%s", path);
-    printf("[music] slot %d playing %s (%zu frames)\n", slot, path, frames);
+    printf("[music] slot %d playing %s (%zu frames, norm_q12=%d)\n", slot, path, frames, norm_q12);
     fflush(stdout);
     return 1;
 }
@@ -454,10 +589,11 @@ void Host_MusicSetDir(const char *dir) {
 void Host_MusicRefresh(void) {
     if (!Host_Config()->custom_music) {
         clear_track();
+        g_pending_slot = -1;
         return;
     }
-    if (g_active_slot >= 0 && !g_active) {
-        start_slot_track(g_active_slot, 0);
+    if (g_active_slot >= 0 && !g_active && !g_playing_orig) {
+        start_slot_track(g_active_slot, 0, 0);
     }
 }
 
@@ -500,33 +636,72 @@ void Host_MusicInit(void) {
 void Host_MusicShutdown(void) {
     clear_track();
     g_active_slot = -1;
+    g_pending_slot = -1;
 }
 
 void Host_MusicOnXaStart(int bank, int chan) {
     int slot = (bank ? 8 : 0) + (chan & 7);
+    if (Host_Config()->music_finish_track && g_active && g_pcm && g_pcm_pos < g_pcm_frames && slot != g_active_slot) {
+        g_pending_slot = slot;
+        return;
+    }
+    g_pending_slot = -1;
     g_active_slot = slot;
-    start_slot_track(slot, 0);
+    start_slot_track(slot, 0, 1);
 }
 
 void Host_MusicOnXaStop(void) {
     if (g_active_slot >= 0 && g_active_slot < MUSIC_SLOT_NEST) {
         clear_track();
         g_active_slot = -1;
+        g_pending_slot = -1;
     }
 }
 
 void Host_MusicOnNestStart(void) {
-    if (g_active_slot == MUSIC_SLOT_NEST && g_active) {
+    if (g_active_slot == MUSIC_SLOT_NEST && (g_active || g_playing_orig)) {
         return;
     }
+    if (Host_Config()->music_finish_track && g_active && g_pcm && g_pcm_pos < g_pcm_frames && g_active_slot != MUSIC_SLOT_NEST) {
+        g_pending_slot = MUSIC_SLOT_NEST;
+        return;
+    }
+    g_pending_slot = -1;
     g_active_slot = MUSIC_SLOT_NEST;
-    start_slot_track(MUSIC_SLOT_NEST, 0);
+    start_slot_track(MUSIC_SLOT_NEST, 0, 1);
 }
 
 void Host_MusicOnNestStop(void) {
     if (g_active_slot == MUSIC_SLOT_NEST) {
         clear_track();
         g_active_slot = -1;
+        g_pending_slot = -1;
+    }
+}
+
+void Host_MusicNextTrack(void) {
+    int slot = g_active_slot >= 0 ? g_active_slot : MUSIC_SLOT_NEST;
+    g_pending_slot = -1;
+    g_active_slot = slot;
+    start_slot_track(slot, 1, 1);
+}
+
+void Host_MusicGetNowPlaying(char *out, size_t out_sz) {
+    if (!out || out_sz == 0) {
+        return;
+    }
+    if (g_active && g_last_path[0]) {
+        const char *slash = strrchr(g_last_path, '/');
+        const char *bslash = strrchr(g_last_path, '\\');
+        const char *base = slash;
+        if (bslash && (!base || bslash > base)) {
+            base = bslash;
+        }
+        snprintf(out, out_sz, "%s", base ? base + 1 : g_last_path);
+    } else if (g_playing_orig) {
+        snprintf(out, out_sz, "Original track");
+    } else {
+        snprintf(out, out_sz, "None");
     }
 }
 
@@ -566,48 +741,145 @@ int Host_MusicEffectiveGainQ12(void) {
     return (int)gain;
 }
 
-void Host_MusicMix(int16_t *stereo_buf, int frames) {
-    int gain_q12, i;
-    if (!stereo_buf || frames <= 0 || !Host_MusicIsActive() || !g_pcm || g_pcm_frames == 0) {
+static void check_live_reload(void) {
+    SDL_PathInfo info;
+    if (!g_active || !g_last_path[0]) {
         return;
     }
-    gain_q12 = Host_MusicEffectiveGainQ12();
-    if (gain_q12 <= 0) {
-        for (i = 0; i < frames; i++) {
-            if (g_fade_pos < MUSIC_FADE_FRAMES) {
-                g_fade_pos++;
+    if (!SDL_GetPathInfo(g_last_path, &info)) {
+        start_slot_track(g_active_slot, 0, 1);
+        return;
+    }
+    if (info.modify_time != g_last_mtime || info.size != g_last_size) {
+        int16_t *pcm = NULL;
+        size_t frames = 0;
+        Sint64 mtime = 0;
+        Uint64 fsize = 0;
+        if (load_pcm_path(g_last_path, &pcm, &frames, &mtime, &fsize)) {
+            int norm_q12 = Host_MusicComputeNormGainQ12(pcm, frames);
+            clear_old_track();
+            free(g_pcm);
+            g_pcm = pcm;
+            g_pcm_frames = frames;
+            g_pcm_pos = 0;
+            g_track_norm_q12 = norm_q12;
+            g_fade_pos = 0;
+            g_last_mtime = mtime;
+            g_last_size = fsize;
+            printf("[music] live reloaded %s (%zu frames)\n", g_last_path, frames);
+            fflush(stdout);
+        }
+    }
+}
+
+void Host_MusicMix(int16_t *stereo_buf, int frames) {
+    AcConfig *cfg = Host_Config();
+    int gain_q12, i;
+    int use_seamless;
+
+    if (!stereo_buf || frames <= 0 || !cfg->custom_music) {
+        return;
+    }
+    if (!g_active) {
+        if (g_playing_orig && cfg->music_loop && g_active_slot >= 0) {
+            if ((size_t)frames >= g_orig_frames_left) {
+                g_orig_frames_left = 0;
+                start_slot_track(g_active_slot, 1, 1);
+            } else {
+                g_orig_frames_left -= (size_t)frames;
             }
-            if (g_pcm_pos >= g_pcm_frames) {
-                if (!Host_Config()->music_loop) {
-                    clear_track();
-                    return;
-                }
-                if (!start_slot_track(g_active_slot, 1)) {
-                    return;
-                }
-            }
-            g_pcm_pos++;
         }
         return;
     }
+    if (!g_pcm || g_pcm_frames == 0) {
+        return;
+    }
+    if (cfg->music_live_reload) {
+        g_reload_check_frames += (size_t)frames;
+        if (g_reload_check_frames >= MUSIC_RELOAD_CHECK_FRAMES) {
+            g_reload_check_frames = 0;
+            check_live_reload();
+            if (!g_active || !g_pcm || g_pcm_frames == 0) {
+                return;
+            }
+        }
+    }
+    gain_q12 = Host_MusicEffectiveGainQ12();
+    use_seamless = cfg->music_loop && cfg->music_seamless_loop &&
+                   !cfg->music_shuffle && !cfg->music_include_orig &&
+                   g_pending_slot < 0 && g_pcm_frames > (size_t)MUSIC_LOOP_XFADE * 3u;
     for (i = 0; i < frames; i++) {
         int32_t l, r, ml, mr;
+        int cur_norm = cfg->music_normalize ? g_track_norm_q12 : 4096;
         int sample_gain = gain_q12;
+        int in_l = 0, in_r = 0;
+
+        if (g_pending_slot >= 0) {
+            size_t trigger = (cfg->music_crossfade > 0) ? ((size_t)cfg->music_crossfade * MUSIC_RATE) : 0u;
+            size_t rem = (g_pcm_pos < g_pcm_frames) ? (g_pcm_frames - g_pcm_pos) : 0u;
+            if (rem <= trigger) {
+                int next_slot = g_pending_slot;
+                g_pending_slot = -1;
+                g_active_slot = next_slot;
+                if (!start_slot_track(next_slot, 0, 1)) {
+                    return;
+                }
+                cur_norm = cfg->music_normalize ? g_track_norm_q12 : 4096;
+            }
+        }
         if (g_fade_pos < MUSIC_FADE_FRAMES) {
             sample_gain = (int)(((int64_t)sample_gain * g_fade_pos) / MUSIC_FADE_FRAMES);
             g_fade_pos++;
         }
         if (g_pcm_pos >= g_pcm_frames) {
-            if (!Host_Config()->music_loop) {
+            if (!cfg->music_loop) {
                 clear_track();
                 return;
             }
-            if (!start_slot_track(g_active_slot, 1)) {
+            if (use_seamless) {
+                g_pcm_pos = MUSIC_LOOP_XFADE;
+            } else if (!start_slot_track(g_active_slot, 1, 1)) {
                 return;
             }
+            cur_norm = cfg->music_normalize ? g_track_norm_q12 : 4096;
         }
-        l = ((int32_t)g_pcm[g_pcm_pos * 2u + 0u] * sample_gain) >> 12;
-        r = ((int32_t)g_pcm[g_pcm_pos * 2u + 1u] * sample_gain) >> 12;
+        if (gain_q12 <= 0) {
+            if (g_old_pcm && g_xfade_pos < g_xfade_len) {
+                g_old_pos++;
+                g_xfade_pos++;
+                if (g_xfade_pos >= g_xfade_len || g_old_pos >= g_old_frames) {
+                    clear_old_track();
+                }
+            }
+            g_pcm_pos++;
+            continue;
+        }
+        if (use_seamless && g_pcm_pos >= g_pcm_frames - MUSIC_LOOP_XFADE) {
+            size_t seam = g_pcm_pos - (g_pcm_frames - MUSIC_LOOP_XFADE);
+            int32_t w_in = (int32_t)((seam * 4096u) / MUSIC_LOOP_XFADE);
+            int32_t w_out = 4096 - w_in;
+            in_l = (g_pcm[g_pcm_pos * 2u + 0u] * w_out + g_pcm[seam * 2u + 0u] * w_in) >> 12;
+            in_r = (g_pcm[g_pcm_pos * 2u + 1u] * w_out + g_pcm[seam * 2u + 1u] * w_in) >> 12;
+        } else {
+            in_l = g_pcm[g_pcm_pos * 2u + 0u];
+            in_r = g_pcm[g_pcm_pos * 2u + 1u];
+        }
+        l = (int32_t)(((int64_t)in_l * cur_norm * sample_gain) >> 24);
+        r = (int32_t)(((int64_t)in_r * cur_norm * sample_gain) >> 24);
+        if (g_old_pcm && g_xfade_pos < g_xfade_len && g_old_pos < g_old_frames) {
+            int old_norm = cfg->music_normalize ? g_old_norm_q12 : 4096;
+            int32_t w_in = (int32_t)((g_xfade_pos * 4096u) / g_xfade_len);
+            int32_t w_out = 4096 - w_in;
+            int32_t ol = (int32_t)(((int64_t)g_old_pcm[g_old_pos * 2u + 0u] * old_norm * gain_q12) >> 24);
+            int32_t or_ = (int32_t)(((int64_t)g_old_pcm[g_old_pos * 2u + 1u] * old_norm * gain_q12) >> 24);
+            l = (l * w_in + ol * w_out) >> 12;
+            r = (r * w_in + or_ * w_out) >> 12;
+            g_old_pos++;
+            g_xfade_pos++;
+            if (g_xfade_pos >= g_xfade_len || g_old_pos >= g_old_frames) {
+                clear_old_track();
+            }
+        }
         g_pcm_pos++;
         ml = (int32_t)stereo_buf[i * 2 + 0] + l;
         mr = (int32_t)stereo_buf[i * 2 + 1] + r;

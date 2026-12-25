@@ -15,6 +15,8 @@
 extern uint8_t PsxSpu_Ram[PSXSPU_RAM_SIZE];
 
 void PsxSpu_Reset(void);
+void PsxSpu_SetHqAudio(int on);
+int PsxSpu_GetHqAudio(void);
 
 /* Register access, offset from 0x1F801C00 (0..0x3FF), 16-bit. */
 void PsxSpu_Write16(uint32_t off, uint16_t v);
