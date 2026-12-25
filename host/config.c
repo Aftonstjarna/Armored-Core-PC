@@ -258,7 +258,7 @@ int Host_ConfigLoad(void) {
             c->movie_filter = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_MOVIE_FILTER] = 1;
         } else if (strcmp(key, "wide") == 0) {
-            c->wide = clamp_int(atoi(val), 0, 2);
+            c->wide = clamp_int(atoi(val), 0, 3);
             seen[CFG_KEY_WIDE] = 1;
         } else if (strcmp(key, "pgxp") == 0) {
             c->pgxp = clamp_int(atoi(val), 0, 1);
@@ -499,8 +499,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "scale_filter=%d\n", clamp_int(c->scale_filter, 0, 2));
     fprintf(fp, "# Movie scaling filter: 0 = Nearest, 1 = Linear\n");
     fprintf(fp, "movie_filter=%d\n", c->movie_filter ? 1 : 0);
-    fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9, 2 = 16:10\n");
-    fprintf(fp, "wide=%d\n", clamp_int(c->wide, 0, 2));
+    fprintf(fp, "# Aspect ratio: 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = 21:9\n");
+    fprintf(fp, "wide=%d\n", clamp_int(c->wide, 0, 3));
     fprintf(fp, "# PGXP geometry precision (0/1)\n");
     fprintf(fp, "pgxp=%d\n", c->pgxp ? 1 : 0);
     fprintf(fp, "# Perspective-correct 3D textures to fix PS1 texture warping (0/1)\n");

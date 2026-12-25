@@ -454,7 +454,7 @@ int PsxHd_SharpenActive(void) {
 }
 
 void PsxHd_SetWide(int mode) {
-    mode = (mode < 0 || mode > PSXHD_ASPECT_16_10) ? PSXHD_ASPECT_4_3 : mode;
+    mode = (mode < 0 || mode > PSXHD_ASPECT_21_9) ? PSXHD_ASPECT_4_3 : mode;
     if (mode != wide) {
         flush();
         release_all();
@@ -473,6 +473,9 @@ int PsxHd_Margin(int w) {
     }
     if (wide == PSXHD_ASPECT_16_10) {
         return (w + 5) / 10;
+    }
+    if (wide == PSXHD_ASPECT_21_9) {
+        return (w * 3 + 4) / 8;
     }
     return 0;
 }

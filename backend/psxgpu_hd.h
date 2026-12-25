@@ -39,22 +39,24 @@ typedef struct {
     int raw;
 } PsxTex;
 
-/* Scale 1..8. The HD path is on with a scale above 1 or widescreen (16:9 / 16:10). Surfaces are
- * rebuilt from the 1x VRAM at the next use. */
+/* Scale 1..8. The HD path is on with a scale above 1 or widescreen (16:9 / 16:10 / 21:9). Surfaces
+ * are rebuilt from the 1x VRAM at the next use. */
 void PsxHd_SetScale(int scale);
 int PsxHd_Scale(void);
 int PsxHd_On(void);
 /* Drawing threads for the HD surfaces (0 = one per logical core, at most 8). Takes effect when
  * the first HD frame is drawn. */
 void PsxHd_SetThreads(int n);
-/* PG.3 widescreen: 0 = 4:3, 1 = 16:9, 2 = 16:10. Wide surfaces add margins of PsxHd_Margin(w) VRAM
- * pixels per side (0 for 4:3, (w + 3) / 6 for 16:9, (w + 5) / 10 for 16:10).
+/* PG.3 widescreen: 0 = 4:3, 1 = 16:9, 2 = 16:10, 3 = 21:9. Wide surfaces add margins of
+ * PsxHd_Margin(w) VRAM pixels per side (0 for 4:3, (w + 3) / 6 for 16:9, (w + 5) / 10 for 16:10,
+ * (w * 3 + 4) / 8 for 21:9).
  * PsxHd_PillarboxFrame: the frame being built keeps black sides (2D-only pictures);
  * PsxHd_BeginFrame (libgpu DrawOTag) starts drawing a frame and takes that mark. */
 enum {
     PSXHD_ASPECT_4_3   = 0,
     PSXHD_ASPECT_16_9  = 1,
-    PSXHD_ASPECT_16_10 = 2
+    PSXHD_ASPECT_16_10 = 2,
+    PSXHD_ASPECT_21_9  = 3
 };
 void PsxHd_SetWide(int mode);
 int PsxHd_Wide(void);
