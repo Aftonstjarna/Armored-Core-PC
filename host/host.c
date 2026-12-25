@@ -597,8 +597,8 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
-             c->framerate, c->ps1_slowdown, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d draw_dist=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+             c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->unlock_draw_distance, c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
@@ -1041,6 +1041,7 @@ static void host_vblank_tick_core(void) {
     Host_OverlayTick();
     Host_SioPoll(0);
     Host_RollbackPollRx();
+    Psyq_CdSetBypass(g_fast || Host_SioIsEnabled());
     Psyq_VBlank();
     Host_AudioFeed();
 }
@@ -1719,6 +1720,21 @@ int main(int argc, char **argv) {
             cfg->ps1_slowdown = 1;
         } else if (strcmp(argv[i], "--no-ps1-slowdown") == 0) {
             cfg->ps1_slowdown = 0;
+        } else if (strcmp(argv[i], "--cd-load-speed") == 0 && i + 1 < argc) {
+            const char *sv = argv[++i];
+            if (SDL_strcasecmp(sv, "instant") == 0 || strcmp(sv, "0") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_INSTANT;
+            } else if (SDL_strcasecmp(sv, "fast") == 0 || SDL_strcasecmp(sv, "4x") == 0 || strcmp(sv, "1") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_FAST;
+            } else if (SDL_strcasecmp(sv, "medium") == 0 || SDL_strcasecmp(sv, "2x") == 0 || strcmp(sv, "2") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_MEDIUM;
+            } else if (SDL_strcasecmp(sv, "ps1") == 0 || SDL_strcasecmp(sv, "original") == 0 ||
+                       SDL_strcasecmp(sv, "1x") == 0 || strcmp(sv, "3") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_PS1;
+            } else {
+                fprintf(stderr, "[host] invalid --cd-load-speed value (expected instant, fast, medium, ps1, or 0..3): %s\n", sv);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
             if (v <= 4 && v >= 0) cfg->camera_step = v;
@@ -2007,6 +2023,7 @@ int main(int argc, char **argv) {
     }
 
     PsxHd_SetThreads(0);
+    Psyq_CdSetBypass(g_fast ? 1 : 0);
     Host_ConfigApply();
     Host_AchLoad();
     Host_MusicInit();

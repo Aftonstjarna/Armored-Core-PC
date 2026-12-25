@@ -17,6 +17,7 @@
 #include "host/overlay.h"
 #include "host/save.h"
 #include "host/sio_lan.h"
+#include "psyq/psyq_vblank.h"
 
 static void ac1_eval_nest_achievements(int in_nest) {
     static const u8 k_hidden[11] = {
@@ -1833,6 +1834,21 @@ s16 func_800517C8(void) {
         busy = *D_8004A264 != 0;
     }
     ExitCriticalSection();
+#ifdef AC_NATIVE
+    if (busy != 0) {
+        static int s_last_vb = -1;
+        static int s_same_vb_polls = 0;
+        int cur_vb = Psyq_VBlankCount();
+        if (cur_vb != s_last_vb) {
+            s_last_vb = cur_vb;
+            s_same_vb_polls = 1;
+        } else if (++s_same_vb_polls > 32) {
+            s_same_vb_polls = 0;
+            Host_VBlank();
+            s_last_vb = Psyq_VBlankCount();
+        }
+    }
+#endif
     return busy;
 }
 
@@ -35789,7 +35805,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 12
 #define AC1_OPT_GFX_COUNT 16
-#define AC1_OPT_GAME_COUNT 14
+#define AC1_OPT_GAME_COUNT 15
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -35836,7 +35852,8 @@ enum {
     AC1_GAME_PORTABLE = 10,
     AC1_GAME_AUTOSAVE = 11,
     AC1_GAME_HPLUS = 12,
-    AC1_GAME_DIAG_LOG = 13,
+    AC1_GAME_CD_SPEED = 13,
+    AC1_GAME_DIAG_LOG = 14,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -35976,6 +35993,7 @@ static const char *ac1_opt_row_label(int row) {
         "PORTABLE MODE",
         "AUTOSAVE",
         "HUMAN PLUS FX",
+        "CD LOAD SPEED",
         "DIAGNOSTIC LOG",
     };
     switch (s_opt_page_kind) {
@@ -36042,6 +36060,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Store data next to binary.>",
         "Autosave slot on hub return.>",
         "Human Plus perks for this save.>",
+        "CD load speed (Nest animation).>",
         "Write ac1.log diagnostics.>",
     };
     switch (s_opt_page_kind) {
@@ -36291,6 +36310,14 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
+            }
+            return;
+        case AC1_GAME_CD_SPEED:
+            switch (c->cd_load_speed) {
+            case AC_CD_SPEED_FAST:   ac1_opt_copy_str(out, out_sz, "FAST (4X)"); break;
+            case AC_CD_SPEED_MEDIUM: ac1_opt_copy_str(out, out_sz, "MEDIUM (2X)"); break;
+            case AC_CD_SPEED_PS1:    ac1_opt_copy_str(out, out_sz, "PS1 (1X)"); break;
+            default:                 ac1_opt_copy_str(out, out_sz, "INSTANT"); break;
             }
             return;
         case AC1_GAME_DIAG_LOG:
@@ -36604,6 +36631,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
+    case AC1_GAME_CD_SPEED:
+        c->cd_load_speed = (c->cd_load_speed + delta + AC_CD_SPEED_COUNT) % AC_CD_SPEED_COUNT;
+        break;
     case AC1_GAME_DIAG_LOG: {
         int cur;
         if (!c->diag_log && !c->diag_input && !c->diag_collision) {

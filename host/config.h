@@ -11,6 +11,14 @@
 #define AC_CHEAT_WEAK    (1u << 7)
 
 enum {
+    AC_CD_SPEED_INSTANT = 0,
+    AC_CD_SPEED_FAST    = 1,
+    AC_CD_SPEED_MEDIUM  = 2,
+    AC_CD_SPEED_PS1     = 3,
+    AC_CD_SPEED_COUNT   = 4
+};
+
+enum {
     AC_FPS_ORIGINAL = 0,
     AC_FPS_30       = 1,
     AC_FPS_60       = 2,
@@ -45,6 +53,7 @@ enum {
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
+    int cd_load_speed; /* AC_CD_SPEED_*: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x) (default 0) */
     char disc_image[1024]; /* optional direct .chd/.cue/.bin disc image path */
 
     /* Display */

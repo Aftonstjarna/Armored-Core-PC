@@ -48,6 +48,84 @@ static int log_lba, log_count;
 static int st_lba = -1;     /* Setloc of the STR stream (CdControl before CdRead2) */
 static int cd_ev_pending;
 static int cd_ev_depth;
+static int cd_load_speed;   /* 0=instant, 1=fast(4x), 2=medium(2x), 3=PS1(1x) */
+static int cd_bypass;       /* 1 when --fast or LAN VS active: force instant */
+static int cd_ev_delay_vb;  /* VBlanks until pending async CD event fires */
+static int cd_sync_read_vb; /* VBlanks remaining for sync CdReadSync poll */
+static u_char d_result[8];  /* result of the last command (CdSync) */
+
+static int cd_is_paced(void) {
+    return cd_load_speed > 0 && !cd_bypass;
+}
+
+void Psyq_CdSetLoadSpeed(int speed) {
+    if (speed < 0) speed = 0;
+    if (speed > 3) speed = 3;
+    cd_load_speed = speed;
+}
+
+void Psyq_CdSetBypass(int bypass) {
+    cd_bypass = bypass ? 1 : 0;
+}
+
+int Psyq_CdCalcSeekVBlanks(int speed, int from_lba, int to_lba) {
+    int dist, base, vb;
+
+    if (speed <= 0) {
+        return 0;
+    }
+    dist = to_lba >= from_lba ? to_lba - from_lba : from_lba - to_lba;
+    if (dist <= 16) {
+        base = 3;
+    } else if (dist <= 1500) {
+        base = 5 + (dist * 5) / 1500;
+    } else {
+        int extra = (dist - 1500) / 10000;
+        if (extra > 14) extra = 14;
+        base = 10 + extra;
+    }
+    if (speed == 1) {
+        vb = (base + 3) / 4;
+    } else if (speed == 2) {
+        vb = (base + 1) / 2;
+    } else {
+        vb = base;
+    }
+    return vb < 1 ? 1 : vb;
+}
+
+int Psyq_CdCalcReadVBlanks(int speed, int sectors) {
+    int base, vb;
+
+    if (speed <= 0 || sectors <= 0) {
+        return 0;
+    }
+    base = (sectors * 60 + 149) / 150;
+    if (base < 1) base = 1;
+    if (speed == 1) {
+        vb = (base + 3) / 4;
+    } else if (speed == 2) {
+        vb = (base + 1) / 2;
+    } else {
+        vb = base;
+    }
+    return vb < 1 ? 1 : vb;
+}
+
+static void cd_flush_ev_sync(void) {
+    if (cd_ev_depth == 0) {
+        cd_ev_depth++;
+        while (cd_ev_pending) {
+            cd_ev_pending = 0;
+            cd_ev_delay_vb = 0;
+            if (sync_cb != 0) {
+                sync_cb(CdlComplete, d_result);
+            }
+            DeliverEvent(0xF0000003ul, 0x20);
+        }
+        cd_ev_depth--;
+    }
+}
 
 /* drive model (PR.5) */
 #define XA_AHEAD 16         /* sectors decoded ahead of the position: two 1/8 interleave periods */
@@ -56,7 +134,6 @@ static u_char d_file, d_chan; /* Setfilter */
 static int d_loc;           /* Setloc / the location of a seek or read */
 static int d_pos;           /* position while no stream runs */
 static u_char d_last;       /* last command (CdLastCom) */
-static u_char d_result[8];  /* result of the last command (CdSync) */
 static int xs_on;           /* a timed stream runs (XA ReadS or a movie) */
 static int xs_is_bgm;       /* the active XA stream is BGM00.XA or BGM01.XA */
 static int xs_lba0;         /* its first sector */
@@ -215,10 +292,35 @@ static void xs_stop(const char *why) {
     XaDec_Stop();
 }
 
-/* The CD's VBlank step (game thread): audio of the running stream. */
+/* The CD's VBlank step (game thread): audio of the running stream and paced seek/read completion. */
 void Psyq_CdVBlank(void) {
     if (xs_on) {
         xa_advance();
+    }
+    if (cd_sync_read_vb > 0) {
+        if (!cd_is_paced()) {
+            cd_sync_read_vb = 0;
+        } else {
+            cd_sync_read_vb--;
+        }
+    }
+    if (cd_ev_pending) {
+        if (!cd_is_paced()) {
+            cd_flush_ev_sync();
+        } else {
+            if (cd_ev_delay_vb > 0) {
+                cd_ev_delay_vb--;
+            }
+            if (cd_ev_delay_vb == 0 && cd_ev_depth == 0) {
+                cd_ev_depth++;
+                cd_ev_pending = 0;
+                if (sync_cb != 0) {
+                    sync_cb(CdlComplete, d_result);
+                }
+                DeliverEvent(0xF0000003ul, 0x20);
+                cd_ev_depth--;
+            }
+        }
     }
 }
 
@@ -344,6 +446,8 @@ CdlCB CdReadyCallback(CdlCB func) {
 }
 
 int CdControl(u_char com, u_char *param, u_char *result) {
+    int prev_pos = d_pos;
+
     PSYQ_LOG("0x%02X, %p, %p", com, (void *)param, (void *)result);
     if (com == CdlSetloc && param != 0) {
         st_lba = loc_lba(param);
@@ -353,17 +457,12 @@ int CdControl(u_char com, u_char *param, u_char *result) {
         memcpy(result, d_result, sizeof(d_result));
     }
     if (com == CdlSeekP) {
-        cd_ev_pending = 1;
-        if (cd_ev_depth == 0) {
-            cd_ev_depth++;
-            while (cd_ev_pending) {
-                cd_ev_pending = 0;
-                if (sync_cb != 0) {
-                    sync_cb(CdlComplete, d_result);
-                }
-                DeliverEvent(0xF0000003ul, 0x20);
-            }
-            cd_ev_depth--;
+        if (cd_is_paced()) {
+            cd_ev_pending = 1;
+            cd_ev_delay_vb = Psyq_CdCalcSeekVBlanks(cd_load_speed, prev_pos, d_loc);
+        } else {
+            cd_ev_pending = 1;
+            cd_flush_ev_sync();
         }
     }
     return 1;
@@ -423,6 +522,7 @@ int CdControlB(u_char com, u_char *param, u_char *result) {
 int CdRead(int sectors, u_long *buf, int mode) {
     static u_char body[2336];
     u_char *dst = (u_char *)buf;
+    int prev_pos = d_pos;
     int i;
 
     (void)mode;
@@ -435,12 +535,38 @@ int CdRead(int sectors, u_long *buf, int mode) {
         memcpy(dst + (size_t)i * 2048u, body + 8, 2048u);
     }
     d_pos = d_loc + sectors;
-    cd_ev_pending = 1;
+    if (cd_ev_depth > 0) {
+        cd_ev_pending = 1;
+        cd_ev_delay_vb = cd_is_paced() ? Psyq_CdCalcReadVBlanks(cd_load_speed, sectors) : 0;
+    } else if (cd_is_paced()) {
+        cd_sync_read_vb = Psyq_CdCalcSeekVBlanks(cd_load_speed, prev_pos, d_loc) +
+                          Psyq_CdCalcReadVBlanks(cd_load_speed, sectors);
+    } else {
+        cd_sync_read_vb = 0;
+    }
     return 1;
 }
 
 int CdReadSync(int mode, u_char *result) {
-    (void)mode;
+    if (cd_sync_read_vb > 0) {
+        if (!cd_is_paced()) {
+            cd_sync_read_vb = 0;
+        } else if (mode == 0) {
+            while (cd_sync_read_vb > 0 && cd_is_paced()) {
+                Host_VBlank();
+            }
+            cd_sync_read_vb = 0;
+        } else {
+            Host_VBlank();
+            if (cd_sync_read_vb > 0) {
+                if (result != 0) {
+                    memset(result, 0, 8);
+                    result[0] = 0x22;
+                }
+                return cd_sync_read_vb;
+            }
+        }
+    }
     if (result != 0) {
         memset(result, 0, 8);
         result[0] = 0x02;
@@ -692,6 +818,8 @@ void Psyq_CdReset(void) {
     st_lba = -1;
     cd_ev_pending = 0;
     cd_ev_depth = 0;
+    cd_ev_delay_vb = 0;
+    cd_sync_read_vb = 0;
     d_mode = 0;
     d_file = 0;
     d_chan = 0;

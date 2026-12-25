@@ -493,3 +493,10 @@ target_compile_options(input_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(input_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(input_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(input_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless CD seek/read pacing test suite.
+add_executable(cd_speed_test tests/cd_speed_test.c psyq/libcd.c psyq/libapi.c psyq/psyq_log.c backend/xadec.c)
+target_compile_options(cd_speed_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
+target_include_directories(cd_speed_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(cd_speed_test PRIVATE ${AC_MATH_LIB})
+target_link_options(cd_speed_test PRIVATE ${AC_LOW_LINK_FLAGS})

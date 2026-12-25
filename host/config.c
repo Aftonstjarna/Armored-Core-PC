@@ -15,6 +15,7 @@
 #include "host/music.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
+#include "psyq/libcd.h"
 
 static AcConfig g_cfg;
 static int g_cfg_init;
@@ -23,6 +24,7 @@ static int g_needs_write;
 enum {
     CFG_KEY_PORTABLE = 0,
     CFG_KEY_AUTOSAVE,
+    CFG_KEY_CD_LOAD_SPEED,
     CFG_KEY_DISC_IMAGE,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
@@ -117,6 +119,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     }
     memset(c, 0, sizeof(*c));
     c->autosave = 0;
+    c->cd_load_speed = AC_CD_SPEED_INSTANT;
     c->gpu_renderer = 1;
     c->scale = 1;
     c->scale_filter = 0;
@@ -244,6 +247,20 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "autosave") == 0) {
             c->autosave = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_AUTOSAVE] = 1;
+        } else if (strcmp(key, "cd_load_speed") == 0) {
+            if (SDL_strcasecmp(val, "instant") == 0) {
+                c->cd_load_speed = AC_CD_SPEED_INSTANT;
+            } else if (SDL_strcasecmp(val, "fast") == 0 || SDL_strcasecmp(val, "4x") == 0) {
+                c->cd_load_speed = AC_CD_SPEED_FAST;
+            } else if (SDL_strcasecmp(val, "medium") == 0 || SDL_strcasecmp(val, "2x") == 0) {
+                c->cd_load_speed = AC_CD_SPEED_MEDIUM;
+            } else if (SDL_strcasecmp(val, "ps1") == 0 || SDL_strcasecmp(val, "original") == 0 ||
+                       SDL_strcasecmp(val, "1x") == 0) {
+                c->cd_load_speed = AC_CD_SPEED_PS1;
+            } else {
+                c->cd_load_speed = clamp_int(atoi(val), 0, AC_CD_SPEED_COUNT - 1);
+            }
+            seen[CFG_KEY_CD_LOAD_SPEED] = 1;
         } else if (strcmp(key, "disc_image") == 0) {
             snprintf(c->disc_image, sizeof(c->disc_image), "%s", val);
             seen[CFG_KEY_DISC_IMAGE] = 1;
@@ -514,6 +531,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
     fprintf(fp, "# Autosave active save slot when returning to the Nest from submenus or missions (0/1)\n");
     fprintf(fp, "autosave=%d\n", c->autosave ? 1 : 0);
+    fprintf(fp, "# CD / menu loading speed: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x)\n");
+    fprintf(fp, "cd_load_speed=%d\n", clamp_int(c->cd_load_speed, 0, AC_CD_SPEED_COUNT - 1));
     fprintf(fp, "# Optional direct disc image (.chd, .cue, or .bin) to read instead of extracted assets/ac1/\n");
     fprintf(fp, "disc_image=%s\n", c->disc_image);
 
@@ -676,6 +695,7 @@ void Host_ConfigApply(void) {
     Host_AudioSetMasterVolume(c->master_volume);
     Host_MusicSetDir(c->music_dir);
     Host_MusicRefresh();
+    Psyq_CdSetLoadSpeed(c->cd_load_speed);
     Host_ApplyWindowConfig();
     Host_LogSyncConfig();
 }
