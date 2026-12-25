@@ -431,6 +431,10 @@ static s32 fdat203_move_vector(s32 *out_fwd, s32 *out_left, int *out_analog) {
     return mag;
 }
 
+static inline int fdat203_in_continue_prompt(void) {
+    return (gMission.fade >= 0x1Eu && gMission.fade <= 0x23u);
+}
+
 static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
     s32 t = *t_io;
     u32 n;
@@ -451,8 +455,8 @@ static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
             gMission.flags &= ~0x80;
             PL_FLAGS(0) |= 0x30;
             PL_FLAGS(1) |= 0x30;
-            if (PL_PADOLD(0) == 0) {
-                if (PL_PAD(0) == 0x40) {
+            if (((u32)PL_PADOLD(0) & 0x60u) == 0) {
+                if (((u32)PL_PAD(0) & 0x60u) == 0x40u) {
                 leave:
                     if (!resim) {
                         func_8004D1D0(0x37, 0x64);
@@ -464,17 +468,17 @@ static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
                     g_fdat203_resim = 0;
                     return 1;
                 }
-                if (PL_PAD(0) == 0x20) {
+                if (((u32)PL_PAD(0) & 0x60u) == 0x20u) {
                     goto again;
                 }
             }
-            if (PL_PADOLD(1) != 0) {
+            if (((u32)PL_PADOLD(1) & 0x60u) != 0) {
                 goto next;
             }
-            if (PL_PAD(1) == 0x40) {
+            if (((u32)PL_PAD(1) & 0x60u) == 0x40u) {
                 goto leave;
             }
-            if (PL_PAD(1) != 0x20) {
+            if (((u32)PL_PAD(1) & 0x60u) != 0x20u) {
                 goto next;
             }
         again:
@@ -610,6 +614,10 @@ s32 func_8004BF94(void) {
     func_8006CF18();
     func_80072C34();
     func_80016E64();
+#ifdef AC_NATIVE
+    *(u32 *)((u8 *)&D_80040FA0[0] + 0x390) = 0;
+    *(u32 *)((u8 *)&D_80040FA0[1] + 0x390) = 0;
+#endif
     func_8004FE84();
     func_8008223C();
     func_80088F84();
@@ -720,8 +728,14 @@ s32 func_8004BF94(void) {
                 }
                 sim_frame = Host_RollbackCurrentFrame();
                 fdat203_save_snapshot(Host_RollbackAllocSnapshot(sim_frame), t, ret, cam);
-                raw_pad = (u16)(Ac1_TranslatePad(0, (u16)func_80016A84(1)) & ~RB_START_BTN_MASK);
-                raw_in = fdat203_capture_local_input(raw_pad);
+                if (fdat203_in_continue_prompt()) {
+                    raw_pad = (u16)(func_80016A84(1) & 0x0060u);
+                    memset(&raw_in, 0, sizeof(raw_in));
+                    raw_in.buttons = raw_pad;
+                } else {
+                    raw_pad = (u16)(Ac1_TranslatePad(0, (u16)func_80016A84(1)) & ~RB_START_BTN_MASK);
+                    raw_in = fdat203_capture_local_input(raw_pad);
+                }
                 Host_RollbackAdvanceInput(&raw_in, &li, &ri);
                 g_fdat203_rb_local_in = li;
                 g_fdat203_rb_remote_in = ri;
@@ -791,6 +805,32 @@ s32 func_8004BF94(void) {
                     gMission.flags &= ~0x80;
                     PL_FLAGS(0) |= 0x30;
                     PL_FLAGS(1) |= 0x30;
+#ifdef AC_NATIVE
+                    if (((u32)PL_PADOLD(0) & 0x60u) == 0) {
+                        if (((u32)PL_PAD(0) & 0x60u) == 0x40u) {
+                        leave:
+                            func_8004D1D0(0x37, 0x64);
+                            PL_FLAGS(0) &= ~0x30;
+                            PL_FLAGS(1) &= ~0x30;
+                            func_80062020(0);
+                            ret = 1;
+                            func_80062020(0);
+                            break;
+                        }
+                        if (((u32)PL_PAD(0) & 0x60u) == 0x20u) {
+                            goto again;
+                        }
+                    }
+                    if (((u32)PL_PADOLD(1) & 0x60u) != 0) {
+                        goto next;
+                    }
+                    if (((u32)PL_PAD(1) & 0x60u) == 0x40u) {
+                        goto leave;
+                    }
+                    if (((u32)PL_PAD(1) & 0x60u) != 0x20u) {
+                        goto next;
+                    }
+#else
                     if (PL_PADOLD(0) == 0) {
                         if (PL_PAD(0) == 0x40) {
                         leave:
@@ -815,6 +855,7 @@ s32 func_8004BF94(void) {
                     if (PL_PAD(1) != 0x20) {
                         goto next;
                     }
+#endif
                 again:
                     func_8004D1D0(0x36, 0x64);
                 }
@@ -18117,7 +18158,11 @@ void func_80077E10(void) {
     if (D_800895C8 == 0) {
         r = rand();
 #ifdef AC_NATIVE
-        pad = Ac1_TranslatePad(0, (u16)func_80016A84(1));
+        if (fdat203_in_continue_prompt()) {
+            pad = (u16)(func_80016A84(1) & 0x0060u);
+        } else {
+            pad = Ac1_TranslatePad(0, (u16)func_80016A84(1));
+        }
 #else
         pad = func_80016A84(1);
 #endif

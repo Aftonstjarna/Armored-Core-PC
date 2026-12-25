@@ -242,6 +242,32 @@ s32 func_8004BF3C(void) {
                 gMission.flags &= ~0x80;
                 PL_FLAGS(0) |= 0x30;
                 PL_FLAGS(1) |= 0x30;
+#ifdef AC_NATIVE
+                if (((u32)D_80040FA0[0].unk4 & 0x60u) == 0) {
+                    if (((u32)D_80040FA0[0].unk0 & 0x60u) == 0x40u) {
+                    leave:
+                        func_8004D09C(0x37, 0x64);
+                        PL_FLAGS(0) &= ~0x30;
+                        PL_FLAGS(1) &= ~0x30;
+                        func_80061AD4(0, 0);
+                        ret = 1;
+                        func_80061AD4(0, 0);
+                        break;
+                    }
+                    if (((u32)D_80040FA0[0].unk0 & 0x60u) == 0x20u) {
+                        goto again;
+                    }
+                }
+                if (((u32)D_80040FA0[1].unk4 & 0x60u) != 0) {
+                    goto next;
+                }
+                if (((u32)D_80040FA0[1].unk0 & 0x60u) == 0x40u) {
+                    goto leave;
+                }
+                if (((u32)D_80040FA0[1].unk0 & 0x60u) != 0x20u) {
+                    goto next;
+                }
+#else
                 if (D_80040FA0[0].unk4 == 0) {
                     if (D_80040FA0[0].unk0 == 0x40) {
                     leave:
@@ -266,6 +292,7 @@ s32 func_8004BF3C(void) {
                 if (D_80040FA0[1].unk0 != 0x20) {
                     goto next;
                 }
+#endif
             again:
                 func_8004D09C(0x36, 0x64);
             }
