@@ -25279,7 +25279,7 @@ static int ac1_shop_fmt_diff(char *dst, size_t dst_sz, s32 shop_v, s32 eq_v, int
     }
     d = shop_v - eq_v;
     if (d == 0) {
-        snprintf(dst, dst_sz, "0");
+        snprintf(dst, dst_sz, " 0");
         *out_col = AC1_SHOP_COL_MUTED;
         return 1;
     }
