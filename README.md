@@ -12,6 +12,8 @@ Current version: **`v0.2.0`** (early release — playtesting ongoing).
 > **Bring your own disc.** This repository contains no ROMs, disc images, retail tables, or
 > copyrighted game assets.
 
+[![Armored Core PC Gameplay](https://img.youtube.com/vi/4HQ_yV-N_tU/maxresdefault.jpg)](https://www.youtube.com/watch?v=4HQ_yV-N_tU)
+
 ## Download & First Run
 
 1. Download `ac1-v0.2.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.2.0-windows-x86_64.zip` (Windows)
