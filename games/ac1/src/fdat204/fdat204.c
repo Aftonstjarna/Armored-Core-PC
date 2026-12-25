@@ -56,6 +56,7 @@ static int g_fdat204_end_tick = 1;
 static int g_fdat204_vsync_mode = 0;
 static s32 g_fdat204_walk_speed_q8[2];
 static u8 g_fdat204_walk_analog[2];
+static int s_fdat204_p2_first;
 void func_8004C7C8(void);
 void func_8004D004(SVECTOR *a, SVECTOR *b);
 void func_8004D09C(s32 arg0, s32 arg1);
@@ -1784,6 +1785,16 @@ void func_8004F964(void) {
             }
             D_801AB68C = m * 22;
         }
+#ifdef AC_NATIVE
+        {
+            int parts0 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[0] + 0x254);
+            int parts1 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[1] + 0x254);
+            s_fdat204_p2_first = (Host_Config()->vs_auto_p2 && parts0 < parts1) ? 1 : 0;
+            Host_Log("[vs] splitscreen auto_p2=%d parts=(p1:%d, p2:%d) p2_buff=%s\n",
+                     Host_Config()->vs_auto_p2 ? 1 : 0, parts0, parts1,
+                     s_fdat204_p2_first ? "p1" : "p2");
+        }
+#endif
         D_80039D18 = &D_80040FA0[0];
         func_8004F2A8(0);
         b = (u8 *)D_801AB6F0;
@@ -17324,6 +17335,25 @@ void func_80077CD8(void) {
     if ((D_80041344 & 0x800) && !(D_80041348 & 0x800)) {
         D_80041590 = (D_80041590 & ~0x10000) | ((((D_80041590 >> 16) ^ 1) & 1) << 16);
     }
+#ifdef AC_NATIVE
+    {
+        int first = s_fdat204_p2_first ? 1 : 0;
+        int order[2] = { first, first ^ 1 };
+        int k;
+        for (k = 0; k < 2; k++) {
+            int idx = order[k];
+            D_80039D18 = &D_80040FA0[idx];
+            func_80077AA0();
+            obj = D_80039D18->unk394;
+            if (obj->unk54 != NULL) {
+                obj->unk54(obj, 0);
+            }
+            if (obj->unk0 != 0) {
+                func_800775B8(obj, idx);
+            }
+        }
+    }
+#else
     D_80039D18 = &D_80040FA0[0];
     func_80077AA0();
     obj = D_80039D18->unk394;
@@ -17342,6 +17372,7 @@ void func_80077CD8(void) {
     if (obj->unk0 != 0) {
         func_800775B8(obj, 1);
     }
+#endif
 }
 
 void func_80077E78(void) {

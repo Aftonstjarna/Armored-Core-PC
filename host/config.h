@@ -121,6 +121,7 @@ typedef struct {
     int lan_rollback;    /* AC_NETCODE_*: 0 = Original TCP, 1 = Rollback, 2 = Fast Rollback */
     int lan_input_delay; /* -1 = AUTO, 0..4 combat ticks (default -1) */
     int lan_netgraph;    /* AC_NETGRAPH_*: 0 = Off, 1 = Compact, 2 = Graph (default 0) */
+    int vs_auto_p2;      /* 0 = Off, 1 = Assign AC with fewer equipped parts to P2 (default 1) */
 
     /* Garage: the emblem editor tools (docs/EMBLEM_TOOLS.md), each 0/1 (default 1, the grid 0) */
     int emblem_tools;
@@ -148,5 +149,8 @@ int Host_ConfigLoad(void);
 int Host_ConfigSave(void);
 int Host_ConfigNeedsWrite(void);
 void Host_ConfigApply(void);
+
+int Ac1_CountEquippedParts(const unsigned char *ac_spec);
+int Ac1_ResolveLinkAutoP2(unsigned short local_tag, unsigned short peer_tag, int is_master);
 
 #endif /* HOST_CONFIG_H */

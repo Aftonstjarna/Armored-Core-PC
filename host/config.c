@@ -83,6 +83,7 @@ enum {
     CFG_KEY_LAN_ROLLBACK,
     CFG_KEY_LAN_INPUT_DELAY,
     CFG_KEY_LAN_NETGRAPH,
+    CFG_KEY_VS_AUTO_P2,
     CFG_KEY_EMBLEM_TOOLS,
     CFG_KEY_EMBLEM_UNDO,
     CFG_KEY_EMBLEM_MIRROR,
@@ -110,6 +111,40 @@ static void set_cheat_bit(AcConfig *c, unsigned int bit, int on) {
 
 int Host_ConfigNeedsWrite(void) {
     return g_needs_write;
+}
+
+int Ac1_CountEquippedParts(const unsigned char *ac_spec) {
+    int arms, booster, back_r, back_l, arm_l, wpn_cnt;
+    int known_wpns, has_arm_r;
+    if (!ac_spec) {
+        return 0;
+    }
+    arms = ac_spec[0x2C];
+    booster = ac_spec[0x2D];
+    back_r = ac_spec[0x2F];
+    back_l = ac_spec[0x30];
+    arm_l = ac_spec[0x31];
+    wpn_cnt = ac_spec[0x84];
+
+    /* func_8009C964 encodes an unequipped Right Arm (0xFF) as 0 in ac_spec[0x2E], so recover
+     * whether a Right Arm is equipped from the total weapon count (ac_spec[0x84]). */
+    known_wpns = (arms >= 8 ? 1 : 0) +
+                 ((back_r != 0xFF && !(back_r >= 0x18 && back_r <= 0x1E)) ? 1 : 0) +
+                 ((back_l != 0xFF && !(back_l >= 0x18 && back_l <= 0x1E)) ? 1 : 0);
+    has_arm_r = (wpn_cnt > known_wpns) ? 1 : 0;
+
+    return 4 + (booster != 0xFF ? 1 : 0) + (arm_l != 0xFF ? 1 : 0) +
+           has_arm_r + (back_r != 0xFF ? 1 : 0) + (back_l != 0xFF ? 1 : 0);
+}
+
+int Ac1_ResolveLinkAutoP2(unsigned short local_tag, unsigned short peer_tag, int is_master) {
+    if ((peer_tag & 0xFF00u) != 0xA200u) {
+        return 0; /* Older peer without auto-P2 negotiation tag: keep retail order to avoid desync. */
+    }
+    if (((local_tag & 2u) != 0) != ((peer_tag & 2u) != 0)) {
+        return (local_tag & 2u) ? (local_tag & 1) : (peer_tag & 1);
+    }
+    return is_master ? (local_tag & 1) : (peer_tag & 1);
 }
 
 static int clamp_int(int v, int lo, int hi) {
@@ -176,6 +211,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->lan_rollback = AC_NETCODE_ROLLBACK;
     c->lan_input_delay = -1;
     c->lan_netgraph = AC_NETGRAPH_OFF;
+    c->vs_auto_p2 = 1;
 
     c->emblem_tools = 1;
     c->emblem_undo = 1;
@@ -525,6 +561,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "lan_netgraph") == 0) {
             c->lan_netgraph = clamp_int(atoi(val), 0, AC_NETGRAPH_COUNT - 1);
             seen[CFG_KEY_LAN_NETGRAPH] = 1;
+        } else if (strcmp(key, "vs_auto_p2") == 0) {
+            c->vs_auto_p2 = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_VS_AUTO_P2] = 1;
         } else if (strcmp(key, "emblem_tools") == 0) {
             c->emblem_tools = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_EMBLEM_TOOLS] = 1;
@@ -729,6 +768,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "lan_input_delay=%d\n", clamp_int(c->lan_input_delay, -1, 4));
     fprintf(fp, "# Link VS netgraph overlay: 0 = Off, 1 = Compact, 2 = Graph (F3 cycles in-game)\n");
     fprintf(fp, "lan_netgraph=%d\n", clamp_int(c->lan_netgraph, 0, AC_NETGRAPH_COUNT - 1));
+    fprintf(fp, "# Assign the AC with fewer equipped parts to Player 2 in Link/Splitscreen VS (0/1)\n");
+    fprintf(fp, "vs_auto_p2=%d\n", c->vs_auto_p2 ? 1 : 0);
 
     fprintf(fp, "\n[Garage]\n");
     fprintf(fp, "# Enable garage emblem editor tools; 0 = original editor (0/1)\n");

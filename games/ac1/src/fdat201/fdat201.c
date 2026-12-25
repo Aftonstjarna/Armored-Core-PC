@@ -35803,7 +35803,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 13
-#define AC1_OPT_VS_COUNT 12
+#define AC1_OPT_VS_COUNT 13
 #define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
 
@@ -35826,16 +35826,17 @@ enum {
 enum {
     AC1_VS_STAGE = 0,
     AC1_VS_TIME = 1,
-    AC1_VS_LOCAL_IP = 2,
-    AC1_VS_PORT = 3,
-    AC1_VS_HOST_IP = 4,
-    AC1_VS_NETCODE = 5,
-    AC1_VS_INPUT_DELAY = 6,
-    AC1_VS_NETGRAPH = 7,
-    AC1_VS_HOST_GAME = 8,
-    AC1_VS_JOIN_GAME = 9,
-    AC1_VS_DISCONNECT = 10,
-    AC1_VS_STATUS = 11,
+    AC1_VS_AUTO_P2 = 2,
+    AC1_VS_LOCAL_IP = 3,
+    AC1_VS_PORT = 4,
+    AC1_VS_HOST_IP = 5,
+    AC1_VS_NETCODE = 6,
+    AC1_VS_INPUT_DELAY = 7,
+    AC1_VS_NETGRAPH = 8,
+    AC1_VS_HOST_GAME = 9,
+    AC1_VS_JOIN_GAME = 10,
+    AC1_VS_DISCONNECT = 11,
+    AC1_VS_STATUS = 12,
 };
 
 enum {
@@ -35950,6 +35951,7 @@ static const char *ac1_opt_row_label(int row) {
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
         "VS TIME LIMIT",
+        "AUTO P2",
         "LOCAL IP",
         "NET PORT",
         "HOST IP",
@@ -36031,6 +36033,7 @@ static const char *ac1_opt_row_desc(int row) {
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
         "Change VS battle time limit.>",
+        "Assign AC with fewer parts to P2.>",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
@@ -36172,6 +36175,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_VS_TIME:
             ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
+            return;
+        case AC1_VS_AUTO_P2:
+            ac1_opt_copy_str(out, out_sz, c->vs_auto_p2 ? "FEWER PARTS" : "OFF");
             return;
         case AC1_VS_LOCAL_IP:
             ac1_lan_format_val(0, out, (size_t)out_sz);
@@ -36491,6 +36497,10 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             return 1;
         case AC1_VS_TIME:
             D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
+            return 1;
+        case AC1_VS_AUTO_P2:
+            c->vs_auto_p2 = !c->vs_auto_p2;
+            s_opt_dirty = 1;
             return 1;
         case AC1_VS_PORT: {
             int p;

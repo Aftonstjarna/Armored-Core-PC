@@ -127,6 +127,105 @@ int main(void) {
 
     Host_ConfigApplyPreset(NULL, AC_PRESET_MODERN);
 
+    /* Auto P2 (Fewer Parts) defaults and preset persistence. */
+    Host_ConfigDefaults(&c);
+    check(c.vs_auto_p2 == 1, "defaults: vs_auto_p2 == 1");
+    Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+    check(c.vs_auto_p2 == 1, "modern: vs_auto_p2 stays 1");
+    Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
+    check(c.vs_auto_p2 == 1, "original: vs_auto_p2 stays 1");
+
+    /* Ac1_CountEquippedParts matches fdat201.c CD part loads (range 4..9).
+     * Note: ac_spec[0x84] counts R arm, weapon arms, and non-radar back weapons (NOT L arm blade). */
+    {
+        unsigned char spec[0x90];
+        /* Full 9-part AC (normal arms, booster, R/L arms, R/L back weapons) */
+        memset(spec, 0, sizeof(spec));
+        spec[0x2C] = 0;    /* normal arms (< 8) */
+        spec[0x2D] = 1;    /* booster equipped */
+        spec[0x2F] = 2;    /* back R weapon */
+        spec[0x30] = 3;    /* back L weapon */
+        spec[0x31] = 4;    /* arm L blade */
+        spec[0x84] = 3;    /* wpn_cnt: R arm + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 9, "parts: full 9-part AC");
+
+        /* Dropped back L weapon => 8 parts */
+        spec[0x30] = 0xFF;
+        spec[0x84] = 2;    /* R arm + R back = 2 */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: dropped back L weapon");
+
+        /* Back R radar (0x18..0x1E) + empty back L => 8 parts (radar counts as part, not wpn) */
+        spec[0x2F] = 0x18;
+        spec[0x30] = 0xFF;
+        spec[0x84] = 1;    /* R arm only = 1; radar excluded from wpn_cnt */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: back radar + empty back L");
+
+        /* Dropped right arm (encoded as 0 in x2E, detected via wpn_cnt) => 8 parts */
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x2E] = 0;
+        spec[0x84] = 2;    /* R back + L back = 2 (no R arm) */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: dropped right arm");
+
+        /* Weapon arms (arms >= 8, no L/R arm weapons) => 7 parts */
+        spec[0x2C] = 8;
+        spec[0x31] = 0xFF;
+        spec[0x2E] = 0;
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x84] = 3;    /* weapon arms (1) + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 7, "parts: weapon arms with both backs");
+
+        /* Tank legs (booster == 0xFF) => 8 parts */
+        spec[0x2C] = 0;
+        spec[0x2D] = 0xFF;
+        spec[0x31] = 4;
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x84] = 3;    /* R arm + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: tank legs (no booster)");
+
+        /* Naked tank (4 frame parts only) => 4 parts */
+        spec[0x2C] = 0;
+        spec[0x2D] = 0xFF;
+        spec[0x2F] = 0xFF;
+        spec[0x30] = 0xFF;
+        spec[0x31] = 0xFF;
+        spec[0x2E] = 0;
+        spec[0x84] = 0;
+        check(Ac1_CountEquippedParts(spec) == 4, "parts: naked tank (4 frame parts)");
+        check(Ac1_CountEquippedParts(NULL) == 0, "parts: NULL spec returns 0");
+    }
+
+    /* Ac1_ResolveLinkAutoP2 matches identically on both host and guest. */
+    {
+        unsigned short host_on  = 0xA203u; /* magic | host | auto_p2=1 */
+        unsigned short host_off = 0xA202u; /* magic | host | auto_p2=0 */
+        unsigned short cli_on   = 0xA201u; /* magic | cli  | auto_p2=1 */
+        unsigned short cli_off  = 0xA200u; /* magic | cli  | auto_p2=0 */
+        unsigned short old_peer = 0x0000u;
+
+        check(Ac1_ResolveLinkAutoP2(host_on, cli_off, 1) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, host_on, 0) == 1,
+              "auto_p2 resolve: host ON + client OFF => 1");
+        check(Ac1_ResolveLinkAutoP2(host_on, cli_off, 0) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, host_on, 1) == 1,
+              "auto_p2 resolve: host ON + client OFF (swapped M/S) => 1");
+        check(Ac1_ResolveLinkAutoP2(host_off, cli_on, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, host_off, 0) == 0,
+              "auto_p2 resolve: host OFF + client ON => 0");
+        check(Ac1_ResolveLinkAutoP2(host_on, old_peer, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, old_peer, 0) == 0,
+              "auto_p2 resolve: legacy peer without magic => 0");
+        /* Fallback tie (neither reports host bit) uses Master's preference. */
+        check(Ac1_ResolveLinkAutoP2(cli_on, cli_off, 1) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, cli_on, 0) == 1,
+              "auto_p2 resolve: tie fallback uses master (ON)");
+        check(Ac1_ResolveLinkAutoP2(cli_off, cli_on, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, cli_off, 0) == 0,
+              "auto_p2 resolve: tie fallback uses master (OFF)");
+    }
+
     if (g_fails != 0) {
         fprintf(stderr, "config_preset_test: %d failure(s)\n", g_fails);
         return 1;

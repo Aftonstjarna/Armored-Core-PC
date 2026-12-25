@@ -9,6 +9,7 @@
 #include "host/host.h"
 #include "host/interp.h"
 #include "host/rollback.h"
+#include "host/sio_lan.h"
 #include "psyq/libapi.h"
 #include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
@@ -2179,12 +2180,20 @@ void func_8004F3C4(u16 *in, u16 *out, s32 n) {
    different roles. The master's player is the first of the pair, the slave's the second (with the first copied to it). They
    swap their builds, and the packets are cleared for the game. */
 void func_8004F4E0(void) {
+#ifdef AC_NATIVE
+    u16 local_tag = (u16)(0xA200u | (Host_Config()->vs_auto_p2 ? 1u : 0u) | (Host_SioIsHost() ? 2u : 0u));
+    u16 peer_tag = 0;
+#endif
 top:
     D_8004A28D = 0;
     D_8004A28C = D_8004A293 = 0;
     D_8004A299 = 'S';
     D_8004A298 = 'R';
     D_8004A29F = 'C';
+#ifdef AC_NATIVE
+    D_8004A29A = local_tag;
+    D_80049F90[0].rx[1] = 0;
+#endif
     func_80029B70(D_8004A284, &D_8004A28C, 8);
     D_800895C4 = func_8001628C();
     while (((s32 (*)())func_800309A8)(3, 1, 0) == 0) {
@@ -2208,6 +2217,9 @@ top:
     VSync((rand() & 0xF) + 3);
     goto top;
 agreed:
+#ifdef AC_NATIVE
+    peer_tag = D_80049F90[0].rx[1];
+#endif
     if (D_8004A299 == 'M') {
         D_80039D30 = (void *)&D_80040FA0[0];
         D_80039D34 = (uptr)&D_80040FA0[1];
@@ -2219,6 +2231,26 @@ agreed:
         D_8019B481 = 0;
     }
     func_8004F3C4((u16 *)((u8 *)D_80039D30 + 0x254), (u16 *)(D_80039D34 + 0x254), 0x4F);
+#ifdef AC_NATIVE
+    if (D_800895C8 == 0) {
+        int use_auto_p2 = Ac1_ResolveLinkAutoP2(local_tag, peer_tag, D_8019B481 != 0);
+        int parts0 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[0] + 0x254);
+        int parts1 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[1] + 0x254);
+        int swapped = 0;
+        if (use_auto_p2 && parts0 < parts1) {
+            Obj800781F0 tmp_ac = D_80040FA0[0];
+            void *tmp_ptr = D_80039D30;
+            D_80040FA0[0] = D_80040FA0[1];
+            D_80040FA0[1] = tmp_ac;
+            D_80039D30 = (void *)D_80039D34;
+            D_80039D34 = (uptr)tmp_ptr;
+            swapped = 1;
+        }
+        Host_Log("[vs] link auto_p2=%d parts=(p1:%d, p2:%d) swapped=%d local_slot=%d\n",
+                 use_auto_p2, parts0, parts1, swapped,
+                 (D_80039D30 == (void *)&D_80040FA0[1]) ? 2 : 1);
+    }
+#endif
     gLinkWord8C = D_8004A290 = D_8004A294 = gLinkWord98 = gLinkWord9C = D_8004A2A0 = 0;
     D_8004A28C = 'R';
     D_8004A293 = 'C';
