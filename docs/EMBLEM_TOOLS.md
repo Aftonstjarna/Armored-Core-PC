@@ -3,7 +3,7 @@
 Painting aids for the garage's emblem editor (FDAT_201), added inside the game's own screen. The game's tools and
 timings stay as they are; the emblem menu gains two rows, IMPORT and SAVE. Everything is switched in `settings.ini`.
 
-**Status:** not yet playtested in the full game. See [Checks](#checks).
+**Status:** verified on Linux; Windows WIC/Recycle Bin playtesting pending. See [Checks](#checks).
 
 ## Controls
 
@@ -80,8 +80,4 @@ game data, in CI too.
 
 Pending human playtesting:
 
-- the editor's menu with its eight rows, the sample picker's added pages, and deleting a saved emblem;
-- stick clicks and flicks on a real controller, and the `Ctrl` shortcuts;
-- the file dialog and a dropped picture;
-- the tools' drawing under the Vulkan renderer at raised internal resolution;
-- Linux: the picture folders, decoding, and `emblems/deleted/`.
+- Windows: WIC image decoding, EXIF orientation, file dialog, drag-and-drop, and Recycle Bin deletion.
