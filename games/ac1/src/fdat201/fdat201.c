@@ -25189,6 +25189,30 @@ static void ac1_gar_opt_sell_confirm_wait(Obj8004DEB0 *arg0) {
     arg0->unk74 = func_80084AE4;
 }
 
+/* Reclaim passive func_8005D80C text tasks already flagged unk1=1 in pools 0xC (70)
+ * and 0x14 (30) immediately so same-frame redraws do not exhaust the pool before the
+ * end-of-frame sweep. */
+static void ac1_purge_text_pool(s16 pool) {
+    Obj800505F0 *p;
+    Obj800505F0 *end;
+
+    if (pool == 0xC) {
+        p = D_801B1258;
+        end = &p[69];
+    } else if (pool == 0x14) {
+        p = D_801BAB18;
+        end = &p[29];
+    } else {
+        return;
+    }
+    for (; p <= end; p++) {
+        if (p->unk0 != 0 && p->unk1 != 0 && ((Obj80056EF4 *)p)->unk70 == (void (*)())func_8005D80C) {
+            p->unk0 = 0;
+            p->unk1 = 0;
+        }
+    }
+}
+
 static void ac1_shop_get_selected(s8 *out_cat, s16 *out_id) {
     if (D_8019C090_s.mode == 0) {
         s8 a = D_8019C090_s.cat;
@@ -25631,6 +25655,7 @@ static void ac1_shop_summary_draw(void) {
         return;
     }
     func_800506EC(0x14);
+    ac1_purge_text_pool(0x14);
     ac1_shop_get_selected(&cat, &id);
     if (cat < 0 || cat > 9 || id < 0 || id == 0xFF) {
         return;
@@ -25810,6 +25835,7 @@ static void ac1_shop_summary_draw(void) {
 static void ac1_shop_summary_close(void) {
     Obj8004DEB0 *w;
     func_800506EC(0x14);
+    ac1_purge_text_pool(0x14);
     w = func_8005015C(0x13);
     if (w != &D_801BC4F8) {
         w->unk1 = 1;
@@ -25837,6 +25863,9 @@ void func_80090E88(s8 arg0, s16 arg1) {
     s16 y;
 
     func_800506EC(0xC);
+#ifdef AC_NATIVE
+    ac1_purge_text_pool(0xC);
+#endif
     if (arg0 == 9 && arg1 >= 0x10) {
         labels = tbl[10];
     } else {
