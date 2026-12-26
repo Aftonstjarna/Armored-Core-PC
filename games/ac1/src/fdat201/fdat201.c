@@ -94,6 +94,12 @@ static void ac1_sync_audio_from_config(void) {
     D_80041BB8 = D_80048661 * 2;
     D_80041BBA = D_80048662 * 2;
 }
+
+static void ac1_sync_vs_from_config(void) {
+    const AcConfig *c = Host_Config();
+    D_80048663 = (u8)((c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0);
+    D_80048664 = (u8)((c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0);
+}
 #endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
@@ -3329,6 +3335,7 @@ static void ac1_sav_exec_load(Obj8004DEB0 *arg0) {
         u8 cad = D_80039CAD;
         u8 cab = D_80039CAB;
         ac1_sync_audio_from_config();
+        ac1_sync_vs_from_config();
         func_800AE838();
         *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
         func_80083A58();
@@ -29050,6 +29057,9 @@ void func_8009B414(void) {
     func_80050BBC();
 #ifdef AC_NATIVE
     ac1_sync_audio_from_config();
+    if (D_80039CAB == 0 && D_80039CAD == 0) {
+        ac1_sync_vs_from_config();
+    }
 #endif
     func_80050C18();
     func_80050CE0();
@@ -32573,8 +32583,6 @@ static int ac1_vs_autoload_first_save(void) {
     static u8 buf[AC_SAVE_PAYLOAD_SIZE];
     int run_id;
     int slot_idx;
-    u8 saved_vs_stage;
-    u8 saved_vs_time;
 
     if (!Host_Config()->vs_autoload_save) {
         return 0;
@@ -32594,16 +32602,11 @@ static int ac1_vs_autoload_first_save(void) {
     if (!Host_SaveReadSlot(run_id, slot_idx, buf, AC_SAVE_PAYLOAD_SIZE)) {
         return 0;
     }
-    saved_vs_stage = D_80048663;
-    saved_vs_time = D_80048664;
     if (!ac1_save_unpack_buffer(buf, run_id)) {
         return 0;
     }
-    if (s_title_opts_touched) {
-        D_80048663 = saved_vs_stage;
-        D_80048664 = saved_vs_time;
-    }
     ac1_sync_audio_from_config();
+    ac1_sync_vs_from_config();
     func_800AE838();
     *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
     func_80083A58();
@@ -33985,6 +33988,9 @@ void func_800A89C0(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
         if (D_80039CAB == 0 || !Ac1_VsStageInPool(D_80039CAE, 0, Host_Config()->vs_all_maps)) {
             D_80039CAE = 0x50;
+        }
+        if (D_80039CAB == 0) {
+            ac1_sync_vs_from_config();
         }
         if (D_80048663 == 1) {
             D_80039CAE = Ac1_VsStagePickRandom((u8)D_80039D14, 0, Host_Config()->vs_all_maps);
@@ -35880,6 +35886,7 @@ void func_800AE7A4(void) {
     D_80041BBA = 0x3E;
 #ifdef AC_NATIVE
     ac1_sync_audio_from_config();
+    ac1_sync_vs_from_config();
 #endif
 }
 
@@ -36342,7 +36349,7 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
         case AC1_VS_STAGE:
-            ac1_opt_copy_str(out, out_sz, k_vs_stage[D_80048663 % 3]);
+            ac1_opt_copy_str(out, out_sz, k_vs_stage[(c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0]);
             return;
         case AC1_VS_MAP_POOL:
             ac1_opt_copy_str(out, out_sz, c->vs_all_maps ? "ALL 10" : "ORIGINAL");
@@ -36356,7 +36363,7 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         }
         case AC1_VS_TIME:
-            ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
+            ac1_opt_copy_str(out, out_sz, k_vs_time[(c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0]);
             return;
         case AC1_VS_AUTO_P2:
             ac1_opt_copy_str(out, out_sz, c->vs_auto_p2 ? "FEWER PARTS" : "OFF");
@@ -36650,7 +36657,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
         case AC1_VS_STAGE:
-            D_80048663 = (u8)((D_80048663 + delta + 3) % 3);
+            c->vs_stage_mode = (c->vs_stage_mode + delta + 3) % 3;
+            D_80048663 = (u8)c->vs_stage_mode;
+            s_opt_dirty = 1;
             return 1;
         case AC1_VS_MAP_POOL:
             c->vs_all_maps = !c->vs_all_maps;
@@ -36666,7 +36675,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             return 1;
         }
         case AC1_VS_TIME:
-            D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
+            c->vs_time_limit = (c->vs_time_limit + delta + 3) % 3;
+            D_80048664 = (u8)c->vs_time_limit;
+            s_opt_dirty = 1;
             return 1;
         case AC1_VS_AUTO_P2:
             c->vs_auto_p2 = !c->vs_auto_p2;
@@ -37009,6 +37020,10 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     s16 box_y, box_h;
+    if (s_opt_dirty) {
+        Host_ConfigSave();
+        s_opt_dirty = 0;
+    }
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
         s_opt_up_arrow = NULL;

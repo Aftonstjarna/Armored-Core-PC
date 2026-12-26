@@ -87,6 +87,8 @@ enum {
     CFG_KEY_VS_ALL_MAPS,
     CFG_KEY_VS_AUTOLOAD_SAVE,
     CFG_KEY_VS_LINK_MAP,
+    CFG_KEY_VS_STAGE_MODE,
+    CFG_KEY_VS_TIME_LIMIT,
     CFG_KEY_EMBLEM_TOOLS,
     CFG_KEY_EMBLEM_UNDO,
     CFG_KEY_EMBLEM_MIRROR,
@@ -314,6 +316,8 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->vs_all_maps = 1;
     c->vs_autoload_save = 0;
     c->vs_link_map = 0;
+    c->vs_stage_mode = 0;
+    c->vs_time_limit = 0;
 
     c->emblem_tools = 1;
     c->emblem_undo = 1;
@@ -678,6 +682,12 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "vs_link_map") == 0) {
             c->vs_link_map = clamp_int(atoi(val), 0, 9);
             seen[CFG_KEY_VS_LINK_MAP] = 1;
+        } else if (strcmp(key, "vs_stage_mode") == 0) {
+            c->vs_stage_mode = clamp_int(atoi(val), 0, 2);
+            seen[CFG_KEY_VS_STAGE_MODE] = 1;
+        } else if (strcmp(key, "vs_time_limit") == 0) {
+            c->vs_time_limit = clamp_int(atoi(val), 0, 2);
+            seen[CFG_KEY_VS_TIME_LIMIT] = 1;
         } else if (strcmp(key, "emblem_tools") == 0) {
             c->emblem_tools = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_EMBLEM_TOOLS] = 1;
@@ -890,6 +900,10 @@ int Host_ConfigSave(void) {
     fprintf(fp, "vs_autoload_save=%d\n", c->vs_autoload_save ? 1 : 0);
     fprintf(fp, "# Link VS stage index (0..9) used when VS STAGE is set to SELECT\n");
     fprintf(fp, "vs_link_map=%d\n", clamp_int(c->vs_link_map, 0, 9));
+    fprintf(fp, "# VS stage selection mode: 0 = Select, 1 = Random, 2 = Turn\n");
+    fprintf(fp, "vs_stage_mode=%d\n", clamp_int(c->vs_stage_mode, 0, 2));
+    fprintf(fp, "# VS battle time limit: 0 = 2:00, 1 = 5:00, 2 = No Limit\n");
+    fprintf(fp, "vs_time_limit=%d\n", clamp_int(c->vs_time_limit, 0, 2));
 
     fprintf(fp, "\n[Garage]\n");
     fprintf(fp, "# Enable garage emblem editor tools; 0 = original editor (0/1)\n");
