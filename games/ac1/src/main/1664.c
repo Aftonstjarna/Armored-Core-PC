@@ -640,6 +640,15 @@ notup:
 void func_800131D0(Obj800131D0 *arg0, s32 arg1, s32 arg2) {
     s32 tmp;
 
+#ifdef AC_NATIVE
+    if (arg1 == 0) {
+        arg0->unk4 = (arg1 + 1) >> 1;
+        arg0->unk0 = (arg2 >= 0) ? -1 : 1;
+        arg0->unk6 = abs(arg2);
+        arg0->unk2 = arg0->unk0 + ((arg2 >= 0) ? 1 : -1);
+        return;
+    }
+#endif
     tmp = abs(arg2 % arg1);
     arg0->unk4 = (arg1 + 1) >> 1;
     arg0->unk0 = arg2 / arg1;

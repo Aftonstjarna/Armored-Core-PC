@@ -129,7 +129,7 @@ Obj80085394 *func_80086448(s32 arg0, Vec3s *pos, Sub8004DE88 *arg2, SVECTOR *arg
 Obj80086854 *func_80086854(s32 arg0, Obj800895B0 *arg1, s32 *arg2);
 void func_800869F0(s32 arg0, SVECTOR *pos, s32 spread, s32 n, s32 *spec);
 Obj80085394 *func_80086AD8(s32 arg0, uptr arg1, s32 arg2, s32 row, s32 scale);
-Obj80085394 *func_80086BC4(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6);
+Obj80085394 *func_80086BC4(s32 arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6);
 Obj80085394 *func_80086F20(s32 arg0, uptr arg1, s32 arg2, s32 angle, s32 rate, SVECTOR *vel, SVECTOR *acc, CVECTOR *col, CVECTOR *dcol);
 void func_8008792C(void);
 Obj80085394 *func_80087DEC(uptr arg0, Sub8004DE88 *at, uptr arg2, Vec3s *pos, s32 kind, s32 arg5, SVECTOR *rot);
@@ -23395,7 +23395,7 @@ void func_80083D38(EObj80083D38 *o) {
         func_800835E8(o->h.unk8, g, &o->pos.x, &o->vel.vx, (Sub8004DE88 *)&o->unk28);
         goto burst;
     }
-    func_80086BC4(0, (s32)o, o->unkB8, o->unkBA, o->unkBA >> 8, o->unk1E, o->unkBA >> 3);
+    func_80086BC4(0, (uptr)o, o->unkB8, o->unkBA, o->unkBA >> 8, o->unk1E, o->unkBA >> 3);
     o->h.pos.vx += o->vel.vx;
     o->h.pos.vy += o->vel.vy;
     o->h.pos.vz += o->vel.vz;
@@ -24241,7 +24241,7 @@ Obj80085394 *func_80086448(s32 arg0, Vec3s *pos, Sub8004DE88 *arg2, SVECTOR *arg
 
 /* Fires the second projectile (ticked by func_80084EE0) from pos along dir; D_8008EC88 if the
    pool is full. */
-Obj80085394 *func_80086598(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, s32 arg4, SVECTOR *arg5, SVECTOR *dir,
+Obj80085394 *func_80086598(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, uptr arg4, SVECTOR *arg5, SVECTOR *dir,
                            s32 arg7, s32 arg8) {
     Obj80085394 *obj = func_80089ECC(1);
 
@@ -24364,7 +24364,7 @@ Obj80085394 *func_80086AD8(s32 arg0, uptr arg1, s32 arg2, s32 row, s32 scale) {
     return obj;
 }
 
-Obj80085394 *func_80086BC4(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
+Obj80085394 *func_80086BC4(s32 arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
     Obj80085394 *obj;
 
     obj = func_80089ECC(0);
@@ -24704,7 +24704,7 @@ void func_80087A24(Obj80087A24 *arg0) {
 /* Spawns a kind-6 particle (ticked by func_80087A24) turning at rate from angle, for life ticks,
    with its colour and colour step, jittered by up to jitter on each axis; D_8008EC88 if the pool
    is full. */
-Obj80085394 *func_80087A68(s32 arg0, s32 arg1, s32 angle, s32 rate, s32 life, CVECTOR *col, CVECTOR *dcol,
+Obj80085394 *func_80087A68(uptr arg0, s32 arg1, s32 angle, s32 rate, s32 life, CVECTOR *col, CVECTOR *dcol,
                            s32 jitter) {
     Obj80085394 *obj = func_80089ECC(0);
     s32 half;
@@ -25153,7 +25153,7 @@ move:
     fx = kind == 6 ? 0x127 : 0x125;
     c0.r = c0.g = c0.b = 0x48;
     c1.r = c1.g = c1.b = 8;
-    func_80087A68((s32)o, fx, k->angle, k->rate, k->life, &c0, &c1, k->jitter);
+    func_80087A68((uptr)o, fx, k->angle, k->rate, k->life, &c0, &c1, k->jitter);
 }
 
 /* Fires a missile of kind `kind` (D_8008FEE8[]; ticked by func_80088C80) from pos along dir at its
@@ -25255,7 +25255,7 @@ void func_800895B0(Obj800895B0 *arg0) {
 
 /* Spawns a repeating puff source at pos (ticked by func_800895B0, which runs func_80089484 with
    the kept arguments); kinds 1 and 3 set those up and play sound 0x34. */
-Obj80085394 *func_80089628(s32 pos, SVECTOR *v, s32 pad, s32 kind) {
+Obj80085394 *func_80089628(uptr pos, SVECTOR *v, s32 pad, s32 kind) {
     Obj80085394 *obj = func_80089ECC(0);
 
     if (obj != &D_8008EC88) {
@@ -25351,7 +25351,7 @@ void func_800899E8(Obj800895B0 *arg0) {
 
 /* Spawns a kind-2 effect at pos with vector v (ticked by func_800899E8); D_8008EC88 if the pool
    is full. */
-Obj80085394 *func_80089A80(s32 pos, SVECTOR *v) {
+Obj80085394 *func_80089A80(uptr pos, SVECTOR *v) {
     Obj80085394 *obj = func_80089ECC(0);
 
     if (obj == &D_8008EC88) {
@@ -25389,7 +25389,7 @@ void func_80089B44(Obj800895B0 *arg0) {
 
 /* Spawns a kind-6 effect at pos with vector v (its pad from arg2), black, ticked by func_80089B44;
    D_8008EC88 if the pool is full. */
-Obj80085394 *func_80089C30(s32 pos, SVECTOR *v, s32 pad) {
+Obj80085394 *func_80089C30(uptr pos, SVECTOR *v, s32 pad) {
     Obj80085394 *obj = func_80089ECC(0);
     CVECTOR col = { 0, 0, 0, 0 };
 

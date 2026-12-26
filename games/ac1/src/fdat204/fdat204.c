@@ -22652,7 +22652,7 @@ Obj80085394 *func_80084EA4(s32 arg0, Vec3s *pos, Obj8004F0B8 *arg2, SVECTOR *arg
     return obj;
 }
 
-Obj80085394 *func_80084FF4(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, s32 arg4, SVECTOR *arg5, SVECTOR *dir,
+Obj80085394 *func_80084FF4(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, uptr arg4, SVECTOR *arg5, SVECTOR *dir,
                            s32 arg7, s32 arg8) {
     Obj80085394 *obj = func_80088928(1);
 
@@ -23590,7 +23590,7 @@ void func_8008800C(Obj8008800C *arg0) {
     func_80087EE0(arg0, &arg0->unk24, arg0->unk1A, arg0->unk1C, arg0->unk1E, arg0->unk20);
 }
 
-Obj80085394 *func_80088084(s32 pos, SVECTOR *v, s32 pad, s32 kind) {
+Obj80085394 *func_80088084(uptr pos, SVECTOR *v, s32 pad, s32 kind) {
     Obj80085394 *obj = func_80088928(0);
 
     if (obj != &D_8008A7A4) {
@@ -23649,7 +23649,7 @@ void func_800881B4(Obj8008800C *arg0) {
     arg0->unkE = func_8006D990(arg0->unkE, arg0);
 }
 
-Obj80085394 *func_80088300(Vec3s *p, s32 *a, s32 *b, s32 pos, SVECTOR *v, SVECTOR *w, s32 life) {
+Obj80085394 *func_80088300(Vec3s *p, s32 *a, s32 *b, uptr pos, SVECTOR *v, SVECTOR *w, s32 life) {
     Obj80085394 *obj = func_80088928(1);
     s32 big;
 
@@ -23682,7 +23682,7 @@ void func_80088444(Obj8008800C *arg0) {
     }
 }
 
-Obj80085394 *func_800884DC(s32 pos, SVECTOR *v) {
+Obj80085394 *func_800884DC(uptr pos, SVECTOR *v) {
     Obj80085394 *obj = func_80088928(0);
 
     if (obj == &D_8008A7A4) {
@@ -23718,7 +23718,7 @@ void func_800885A0(Obj8008800C *arg0) {
     }
 }
 
-Obj80085394 *func_8008868C(s32 pos, SVECTOR *v, s32 pad) {
+Obj80085394 *func_8008868C(uptr pos, SVECTOR *v, s32 pad) {
     Obj80085394 *obj = func_80088928(0);
     CVECTOR col = { 0, 0, 0, 0 };
 
