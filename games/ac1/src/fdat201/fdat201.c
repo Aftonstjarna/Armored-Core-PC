@@ -94,6 +94,12 @@ static void ac1_sync_audio_from_config(void) {
     D_80041BB8 = D_80048661 * 2;
     D_80041BBA = D_80048662 * 2;
 }
+
+static void ac1_sync_vs_from_config(void) {
+    const AcConfig *c = Host_Config();
+    D_80048663 = (u8)((c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0);
+    D_80048664 = (u8)((c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0);
+}
 #endif
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004ADA0);
@@ -3329,6 +3335,7 @@ static void ac1_sav_exec_load(Obj8004DEB0 *arg0) {
         u8 cad = D_80039CAD;
         u8 cab = D_80039CAB;
         ac1_sync_audio_from_config();
+        ac1_sync_vs_from_config();
         func_800AE838();
         *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
         func_80083A58();
@@ -29050,6 +29057,9 @@ void func_8009B414(void) {
     func_80050BBC();
 #ifdef AC_NATIVE
     ac1_sync_audio_from_config();
+    if (D_80039CAB == 0 && D_80039CAD == 0) {
+        ac1_sync_vs_from_config();
+    }
 #endif
     func_80050C18();
     func_80050CE0();
@@ -32573,8 +32583,6 @@ static int ac1_vs_autoload_first_save(void) {
     static u8 buf[AC_SAVE_PAYLOAD_SIZE];
     int run_id;
     int slot_idx;
-    u8 saved_vs_stage;
-    u8 saved_vs_time;
 
     if (!Host_Config()->vs_autoload_save) {
         return 0;
@@ -32594,16 +32602,11 @@ static int ac1_vs_autoload_first_save(void) {
     if (!Host_SaveReadSlot(run_id, slot_idx, buf, AC_SAVE_PAYLOAD_SIZE)) {
         return 0;
     }
-    saved_vs_stage = D_80048663;
-    saved_vs_time = D_80048664;
     if (!ac1_save_unpack_buffer(buf, run_id)) {
         return 0;
     }
-    if (s_title_opts_touched) {
-        D_80048663 = saved_vs_stage;
-        D_80048664 = saved_vs_time;
-    }
     ac1_sync_audio_from_config();
+    ac1_sync_vs_from_config();
     func_800AE838();
     *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
     func_80083A58();
@@ -33985,6 +33988,9 @@ void func_800A89C0(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
         if (D_80039CAB == 0 || !Ac1_VsStageInPool(D_80039CAE, 0, Host_Config()->vs_all_maps)) {
             D_80039CAE = 0x50;
+        }
+        if (D_80039CAB == 0) {
+            ac1_sync_vs_from_config();
         }
         if (D_80048663 == 1) {
             D_80039CAE = Ac1_VsStagePickRandom((u8)D_80039D14, 0, Host_Config()->vs_all_maps);
@@ -35880,6 +35886,7 @@ void func_800AE7A4(void) {
     D_80041BBA = 0x3E;
 #ifdef AC_NATIVE
     ac1_sync_audio_from_config();
+    ac1_sync_vs_from_config();
 #endif
 }
 
@@ -35992,7 +35999,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 13
-#define AC1_OPT_VS_COUNT 16
+#define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
 
@@ -36019,16 +36026,8 @@ enum {
     AC1_VS_TIME = 3,
     AC1_VS_AUTO_P2 = 4,
     AC1_VS_AUTOLOAD_SAVE = 5,
-    AC1_VS_LOCAL_IP = 6,
-    AC1_VS_PORT = 7,
-    AC1_VS_HOST_IP = 8,
-    AC1_VS_NETCODE = 9,
-    AC1_VS_INPUT_DELAY = 10,
-    AC1_VS_NETGRAPH = 11,
-    AC1_VS_HOST_GAME = 12,
-    AC1_VS_JOIN_GAME = 13,
-    AC1_VS_DISCONNECT = 14,
-    AC1_VS_STATUS = 15,
+    AC1_VS_INPUT_DELAY = 6,
+    AC1_VS_NETGRAPH = 7,
 };
 
 enum {
@@ -36147,16 +36146,8 @@ static const char *ac1_opt_row_label(int row) {
         "VS TIME LIMIT",
         "AUTO P2",
         "AUTOLOAD SAVE",
-        "LOCAL IP",
-        "NET PORT",
-        "HOST IP",
-        "NETCODE",
         "INPUT DELAY",
         "NETGRAPH",
-        "HOST GAME",
-        "JOIN GAME",
-        "DISCONNECT",
-        "STATUS",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
@@ -36232,6 +36223,8 @@ static const char *ac1_opt_row_desc(int row) {
         "Change VS battle time limit.>",
         "Assign AC with fewer parts to P2.>",
         "Load first save slot in VS.>",
+        "Auto (RTT) or 0F-4F fixed.>",
+        "VS net telemetry HUD (F3 key).>",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
@@ -36285,20 +36278,7 @@ static const char *ac1_opt_row_desc(int row) {
         }
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
     case AC1_OPT_PAGE_VS:
-        switch (row) {
-        case AC1_VS_LOCAL_IP:     return ac1_lan_row_desc(0);
-        case AC1_VS_PORT:         return ac1_lan_row_desc(1);
-        case AC1_VS_HOST_IP:      return ac1_lan_row_desc(2);
-        case AC1_VS_NETCODE:      return ac1_lan_row_desc(3);
-        case AC1_VS_INPUT_DELAY:  return "Auto (RTT) or 0F-4F fixed.>";
-        case AC1_VS_NETGRAPH:     return "VS net telemetry HUD (F3 key).>";
-        case AC1_VS_HOST_GAME:    return ac1_lan_row_desc(4);
-        case AC1_VS_JOIN_GAME:    return ac1_lan_row_desc(5);
-        case AC1_VS_DISCONNECT:   return ac1_lan_row_desc(6);
-        case AC1_VS_STATUS:       return ac1_lan_row_desc(7);
-        default:
-            return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
-        }
+        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
     default:
@@ -36369,7 +36349,7 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
         case AC1_VS_STAGE:
-            ac1_opt_copy_str(out, out_sz, k_vs_stage[D_80048663 % 3]);
+            ac1_opt_copy_str(out, out_sz, k_vs_stage[(c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0]);
             return;
         case AC1_VS_MAP_POOL:
             ac1_opt_copy_str(out, out_sz, c->vs_all_maps ? "ALL 10" : "ORIGINAL");
@@ -36383,25 +36363,13 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         }
         case AC1_VS_TIME:
-            ac1_opt_copy_str(out, out_sz, k_vs_time[D_80048664 % 3]);
+            ac1_opt_copy_str(out, out_sz, k_vs_time[(c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0]);
             return;
         case AC1_VS_AUTO_P2:
             ac1_opt_copy_str(out, out_sz, c->vs_auto_p2 ? "FEWER PARTS" : "OFF");
             return;
         case AC1_VS_AUTOLOAD_SAVE:
             ac1_opt_copy_str(out, out_sz, c->vs_autoload_save ? "ON" : "OFF");
-            return;
-        case AC1_VS_LOCAL_IP:
-            ac1_lan_format_val(0, out, (size_t)out_sz);
-            return;
-        case AC1_VS_PORT:
-            ac1_lan_format_val(1, out, (size_t)out_sz);
-            return;
-        case AC1_VS_HOST_IP:
-            ac1_lan_format_val(2, out, (size_t)out_sz);
-            return;
-        case AC1_VS_NETCODE:
-            ac1_lan_format_val(3, out, (size_t)out_sz);
             return;
         case AC1_VS_INPUT_DELAY:
             if (c->lan_input_delay < 0) {
@@ -36414,18 +36382,6 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz,
                              c->lan_netgraph == AC_NETGRAPH_GRAPH ? "GRAPH" :
                              (c->lan_netgraph == AC_NETGRAPH_COMPACT ? "COMPACT" : "OFF"));
-            return;
-        case AC1_VS_HOST_GAME:
-            ac1_lan_format_val(4, out, (size_t)out_sz);
-            return;
-        case AC1_VS_JOIN_GAME:
-            ac1_lan_format_val(5, out, (size_t)out_sz);
-            return;
-        case AC1_VS_DISCONNECT:
-            ac1_lan_format_val(6, out, (size_t)out_sz);
-            return;
-        case AC1_VS_STATUS:
-            ac1_lan_format_val(7, out, (size_t)out_sz);
             return;
         default:
             out[0] = '\0';
@@ -36606,10 +36562,6 @@ static void ac1_opt_page_refresh(int update_desc) {
             s_opt_val_env[i]->x = vx;
         }
     }
-    if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
-        Host_SioGetLocalIp(s_lan_prev_ip, sizeof(s_lan_prev_ip));
-        Host_SioGetStatus(s_lan_prev_status, sizeof(s_lan_prev_status));
-    }
     if (s_opt_cur_env) {
         s_opt_cur_env->y = (s16)((s_opt_sel - s_opt_scroll) * 0x18);
     }
@@ -36705,7 +36657,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
         case AC1_VS_STAGE:
-            D_80048663 = (u8)((D_80048663 + delta + 3) % 3);
+            c->vs_stage_mode = (c->vs_stage_mode + delta + 3) % 3;
+            D_80048663 = (u8)c->vs_stage_mode;
+            s_opt_dirty = 1;
             return 1;
         case AC1_VS_MAP_POOL:
             c->vs_all_maps = !c->vs_all_maps;
@@ -36721,7 +36675,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             return 1;
         }
         case AC1_VS_TIME:
-            D_80048664 = (u8)((D_80048664 + delta + 3) % 3);
+            c->vs_time_limit = (c->vs_time_limit + delta + 3) % 3;
+            D_80048664 = (u8)c->vs_time_limit;
+            s_opt_dirty = 1;
             return 1;
         case AC1_VS_AUTO_P2:
             c->vs_auto_p2 = !c->vs_auto_p2;
@@ -36729,27 +36685,6 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             return 1;
         case AC1_VS_AUTOLOAD_SAVE:
             c->vs_autoload_save = !c->vs_autoload_save;
-            s_opt_dirty = 1;
-            return 1;
-        case AC1_VS_PORT: {
-            int p;
-            if (is_confirm) return 0;
-            p = c->lan_port + delta;
-            if (p < 1) p = 1;
-            if (p > 65535) p = 65535;
-            if (p == c->lan_port) return 0;
-            c->lan_port = p;
-            s_opt_dirty = 1;
-            return 1;
-        }
-        case AC1_VS_HOST_IP:
-            if (!is_confirm) return 0;
-            ac1_lan_parse_ip(c->lan_host_ip, s_lan_octets);
-            s_lan_ip_edit = 1;
-            s_lan_ip_octet = 0;
-            return 1;
-        case AC1_VS_NETCODE:
-            c->lan_rollback = (c->lan_rollback + delta + AC_NETCODE_COUNT) % AC_NETCODE_COUNT;
             s_opt_dirty = 1;
             return 1;
         case AC1_VS_INPUT_DELAY: {
@@ -36764,35 +36699,6 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->lan_netgraph = (c->lan_netgraph + delta + AC_NETGRAPH_COUNT) % AC_NETGRAPH_COUNT;
             s_opt_dirty = 1;
             return 1;
-        case AC1_VS_HOST_GAME:
-            if (!is_confirm) return 0;
-            Host_ConfigSave();
-            s_opt_dirty = 0;
-            if (Host_SioConfigureHost(c->lan_port) == 0) {
-                ac1_opt_set_desc("Hosting on LAN...>");
-            } else {
-                ac1_opt_set_desc("Could not bind port.>");
-            }
-            return 2;
-        case AC1_VS_JOIN_GAME: {
-            char addr[96];
-            if (!is_confirm) return 0;
-            Host_ConfigSave();
-            s_opt_dirty = 0;
-            snprintf(addr, sizeof(addr), "%s:%d",
-                     c->lan_host_ip[0] ? c->lan_host_ip : "127.0.0.1", c->lan_port);
-            if (Host_SioConfigureJoin(addr) == 0) {
-                ac1_opt_set_desc("Connecting to host...>");
-            } else {
-                ac1_opt_set_desc("Invalid host address.>");
-            }
-            return 2;
-        }
-        case AC1_VS_DISCONNECT:
-            if (!is_confirm) return 0;
-            Host_SioShutdown();
-            ac1_opt_set_desc("Disconnected.>");
-            return 2;
         default:
             return 0;
         }
@@ -36962,10 +36868,6 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_scroll = 0;
         s_opt_dirty = 0;
         s_prev_music_active = -1;
-        s_lan_ip_edit = 0;
-        s_lan_ip_octet = 0;
-        s_lan_prev_ip[0] = '\0';
-        s_lan_prev_status[0] = '\0';
         ac1_opt_page_rect(&box_y, &box_h);
         func_8005BA2C(0x20, box_y, 0x100, box_h, 7, 0, 0);
         func_8005BA2C(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5, 1, 0);
@@ -37028,81 +36930,6 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
         }
         snprintf(s_prev_now_playing, sizeof(s_prev_now_playing), "%s", cur_np);
         s_prev_music_active = cur_active;
-    }
-    if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
-        char cur_ip[24];
-        char cur_status[24];
-        Host_SioPoll(0);
-        Host_SioGetLocalIp(cur_ip, sizeof(cur_ip));
-        Host_SioGetStatus(cur_status, sizeof(cur_status));
-        if (strcmp(cur_ip, s_lan_prev_ip) != 0 || strcmp(cur_status, s_lan_prev_status) != 0) {
-            ac1_opt_page_refresh(0);
-        }
-        if (s_lan_ip_edit) {
-            if ((D_801A2550_pad.press & 0x8000) && !(D_801A2550_pad.prev & 0x8000)) {
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_ip_octet = (u8)((s_lan_ip_octet + 3) & 3);
-                ac1_opt_page_refresh(0);
-            } else if ((D_801A2550_pad.press & 0x2000) && !(D_801A2550_pad.prev & 0x2000)) {
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_ip_octet = (u8)((s_lan_ip_octet + 1) & 3);
-                ac1_opt_page_refresh(0);
-            } else if (D_801A2550_pad.press & 0x1000) {
-                D_801A2550_pad.rep |= 0x1000;
-                D_801A2550_pad.delay = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
-                if (!(D_801A2550_pad.prev & 0x1000)) {
-                    D_801A2550_pad.delay2 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
-                }
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 1) & 0xFF);
-                ac1_opt_page_refresh(0);
-            } else if (D_801A2550_pad.press & 0x4000) {
-                D_801A2550 |= 0x4000;
-                D_801A2554 = (D_801A2574 != 0) ? (4 / D_801A2574) : 4;
-                if (!(D_801A256C & 0x4000)) {
-                    D_801A2556 = (D_801A2574 != 0) ? (12 / D_801A2574) : 12;
-                }
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 0xFF) & 0xFF);
-                ac1_opt_page_refresh(0);
-            } else if ((D_801A2550_pad.press & 0x4) && !(D_801A2550_pad.prev & 0x4)) {
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 246) & 0xFF);
-                ac1_opt_page_refresh(0);
-            } else if ((D_801A2550_pad.press & 0x8) && !(D_801A2550_pad.prev & 0x8)) {
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_octets[s_lan_ip_octet] = (u8)((s_lan_octets[s_lan_ip_octet] + 10) & 0xFF);
-                ac1_opt_page_refresh(0);
-            } else if (D_801A2550_pad.press & 0x40) {
-                D_801A2550 |= 0x40;
-                SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-                snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%u.%u.%u.%u",
-                         (unsigned)s_lan_octets[0], (unsigned)s_lan_octets[1],
-                         (unsigned)s_lan_octets[2], (unsigned)s_lan_octets[3]);
-                Host_ConfigSave();
-                s_opt_dirty = 0;
-                s_lan_ip_edit = 0;
-                ac1_opt_page_refresh(1);
-            } else if (D_801A2550_pad.press & 0x20) {
-                D_801A2550 |= 0x20;
-                SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
-                s_lan_ip_edit = 0;
-                ac1_opt_page_refresh(1);
-            }
-            return;
-        }
-        if (s_opt_sel == AC1_VS_PORT && ((D_801A2550_pad.press & 0xF) && !(D_801A2550_pad.prev & 0xF))) {
-            int step = 0;
-            if (D_801A2550_pad.press & 0x4) step = -100;
-            else if (D_801A2550_pad.press & 0x8) step = 100;
-            else if (D_801A2550_pad.press & 0x1) step = -1000;
-            else if (D_801A2550_pad.press & 0x2) step = 1000;
-            if (step != 0 && ac1_opt_row_adjust(s_opt_sel, step, 0) == 1) {
-                SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-                ac1_opt_page_refresh(0);
-            }
-            return;
-        }
     }
     if (D_801A2550_pad.press & 0x1000) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
@@ -37193,8 +37020,10 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     s16 box_y, box_h;
-    s_lan_ip_edit = 0;
-    s_lan_ip_octet = 0;
+    if (s_opt_dirty) {
+        Host_ConfigSave();
+        s_opt_dirty = 0;
+    }
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
         s_opt_up_arrow = NULL;

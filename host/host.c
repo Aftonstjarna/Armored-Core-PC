@@ -597,10 +597,11 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d vs_stage=%d vs_time=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->mipmaps, c->anisotropy, c->hd_textures, c->dump_textures,
-             c->unlock_draw_distance, c->vs_auto_p2, c->vs_all_maps, c->vs_autoload_save, c->deadzone_pct, c->analog_curve,
+             c->unlock_draw_distance, c->vs_auto_p2, c->vs_all_maps, c->vs_autoload_save, c->vs_stage_mode, c->vs_time_limit,
+             c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");

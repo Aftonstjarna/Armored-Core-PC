@@ -125,6 +125,8 @@ typedef struct {
     int vs_all_maps;      /* 0 = Original 5-map pool, 1 = All 10 VS maps in both modes (default 1) */
     int vs_autoload_save; /* 0 = Off (default), 1 = Autoload first save slot when entering VS */
     int vs_link_map;      /* 0..9: Link VS stage index when VS STAGE is SELECT (default 0) */
+    int vs_stage_mode;    /* 0 = Select (default), 1 = Random, 2 = Turn */
+    int vs_time_limit;    /* 0 = 2:00 (default), 1 = 5:00, 2 = No Limit */
 
     /* Garage: the emblem editor tools (docs/EMBLEM_TOOLS.md), each 0/1 (default 1, the grid 0) */
     int emblem_tools;
