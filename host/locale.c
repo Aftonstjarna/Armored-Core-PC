@@ -35,6 +35,12 @@ static const char *const k_voice_xa_paths[18] = {
     "GG/BGM/CPU20.XA",  "GG/BGM/CPU21.XA",  "GG/BGM/CPU22.XA",  "GG/BGM/CPU23.XA",
 };
 
+static const char *const k_fmv_str_paths[9] = {
+    "GG/STR/ACOPA.STR", "GG/STR/ACOPB.STR", "GG/STR/DEMOPLAY.STR", "GG/STR/STAFF.STR",
+    "GG/STR/ACED1.STR", "GG/STR/ACED2.STR", "GG/STR/ACED3.STR",    "GG/STR/ACED4.STR",
+    "GG/STR/ACED5.STR",
+};
+
 static int loc_stricmp(const char *a, const char *b) {
     if (!a || !b) {
         return (a == b) ? 0 : (a ? 1 : -1);
@@ -201,7 +207,7 @@ static void ensure_en_registered(void) {
     snprintf(g_locales[0].name, sizeof(g_locales[0].name), "ENGLISH");
     snprintf(g_locales[0].encoding, sizeof(g_locales[0].encoding), "ascii");
     g_locales[0].dir[0] = '\0';
-    g_locales[0].caps = AC_LOC_HAS_VOICE | AC_LOC_HAS_SUB | AC_LOC_HAS_FONT | AC_LOC_HAS_MENUS;
+    g_locales[0].caps = AC_LOC_HAS_VOICE | AC_LOC_HAS_SUB | AC_LOC_HAS_FONT | AC_LOC_HAS_MENUS | AC_LOC_HAS_FMV;
     g_locale_count = 1;
     g_locale_inited = 1;
 }
@@ -257,8 +263,16 @@ static unsigned int probe_dir_caps(const char *dir, const char *encoding) {
 
     if (file_size_if_exists(dir, "GG/MS/MIS.T") > 0 ||
         file_size_if_exists(dir, "GG/MS/MENU_TIM.T") > 0 ||
+        file_size_if_exists(dir, "GG/MS/MENU_TMD.T") > 0 ||
         file_size_if_exists(dir, "GG/MS/SPEC_T.T") > 0) {
         caps |= AC_LOC_HAS_MENUS;
+    }
+
+    for (i = 0; i < 9; i++) {
+        if (file_size_if_exists(dir, k_fmv_str_paths[i]) > 0) {
+            caps |= AC_LOC_HAS_FMV;
+            break;
+        }
     }
 
     if (file_size_if_exists(dir, "strings.ini") > 0) {
@@ -499,11 +513,27 @@ int Host_LocaleHasCap(const char *code, unsigned int cap) {
     return (info && (info->caps & cap) == cap) ? 1 : 0;
 }
 
+int Host_LocaleHasAnyCap(const char *code, unsigned int cap_mask) {
+    const AcLocaleInfo *info = Host_LocaleFind(code);
+    return (info && (info->caps & cap_mask) != 0) ? 1 : 0;
+}
+
 int Host_LocaleCountWithCap(unsigned int cap) {
     int i, n = 0;
     ensure_en_registered();
     for (i = 0; i < g_locale_count; i++) {
         if ((g_locales[i].caps & cap) == cap) {
+            n++;
+        }
+    }
+    return n;
+}
+
+int Host_LocaleCountWithAnyCap(unsigned int cap_mask) {
+    int i, n = 0;
+    ensure_en_registered();
+    for (i = 0; i < g_locale_count; i++) {
+        if ((g_locales[i].caps & cap_mask) != 0) {
             n++;
         }
     }
@@ -528,6 +558,9 @@ const char *Host_LocaleDisplayName(const char *code) {
     if (loc_stricmp(code, "off") == 0) {
         return "OFF";
     }
+    if (loc_stricmp(code, "auto") == 0) {
+        return "MATCH DUB";
+    }
     info = Host_LocaleFind(code);
     if (info && info->name[0]) {
         return info->name;
@@ -543,6 +576,10 @@ const char *Host_LocaleDisplayName(const char *code) {
 }
 
 const char *Host_LocaleNextWithCap(const char *cur_code, unsigned int cap, int delta, int include_off) {
+    return Host_LocaleNextWithAnyCap(cur_code, cap, delta, include_off ? "off" : NULL);
+}
+
+const char *Host_LocaleNextWithAnyCap(const char *cur_code, unsigned int cap_mask, int delta, const char *leading_special) {
     const char *cands[AC_LOC_MAX_LOCALES + 1];
     int n = 0;
     int i;
@@ -550,16 +587,16 @@ const char *Host_LocaleNextWithCap(const char *cur_code, unsigned int cap, int d
     int step = (delta < 0) ? -1 : 1;
 
     ensure_en_registered();
-    if (include_off) {
-        cands[n++] = "off";
+    if (leading_special && leading_special[0]) {
+        cands[n++] = leading_special;
     }
     for (i = 0; i < g_locale_count; i++) {
-        if ((g_locales[i].caps & cap) == cap) {
+        if ((g_locales[i].caps & cap_mask) != 0) {
             cands[n++] = g_locales[i].code;
         }
     }
     if (n == 0) {
-        return include_off ? "off" : "en";
+        return (leading_special && leading_special[0]) ? leading_special : "en";
     }
     if (cur_code && cur_code[0]) {
         for (i = 0; i < n; i++) {

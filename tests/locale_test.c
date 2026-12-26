@@ -122,6 +122,33 @@ int main(void) {
     check(Host_LocaleSetUi("en") == 1, "Host_LocaleSetUi(en) succeeds");
     check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "AUDIO") == 0, "en uses fallback string");
 
+    /* Phase 2: multi-cap helpers, menus, FMV cap, and "auto" ("MATCH DUB") display name. */
+    snprintf(p, sizeof(p), "%s/STR", jp_dir);
+    {
+        char ggs[512];
+        snprintf(ggs, sizeof(ggs), "%s/GG/STR", jp_dir); test_mkdir(ggs);
+        snprintf(ggs, sizeof(ggs), "%s/GG/STR/ACOPA.STR", jp_dir); write_file(ggs, dummy, sizeof(dummy));
+        snprintf(ggs, sizeof(ggs), "%s/GG/MS", jp_dir); test_mkdir(ggs);
+        snprintf(ggs, sizeof(ggs), "%s/GG/MS/MIS.T", jp_dir); write_file(ggs, dummy, sizeof(dummy));
+    }
+    check(Host_LocaleScan(assets, "", "") == 3, "rescan with jp FMV + MIS.T finds 3");
+    check(Host_LocaleHasCap("jp", AC_LOC_HAS_FMV) == 1, "jp has FMV cap");
+    check(Host_LocaleHasCap("jp", AC_LOC_HAS_MENUS) == 1, "jp has MENUS cap");
+    check(Host_LocaleHasAnyCap("es", AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) == 1, "es matches MENUS|STRINGS via strings.ini");
+    check(Host_LocaleCountWithAnyCap(AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) == 3, "count MENUS|STRINGS == 3 (en, es, jp)");
+    check(strcmp(Host_LocaleDisplayName("auto"), "MATCH DUB") == 0, "auto displays MATCH DUB");
+    check(strcmp(Host_LocaleNextWithAnyCap("auto", AC_LOC_HAS_FMV, 1, "auto"), "en") == 0, "fmv fwd: auto -> en");
+    check(strcmp(Host_LocaleNextWithAnyCap("en", AC_LOC_HAS_FMV, 1, "auto"), "jp") == 0, "fmv fwd: en -> jp");
+    check(strcmp(Host_LocaleNextWithAnyCap("jp", AC_LOC_HAS_FMV, 1, "auto"), "auto") == 0, "fmv fwd: jp -> auto");
+    check(strcmp(Host_LocaleNextWithAnyCap("auto", AC_LOC_HAS_FMV, -1, "auto"), "jp") == 0, "fmv rev: auto -> jp");
+    {
+        char ggs[512];
+        snprintf(ggs, sizeof(ggs), "%s/GG/STR/ACOPA.STR", jp_dir); remove(ggs);
+        snprintf(ggs, sizeof(ggs), "%s/GG/STR", jp_dir); test_rmdir(ggs);
+        snprintf(ggs, sizeof(ggs), "%s/GG/MS/MIS.T", jp_dir); remove(ggs);
+        snprintf(ggs, sizeof(ggs), "%s/GG/MS", jp_dir); test_rmdir(ggs);
+    }
+
     /* Cleanup */
     snprintf(p, sizeof(p), "%s/strings.ini", es_dir); remove(p);
     snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", es_dir); remove(p);

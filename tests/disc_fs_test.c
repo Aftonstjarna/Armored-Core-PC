@@ -751,6 +751,117 @@ static void test_decoupled_voice_and_sub_overlays(void) {
     printf("disc_fs decoupled overlay tests: done\n");
 }
 
+static void test_fmv_and_ui_archive_overlays(void) {
+    char dir[512], jp_dir[640], p[768];
+    const char *base = getenv("TEMP");
+    unsigned char sec[2336], f1_sec[2048], body[2336];
+    unsigned char loc[4] = { 0x01, 0x02, 0x03, 0x00 };
+    int size = 2048 * 3;
+    unsigned short tbl[885];
+    int i, acopa_id, mis_id, sectors = 0;
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_ui_%d", base, test_pid());
+    snprintf(jp_dir, sizeof(jp_dir), "%s/jp", dir);
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS", dir); test_mkdir(p);
+    test_mkdir(jp_dir);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/STR", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/MS", jp_dir); test_mkdir(p);
+
+    /* Base USA ACOPA.STR (1 sector of 0x22) and MIS.T (2 sectors of 0x33). */
+    memset(sec, 0x22, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACOPA.STR", dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    memset(f1_sec, 0x33, sizeof(f1_sec));
+    snprintf(p, sizeof(p), "%s/disc/GG/MS/MIS.T", dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(f1_sec, 1, sizeof(f1_sec), fp); fwrite(f1_sec, 1, sizeof(f1_sec), fp); fclose(fp); }
+
+    /* Overlay JP ACOPA.STR (2 sectors of 0x99). */
+    memset(sec, 0x99, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/GG/STR/ACOPA.STR", jp_dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(sec, 1, sizeof(sec), fp); sec[8] = 0x9A; fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    /* Overlay JP MIS.T: 864 entries (< USA 884 entries!), 3 sectors total. */
+    memset(f1_sec, 0, sizeof(f1_sec));
+    f1_sec[0] = (unsigned char)(864 & 0xFF);
+    f1_sec[1] = (unsigned char)((864 >> 8) & 0xFF);
+    for (i = 0; i <= 864; i++) {
+        unsigned short v = (i == 864) ? 3 : 1;
+        f1_sec[2 + i * 2] = (unsigned char)(v & 0xFF);
+        f1_sec[2 + i * 2 + 1] = (unsigned char)((v >> 8) & 0xFF);
+    }
+    snprintf(p, sizeof(p), "%s/GG/MS/MIS.T", jp_dir);
+    fp = fopen(p, "wb");
+    if (fp) {
+        fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        memset(f1_sec, 0xC1, sizeof(f1_sec)); fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        memset(f1_sec, 0xC2, sizeof(f1_sec)); fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        fclose(fp);
+    }
+
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir);
+    fp = fopen(p, "w");
+    if (fp) {
+        fprintf(fp, "100 1 2048 xa 0000000000000000000000000000000000000000 GG/STR/ACOPA.STR\n");
+        fprintf(fp, "200 2 4096 f1 0000000000000000000000000000000000000000 GG/MS/MIS.T\n");
+        fclose(fp);
+    }
+
+    for (i = 0; i <= 884; i++) tbl[i] = (unsigned short)(i < 884 ? 1 : 2);
+    CHECK(Host_PakOpenDir(dir) == 2, "open fmv/ui test dir");
+    acopa_id = Host_PakFind("\\GG\\STR\\ACOPA.STR;1", NULL, NULL);
+    mis_id = Host_PakFind("\\GG\\MS\\MIS.T;1", NULL, NULL);
+    CHECK(acopa_id >= 0 && mis_id >= 0, "find ACOPA.STR and MIS.T");
+
+    Host_PakBindUiArchiveMount(2, "GG/MS/MIS.T", loc, &size, tbl, 884);
+    Host_PakSetFmvOverlayDir(jp_dir);
+    Host_PakSetUiOverlayDir(jp_dir);
+    CHECK(Host_PakHasFmvPack() == 1, "FMV overlay pack detected");
+    CHECK(Host_PakHasUiPack() == 1, "UI overlay pack detected");
+
+    /* Independent FMV domain works even when voice_lang == 0. */
+    Host_PakSetVoiceLang(0);
+    CHECK(Host_PakFileSectors(acopa_id) == 2, "JP ACOPA.STR sectors == 2 with EN voice");
+    CHECK(Host_PakFileSector(acopa_id, 1, body) == acopa_id && body[8] == 0x9A, "JP ACOPA.STR sector 1 reads overlay");
+
+    /* MIS.T slot 2 mounted at virtual LBA 260000 + 2 * 32768 = 325536; trailing entries 865..884 padded to end=3. */
+    CHECK(size == 3 * 2048, "JP MIS.T size == 3 * 2048 (got %d)", size);
+    CHECK(tbl[864] == 3 && tbl[884] == 3, "JP MIS.T trailing entries padded to end sector");
+    CHECK(Host_PakFileAt(325536 + 2, &sectors) == mis_id && sectors == 3, "Host_PakFileAt virtual MIS.T");
+    CHECK(Host_PakSector(325536 + 2, body) == mis_id && body[8] == 0xC2, "JP MIS.T virtual sector 2 reads overlay");
+
+    Host_PakSetFmvOverlayDir(NULL);
+    Host_PakSetUiOverlayDir(NULL);
+    CHECK(Host_PakFileSectors(acopa_id) == 1, "ACOPA.STR restored to USA");
+    CHECK(loc[0] == 0x01 && loc[1] == 0x02 && loc[2] == 0x03 && size == 2048 * 3, "MIS.T mount restored to USA");
+
+    Host_PakClose();
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACOPA.STR", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS/MIS.T", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG/STR/ACOPA.STR", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/MS/MIS.T", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/STR", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG/MS", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_rmdir(p);
+    test_rmdir(jp_dir);
+    test_rmdir(dir);
+
+    printf("disc_fs FMV and UI archive overlay tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -766,6 +877,7 @@ int main(int argc, char **argv) {
     test_fdat_overlay_mount();
     test_jp_sub_pack();
     test_decoupled_voice_and_sub_overlays();
+    test_fmv_and_ui_archive_overlays();
     if (assets_dir) {
         test_assets(assets_dir);
     }
