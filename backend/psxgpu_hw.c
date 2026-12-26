@@ -56,7 +56,8 @@ enum {
     F_CLAMP      = 0x200,
     F_HWTEX      = 0x400,
     F_HWTEX_SEMI = 0x800,
-    F_HWTEX_HD   = 0x1000
+    F_HWTEX_HD   = 0x1000,
+    F_TRUECOLOR  = 0x2000
 };
 #define F_PASS(p) ((uint32_t)(p) << 2)
 #define F_ABR(a) ((uint32_t)(a) << 4)
@@ -624,7 +625,9 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
                        (int64_t)p[2].v * (p[1].y - p[0].y);
         block = dudy == 0 && dvdx == 0;
     }
-    if (st->dither && (c->gouraud || (t != NULL && !t->raw))) {
+    if (PsxHd_TrueColor()) {
+        fl |= F_TRUECOLOR;
+    } else if (st->dither && (c->gouraud || (t != NULL && !t->raw))) {
         fl |= F_DITHER;
     }
     if (block) {
@@ -780,7 +783,7 @@ static void rect(Ctx *x, const PsxHdCmd *c, int scale) {
     {
         SDL_GPUTexture *hw_tex = NULL;
         SDL_GPUSampler *hw_smp = NULL;
-        uint32_t rfl = fl | (st->set_mask ? F_SETMASK : 0);
+        uint32_t rfl = fl | (st->set_mask ? F_SETMASK : 0) | (PsxHd_TrueColor() ? F_TRUECOLOR : 0);
         if (t != NULL && (x == &game_ctx || (x == &win_ctx && smp_hd_clamp != NULL))) {
             int want_hd = PsxTex_HdEnabled();
             int want_dump = (x == &game_ctx) && PsxTex_DumpEnabled();
@@ -864,7 +867,10 @@ static void line(Ctx *x, const PsxHdCmd *c, int scale) {
         corner(&k[3], bx + S, by + S, 0, 0, cb->r, cb->g, cb->b);
     }
     quad(v, &k[0], &k[1], &k[2], &k[3]);
-    set_par(v, 6, 0, 0, (st->dither && c->gouraud ? F_DITHER : 0) | (st->set_mask ? F_SETMASK : 0), 0);
+    set_par(v, 6, 0, 0,
+            (PsxHd_TrueColor() ? F_TRUECOLOR : (st->dither && c->gouraud ? F_DITHER : 0)) |
+                (st->set_mask ? F_SETMASK : 0),
+            0);
     emit_prim(x, c, scale, v, 6, 0, 0, NULL, -1, NULL);
 }
 

@@ -11,7 +11,8 @@
  *         texels only, 2 semi-transparent texels / pixels only), 4-5 abr, 6-7 kind (0 primitive,
  *         1 fill: colour = 5-bit value << 3, 2 VRAM copy: uv = VRAM position), 8 set mask,
  *         9 clamp u to the limits, 10 sample u_tex (F_HWTEX), 11 u_tex is all semi-transparent
- *         (F_HWTEX_SEMI), 12 smooth 8-bit modulation without 5-bit quantization/dither (F_HWTEX_HD)
+ *         (F_HWTEX_SEMI), 12 smooth 8-bit modulation without 5-bit quantization/dither (F_HWTEX_HD),
+ *         13 24-bit true color without 5-bit quantization/dither (F_TRUECOLOR)
  * v_par.w u limits: min | max << 8 */
 
 layout(location = 0) in vec2 v_uv;
@@ -87,7 +88,7 @@ void main() {
                 discard;
             }
             mask = mask || tsemi;
-            if ((fl & 0x1000u) != 0u) {
+            if ((fl & 0x3000u) != 0u) {
                 vec3 rgb = ts.rgb;
                 if ((tex & 4u) == 0u) {
                     rgb = clamp(rgb * (v_col / 128.0), 0.0, 1.0);
@@ -136,12 +137,31 @@ void main() {
                 discard;
             }
             c5 = ivec3(t & 31u, (t >> 5) & 31u, (t >> 10) & 31u);
+            if ((fl & 0x2000u) != 0u) {
+                vec3 rgb = vec3((c5 << 3) | (c5 >> 2)) / 255.0;
+                if ((tex & 4u) == 0u) {
+                    rgb = clamp(rgb * (v_col / 128.0), 0.0, 1.0);
+                }
+                if (pass == 2 && abr == 3) {
+                    rgb *= 0.25;
+                }
+                o_col = vec4(rgb, (mask || tsemi) ? 1.0 : 0.0);
+                return;
+            }
             if ((tex & 4u) == 0u) {
                 c5 = to5((c5 * col) >> 4, d);
             }
             mask = mask || tsemi;
         }
     } else {
+        if ((fl & 0x2000u) != 0u) {
+            vec3 rgb = clamp(v_col / 255.0, 0.0, 1.0);
+            if (pass == 2 && abr == 3) {
+                rgb *= 0.25;
+            }
+            o_col = vec4(rgb, mask ? 1.0 : 0.0);
+            return;
+        }
         c5 = to5(col, d);
     }
     if (pass == 2 && abr == 3) {
