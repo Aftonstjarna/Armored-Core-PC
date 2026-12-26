@@ -43,9 +43,24 @@ pub const ENDING_STR_FILES: &[&str] = &[
     "GG/STR/ACED5.STR",
 ];
 
+pub const ALL_STR_FILES: &[&str] = &[
+    "GG/STR/ACOPA.STR",
+    "GG/STR/ACOPB.STR",
+    "GG/STR/DEMOPLAY.STR",
+    "GG/STR/STAFF.STR",
+    "GG/STR/ACED1.STR",
+    "GG/STR/ACED2.STR",
+    "GG/STR/ACED3.STR",
+    "GG/STR/ACED4.STR",
+    "GG/STR/ACED5.STR",
+];
+
 pub const VOICE_FDAT_FILE: &str = "GG/COM/FDAT.T";
 pub const SUB_FDAT_FILE: &str = "GG/COM/FDAT_200_SUB.BIN";
 pub const SUB_FONT_FILE: &str = "GG/COM/RTIM_100_FONT.TIM";
+pub const MENU_TIM_FILE: &str = "GG/MS/MENU_TIM.T";
+pub const MENU_TMD_FILE: &str = "GG/MS/MENU_TMD.T";
+pub const MIS_ARCHIVE_FILE: &str = "GG/MS/MIS.T";
 const RTIM_ARCHIVE_FILE: &str = "GG/COM/RTIM.T";
 const VOICE_MISSION_BLOCK_INDICES: &[usize] = &[5, 13, 14, 15, 16, 17, 18];
 
@@ -81,6 +96,7 @@ pub struct UndubResult {
     pub str_count: usize,
     pub fdat_installed: bool,
     pub jp_subs_installed: bool,
+    pub menus_installed: bool,
     pub total_bytes: u64,
 }
 
@@ -653,25 +669,134 @@ fn load_usa_base_fdat(out_dir: &Path, base_disc_path: Option<&Path>) -> Result<V
     Err("USA base GG/COM/FDAT.T not found. Install USA game assets first or pass --disc <USA_DISC>.".to_string())
 }
 
+fn is_jp_xa_or_str_file(path: &str) -> Option<(OverlayKind, &'static str)> {
+    let norm = normalize_iso_path(path);
+    for &p in VOICE_XA_FILES {
+        if norm == p {
+            return Some((OverlayKind::VoiceXa, p));
+        }
+    }
+    for &p in ALL_STR_FILES {
+        if norm == p {
+            return Some((OverlayKind::EndingStr, p));
+        }
+    }
+    None
+}
+
+fn is_sjis_lead(b: u8) -> bool {
+    (0x81..=0x9F).contains(&b) || (0xE0..=0xFC).contains(&b)
+}
+
+fn unpack_t_archive(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    if data.len() < MODE2_F1_SIZE {
+        return Err("Archive smaller than one CD sector.".to_string());
+    }
+    let count = u16::from_le_bytes([data[0], data[1]]) as usize;
+    if count == 0 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
+        return Err(format!("Invalid archive entry count: {count}."));
+    }
+    let total_sectors = data.len() / MODE2_F1_SIZE;
+    let mut offs = Vec::with_capacity(count + 1);
+    for i in 0..=count {
+        let pos = 2 + i * 2;
+        offs.push(u16::from_le_bytes([data[pos], data[pos + 1]]) as usize);
+    }
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        let s0 = offs[i];
+        let mut s1 = offs[i + 1];
+        if s1 == 0 && i + 1 == count {
+            s1 = s0;
+        }
+        if s1 < s0 || s1 > total_sectors {
+            return Err(format!(
+                "Invalid archive offset range for entry {i}: {s0}..{s1} (max {total_sectors})."
+            ));
+        }
+        entries.push(data[s0 * MODE2_F1_SIZE..s1 * MODE2_F1_SIZE].to_vec());
+    }
+    Ok(entries)
+}
+
+fn normalize_jp_mis_t(jp_mis: &[u8]) -> Result<Vec<u8>, String> {
+    let mut entries = unpack_t_archive(jp_mis)?;
+    if entries.len() <= 0x331 {
+        return Err(format!(
+            "JP MIS.T missing part description entry 0x331 (count={}).",
+            entries.len()
+        ));
+    }
+    let src = &entries[0x331];
+    let mut repacked = Vec::new();
+    let mut pos = 0usize;
+    while pos < src.len() {
+        let mut end = pos;
+        while end + 1 < src.len() && !(src[end] == b'\r' && src[end + 1] == b'\n') {
+            end += 1;
+        }
+        let has_crlf = end + 1 < src.len() && src[end] == b'\r' && src[end + 1] == b'\n';
+        let raw_line = &src[pos..end];
+        if !has_crlf && raw_line.iter().all(|&b| b == 0) {
+            break;
+        }
+        let mut trimmed_end = raw_line.len();
+        while trimmed_end > 0 && raw_line[trimmed_end - 1] == 0 {
+            trimmed_end -= 1;
+        }
+        let clean = &raw_line[..trimmed_end];
+        let mut rec = [0u8; 78];
+        let mut out_len = 0usize;
+        let mut i = 0usize;
+        while i < clean.len() {
+            if is_sjis_lead(clean[i]) && i + 1 < clean.len() {
+                if out_len + 2 > 76 {
+                    break;
+                }
+                rec[out_len] = clean[i];
+                rec[out_len + 1] = clean[i + 1];
+                out_len += 2;
+                i += 2;
+            } else {
+                if out_len + 1 > 76 {
+                    break;
+                }
+                rec[out_len] = clean[i];
+                out_len += 1;
+                i += 1;
+            }
+        }
+        // func_80093C3C copies 2 bytes at a time until 0x0D; keep length before CR even.
+        if (out_len % 2) == 1 {
+            rec[out_len] = b' ';
+            out_len += 1;
+        }
+        rec[out_len] = b'\r';
+        rec[out_len + 1] = b'\n';
+        repacked.extend_from_slice(&rec);
+        pos = if has_crlf { end + 2 } else { src.len() };
+    }
+    const MIN_PART_DESC_BYTES: usize = 0xC31 * 4;
+    if repacked.len() < MIN_PART_DESC_BYTES {
+        repacked.resize(MIN_PART_DESC_BYTES, 0);
+    }
+    let padded_len = repacked.len().div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
+    repacked.resize(padded_len, 0);
+    entries[0x331] = repacked;
+    pack_fdat_entries(&entries)
+}
+
 fn extract_jp_disc_overlay(
     jp_disc_path: &Path,
     base_disc_path: Option<&Path>,
     out_dir: &Path,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<(usize, usize, bool, bool, u64), String> {
+) -> Result<(usize, usize, bool, bool, bool, u64), String> {
     let mut iso = IsoDisc::open(jp_disc_path)?;
     let files = iso.list_files()?;
     let xa_str_targets: Vec<(&DiscFile, OverlayKind, &'static str)> = files
         .iter()
-        .filter_map(|f| {
-            is_voice_overlay_file(&f.path).and_then(|(kind, canon)| {
-                if kind == OverlayKind::MissionFdat {
-                    None
-                } else {
-                    Some((f, kind, canon))
-                }
-            })
-        })
+        .filter_map(|f| is_jp_xa_or_str_file(&f.path).map(|(kind, canon)| (f, kind, canon)))
         .collect();
     let fdat_entry = files
         .iter()
@@ -681,6 +806,15 @@ fn extract_jp_disc_overlay(
         .iter()
         .find(|f| normalize_iso_path(&f.path) == RTIM_ARCHIVE_FILE)
         .ok_or_else(|| format!("GG/COM/RTIM.T not found in {}.", jp_disc_path.display()))?;
+    let menu_tim_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == MENU_TIM_FILE);
+    let menu_tmd_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == MENU_TMD_FILE);
+    let mis_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == MIS_ARCHIVE_FILE);
 
     let mut xa_count = 0usize;
     let mut str_count = 0usize;
@@ -783,6 +917,42 @@ fn extract_jp_disc_overlay(
     )?;
     total_bytes += jp_font.len() as u64;
 
+    let mut menus_installed = false;
+    if let Some(entry) = menu_tim_entry {
+        on_progress(ProgressEvent {
+            fraction: 0.96,
+            message: "Extracting JP GG/MS/MENU_TIM.T...".to_string(),
+        });
+        let raw = read_iso_f1_file(&mut iso, entry)?;
+        let secs = raw.len().div_ceil(MODE2_F1_SIZE) as u32;
+        write_overlay_file(out_dir, MENU_TIM_FILE, secs, &raw, &mut manifest_lines)?;
+        total_bytes += raw.len() as u64;
+        menus_installed = true;
+    }
+    if let Some(entry) = menu_tmd_entry {
+        on_progress(ProgressEvent {
+            fraction: 0.97,
+            message: "Extracting JP GG/MS/MENU_TMD.T...".to_string(),
+        });
+        let raw = read_iso_f1_file(&mut iso, entry)?;
+        let secs = raw.len().div_ceil(MODE2_F1_SIZE) as u32;
+        write_overlay_file(out_dir, MENU_TMD_FILE, secs, &raw, &mut manifest_lines)?;
+        total_bytes += raw.len() as u64;
+        menus_installed = true;
+    }
+    if let Some(entry) = mis_entry {
+        on_progress(ProgressEvent {
+            fraction: 0.98,
+            message: "Extracting and normalizing JP GG/MS/MIS.T...".to_string(),
+        });
+        let raw = read_iso_f1_file(&mut iso, entry)?;
+        let norm = normalize_jp_mis_t(&raw)?;
+        let secs = norm.len().div_ceil(MODE2_F1_SIZE) as u32;
+        write_overlay_file(out_dir, MIS_ARCHIVE_FILE, secs, &norm, &mut manifest_lines)?;
+        total_bytes += norm.len() as u64;
+        menus_installed = true;
+    }
+
     write_locale_ini(out_dir, "jp", "JAPANESE", "sjis")?;
     let manifest_path = out_dir.join("locale_manifest.txt");
     let mut manifest_text = manifest_lines.join("\n");
@@ -790,7 +960,7 @@ fn extract_jp_disc_overlay(
     fs::write(&manifest_path, manifest_text)
         .map_err(|e| format!("Failed to write {}: {e}", manifest_path.display()))?;
 
-    Ok((xa_count, str_count, true, true, total_bytes))
+    Ok((xa_count, str_count, true, true, menus_installed, total_bytes))
 }
 
 fn extract_overlay_files(
@@ -943,6 +1113,7 @@ pub fn run_install_undub(
             str_count,
             fdat_installed,
             jp_subs_installed: false,
+            menus_installed: false,
             total_bytes,
         })
     } else {
@@ -952,16 +1123,22 @@ pub fn run_install_undub(
         });
         let probe = inspect_voice_disc(&opts.disc_path)?;
         if probe.is_japan {
-            let (xa_count, str_count, fdat_installed, jp_subs_installed, total_bytes) =
+            let (xa_count, str_count, fdat_installed, jp_subs_installed, menus_installed, total_bytes) =
                 extract_jp_disc_overlay(
                     &opts.disc_path,
                     opts.base_disc_path.as_deref(),
                     &opts.out_dir,
                     on_progress,
                 )?;
-            let msg = format!(
-                "Installed {xa_count} voice XA, {str_count} ending STR, spliced COM voice FDAT.T, and JP subtitles/font."
-            );
+            let msg = if menus_installed {
+                format!(
+                    "Installed {xa_count} voice XA, {str_count} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus."
+                )
+            } else {
+                format!(
+                    "Installed {xa_count} voice XA, {str_count} FMV STR, spliced COM voice FDAT.T, and JP subtitles/font."
+                )
+            };
             on_progress(ProgressEvent {
                 fraction: 1.0,
                 message: msg,
@@ -972,6 +1149,7 @@ pub fn run_install_undub(
                 str_count,
                 fdat_installed,
                 jp_subs_installed,
+                menus_installed,
                 total_bytes,
             });
         }
@@ -1000,6 +1178,7 @@ pub fn run_install_undub(
             str_count,
             fdat_installed,
             jp_subs_installed: false,
+            menus_installed: false,
             total_bytes,
         })
     }
@@ -1359,7 +1538,7 @@ mod tests {
         let mut str_dir = Vec::new();
         push_dir_record(&mut str_dir, 20, 2048, 0x02, &[0]);
         push_dir_record(&mut str_dir, 18, 2048, 0x02, &[1]);
-        for (i, path) in ENDING_STR_FILES.iter().enumerate() {
+        for (i, path) in ALL_STR_FILES.iter().enumerate() {
             let name = path.rsplit('/').next().unwrap();
             let lba = sectors.len() as u32;
             let payload = [0xD0u8.wrapping_add(i as u8); 2048];
@@ -1445,7 +1624,7 @@ mod tests {
         };
         let res = run_install_undub(&opts, &mut |_| {}).unwrap();
         assert_eq!(res.xa_count, VOICE_XA_FILES.len());
-        assert_eq!(res.str_count, ENDING_STR_FILES.len());
+        assert_eq!(res.str_count, ALL_STR_FILES.len());
         assert!(res.fdat_installed);
         assert!(res.jp_subs_installed);
 
@@ -1486,7 +1665,37 @@ mod tests {
         let manifest = fs::read_to_string(out_dir.join("locale_manifest.txt")).unwrap();
         assert!(manifest.contains(SUB_FDAT_FILE));
         assert!(manifest.contains(SUB_FONT_FILE));
+        assert!(manifest.contains("GG/STR/ACOPA.STR"));
+        assert!(manifest.contains("GG/STR/STAFF.STR"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_jp_mis_t_repacks_to_78_byte_even_records() {
+        let mut entries: Vec<Vec<u8>> = vec![Vec::new(); 0x332];
+        // Build two 38-byte JP lines: one even SJIS, one odd ASCII+SJIS.
+        let mut desc = Vec::new();
+        let mut l0 = [0u8; 38];
+        l0[0..4].copy_from_slice(&[0x90, 0xB6, 0x91, 0xCC]); // 2 SJIS chars (even)
+        l0[36..38].copy_from_slice(b"\r\n");
+        let mut l1 = [0u8; 38];
+        l1[0..3].copy_from_slice(b"ABC"); // 3 bytes (odd -> padded with 1 space)
+        l1[36..38].copy_from_slice(b"\r\n");
+        desc.extend_from_slice(&l0);
+        desc.extend_from_slice(&l1);
+        desc.resize(6144, 0);
+        entries[0x331] = desc;
+
+        let jp_mis = pack_fdat_entries(&entries).unwrap();
+        let norm_mis = normalize_jp_mis_t(&jp_mis).unwrap();
+        let out_entries = unpack_t_archive(&norm_mis).unwrap();
+        let out_desc = &out_entries[0x331];
+        assert!(out_desc.len() >= 0xC31 * 4);
+        assert_eq!(out_desc.len() % MODE2_F1_SIZE, 0);
+        // Record 0: 4 bytes + CRLF at [4..6]
+        assert_eq!(&out_desc[0..6], &[0x90, 0xB6, 0x91, 0xCC, b'\r', b'\n']);
+        // Record 1 at stride 78: "ABC \r\n" (even 4 bytes before CR)
+        assert_eq!(&out_desc[78..84], b"ABC \r\n");
     }
 }

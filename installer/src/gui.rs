@@ -834,7 +834,14 @@ impl eframe::App for InstallerApp {
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
                         Ok(JobOutcome::Undub(ok)) => {
-                            let msg = if ok.jp_subs_installed {
+                            let msg = if ok.menus_installed {
+                                format!(
+                                    "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus to {}.",
+                                    ok.xa_count,
+                                    ok.str_count,
+                                    ok.out_dir.display()
+                                )
+                            } else if ok.jp_subs_installed {
                                 format!(
                                     "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font to {}.",
                                     ok.xa_count,

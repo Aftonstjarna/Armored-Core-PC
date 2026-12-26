@@ -291,7 +291,15 @@ pub extern "C" fn ac_installer_install_undub_cli(
     match res {
         Ok(Ok(ok)) => {
             let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
-            if ok.jp_subs_installed {
+            if ok.menus_installed {
+                println!(
+                    "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus ({:.1} MB) -> {}",
+                    ok.xa_count,
+                    ok.str_count,
+                    size_mb,
+                    ok.out_dir.display()
+                );
+            } else if ok.jp_subs_installed {
                 println!(
                     "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font ({:.1} MB) -> {}",
                     ok.xa_count,
