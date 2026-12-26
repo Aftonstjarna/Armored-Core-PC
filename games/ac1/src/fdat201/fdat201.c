@@ -14,6 +14,7 @@
 #include "host/cutscene.h"
 #include "host/disc_fs.h"
 #include "host/host.h"
+#include "host/locale.h"
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/save.h"
@@ -2228,8 +2229,8 @@ void func_80052334(Obj80052334 *arg0) {
 #ifdef AC_NATIVE
             func_8005D754(3, D_800B6EF8, 0, 0x78, 4);
             func_8005D754(3, D_800B6EF8, 0, 0x90, 4);
-            func_8005D80C(2, (u8 *)"TITLE SCREEN", 0x10, 8, 0x7C, 4);
-            func_8005D80C(2, (u8 *)"EXIT GAME", 0x10, 8, 0x94, 4);
+            func_8005D80C(2, (u8 *)Host_LocaleStr("sys_title_screen", "TITLE SCREEN"), 0x10, 8, 0x7C, 4);
+            func_8005D80C(2, (u8 *)Host_LocaleStr("sys_exit_game", "EXIT GAME"), 0x10, 8, 0x94, 4);
 #endif
         }
         func_8005BA2C(0xA0, 0x20, 0x90, 0xA0, 5, 1, 0);
@@ -2766,7 +2767,9 @@ static void ac1_sys_exit_confirm_wait(Obj8004DEB0 *arg0) {
 static void ac1_sys_open_exit_confirm(Obj8004DEB0 *arg0, u8 mode) {
     s_sys_exit_mode = mode;
     s_sys_exit_ans = 2;
-    func_8005D8D4((u8 *)(mode ? "Exit the Game?>" : "Exit to Title?>"), &s_sys_exit_ans, 8, 1);
+    func_8005D8D4((u8 *)(mode ? Host_LocaleStr("dlg_exit_game", "Exit the Game?>")
+                              : Host_LocaleStr("dlg_exit_title", "Exit to Title?>")),
+                  &s_sys_exit_ans, 8, 1);
     arg0->unk74 = ac1_sys_exit_confirm_wait;
 }
 #endif
@@ -3020,7 +3023,9 @@ static void ac1_sav_select_row(int row) {
 static void ac1_sav_redraw_header(void) {
     int run_count = Host_SaveRunCount();
     func_800506EC(4);
-    func_8005D80C(2, (u8 *)(s_sav_is_save ? "SAVE" : "LOAD"), 0x10, 8, 4, 4);
+    func_8005D80C(2, (u8 *)(s_sav_is_save ? Host_LocaleStr("sav_save", "SAVE")
+                                          : Host_LocaleStr("sav_load", "LOAD")),
+                  0x10, 8, 4, 4);
     if (s_sav_page_run_id > 0) {
         snprintf(s_sav_page_buf, sizeof(s_sav_page_buf), "RUN %02d/%02d",
                  s_sav_page + 1, run_count > 0 ? run_count : 1);
@@ -3070,7 +3075,7 @@ static void ac1_sav_redraw_rows(void) {
             func_80051A74((u8 *)s_sav_cred_buf[i], s_sav_meta[row].credits);
             func_8005D80C(2, (u8 *)s_sav_cred_buf[i], 0x10, 0xD8, y_txt, 8);
         } else {
-            obj = func_8005D80C(2, (u8 *)"EMPTY", 0x10, 0x28, y_txt, 8);
+            obj = func_8005D80C(2, (u8 *)Host_LocaleStr("sav_empty", "EMPTY"), 0x10, 0x28, y_txt, 8);
             obj->unk16 = 0x10;
         }
     }
@@ -3110,7 +3115,7 @@ static void ac1_sav_exec_load(Obj8004DEB0 *arg0);
 static void ac1_sav_draw(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
         func_8005D80C(2, (u8 *)"NO.    AC NAME   SORTIES  CREDITS", 0x10, 8, 4, 6);
-        func_8005D80C(2, (u8 *)"L1/R1:RUN  SQUARE:DELETE", 0x10, 8, 4, 14);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("sav_hint", "L1/R1:RUN  SQUARE:DELETE"), 0x10, 8, 4, 14);
         s_sav_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x128, 0x58);
         s_sav_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x128, 0xBC);
         ac1_sav_redraw_header();
@@ -3204,7 +3209,7 @@ static void ac1_sav_input(Obj8004DEB0 *arg0) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             ac1_sav_hide_arrows();
             s_sav_action = 3;
-            func_8005D8D4((u8 *)"~^8Delete this ;save data?>", &arg0->unkA3, 0xA, 1);
+            func_8005D8D4((u8 *)Host_LocaleStr("dlg_delete_save", "~^8Delete this ;save data?>"), &arg0->unkA3, 0xA, 1);
             arg0->unk74 = ac1_sav_confirm;
         } else {
             SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
@@ -6713,6 +6718,9 @@ Obj80056EF4 *func_8005CAE0(u8 *arg0, s32 arg1, s32 arg2, s32 arg3) {
 
 Obj80056EF4 *func_8005CB94(u8 *arg0, s32 arg1, s32 arg2, s32 arg3) {
     Obj80056EF4 *obj;
+#ifdef AC_NATIVE
+    arg0 = (u8 *)Host_LocaleTranslate((const char *)arg0);
+#endif
 
     obj = func_800501BC((s16)arg3);
     obj->unk70 = func_8005CB94;
@@ -7001,6 +7009,9 @@ Obj80056EF4 *func_8005D754(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4) {
 
 Obj8004DEB0 *func_8005D80C(s16 arg0, u8 *arg1, s8 arg2, s16 arg3, s32 arg4, s16 arg5) {
     Obj80056EF4 *obj;
+#ifdef AC_NATIVE
+    arg1 = (u8 *)Host_LocaleTranslate((const char *)arg1);
+#endif
 
     obj = func_800501BC(arg5);
     obj->unk70 = func_8005D80C;
@@ -9874,6 +9885,12 @@ JTBL_PAD();
    but drops the compare's andi; no order of the two reads or the add moves either. */
 /* Draws the string at 0xC in the font of size 0x10 (16, 8, 6 or 4 wide; 16 advances by 8), one sprite per character from the font
    sheet's rows of 32, then its draw-mode packet (func_80066898). */
+#ifdef AC_NATIVE
+static inline int ac1_is_sjis_lead(u8 c) {
+    return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC);
+}
+#endif
+
 void func_80066454(DrawEnv201 *env) {
     u8 *s;
     s16 x;
@@ -9885,6 +9902,9 @@ void func_80066454(DrawEnv201 *env) {
     s32 u;
     u8 kind;
     u8 c;
+#ifdef AC_NATIVE
+    int ascii_pending = 0;
+#endif
 
     kind = env->unk10[0];
     s = (u8 *)env->desc;
@@ -9900,6 +9920,56 @@ void func_80066454(DrawEnv201 *env) {
         if (kind == 17 && c == ' ') {
             s++;
             x += 3;
+            continue;
+        }
+        if ((kind == 16 || kind == 17) && ac1_is_sjis_lead(c) && s[1] != 0) {
+            u16 code, i, k;
+            s16 n, base, tp, cl;
+            s32 row;
+            if (ascii_pending) {
+                func_80066898(env);
+                ascii_pending = 0;
+            }
+            code = ((u16)c << 8) | s[1];
+            s += 2;
+            for (i = 0; i < 16; i++) {
+                if (code >= D_800B75B8[i].code) {
+                    tp = D_800B75B8[i].x;
+                    cl = (D_800B75B8[i].kind << 6) | 0x14;
+                    break;
+                }
+            }
+            if (i == 16) {
+                code = 0x8140;
+                i = 15;
+                tp = D_800B75B8[15].x;
+                cl = (D_800B75B8[15].kind << 6) | 0x14;
+            }
+            if (i == 12) {
+                n = 7;
+                base = 0xB;
+            } else {
+                n = 0;
+                base = 0;
+            }
+            k = D_800B75B8[i].code;
+            while (k < code) {
+                if ((k & 0xFF) == 0xFD) {
+                    k += 0x43;
+                    if (k >= code) {
+                        break;
+                    }
+                } else if ((k & 0xFF) == 0x7F) {
+                    if (++k >= code) {
+                        break;
+                    }
+                }
+                k++;
+                n++;
+            }
+            row = base;
+            ((void (*)())func_80065DBC)(env, tp, cl, x, y, (n & 0xF) << 4, (s16)((row + n / 16) << 4));
+            x += 16;
             continue;
         }
 #endif
@@ -9931,9 +10001,18 @@ void func_80066454(DrawEnv201 *env) {
         }
         s++;
         ((void (*)())func_80066614)(env, x, y, w, h, u, v);
+#ifdef AC_NATIVE
+        ascii_pending = 1;
+#endif
         x += adv;
     }
+#ifdef AC_NATIVE
+    if (ascii_pending) {
+        func_80066898(env);
+    }
+#else
     func_80066898(env);
+#endif
 }
 
 /*
@@ -10954,7 +11033,10 @@ void func_80068E14(Obj80068E14 *arg0) {
         if (port_emblem_menu_rows() > 6) { /* emblem tools, menu: IMPORT and SAVE, then APPLY and CANCEL lower */
             s32 emb_k, emb_n = port_emblem_menu_rows() - 6;
             for (emb_k = 0; emb_k < emb_n; emb_k++)
-                func_8005D80C(2, port_emblem_menu_extra(emb_k) ? (u8 *)"SAVE" : (u8 *)"IMPORT", 0x10, 8,
+                func_8005D80C(2, port_emblem_menu_extra(emb_k)
+                                     ? (u8 *)Host_LocaleStr("emb_save", "SAVE")
+                                     : (u8 *)Host_LocaleStr("emb_import", "IMPORT"),
+                              0x10, 8,
                               (s16)(4 + port_emblem_menu_step() * (4 + emb_k)), 0xA);
             func_8005D80C(2, D_8004B748, 0x10, 8, (s16)(4 + port_emblem_menu_step() * (4 + emb_n)), 0xA);
             func_8005D80C(2, D_8004B750, 0x10, 8, (s16)(4 + port_emblem_menu_step() * (5 + emb_n)), 0xA);
@@ -11560,7 +11642,7 @@ void func_8006A3EC(Obj8006A3EC *arg0) {
     } else if ((D_801A2550_pad.press & 0x80) && port_emblem_sample_delete_ask((void *)arg0)) { /* emblem tools, library */
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         D_801A2550 |= 0x80;
-        func_8005D8D4((u8 *)"Delete emblem?>", &sub->unk48, 0x10, 1);
+        func_8005D8D4((u8 *)Host_LocaleStr("dlg_delete_emblem", "Delete emblem?>"), &sub->unk48, 0x10, 1);
         sub->unk38->unk1 = 1;
         sub->unk34->unk1 = 1;
         sub->unk3C->unk1 = 1;
@@ -22256,7 +22338,11 @@ void func_80088AC4(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^') {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -27787,7 +27873,11 @@ void func_80097A08(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^' || c == 0x7B) {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -28032,7 +28122,11 @@ void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^' || c == 0x7B) {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -31548,6 +31642,11 @@ Obj800A2D0C *func_800A2D0C(u8 arg0) {
     task->unk9D = 0;
     D_800BDBBC = 0;
     D_800BDBBD = 1;
+#ifdef AC_NATIVE
+    if (strcmp(Host_LocaleUiCode(), "en") != 0) {
+        func_80051450(4, 4);
+    }
+#endif
     if (arg0 == 0) {
 #ifdef AC_NATIVE
         s_skip_startup_fmv_once = 1;
@@ -32079,15 +32178,15 @@ void func_800A3D90(Obj8004DEB0 *arg0) {
 
 #ifdef AC_NATIVE
 static void ac1_newgame_preset_refresh_desc(u8 sel) {
-    const char *desc = "Control preset: Twin-stick.>";
+    const char *desc = Host_LocaleStr("ctrl_desc_analog", "Control preset: Twin-stick.>");
     if (s_preset_desc_drawn == sel) {
         return;
     }
     s_preset_desc_drawn = sel;
     if (sel == 1) {
-        desc = "Control preset: Original PS1.>";
+        desc = Host_LocaleStr("ctrl_desc_original", "Control preset: Original PS1.>");
     } else if (sel == 2) {
-        desc = "Keep current Options settings.>";
+        desc = Host_LocaleStr("ctrl_desc_custom", "Keep current Options settings.>");
     }
     func_800506EC(6);
     func_8005CB94((u8 *)desc, 8, 4, 6);
@@ -32184,9 +32283,9 @@ static void ac1_newgame_preset_draw(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDC44, 0, 0x18, 4);
         func_8005D754(3, D_800BDC44, 0, 0x30, 4);
         func_800A3814((s32)((u8 *)arg0 + 0x9E));
-        func_8005CB94("ANALOG>", 0x10, 4, 4)->unk14 = 2;
-        func_8005CB94("ORIGINAL>", 0x10, 0x1C, 4)->unk14 = 2;
-        func_8005CB94("CUSTOM>", 0x10, 0x34, 4)->unk14 = 2;
+        func_8005CB94((u8 *)Host_LocaleStr("ctrl_analog", "ANALOG>"), 0x10, 4, 4)->unk14 = 2;
+        func_8005CB94((u8 *)Host_LocaleStr("ctrl_original", "ORIGINAL>"), 0x10, 0x1C, 4)->unk14 = 2;
+        func_8005CB94((u8 *)Host_LocaleStr("ctrl_custom", "CUSTOM>"), 0x10, 0x34, 4)->unk14 = 2;
         s_preset_desc_drawn = 0xFF;
         ac1_newgame_preset_refresh_desc(((u8 *)arg0)[0x9E]);
         arg0->unk74 = ac1_newgame_preset_input;
@@ -36054,7 +36153,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 21
-#define AC1_OPT_GAME_COUNT 15
+#define AC1_OPT_GAME_COUNT 17
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -36087,20 +36186,22 @@ enum {
 
 enum {
     AC1_GAME_TEXT_MSG = 0,
-    AC1_GAME_CAMERA = 1,
-    AC1_GAME_DEADZONE = 2,
-    AC1_GAME_CURVE = 3,
-    AC1_GAME_MOVEMENT = 4,
-    AC1_GAME_SKIP_INTRO = 5,
-    AC1_GAME_SKIP_STARTUP = 6,
-    AC1_GAME_SKIP_ALL = 7,
-    AC1_GAME_CUSTOM_MOVIES = 8,
-    AC1_GAME_DUMP_FMVS = 9,
-    AC1_GAME_PORTABLE = 10,
-    AC1_GAME_AUTOSAVE = 11,
-    AC1_GAME_HPLUS = 12,
-    AC1_GAME_CD_SPEED = 13,
-    AC1_GAME_DIAG_LOG = 14,
+    AC1_GAME_UI_LANG = 1,
+    AC1_GAME_FMV_LANG = 2,
+    AC1_GAME_CAMERA = 3,
+    AC1_GAME_DEADZONE = 4,
+    AC1_GAME_CURVE = 5,
+    AC1_GAME_MOVEMENT = 6,
+    AC1_GAME_SKIP_INTRO = 7,
+    AC1_GAME_SKIP_STARTUP = 8,
+    AC1_GAME_SKIP_ALL = 9,
+    AC1_GAME_CUSTOM_MOVIES = 10,
+    AC1_GAME_DUMP_FMVS = 11,
+    AC1_GAME_PORTABLE = 12,
+    AC1_GAME_AUTOSAVE = 13,
+    AC1_GAME_HPLUS = 14,
+    AC1_GAME_CD_SPEED = 15,
+    AC1_GAME_DIAG_LOG = 16,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -36111,8 +36212,8 @@ static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
 static char s_np_desc_buf[64];
 static char s_dump_desc_buf[64];
-static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][24];
-static char s_opt_val_buf[AC1_OPT_VIS_ROWS][24];
+static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][36];
+static char s_opt_val_buf[AC1_OPT_VIS_ROWS][36];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_val_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_cur_env;
@@ -36128,10 +36229,36 @@ static void ac1_opt_page_return(Obj8004DEB0 *arg0);
 static void ac1_opt_copy_str(char *dst, int dst_sz, const char *src) {
     int i = 0;
     while (src && src[i] && i < dst_sz - 1) {
-        dst[i] = src[i];
-        i++;
+        u8 ch = (u8)src[i];
+        if (ac1_is_sjis_lead(ch) && src[i + 1] != '\0') {
+            if (i + 2 >= dst_sz) {
+                break;
+            }
+            dst[i] = src[i];
+            dst[i + 1] = src[i + 1];
+            i += 2;
+        } else {
+            dst[i] = src[i];
+            i++;
+        }
     }
     dst[i] = '\0';
+}
+
+static const char *ac1_loc_display_name(const char *code) {
+    if (code && strcmp(code, "en") == 0) {
+        return Host_LocaleStr("val_english", "ENGLISH");
+    }
+    if (code && strcmp(code, "jp") == 0) {
+        return Host_LocaleStr("val_japanese", "JAPANESE");
+    }
+    if (code && strcmp(code, "auto") == 0) {
+        return Host_LocaleStr("val_match_dub", "MATCH DUB");
+    }
+    if (code && strcmp(code, "off") == 0) {
+        return Host_LocaleStr("val_off", "OFF");
+    }
+    return Host_LocaleDisplayName(code);
 }
 
 static void ac1_opt_fmt_uint(char *dst, int dst_sz, int v, const char *suffix) {
@@ -36179,6 +36306,11 @@ static void ac1_opt_page_rect(s16 *out_y, s16 *out_h) {
 }
 
 static const char *ac1_opt_row_label(int row) {
+    static const char *const k_audio_key[AC1_OPT_AUDIO_COUNT] = {
+        "opt_master_vol", "opt_bgm_vol", "opt_hq_spu", "opt_voice_lang", "opt_sub_lang",
+        "opt_custom_music", "opt_music_shuffle", "opt_music_loop", "opt_seamless_loop", "opt_crossfade",
+        "opt_finish_track", "opt_orig_in_mix", "opt_normalize_vol", "opt_live_reload", "opt_next_track",
+    };
     static const char *const k_audio_lbl[AC1_OPT_AUDIO_COUNT] = {
         "MASTER VOLUME",
         "BGM VOLUME",
@@ -36196,6 +36328,10 @@ static const char *ac1_opt_row_label(int row) {
         "LIVE RELOAD",
         "NEXT TRACK",
     };
+    static const char *const k_vs_key[AC1_OPT_VS_COUNT] = {
+        "opt_vs_stage", "opt_vs_maps", "opt_vs_link_map", "opt_vs_time",
+        "opt_vs_auto_p2", "opt_vs_autoload", "opt_vs_delay", "opt_vs_netgraph",
+    };
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
         "VS MAPS",
@@ -36205,6 +36341,13 @@ static const char *ac1_opt_row_label(int row) {
         "AUTOLOAD SAVE",
         "INPUT DELAY",
         "NETGRAPH",
+    };
+    static const char *const k_gfx_key[AC1_OPT_GFX_COUNT] = {
+        "opt_gfx_renderer", "opt_gfx_res", "opt_gfx_filter", "opt_gfx_aspect", "opt_gfx_ui_aspect",
+        "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_sharpen", "opt_gfx_scanlines",
+        "opt_gfx_fps", "opt_gfx_fullscreen", "opt_gfx_vsync", "opt_gfx_movie_flt", "opt_gfx_draw_dist",
+        "opt_gfx_slowdown", "opt_gfx_mipmaps", "opt_gfx_aniso", "opt_gfx_hd_tex", "opt_gfx_dump_tex",
+        "opt_gfx_color_depth",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
@@ -36229,8 +36372,16 @@ static const char *ac1_opt_row_label(int row) {
         "DUMP TEXTURES",
         "COLOR DEPTH",
     };
+    static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
+        "opt_text_msg", "opt_ui_lang", "opt_fmv_lang", "opt_camera", "opt_deadzone",
+        "opt_curve", "opt_move", "opt_skip_intro", "opt_skip_startup", "opt_skip_all",
+        "opt_custom_movies", "opt_dump_fmvs", "opt_portable", "opt_autosave", "opt_hplus",
+        "opt_cd_speed", "opt_diag_log",
+    };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
+        "UI LANGUAGE",
+        "FMV LANGUAGE",
         "CHASE CAMERA",
         "STICK DEADZONE",
         "ANALOG CURVE",
@@ -36248,17 +36399,22 @@ static const char *ac1_opt_row_label(int row) {
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
-        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_lbl[row] : "";
+        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? Host_LocaleStr(k_audio_key[row], k_audio_lbl[row]) : "";
     case AC1_OPT_PAGE_VS:
-        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_lbl[row] : "";
+        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? Host_LocaleStr(k_vs_key[row], k_vs_lbl[row]) : "";
     case AC1_OPT_PAGE_GRAPHICS:
-        return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_lbl[row] : "";
+        return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_key[row], k_gfx_lbl[row]) : "";
     default:
-        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_lbl[row] : "";
+        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? Host_LocaleStr(k_game_key[row], k_game_lbl[row]) : "";
     }
 }
 
 static const char *ac1_opt_row_desc(int row) {
+    static const char *const k_audio_dkey[AC1_OPT_AUDIO_COUNT] = {
+        "opt_desc_master_vol", "opt_desc_bgm_vol", "opt_desc_hq_spu", "opt_desc_voice_lang", "opt_desc_sub_lang",
+        "opt_desc_custom_music", "opt_desc_music_shuffle", "opt_desc_music_loop", "opt_desc_seamless_loop", "opt_desc_crossfade",
+        "opt_desc_finish_track", "opt_desc_orig_in_mix", "opt_desc_normalize_vol", "opt_desc_live_reload", "opt_desc_next_track",
+    };
     static const char *const k_audio_desc[AC1_OPT_AUDIO_COUNT] = {
         "Adjust overall sound volume.>",
         "Adjust background music volume.>",
@@ -36276,6 +36432,10 @@ static const char *ac1_opt_row_desc(int row) {
         "Reload changed music files live.>",
         "Skip to next custom music track.>",
     };
+    static const char *const k_vs_dkey[AC1_OPT_VS_COUNT] = {
+        "opt_desc_vs_stage", "opt_desc_vs_maps", "opt_desc_vs_link_map", "opt_desc_vs_time",
+        "opt_desc_vs_auto_p2", "opt_desc_vs_autoload", "opt_desc_vs_delay", "opt_desc_vs_netgraph",
+    };
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
         "All 10 VS maps or retail 5.>",
@@ -36285,6 +36445,13 @@ static const char *ac1_opt_row_desc(int row) {
         "Load first save slot in VS.>",
         "Auto (RTT) or 0F-4F fixed.>",
         "VS net telemetry HUD (F3 key).>",
+    };
+    static const char *const k_gfx_dkey[AC1_OPT_GFX_COUNT] = {
+        "opt_desc_gfx_renderer", "opt_desc_gfx_res", "opt_desc_gfx_filter", "opt_desc_gfx_aspect", "opt_desc_gfx_ui_aspect",
+        "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_sharpen", "opt_desc_gfx_scanlines",
+        "opt_desc_gfx_fps", "opt_desc_gfx_fullscreen", "opt_desc_gfx_vsync", "opt_desc_gfx_movie_flt", "opt_desc_gfx_draw_dist",
+        "opt_desc_gfx_slowdown", "opt_desc_gfx_mipmaps", "opt_desc_gfx_aniso", "opt_desc_gfx_hd_tex", "opt_desc_gfx_dump_tex",
+        "opt_desc_gfx_color_depth",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
@@ -36309,8 +36476,16 @@ static const char *ac1_opt_row_desc(int row) {
         "Save seen textures to dumps/.>",
         "PS1 15-bit dither or 24-bit.>",
     };
+    static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
+        "opt_desc_text_msg", "opt_desc_ui_lang", "opt_desc_fmv_lang", "opt_desc_camera", "opt_desc_deadzone",
+        "opt_desc_curve", "opt_desc_move", "opt_desc_skip_intro", "opt_desc_skip_startup", "opt_desc_skip_all",
+        "opt_desc_custom_movies", "opt_desc_dump_fmvs", "opt_desc_portable", "opt_desc_autosave", "opt_desc_hplus",
+        "opt_desc_cd_speed", "opt_desc_diag_log",
+    };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
+        "Menu, briefing, and mail language.>",
+        "FMV movie language (or match dub).>",
         "Camera follow distance.>",
         "Analog stick inner deadzone.>",
         "Analog stick response curve.>",
@@ -36328,8 +36503,16 @@ static const char *ac1_opt_row_desc(int row) {
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
-        if (row == AC1_AUDIO_VOICE_LANG && !Host_PakHasVoicePack()) {
-            return "English only (install undub pack).>";
+        if (row == AC1_AUDIO_VOICE_LANG && Host_LocaleCountWithCap(AC_LOC_HAS_VOICE) <= 1) {
+            return Host_LocaleStr("opt_desc_no_pack", "English only (install locale pack).>");
+        }
+        if (row == AC1_AUDIO_VOICE_LANG) {
+            return Host_LocaleStr("opt_desc_voice_lang", "Voice dub language.>");
+        }
+        if (row == AC1_AUDIO_SUB_LANG) {
+            return (Host_LocaleCountWithCap(AC_LOC_HAS_SUB) > 1)
+                ? Host_LocaleStr("opt_desc_sub_lang", "Subtitle language.>")
+                : Host_LocaleStr("opt_desc_sub_no_pack", "Off or English (install locale).>");
         }
         if (row == AC1_AUDIO_NEXT_TRACK) {
             char np[48];
@@ -36340,27 +36523,40 @@ static const char *ac1_opt_row_desc(int row) {
                 return s_np_desc_buf;
             }
         }
-        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? k_audio_desc[row] : ">";
+        return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? Host_LocaleStr(k_audio_dkey[row], k_audio_desc[row]) : ">";
     case AC1_OPT_PAGE_VS:
-        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? k_vs_desc[row] : ">";
+        return (row >= 0 && row < AC1_OPT_VS_COUNT) ? Host_LocaleStr(k_vs_dkey[row], k_vs_desc[row]) : ">";
     case AC1_OPT_PAGE_GRAPHICS:
-        return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_desc[row] : ">";
+        return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_dkey[row], k_gfx_desc[row]) : ">";
     default:
         if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
-            return "Available in single-player.>";
+            return Host_LocaleStr("opt_desc_sp_only", "Available in single-player.>");
+        }
+        if (row == AC1_GAME_UI_LANG) {
+            return (Host_LocaleCountWithAnyCap(AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) <= 1)
+                ? Host_LocaleStr("opt_desc_no_pack", "English only (install locale pack).>")
+                : Host_LocaleStr("opt_desc_ui_lang", "Menu, briefing, and mail language.>");
+        }
+        if (row == AC1_GAME_FMV_LANG) {
+            return (Host_LocaleCountWithCap(AC_LOC_HAS_FMV) <= 1)
+                ? Host_LocaleStr("opt_desc_no_pack", "English only (install locale pack).>")
+                : Host_LocaleStr("opt_desc_fmv_lang", "FMV movie language (or match dub).>");
         }
         if (row == AC1_GAME_HPLUS && !Host_AchHasActiveSave()) {
-            return "Load or start a save first.>";
+            return Host_LocaleStr("opt_desc_hplus_need_save", "Load or start a save first.>");
         }
-        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_desc[row] : ">";
+        return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? Host_LocaleStr(k_game_dkey[row], k_game_desc[row]) : ">";
     }
 }
 
 static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_filter[3] = { "NEAREST", "PIXEL ART", "LINEAR" };
+    static const char *const k_filter_key[3] = { "val_nearest", "val_pixelart", "val_linear" };
     static const char *const k_fps[5] = { "ORIGINAL", "30 FPS", "60 FPS", "120 FPS", "UNLOCKED" };
     static const char *const k_scan[4] = { "OFF", "LIGHT", "MEDIUM", "STRONG" };
+    static const char *const k_scan_key[4] = { "val_off", "val_light", "val_medium", "val_strong" };
     static const char *const k_vs_stage[3] = { "SELECT", "RANDOM", "TURN" };
+    static const char *const k_vs_stage_key[3] = { "val_select", "val_random", "val_turn" };
     static const char *const k_vs_time[3] = { "2:00", "5:00", "NO LIMIT" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
@@ -36373,60 +36569,76 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_fmt_uint(out, out_sz, c->music_volume, "%");
             return;
         case AC1_AUDIO_HQ_SPU:
-            ac1_opt_copy_str(out, out_sz, c->hq_spu_audio ? "CUBIC" : "GAUSSIAN");
+            ac1_opt_copy_str(out, out_sz, c->hq_spu_audio
+                ? Host_LocaleStr("val_cubic", "CUBIC")
+                : Host_LocaleStr("val_gaussian", "GAUSSIAN"));
             return;
         case AC1_AUDIO_VOICE_LANG:
-            if (c->voice_lang == 1) {
-                ac1_opt_copy_str(out, out_sz, Host_PakHasVoicePack() ? "JAPANESE" : "NO PACK");
+            if (strcmp(c->voice_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_english", "ENGLISH"));
+            } else if (Host_LocaleHasCap(c->voice_locale, AC_LOC_HAS_VOICE)) {
+                ac1_opt_copy_str(out, out_sz, ac1_loc_display_name(c->voice_locale));
             } else {
-                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_no_pack", "NO PACK"));
             }
             return;
         case AC1_AUDIO_SUB_LANG:
-            ac1_opt_copy_str(out, out_sz, c->sub_lang ? "ENGLISH" : "OFF");
+            if (strcmp(c->sub_locale, "off") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
+            } else if (strcmp(c->sub_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_english", "ENGLISH"));
+            } else if (Host_LocaleHasCap(c->sub_locale, AC_LOC_HAS_SUB)) {
+                ac1_opt_copy_str(out, out_sz, ac1_loc_display_name(c->sub_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_no_pack", "NO PACK"));
+            }
             return;
         case AC1_AUDIO_CUSTOM_MUSIC:
-            ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->custom_music ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_MUSIC_SHUFFLE:
-            ac1_opt_copy_str(out, out_sz, c->music_shuffle ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_shuffle ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_MUSIC_LOOP:
-            ac1_opt_copy_str(out, out_sz, c->music_loop ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_loop ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_SEAMLESS_LOOP:
-            ac1_opt_copy_str(out, out_sz, c->music_seamless_loop ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_seamless_loop ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_CROSSFADE:
             if (c->music_crossfade <= 0) {
-                ac1_opt_copy_str(out, out_sz, "OFF");
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
             } else {
                 ac1_opt_fmt_uint(out, out_sz, c->music_crossfade, "S");
             }
             return;
         case AC1_AUDIO_FINISH_TRACK:
-            ac1_opt_copy_str(out, out_sz, c->music_finish_track ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_finish_track ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_ORIG_IN_MIX:
-            ac1_opt_copy_str(out, out_sz, c->music_include_orig ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_include_orig ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_NORMALIZE:
-            ac1_opt_copy_str(out, out_sz, c->music_normalize ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_normalize ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_LIVE_RELOAD:
-            ac1_opt_copy_str(out, out_sz, c->music_live_reload ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->music_live_reload ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_AUDIO_NEXT_TRACK:
-            ac1_opt_copy_str(out, out_sz, "PRESS X");
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_press_x", "PRESS X"));
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_VS) {
         switch (row) {
-        case AC1_VS_STAGE:
-            ac1_opt_copy_str(out, out_sz, k_vs_stage[(c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0]);
+        case AC1_VS_STAGE: {
+            int si = (c->vs_stage_mode >= 0 && c->vs_stage_mode <= 2) ? c->vs_stage_mode : 0;
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_vs_stage_key[si], k_vs_stage[si]));
             return;
+        }
         case AC1_VS_MAP_POOL:
-            ac1_opt_copy_str(out, out_sz, c->vs_all_maps ? "ALL 10" : "ORIGINAL");
+            ac1_opt_copy_str(out, out_sz, c->vs_all_maps
+                ? Host_LocaleStr("val_all10", "ALL 10")
+                : Host_LocaleStr("val_original", "ORIGINAL"));
             return;
         case AC1_VS_LINK_MAP: {
             unsigned char list[10];
@@ -36436,26 +36648,30 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, Ac1_VsStageName(list[idx]));
             return;
         }
-        case AC1_VS_TIME:
-            ac1_opt_copy_str(out, out_sz, k_vs_time[(c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0]);
+        case AC1_VS_TIME: {
+            int ti = (c->vs_time_limit >= 0 && c->vs_time_limit <= 2) ? c->vs_time_limit : 0;
+            ac1_opt_copy_str(out, out_sz, ti == 2 ? Host_LocaleStr("val_no_limit", "NO LIMIT") : k_vs_time[ti]);
             return;
+        }
         case AC1_VS_AUTO_P2:
-            ac1_opt_copy_str(out, out_sz, c->vs_auto_p2 ? "FEWER PARTS" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->vs_auto_p2
+                ? Host_LocaleStr("val_fewer_parts", "FEWER PARTS")
+                : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_VS_AUTOLOAD_SAVE:
-            ac1_opt_copy_str(out, out_sz, c->vs_autoload_save ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->vs_autoload_save ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_VS_INPUT_DELAY:
             if (c->lan_input_delay < 0) {
-                ac1_opt_copy_str(out, out_sz, "AUTO");
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_auto", "AUTO"));
             } else {
                 ac1_opt_fmt_uint(out, out_sz, c->lan_input_delay, "F");
             }
             return;
         case AC1_VS_NETGRAPH:
             ac1_opt_copy_str(out, out_sz,
-                             c->lan_netgraph == AC_NETGRAPH_GRAPH ? "GRAPH" :
-                             (c->lan_netgraph == AC_NETGRAPH_COMPACT ? "COMPACT" : "OFF"));
+                             c->lan_netgraph == AC_NETGRAPH_GRAPH ? Host_LocaleStr("val_graph", "GRAPH") :
+                             (c->lan_netgraph == AC_NETGRAPH_COMPACT ? Host_LocaleStr("val_compact", "COMPACT") : Host_LocaleStr("val_off", "OFF")));
             return;
         default:
             out[0] = '\0';
@@ -36464,62 +36680,74 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     } else if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
         switch (row) {
         case 0:
-            ac1_opt_copy_str(out, out_sz, PsxHd_Gpu() ? "VULKAN" : (c->gpu_renderer ? "SOFT N/A" : "SOFTWARE"));
+            ac1_opt_copy_str(out, out_sz, PsxHd_Gpu()
+                ? Host_LocaleStr("val_vulkan", "VULKAN")
+                : (c->gpu_renderer ? "SOFT N/A" : Host_LocaleStr("val_software", "SOFTWARE")));
             return;
         case 1:
             if (c->scale == 0) {
-                snprintf(out, (size_t)out_sz, "AUTO (%dX)", Host_ResolveAutoScale());
+                snprintf(out, (size_t)out_sz, "%s (%dX)", Host_LocaleStr("val_auto", "AUTO"), Host_ResolveAutoScale());
             } else {
                 ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
             }
             return;
-        case 2:
-            ac1_opt_copy_str(out, out_sz, k_filter[(c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0]);
+        case 2: {
+            int fi = (c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0;
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_filter_key[fi], k_filter[fi]));
             return;
+        }
         case 3:
             ac1_opt_copy_str(out, out_sz, c->wide == 3 ? "21:9" : (c->wide == 2 ? "16:10" : (c->wide == 1 ? "16:9" : "4:3")));
             return;
         case 4: {
             static const char *const k_ui_aspect[AC_UI_ASPECT_COUNT] = { "AUTO", "4:3", "16:10", "16:9", "21:9" };
             int ua = (c->ui_aspect >= 0 && c->ui_aspect < AC_UI_ASPECT_COUNT) ? c->ui_aspect : 0;
-            ac1_opt_copy_str(out, out_sz, k_ui_aspect[ua]);
+            ac1_opt_copy_str(out, out_sz, ua == 0 ? Host_LocaleStr("val_auto", "AUTO") : k_ui_aspect[ua]);
             return;
         }
         case 5:
-            ac1_opt_copy_str(out, out_sz, c->pgxp ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->pgxp ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 6:
-            ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 7:
-            ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 8:
             ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
             return;
         case 9:
-            ac1_opt_copy_str(out, out_sz, k_scan[c->scanlines & 3]);
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_scan_key[c->scanlines & 3], k_scan[c->scanlines & 3]));
             return;
-        case 10:
-            ac1_opt_copy_str(out, out_sz, k_fps[(c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2]);
+        case 10: {
+            int fpi = (c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2;
+            ac1_opt_copy_str(out, out_sz,
+                             fpi == 0 ? Host_LocaleStr("val_original", "ORIGINAL") :
+                             (fpi == 4 ? Host_LocaleStr("val_unlocked", "UNLOCKED") : k_fps[fpi]));
             return;
+        }
         case 11:
-            ac1_opt_copy_str(out, out_sz, c->fullscreen ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->fullscreen ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 12:
-            ac1_opt_copy_str(out, out_sz, c->vsync ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->vsync ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 13:
-            ac1_opt_copy_str(out, out_sz, c->movie_filter ? "LINEAR" : "NEAREST");
+            ac1_opt_copy_str(out, out_sz, c->movie_filter
+                ? Host_LocaleStr("val_linear", "LINEAR")
+                : Host_LocaleStr("val_nearest", "NEAREST"));
             return;
         case 14:
-            ac1_opt_copy_str(out, out_sz, c->unlock_draw_distance ? "UNLOCKED" : "DEFAULT");
+            ac1_opt_copy_str(out, out_sz, c->unlock_draw_distance
+                ? Host_LocaleStr("val_unlocked", "UNLOCKED")
+                : Host_LocaleStr("val_default", "DEFAULT"));
             return;
         case 15:
-            ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 16:
-            ac1_opt_copy_str(out, out_sz, c->mipmaps ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->mipmaps ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 17:
             switch (c->anisotropy) {
@@ -36527,17 +36755,19 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
             case 8:  ac1_opt_copy_str(out, out_sz, "8X"); break;
             case 16: ac1_opt_copy_str(out, out_sz, "16X"); break;
-            default: ac1_opt_copy_str(out, out_sz, "OFF"); break;
+            default: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF")); break;
             }
             return;
         case 18:
-            ac1_opt_copy_str(out, out_sz, c->hd_textures ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->hd_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 19:
-            ac1_opt_copy_str(out, out_sz, c->dump_textures ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->dump_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case 20:
-            ac1_opt_copy_str(out, out_sz, c->true_color ? "24-BIT" : "PS1 15-BIT");
+            ac1_opt_copy_str(out, out_sz, c->true_color
+                ? Host_LocaleStr("val_24bit", "24-BIT")
+                : Host_LocaleStr("val_ps1_15bit", "PS1 15-BIT"));
             return;
         }
     } else {
@@ -36546,7 +36776,27 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             if (!ac1_opt_can_edit_text_msg()) {
                 ac1_opt_copy_str(out, out_sz, "N/A");
             } else {
-                ac1_opt_copy_str(out, out_sz, D_80048660 ? "ON" : "OFF");
+                ac1_opt_copy_str(out, out_sz, D_80048660 ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            }
+            return;
+        case AC1_GAME_UI_LANG:
+            if (strcmp(c->ui_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_english", "ENGLISH"));
+            } else if (Host_LocaleHasAnyCap(c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS)) {
+                ac1_opt_copy_str(out, out_sz, ac1_loc_display_name(c->ui_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_no_pack", "NO PACK"));
+            }
+            return;
+        case AC1_GAME_FMV_LANG:
+            if (strcmp(c->fmv_locale, "auto") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_match_dub", "MATCH DUB"));
+            } else if (strcmp(c->fmv_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_english", "ENGLISH"));
+            } else if (Host_LocaleHasCap(c->fmv_locale, AC_LOC_HAS_FMV)) {
+                ac1_opt_copy_str(out, out_sz, ac1_loc_display_name(c->fmv_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_no_pack", "NO PACK"));
             }
             return;
         case AC1_GAME_CAMERA:
@@ -36556,50 +36806,52 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_fmt_uint(out, out_sz, c->deadzone_pct, "%");
             return;
         case AC1_GAME_CURVE:
-            ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : "LINEAR");
+            ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : Host_LocaleStr("val_linear", "LINEAR"));
             return;
         case AC1_GAME_MOVEMENT:
-            ac1_opt_copy_str(out, out_sz, c->analog_360 ? "360 DEG" : "OG 8-WAY");
+            ac1_opt_copy_str(out, out_sz, c->analog_360
+                ? Host_LocaleStr("val_analog360", "360 DEG")
+                : Host_LocaleStr("val_8way", "OG 8-WAY"));
             return;
         case AC1_GAME_SKIP_INTRO:
-            ac1_opt_copy_str(out, out_sz, c->skip_startup_fmvs ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->skip_startup_fmvs ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_SKIP_STARTUP:
-            ac1_opt_copy_str(out, out_sz, c->skip_startup_all ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->skip_startup_all ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_SKIP_ALL:
-            ac1_opt_copy_str(out, out_sz, c->skip_fmvs ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->skip_fmvs ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_CUSTOM_MOVIES:
-            ac1_opt_copy_str(out, out_sz, c->custom_cutscenes ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->custom_cutscenes ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_DUMP_FMVS:
             ac1_opt_copy_str(out, out_sz, s_dump_fmv_raw ? "RAW STR" : "MP4");
             return;
         case AC1_GAME_PORTABLE:
-            ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, Host_IsPortable() ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_AUTOSAVE:
-            ac1_opt_copy_str(out, out_sz, c->autosave ? "ON" : "OFF");
+            ac1_opt_copy_str(out, out_sz, c->autosave ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_HPLUS:
             if (!Host_AchHasActiveSave()) {
                 ac1_opt_copy_str(out, out_sz, "NO SAVE");
             } else {
-                ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? "OFF" : "ON");
+                ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? Host_LocaleStr("val_off", "OFF") : Host_LocaleStr("val_on", "ON"));
             }
             return;
         case AC1_GAME_CD_SPEED:
             switch (c->cd_load_speed) {
-            case AC_CD_SPEED_FAST:   ac1_opt_copy_str(out, out_sz, "FAST (4X)"); break;
-            case AC_CD_SPEED_MEDIUM: ac1_opt_copy_str(out, out_sz, "MEDIUM (2X)"); break;
-            case AC_CD_SPEED_PS1:    ac1_opt_copy_str(out, out_sz, "PS1 (1X)"); break;
-            default:                 ac1_opt_copy_str(out, out_sz, "INSTANT"); break;
+            case AC_CD_SPEED_FAST:   ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_fast", "FAST (4X)")); break;
+            case AC_CD_SPEED_MEDIUM: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_medium", "MEDIUM (2X)")); break;
+            case AC_CD_SPEED_PS1:    ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_gaussian", "PS1 (1X)")); break;
+            default:                 ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_instant", "INSTANT")); break;
             }
             return;
         case AC1_GAME_DIAG_LOG:
             if (!c->diag_log && !c->diag_input && !c->diag_collision) {
-                ac1_opt_copy_str(out, out_sz, "OFF");
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
             } else if (c->diag_log && !c->diag_input && !c->diag_collision) {
                 ac1_opt_copy_str(out, out_sz, "BASIC");
             } else if (c->diag_log && c->diag_input && c->diag_collision) {
@@ -36681,18 +36933,18 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->hq_spu_audio = !c->hq_spu_audio;
             break;
         case AC1_AUDIO_VOICE_LANG:
-            if (!Host_PakHasVoicePack()) {
-                if (c->voice_lang != 0) {
-                    c->voice_lang = 0;
+            if (Host_LocaleCountWithCap(AC_LOC_HAS_VOICE) <= 1) {
+                if (strcmp(c->voice_locale, "en") != 0) {
+                    Host_ConfigSetVoiceLocale(c, "en");
                     break;
                 }
                 return 0;
             }
-            c->voice_lang = !c->voice_lang;
+            Host_ConfigSetVoiceLocale(c, Host_LocaleNextWithCap(c->voice_locale, AC_LOC_HAS_VOICE, delta, 0));
             break;
         case AC1_AUDIO_SUB_LANG:
-            c->sub_lang = !c->sub_lang;
-            D_80048660 = (u8)(c->sub_lang ? 1 : 0);
+            Host_ConfigSetSubLocale(c, Host_LocaleNextWithCap(c->sub_locale, AC_LOC_HAS_SUB, delta, 1));
+            D_80048660 = (u8)(c->sub_lang != 0 ? 1 : 0);
             D_80039D10 = D_80048660;
             break;
         case AC1_AUDIO_CUSTOM_MUSIC:
@@ -36870,9 +37122,44 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!ac1_opt_can_edit_text_msg()) return 0;
         D_80048660 = !D_80048660;
         D_80039D10 = D_80048660;
-        c->sub_lang = D_80048660 ? 1 : 0;
+        if (!D_80048660) {
+            Host_ConfigSetSubLocale(c, "off");
+        } else if (strcmp(c->sub_locale, "off") == 0) {
+            Host_ConfigSetSubLocale(c, "en");
+        }
         s_opt_dirty = 1;
+        Host_ConfigApply();
         return 1;
+    case AC1_GAME_UI_LANG:
+        if (Host_LocaleCountWithAnyCap(AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) <= 1) {
+            if (strcmp(c->ui_locale, "en") != 0) {
+                Host_ConfigSetUiLocale(c, "en");
+                s_opt_dirty = 1;
+                Host_ConfigApply();
+                func_80051450(4, 1);
+                func_80051450(4, 4);
+                return 1;
+            }
+            return 0;
+        }
+        Host_ConfigSetUiLocale(c, Host_LocaleNextWithAnyCap(
+            c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS, delta, NULL));
+        s_opt_dirty = 1;
+        Host_ConfigApply();
+        func_80051450(4, 1);
+        func_80051450(4, 4);
+        return 1;
+    case AC1_GAME_FMV_LANG:
+        if (Host_LocaleCountWithCap(AC_LOC_HAS_FMV) <= 1) {
+            if (strcmp(c->fmv_locale, "auto") != 0 && strcmp(c->fmv_locale, "en") != 0) {
+                Host_ConfigSetFmvLocale(c, "auto");
+                break;
+            }
+            return 0;
+        }
+        Host_ConfigSetFmvLocale(c, Host_LocaleNextWithAnyCap(
+            c->fmv_locale, AC_LOC_HAS_FMV, delta, "auto"));
+        break;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
     case AC1_GAME_DEADZONE:
         c->deadzone_pct += delta * 5;
@@ -37168,6 +37455,11 @@ Obj8004DEB0 *func_800AEB30(Obj8004DEB0 *arg0, void (*arg1)()) {
     } else {
         task->unk8A = 0;
     }
+#ifdef AC_NATIVE
+    if (strcmp(Host_LocaleUiCode(), "en") != 0) {
+        func_80051450(4, 4);
+    }
+#endif
     func_800AEBF4(task);
     D_801A2574 = 0;
     return task;
@@ -37205,11 +37497,11 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x30, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
-        func_8005D80C(2, (u8 *)"AUDIO", 0x10, 8, 4, 4);
-        func_8005D80C(2, (u8 *)"VS SETTINGS", 0x10, 8, 0x1C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 4, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x34, 4);
-        func_8005D80C(2, (u8 *)"GRAPHICS", 0x10, 8, 0x4C, 4);
-        func_8005D80C(2, (u8 *)"GAMEPLAY", 0x10, 8, 0x64, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 0x4C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x64, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -37239,19 +37531,19 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
     switch (arg0->unk88) {
     case 0:
-        func_8005CB94((u8 *)"Volume and music settings.>", 8, 4, 6);
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_audio", "Volume and music settings.>"), 8, 4, 6);
         break;
     case 1:
-        func_8005CB94((u8 *)"Change VS stage and time limit.>", 8, 4, 6);
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
         break;
     case 2:
         func_8005CB94(D_800BDEA8[4], 8, 4, 6);
         break;
     case 3:
-        func_8005CB94((u8 *)"Display and renderer settings.>", 8, 4, 6);
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_gfx", "Display and renderer settings.>"), 8, 4, 6);
         break;
     case 4:
-        func_8005CB94((u8 *)"Gameplay, messages, and FMVs.>", 8, 4, 6);
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_game", "Gameplay, messages, and FMVs.>"), 8, 4, 6);
         break;
     default:
         func_8005CB94((u8 *)">", 8, 4, 6);

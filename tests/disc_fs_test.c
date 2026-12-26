@@ -598,6 +598,270 @@ static void test_fdat_overlay_mount(void) {
     printf("disc_fs fdat overlay tests: done\n");
 }
 
+static void test_jp_sub_pack(void) {
+    char dir[512];
+    char p[768];
+    const char *base = getenv("TEMP");
+    unsigned char buf[256];
+    unsigned char tim[64];
+    FILE *fp;
+    int len;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_jpsub_%d", base, test_pid());
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", dir); test_mkdir(p);
+
+    /* Write valid 3-block JP subtitle table (len 4, 6, 8). */
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write JP sub table");
+    if (fp) {
+        const unsigned char hdr0[4] = { 4, 0, 0, 0 };
+        const unsigned char hdr1[4] = { 6, 0, 0, 0 };
+        const unsigned char hdr2[4] = { 8, 0, 0, 0 };
+        const unsigned char b0[4] = { 0xA0, 0xA1, 0xA2, 0xA3 };
+        const unsigned char b1[6] = { 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5 };
+        const unsigned char b2[8] = { 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7 };
+        fwrite(hdr0, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(hdr1, 1, 4, fp); fwrite(b1, 1, 6, fp);
+        fwrite(hdr2, 1, 4, fp); fwrite(b2, 1, 8, fp);
+        fclose(fp);
+    }
+
+    /* Missing font TIM => pack must report unavailable. */
+    Host_PakSetOverlayDir(dir);
+    CHECK(Host_PakHasJpSubPack() == 0, "JP sub pack unavailable without font TIM");
+
+    /* Write valid TIM (magic 0x10). */
+    memset(tim, 0x55, sizeof(tim));
+    tim[0] = 0x10; tim[1] = 0; tim[2] = 0; tim[3] = 0;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write JP font TIM");
+    if (fp) {
+        fwrite(tim, 1, sizeof(tim), fp);
+        fclose(fp);
+    }
+
+    Host_PakSetOverlayDir(dir);
+    CHECK(Host_PakHasJpSubPack() == 1, "JP sub pack detected with both files");
+    len = Host_PakLoadJpSubFont(buf, sizeof(buf));
+    CHECK(len == (int)sizeof(tim) && buf[0] == 0x10 && buf[10] == 0x55, "load valid JP font TIM");
+    CHECK(Host_PakLoadJpSubFont(buf, 16) == 0, "reject too-small font buffer");
+
+    CHECK(Host_PakLoadJpSubTable(0, buf, sizeof(buf)) == 4 && buf[0] == 0xA0 && buf[3] == 0xA3, "load JP sub table 0");
+    CHECK(Host_PakLoadJpSubTable(1, buf, sizeof(buf)) == 6 && buf[0] == 0xB0 && buf[5] == 0xB5, "load JP sub table 1");
+    CHECK(Host_PakLoadJpSubTable(2, buf, sizeof(buf)) == 8 && buf[0] == 0xC0 && buf[7] == 0xC7, "load JP sub table 2");
+    CHECK(Host_PakLoadJpSubTable(-1, buf, sizeof(buf)) == 0, "reject negative diff_idx");
+    CHECK(Host_PakLoadJpSubTable(3, buf, sizeof(buf)) == 0, "reject out-of-range diff_idx");
+
+    /* Bad TIM magic rejected by loader. */
+    tim[0] = 0x99;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(tim, 1, sizeof(tim), fp); fclose(fp); }
+    CHECK(Host_PakLoadJpSubFont(buf, sizeof(buf)) == 0, "reject invalid TIM magic");
+
+    Host_PakSetOverlayDir(NULL);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", dir); test_rmdir(p);
+    test_rmdir(dir);
+
+    printf("disc_fs JP sub pack tests: done\n");
+}
+
+static void test_decoupled_voice_and_sub_overlays(void) {
+    char root[512], vdir[640], sdir[640], p[768];
+    const char *base = getenv("TEMP");
+    unsigned char buf[128];
+    unsigned char tim[64];
+    unsigned char sec[2048];
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(root, sizeof(root), "%s/ac_disc_fs_split_%d", base, test_pid());
+    snprintf(vdir, sizeof(vdir), "%s/jp", root);
+    snprintf(sdir, sizeof(sdir), "%s/es", root);
+    test_mkdir(root);
+    test_mkdir(vdir);
+    snprintf(p, sizeof(p), "%s/GG", vdir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", vdir); test_mkdir(p);
+    test_mkdir(sdir);
+    snprintf(p, sizeof(p), "%s/GG", sdir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", sdir); test_mkdir(p);
+
+    /* Voice dir has only FDAT.T; sub dir has canonical FDAT_200_SUB.BIN + RTIM_100_FONT.TIM. */
+    memset(sec, 0x33, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", vdir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", sdir);
+    fp = fopen(p, "wb");
+    if (fp) {
+        const unsigned char h0[4] = { 4, 0, 0, 0 };
+        const unsigned char h1[4] = { 4, 0, 0, 0 };
+        const unsigned char h2[4] = { 4, 0, 0, 0 };
+        const unsigned char b0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        fwrite(h0, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(h1, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(h2, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fclose(fp);
+    }
+
+    Host_PakSetVoiceOverlayDir(vdir);
+    Host_PakSetSubOverlayDir(sdir);
+    CHECK(strcmp(Host_PakGetVoiceOverlayDir(), vdir) == 0, "voice overlay root stored independently");
+    CHECK(strcmp(Host_PakGetSubOverlayDir(), sdir) == 0, "sub overlay root stored independently");
+    CHECK(Host_PakHasSubPack() == 1, "canonical FDAT_200_SUB.BIN detected without font");
+    CHECK(Host_PakHasSubFont() == 0, "font absent reported accurately");
+    CHECK(Host_PakHasJpSubPack() == 0, "JP sub pack still requires font TIM");
+    CHECK(Host_PakLoadSubTable(0, buf, sizeof(buf)) == 4 && buf[0] == 0x11 && buf[3] == 0x44,
+          "load canonical FDAT_200_SUB.BIN table 0");
+
+    memset(tim, 0x66, sizeof(tim));
+    tim[0] = 0x10; tim[1] = 0; tim[2] = 0; tim[3] = 0;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", sdir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(tim, 1, sizeof(tim), fp); fclose(fp); }
+
+    Host_PakSetSubOverlayDir(sdir);
+    CHECK(Host_PakHasSubFont() == 1, "canonical RTIM_100_FONT.TIM detected");
+    CHECK(Host_PakLoadSubFont(buf, sizeof(buf)) == (int)sizeof(tim) && buf[10] == 0x66,
+          "load canonical RTIM_100_FONT.TIM");
+
+    Host_PakSetOverlayDir(NULL);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", vdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", vdir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", vdir); test_rmdir(p);
+    test_rmdir(vdir);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", sdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", sdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", sdir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", sdir); test_rmdir(p);
+    test_rmdir(sdir);
+    test_rmdir(root);
+
+    printf("disc_fs decoupled overlay tests: done\n");
+}
+
+static void test_fmv_and_ui_archive_overlays(void) {
+    char dir[512], jp_dir[640], p[768];
+    const char *base = getenv("TEMP");
+    unsigned char sec[2336], f1_sec[2048], body[2336];
+    unsigned char loc[4] = { 0x01, 0x02, 0x03, 0x00 };
+    int size = 2048 * 3;
+    unsigned short tbl[885];
+    int i, acopa_id, mis_id, sectors = 0;
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_ui_%d", base, test_pid());
+    snprintf(jp_dir, sizeof(jp_dir), "%s/jp", dir);
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS", dir); test_mkdir(p);
+    test_mkdir(jp_dir);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/STR", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/MS", jp_dir); test_mkdir(p);
+
+    /* Base USA ACOPA.STR (1 sector of 0x22) and MIS.T (2 sectors of 0x33). */
+    memset(sec, 0x22, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACOPA.STR", dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    memset(f1_sec, 0x33, sizeof(f1_sec));
+    snprintf(p, sizeof(p), "%s/disc/GG/MS/MIS.T", dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(f1_sec, 1, sizeof(f1_sec), fp); fwrite(f1_sec, 1, sizeof(f1_sec), fp); fclose(fp); }
+
+    /* Overlay JP ACOPA.STR (2 sectors of 0x99). */
+    memset(sec, 0x99, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/GG/STR/ACOPA.STR", jp_dir);
+    fp = fopen(p, "wb"); if (fp) { fwrite(sec, 1, sizeof(sec), fp); sec[8] = 0x9A; fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    /* Overlay JP MIS.T: 864 entries (< USA 884 entries!), 3 sectors total. */
+    memset(f1_sec, 0, sizeof(f1_sec));
+    f1_sec[0] = (unsigned char)(864 & 0xFF);
+    f1_sec[1] = (unsigned char)((864 >> 8) & 0xFF);
+    for (i = 0; i <= 864; i++) {
+        unsigned short v = (i == 864) ? 3 : 1;
+        f1_sec[2 + i * 2] = (unsigned char)(v & 0xFF);
+        f1_sec[2 + i * 2 + 1] = (unsigned char)((v >> 8) & 0xFF);
+    }
+    snprintf(p, sizeof(p), "%s/GG/MS/MIS.T", jp_dir);
+    fp = fopen(p, "wb");
+    if (fp) {
+        fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        memset(f1_sec, 0xC1, sizeof(f1_sec)); fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        memset(f1_sec, 0xC2, sizeof(f1_sec)); fwrite(f1_sec, 1, sizeof(f1_sec), fp);
+        fclose(fp);
+    }
+
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir);
+    fp = fopen(p, "w");
+    if (fp) {
+        fprintf(fp, "100 1 2048 xa 0000000000000000000000000000000000000000 GG/STR/ACOPA.STR\n");
+        fprintf(fp, "200 2 4096 f1 0000000000000000000000000000000000000000 GG/MS/MIS.T\n");
+        fclose(fp);
+    }
+
+    for (i = 0; i <= 884; i++) tbl[i] = (unsigned short)(i < 884 ? 1 : 2);
+    CHECK(Host_PakOpenDir(dir) == 2, "open fmv/ui test dir");
+    acopa_id = Host_PakFind("\\GG\\STR\\ACOPA.STR;1", NULL, NULL);
+    mis_id = Host_PakFind("\\GG\\MS\\MIS.T;1", NULL, NULL);
+    CHECK(acopa_id >= 0 && mis_id >= 0, "find ACOPA.STR and MIS.T");
+
+    Host_PakBindUiArchiveMount(2, "GG/MS/MIS.T", loc, &size, tbl, 884);
+    Host_PakSetFmvOverlayDir(jp_dir);
+    Host_PakSetUiOverlayDir(jp_dir);
+    CHECK(Host_PakHasFmvPack() == 1, "FMV overlay pack detected");
+    CHECK(Host_PakHasUiPack() == 1, "UI overlay pack detected");
+
+    /* Independent FMV domain works even when voice_lang == 0. */
+    Host_PakSetVoiceLang(0);
+    CHECK(Host_PakFileSectors(acopa_id) == 2, "JP ACOPA.STR sectors == 2 with EN voice");
+    CHECK(Host_PakFileSector(acopa_id, 1, body) == acopa_id && body[8] == 0x9A, "JP ACOPA.STR sector 1 reads overlay");
+
+    /* MIS.T slot 2 mounted at virtual LBA 260000 + 2 * 32768 = 325536; trailing entries 865..884 padded to end=3. */
+    CHECK(size == 3 * 2048, "JP MIS.T size == 3 * 2048 (got %d)", size);
+    CHECK(tbl[864] == 3 && tbl[884] == 3, "JP MIS.T trailing entries padded to end sector");
+    CHECK(Host_PakFileAt(325536 + 2, &sectors) == mis_id && sectors == 3, "Host_PakFileAt virtual MIS.T");
+    CHECK(Host_PakSector(325536 + 2, body) == mis_id && body[8] == 0xC2, "JP MIS.T virtual sector 2 reads overlay");
+
+    Host_PakSetFmvOverlayDir(NULL);
+    Host_PakSetUiOverlayDir(NULL);
+    CHECK(Host_PakFileSectors(acopa_id) == 1, "ACOPA.STR restored to USA");
+    CHECK(loc[0] == 0x01 && loc[1] == 0x02 && loc[2] == 0x03 && size == 2048 * 3, "MIS.T mount restored to USA");
+
+    Host_PakClose();
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACOPA.STR", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS/MIS.T", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/MS", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG/STR/ACOPA.STR", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/MS/MIS.T", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/STR", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG/MS", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_rmdir(p);
+    test_rmdir(jp_dir);
+    test_rmdir(dir);
+
+    printf("disc_fs FMV and UI archive overlay tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -611,6 +875,9 @@ int main(int argc, char **argv) {
     test_direct_image_ops();
     test_voice_overlay_and_xa_durations();
     test_fdat_overlay_mount();
+    test_jp_sub_pack();
+    test_decoupled_voice_and_sub_overlays();
+    test_fmv_and_ui_archive_overlays();
     if (assets_dir) {
         test_assets(assets_dir);
     }

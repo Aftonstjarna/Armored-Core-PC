@@ -35,15 +35,33 @@ int Host_PakEntryCount(void);
 int Host_PakGetEntry(int index, int *lba_out, int *sectors_out, int *is_xa_out, char *path_out, size_t path_out_sz);
 int Host_PakSector(int lba, unsigned char *body);
 
-/* Voice/FMV overlay support (e.g. Japanese undub XA and ending STR files). */
+/* Voice/FMV, subtitle, and UI menu locale overlay support (e.g. assets/ac1/locale/jp/). */
 void Host_PakSetOverlayDir(const char *dir);
+void Host_PakSetVoiceOverlayDir(const char *dir);
+void Host_PakSetSubOverlayDir(const char *dir);
+void Host_PakSetFmvOverlayDir(const char *dir);
+void Host_PakSetUiOverlayDir(const char *dir);
+const char *Host_PakGetVoiceOverlayDir(void);
+const char *Host_PakGetSubOverlayDir(void);
+const char *Host_PakGetFmvOverlayDir(void);
+const char *Host_PakGetUiOverlayDir(void);
 void Host_PakSetVoiceLang(int lang);
 int Host_PakHasVoicePack(void);
+int Host_PakHasFmvPack(void);
+int Host_PakHasUiPack(void);
+int Host_PakHasSubPack(void);
+int Host_PakHasSubFont(void);
+int Host_PakLoadSubFont(void *dst, int max_bytes);
+int Host_PakLoadSubTable(int diff_idx, void *dst, int max_bytes);
+int Host_PakHasJpSubPack(void);
+int Host_PakLoadJpSubFont(void *dst, int max_bytes);
+int Host_PakLoadJpSubTable(int diff_idx, void *dst, int max_bytes);
 int Host_PakFileSectors(int file_id);
 int Host_PakFileBaseLba(int file_id);
 int Host_PakFileSector(int file_id, int rel_sector, unsigned char *body);
 void Host_PakBindXaTable(unsigned short (*xa_table)[18]);
 void Host_PakBindFdatMount(unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count);
+void Host_PakBindUiArchiveMount(int slot_idx, const char *rel_path, unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count);
 void Host_PakSyncXaDurations(void);
 
 #endif /* HOST_DISC_FS_H */

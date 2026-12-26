@@ -251,12 +251,14 @@ pub extern "C" fn ac_installer_extract_chd_cli(
     }
 }
 
-/// Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc)
-/// or from a pre-patched UNDUB/JP disc image. Returns 0 on success, 1 on error.
+/// Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc),
+/// from a Japan retail disc (spliced onto USA GG/COM/FDAT.T, plus JP subtitles/font), or from a
+/// pre-patched UNDUB disc image. Returns 0 on success, 1 on error.
 #[no_mangle]
 pub extern "C" fn ac_installer_install_undub_cli(
     disc_path: *const c_char,
     patch_path: *const c_char,
+    base_disc_path: *const c_char,
     out_dir: *const c_char,
 ) -> c_int {
     let Some(disc) = (unsafe { cstr_to_path(disc_path) }) else {
@@ -264,6 +266,7 @@ pub extern "C" fn ac_installer_install_undub_cli(
         return 1;
     };
     let patch = unsafe { cstr_to_path(patch_path) };
+    let base_disc = unsafe { cstr_to_path(base_disc_path) };
     let Some(out) = (unsafe { cstr_to_path(out_dir) }) else {
         eprintln!("[installer] missing output directory path");
         return 1;
@@ -273,6 +276,7 @@ pub extern "C" fn ac_installer_install_undub_cli(
         let opts = UndubOptions {
             disc_path: disc,
             patch_path: patch,
+            base_disc_path: base_disc,
             out_dir: out,
         };
         let mut last_bucket: i32 = -1;
@@ -287,7 +291,23 @@ pub extern "C" fn ac_installer_install_undub_cli(
     match res {
         Ok(Ok(ok)) => {
             let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
-            if ok.fdat_installed {
+            if ok.menus_installed {
+                println!(
+                    "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus ({:.1} MB) -> {}",
+                    ok.xa_count,
+                    ok.str_count,
+                    size_mb,
+                    ok.out_dir.display()
+                );
+            } else if ok.jp_subs_installed {
+                println!(
+                    "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font ({:.1} MB) -> {}",
+                    ok.xa_count,
+                    ok.str_count,
+                    size_mb,
+                    ok.out_dir.display()
+                );
+            } else if ok.fdat_installed {
                 println!(
                     "Installed {} voice XA, {} ending STR, and COM voice FDAT.T ({:.1} MB) -> {}",
                     ok.xa_count,

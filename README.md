@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.3.1`** (early release — playtesting ongoing).
+Current version: **`v0.4.0`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.3.1`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.3.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.3.1-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.4.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.4.0-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -35,6 +35,8 @@ Current version: **`v0.3.1`** (early release — playtesting ongoing).
      (if moved or deleted later, `ac1` reopens the setup window).
    - Switch to **Extract CHD to CUE/BIN** anytime to convert a `.chd` image into `.cue` and `.bin`
      files.
+   - Switch to **Locale Pack** to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
+     a user-supplied Japan disc image, or apply an `.xdelta3` undub patch.
 
 ## Features
 
@@ -48,8 +50,9 @@ Current version: **`v0.3.1`** (early release — playtesting ongoing).
 - **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
   `Auto` / `1x–12x` internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`,
   `Linear`), `4:3`, `16:10`, `16:9`, and `21:9` aspect ratios, configurable UI aspect ratio with HUD
-  edge anchoring, widescreen split-screen VS, Vulkan mipmaps, up to 16× anisotropic filtering, HD
-  texture pack loading (`textures/`), an **Unlock Draw Distance** toggle, PGXP
+  edge anchoring, widescreen split-screen VS, Vulkan mipmaps, up to 16× anisotropic filtering,
+  **COLOR DEPTH** (`PS1 15-BIT` / `24-BIT` true color), HD texture pack loading (`textures/`,
+  including dynamic-paint `-pal.png` textures), an **Unlock Draw Distance** toggle, PGXP
   geometry/textures/Z-buffer, sharpening, scanlines, a framerate stepper (`Original`, `30`, `60`,
   `120`, `Unlocked`) keeping combat ticks at native 22 Hz, and a **PS1 Accurate Slowdown** toggle.
 - **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls
@@ -59,7 +62,9 @@ Current version: **`v0.3.1`** (early release — playtesting ongoing).
   `PRESET ANALOG` / `PRESET ORIGINAL` in **Control Config**.
 - **Native menus & quality of life:** Title Screen `Options` and `Exit Game`, Nest `System` menu
   with `Audio`, `VS`, `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native
-  `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, Shop stat diffs against the
+  `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, independent `UI LANGUAGE`,
+  `FMV LANGUAGE`, `VOICE (DUB)`, and `SUBTITLES` options with multi-locale pack support (`locale/`),
+  in-mission map coordinates and yaw heading, Shop stat diffs against the
   currently equipped part (including `±N` feature diffs), Garage Square-sell with confirmation,
   configurable CD/menu loading speed for the Nest loading animation, per-playthrough Achievements
   viewer tied to `Overall %` (including `Organic` and `Veteran Raven`, with native-styled unlock
@@ -139,6 +144,7 @@ cmake --build build/linux64
 ./build/linux64/rollback_test
 ./build/linux64/input_test
 ./build/linux64/cd_speed_test
+./build/linux64/locale_test
 ./build/linux64/config_preset_test
 ./build/linux64/tex_cache_test
 for t in convert disc history mirror png; do ./build/linux64/emblem_${t}_test; done
@@ -161,19 +167,21 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 
 ### CLI flags
 
-- **Setup & disc:** `--installer`, `--disc IMAGE`, `--install DISC`, `--verify-disc DISC`,
+- **Setup & disc:** `--installer`, `--disc IMAGE`, `--install DISC`, `--install-locale PATCH_OR_DISC`,
+  `--install-undub PATCH_OR_DISC`, `--verify-disc DISC`,
   `--extract-cd CHD`, `--out PATH`, `--assets DIR`
 - **Paths & mode:** `--save-dir DIR`, `--portable`, `--no-window`, `--fast`, `--vblanks N`,
   `--log PATH`, `--diag`, `--diag-log`, `--diag-input`, `--diag-collision`
 - **Graphics & pacing:** `--renderer <gpu|soft>`, `--scale <auto|1..12>`,
   `--filter <nearest|pixelart|linear>`, `--wide` / `--no-wide`, `--aspect <4:3|16:10|16:9|21:9>`,
   `--ui-aspect <auto|4:3|16:10|16:9|21:9>`, `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`,
-  `--pgxp-zbuf` / `--no-pgxp-zbuf`, `--unlock-draw-distance` / `--no-unlock-draw-distance`,
+  `--pgxp-zbuf` / `--no-pgxp-zbuf`, `--true-color` / `--no-true-color`, `--unlock-draw-distance` / `--no-unlock-draw-distance`,
   `--hd-textures` / `--no-hd-textures`, `--dump-textures` / `--no-dump-textures`,
   `--sharpen <0..100>`, `--scanlines <0..3>`, `--fps <original|30|60|120|unlocked>`,
   `--ps1-slowdown` / `--no-ps1-slowdown`
 - **Input & camera:** `--camera-dist <100..200>`, `--deadzone <0..50>`, `--split-pads`
-- **Audio & FMVs:** `--volume <0..100>`, `--custom-music`, `--music-dir DIR`, `--custom-cutscenes`,
+- **Audio & FMVs:** `--volume <0..100>`, `--ui-lang CODE`, `--fmv-lang auto|CODE`, `--voice-lang CODE`,
+  `--subtitles off|CODE`, `--custom-music`, `--music-dir DIR`, `--custom-cutscenes`,
   `--cutscenes-dir DIR`, `--movies`, `--skip-startup-movies`, `--skip-startup-all`, `--skip-movies`,
   `--dump-fmvs` / `--dump-fmvs-raw`
 - **LAN VS:** `--lan-host [PORT]`, `--lan-join <HOST[:PORT]>`, `--lan-rollback`,

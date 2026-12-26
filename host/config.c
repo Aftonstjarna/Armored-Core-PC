@@ -13,6 +13,7 @@
 #include "host/disc_fs.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/locale.h"
 #include "host/music.h"
 #include "host/sio_lan.h"
 #include "psyq/gte_core.h"
@@ -27,6 +28,8 @@ enum {
     CFG_KEY_AUTOSAVE,
     CFG_KEY_CD_LOAD_SPEED,
     CFG_KEY_DISC_IMAGE,
+    CFG_KEY_UI_LANG,
+    CFG_KEY_FMV_LANG,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_SCALE_FILTER,
@@ -258,6 +261,100 @@ static int clamp_int(int v, int lo, int hi) {
     return v;
 }
 
+static void normalize_locale_code(char *out, size_t out_sz, const char *in, int allow_off, const char *fallback) {
+    size_t i = 0;
+    if (!out || out_sz == 0) {
+        return;
+    }
+    if (!in || !in[0]) {
+        snprintf(out, out_sz, "%s", fallback);
+        return;
+    }
+    if (SDL_strcasecmp(in, "en") == 0 || SDL_strcasecmp(in, "english") == 0) {
+        snprintf(out, out_sz, "en");
+        return;
+    }
+    if (SDL_strcasecmp(in, "jp") == 0 || SDL_strcasecmp(in, "japanese") == 0) {
+        snprintf(out, out_sz, "jp");
+        return;
+    }
+    if (SDL_strcasecmp(in, "off") == 0 || SDL_strcasecmp(in, "none") == 0) {
+        snprintf(out, out_sz, "%s", allow_off ? "off" : fallback);
+        return;
+    }
+    while (in[i] && i + 1 < out_sz) {
+        unsigned char ch = (unsigned char)in[i];
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = (unsigned char)(ch - 'A' + 'a');
+        }
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+            snprintf(out, out_sz, "%s", fallback);
+            return;
+        }
+        out[i++] = (char)ch;
+    }
+    out[i] = '\0';
+    if (!out[0]) {
+        snprintf(out, out_sz, "%s", fallback);
+    }
+}
+
+void Host_ConfigSetUiLocale(AcConfig *c, const char *code) {
+    if (!c) {
+        return;
+    }
+    normalize_locale_code(c->ui_locale, sizeof(c->ui_locale), code, 0, "en");
+}
+
+void Host_ConfigSetFmvLocale(AcConfig *c, const char *code) {
+    if (!c) {
+        return;
+    }
+    if (!code || !code[0] || SDL_strcasecmp(code, "auto") == 0 || SDL_strcasecmp(code, "match") == 0) {
+        snprintf(c->fmv_locale, sizeof(c->fmv_locale), "auto");
+        return;
+    }
+    normalize_locale_code(c->fmv_locale, sizeof(c->fmv_locale), code, 0, "auto");
+}
+
+const char *Host_ConfigResolveFmvLocale(const AcConfig *c) {
+    if (!c) {
+        return "en";
+    }
+    if (c->fmv_locale[0] && SDL_strcasecmp(c->fmv_locale, "auto") != 0) {
+        return c->fmv_locale;
+    }
+    if (c->voice_locale[0] && SDL_strcasecmp(c->voice_locale, "en") != 0) {
+        return c->voice_locale;
+    }
+    if (c->ui_locale[0] && SDL_strcasecmp(c->ui_locale, "en") != 0) {
+        return c->ui_locale;
+    }
+    return "en";
+}
+
+void Host_ConfigSetVoiceLocale(AcConfig *c, const char *code) {
+    if (!c) {
+        return;
+    }
+    normalize_locale_code(c->voice_locale, sizeof(c->voice_locale), code, 0, "en");
+    c->voice_lang = (strcmp(c->voice_locale, "en") != 0) ? 1 : 0;
+}
+
+void Host_ConfigSetSubLocale(AcConfig *c, const char *code) {
+    if (!c) {
+        return;
+    }
+    normalize_locale_code(c->sub_locale, sizeof(c->sub_locale), code, 1, "en");
+    if (strcmp(c->sub_locale, "off") == 0) {
+        c->sub_lang = 0;
+    } else if (strcmp(c->sub_locale, "en") == 0) {
+        c->sub_lang = 1;
+    } else {
+        c->sub_lang = 2;
+    }
+}
+
 void Host_ConfigDefaults(AcConfig *c) {
     if (!c) {
         return;
@@ -265,6 +362,8 @@ void Host_ConfigDefaults(AcConfig *c) {
     memset(c, 0, sizeof(*c));
     c->autosave = 0;
     c->cd_load_speed = AC_CD_SPEED_INSTANT;
+    snprintf(c->ui_locale, sizeof(c->ui_locale), "en");
+    snprintf(c->fmv_locale, sizeof(c->fmv_locale), "auto");
     c->gpu_renderer = 1;
     c->scale = 1;
     c->scale_filter = 0;
@@ -300,6 +399,8 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->hq_spu_audio = 0;
     c->voice_lang = 0;
     c->sub_lang = 1;
+    snprintf(c->voice_locale, sizeof(c->voice_locale), "en");
+    snprintf(c->sub_locale, sizeof(c->sub_locale), "en");
     c->custom_music = 0;
     c->music_volume = 50;
     c->music_shuffle = 0;
@@ -476,6 +577,12 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "disc_image") == 0) {
             snprintf(c->disc_image, sizeof(c->disc_image), "%s", val);
             seen[CFG_KEY_DISC_IMAGE] = 1;
+        } else if (strcmp(key, "ui_lang") == 0) {
+            Host_ConfigSetUiLocale(c, val);
+            seen[CFG_KEY_UI_LANG] = 1;
+        } else if (strcmp(key, "fmv_lang") == 0) {
+            Host_ConfigSetFmvLocale(c, val);
+            seen[CFG_KEY_FMV_LANG] = 1;
         } else if (strcmp(key, "gpu_renderer") == 0) {
             c->gpu_renderer = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_GPU_RENDERER] = 1;
@@ -601,21 +708,19 @@ int Host_ConfigLoad(void) {
             c->hq_spu_audio = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_HQ_SPU_AUDIO] = 1;
         } else if (strcmp(key, "voice_lang") == 0) {
-            if (SDL_strcasecmp(val, "jp") == 0 || SDL_strcasecmp(val, "japanese") == 0) {
-                c->voice_lang = 1;
-            } else if (SDL_strcasecmp(val, "en") == 0 || SDL_strcasecmp(val, "english") == 0) {
-                c->voice_lang = 0;
+            if ((val[0] >= '0' && val[0] <= '9') || val[0] == '-') {
+                int vl = clamp_int(atoi(val), 0, 1);
+                Host_ConfigSetVoiceLocale(c, vl ? "jp" : "en");
             } else {
-                c->voice_lang = clamp_int(atoi(val), 0, 1);
+                Host_ConfigSetVoiceLocale(c, val);
             }
             seen[CFG_KEY_VOICE_LANG] = 1;
         } else if (strcmp(key, "sub_lang") == 0) {
-            if (SDL_strcasecmp(val, "off") == 0 || SDL_strcasecmp(val, "none") == 0) {
-                c->sub_lang = 0;
-            } else if (SDL_strcasecmp(val, "en") == 0 || SDL_strcasecmp(val, "english") == 0) {
-                c->sub_lang = 1;
+            if ((val[0] >= '0' && val[0] <= '9') || val[0] == '-') {
+                int sl = clamp_int(atoi(val), 0, 2);
+                Host_ConfigSetSubLocale(c, sl == 0 ? "off" : (sl == 1 ? "en" : "jp"));
             } else {
-                c->sub_lang = clamp_int(atoi(val), 0, 1);
+                Host_ConfigSetSubLocale(c, val);
             }
             seen[CFG_KEY_SUB_LANG] = 1;
         } else if (strcmp(key, "custom_music") == 0) {
@@ -806,6 +911,10 @@ int Host_ConfigSave(void) {
     fprintf(fp, "cd_load_speed=%d\n", clamp_int(c->cd_load_speed, 0, AC_CD_SPEED_COUNT - 1));
     fprintf(fp, "# Optional direct disc image (.chd, .cue, or .bin) to read instead of extracted assets/ac1/\n");
     fprintf(fp, "disc_image=%s\n", c->disc_image);
+    fprintf(fp, "# Menu/UI language code (en, jp, or installed assets/ac1/locale/<code>/)\n");
+    fprintf(fp, "ui_lang=%s\n", c->ui_locale[0] ? c->ui_locale : "en");
+    fprintf(fp, "# FMV movie language code (auto = match dub/UI, en, jp, or installed assets/ac1/locale/<code>/)\n");
+    fprintf(fp, "fmv_lang=%s\n", c->fmv_locale[0] ? c->fmv_locale : "auto");
 
     fprintf(fp, "\n[Display]\n");
     fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");
@@ -878,10 +987,10 @@ int Host_ConfigSave(void) {
     fprintf(fp, "master_volume=%d\n", clamp_int(c->master_volume, 0, 100));
     fprintf(fp, "# High-quality cubic SPU interpolation: 0 = Retail PS1 Gaussian, 1 = HQ Cubic\n");
     fprintf(fp, "hq_spu_audio=%d\n", c->hq_spu_audio ? 1 : 0);
-    fprintf(fp, "# Voice dub language: 0 = English, 1 = Japanese (requires assets/ac1/undub/)\n");
-    fprintf(fp, "voice_lang=%d\n", c->voice_lang ? 1 : 0);
-    fprintf(fp, "# In-mission subtitle language: 0 = Off, 1 = English\n");
-    fprintf(fp, "sub_lang=%d\n", c->sub_lang ? 1 : 0);
+    fprintf(fp, "# Voice dub language code (en, jp, or installed assets/ac1/locale/<code>/)\n");
+    fprintf(fp, "voice_lang=%s\n", c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en"));
+    fprintf(fp, "# In-mission subtitle language code (off, en, jp, or installed assets/ac1/locale/<code>/)\n");
+    fprintf(fp, "sub_lang=%s\n", c->sub_locale[0] ? c->sub_locale : (c->sub_lang == 0 ? "off" : (c->sub_lang == 2 ? "jp" : "en")));
     fprintf(fp, "# Load replacement music from music_dir or companion music/ (0/1)\n");
     fprintf(fp, "custom_music=%d\n", c->custom_music ? 1 : 0);
     fprintf(fp, "# Custom music volume (0..100)\n");
@@ -1013,7 +1122,30 @@ void Host_ConfigApply(void) {
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
     Host_AudioSetMasterVolume(c->master_volume);
-    Host_PakSetVoiceLang(c->voice_lang);
+    {
+        const char *vloc = c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en");
+        const char *sloc = c->sub_locale[0] ? c->sub_locale : (c->sub_lang == 0 ? "off" : (c->sub_lang == 2 ? "jp" : "en"));
+        const char *uloc = c->ui_locale[0] ? c->ui_locale : "en";
+        const char *floc = Host_ConfigResolveFmvLocale(c);
+        const char *vdir = (strcmp(vloc, "en") == 0) ? "" : Host_LocaleDir(vloc);
+        const char *sdir = (strcmp(sloc, "off") == 0 || strcmp(sloc, "en") == 0) ? "" : Host_LocaleDir(sloc);
+        const char *udir = (strcmp(uloc, "en") == 0) ? "" : Host_LocaleDir(uloc);
+        const char *fdir = (strcmp(floc, "en") == 0) ? "" : Host_LocaleDir(floc);
+        if (strcmp(Host_PakGetVoiceOverlayDir(), vdir) != 0) {
+            Host_PakSetVoiceOverlayDir(vdir);
+        }
+        if (strcmp(Host_PakGetSubOverlayDir(), sdir) != 0) {
+            Host_PakSetSubOverlayDir(sdir);
+        }
+        if (strcmp(Host_PakGetUiOverlayDir(), udir) != 0) {
+            Host_PakSetUiOverlayDir(udir);
+        }
+        if (strcmp(Host_PakGetFmvOverlayDir(), fdir) != 0) {
+            Host_PakSetFmvOverlayDir(fdir);
+        }
+        Host_PakSetVoiceLang(strcmp(vloc, "en") != 0 ? 1 : 0);
+        Host_LocaleSetUi(uloc);
+    }
     Host_MusicSetDir(c->music_dir);
     Host_MusicRefresh();
     Psyq_CdSetLoadSpeed(c->cd_load_speed);

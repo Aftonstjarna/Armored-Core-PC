@@ -129,6 +129,7 @@ jobs:
           ./build/linux64/rollback_test
           ./build/linux64/input_test
           ./build/linux64/cd_speed_test
+          ./build/linux64/locale_test
           ./build/linux64/config_preset_test
           ./build/linux64/tex_cache_test
           ./build/linux64/emblem_convert_test
@@ -258,6 +259,7 @@ jobs:
           ./build/win64/rollback_test.exe
           ./build/win64/input_test.exe
           ./build/win64/cd_speed_test.exe
+          ./build/win64/locale_test.exe
           ./build/win64/config_preset_test.exe
           ./build/win64/tex_cache_test.exe
           ./build/win64/emblem_convert_test.exe

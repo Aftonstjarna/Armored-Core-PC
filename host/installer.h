@@ -48,11 +48,14 @@ int ac_installer_extract_chd_cli(
     const char *out_path
 );
 
-/* Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc)
- * or directly from a pre-patched disc image (returns 0 on success, 1 on error). */
+/* Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc),
+ * a Japan retail disc (spliced onto USA GG/COM/FDAT.T, plus JP subtitles and font), or a
+ * pre-patched disc image. base_disc_path is optional when <out_dir>/../disc/GG/COM/FDAT.T exists.
+ * Returns 0 on success, 1 on error. */
 int ac_installer_install_undub_cli(
     const char *disc_path,
     const char *patch_path,
+    const char *base_disc_path,
     const char *out_dir
 );
 

@@ -61,6 +61,8 @@ typedef struct {
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
     int cd_load_speed; /* AC_CD_SPEED_*: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x) (default 0) */
     char disc_image[1024]; /* optional direct .chd/.cue/.bin disc image path */
+    char ui_locale[16];    /* menu/UI locale code: "en" (default) or installed locale code */
+    char fmv_locale[16];   /* FMV movie locale code: "auto" (match dub/UI), "en", or installed locale code */
 
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */
@@ -100,8 +102,10 @@ typedef struct {
     /* Audio & Music */
     int master_volume;       /* 0..100 (default 100) */
     int hq_spu_audio;        /* 0 = Retail PS1 Gaussian, 1 = HQ Cubic (default 0) */
-    int voice_lang;          /* 0 = English, 1 = Japanese (requires undub voice pack) (default 0) */
-    int sub_lang;            /* 0 = Off, 1 = English (default 1) */
+    int voice_lang;          /* 0 = English, 1 = non-English locale (synced with voice_locale) */
+    int sub_lang;            /* 0 = Off, 1 = English, 2 = non-English locale (synced with sub_locale) */
+    char voice_locale[16];   /* voice dub locale code: "en" (default), "jp", or installed locale code */
+    char sub_locale[16];     /* subtitle locale code: "off", "en" (default), "jp", or installed locale code */
     int custom_music;        /* 0/1 (default 0) */
     int music_volume;        /* 0..100 (default 100) */
     int music_shuffle;       /* 0/1 (default 0) */
@@ -153,6 +157,11 @@ typedef struct {
 AcConfig *Host_Config(void);
 void Host_ConfigDefaults(AcConfig *c);
 void Host_ConfigApplyPreset(AcConfig *c, int preset);
+void Host_ConfigSetUiLocale(AcConfig *c, const char *code);
+void Host_ConfigSetFmvLocale(AcConfig *c, const char *code);
+const char *Host_ConfigResolveFmvLocale(const AcConfig *c);
+void Host_ConfigSetVoiceLocale(AcConfig *c, const char *code);
+void Host_ConfigSetSubLocale(AcConfig *c, const char *code);
 int Host_ConfigLoad(void);
 int Host_ConfigSave(void);
 int Host_ConfigNeedsWrite(void);
