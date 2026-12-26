@@ -44,6 +44,10 @@ pub const ENDING_STR_FILES: &[&str] = &[
 ];
 
 pub const VOICE_FDAT_FILE: &str = "GG/COM/FDAT.T";
+pub const JP_SUB_FDAT_FILE: &str = "GG/COM/FDAT_200_JP_SUB.BIN";
+pub const JP_SUB_FONT_FILE: &str = "GG/COM/RTIM_100_JP_FONT.TIM";
+const RTIM_ARCHIVE_FILE: &str = "GG/COM/RTIM.T";
+const VOICE_MISSION_BLOCK_INDICES: &[usize] = &[5, 13, 14, 15, 16, 17, 18];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
@@ -53,9 +57,20 @@ pub enum OverlayKind {
 }
 
 #[derive(Debug, Clone)]
+pub struct VoiceDiscProbe {
+    pub boot_name: String,
+    pub is_japan: bool,
+    pub xa_count: usize,
+    pub str_count: usize,
+    pub has_fdat: bool,
+    pub has_rtim: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct UndubOptions {
     pub disc_path: PathBuf,
     pub patch_path: Option<PathBuf>,
+    pub base_disc_path: Option<PathBuf>,
     pub out_dir: PathBuf,
 }
 
@@ -65,6 +80,7 @@ pub struct UndubResult {
     pub xa_count: usize,
     pub str_count: usize,
     pub fdat_installed: bool,
+    pub jp_subs_installed: bool,
     pub total_bytes: u64,
 }
 
@@ -312,6 +328,457 @@ fn apply_vcdiff_patch(
     Ok(())
 }
 
+pub fn inspect_voice_disc(path: &Path) -> Result<VoiceDiscProbe, String> {
+    let mut iso = IsoDisc::open(path)?;
+    let files = iso.list_files()?;
+    let mut boot_name = String::new();
+    let mut xa_count = 0usize;
+    let mut str_count = 0usize;
+    let mut has_fdat = false;
+    let mut has_rtim = false;
+
+    for f in &files {
+        let norm = normalize_iso_path(&f.path);
+        if boot_name.is_empty() && !norm.contains('/') && (
+            norm.starts_with("SLPS_") || norm.starts_with("SCPS_") ||
+            norm.starts_with("SLUS_") || norm.starts_with("SCUS_") ||
+            norm.starts_with("SLES_") || norm.starts_with("SCES_")
+        ) {
+            boot_name = norm.clone();
+        }
+        if VOICE_XA_FILES.contains(&norm.as_str()) {
+            xa_count += 1;
+        } else if ENDING_STR_FILES.contains(&norm.as_str()) {
+            str_count += 1;
+        } else if norm == VOICE_FDAT_FILE {
+            has_fdat = true;
+        } else if norm == RTIM_ARCHIVE_FILE {
+            has_rtim = true;
+        }
+    }
+
+    if xa_count < VOICE_XA_FILES.len() {
+        return Err(format!(
+            "Incomplete voice disc: found {xa_count}/{} voice XA files in {}.",
+            VOICE_XA_FILES.len(),
+            path.display()
+        ));
+    }
+
+    let is_japan = boot_name.starts_with("SLPS_") || boot_name.starts_with("SCPS_");
+    Ok(VoiceDiscProbe {
+        boot_name,
+        is_japan,
+        xa_count,
+        str_count,
+        has_fdat,
+        has_rtim,
+    })
+}
+
+fn read_iso_f1_file(iso: &mut IsoDisc, entry: &DiscFile) -> Result<Vec<u8>, String> {
+    let sectors = entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
+    let mut out = vec![0u8; (sectors as usize) * MODE2_F1_SIZE];
+    let mut sec = [0u8; MODE2_F1_SIZE];
+    for s in 0..sectors {
+        iso.read_f1_sector(entry.lba + s, &mut sec)?;
+        let dst_off = (s as usize) * MODE2_F1_SIZE;
+        out[dst_off..dst_off + MODE2_F1_SIZE].copy_from_slice(&sec);
+    }
+    Ok(out)
+}
+
+fn unpack_fdat_entries(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    if data.len() < MODE2_F1_SIZE {
+        return Err("FDAT.T is smaller than one 2048-byte sector.".to_string());
+    }
+    let count = u16::from_le_bytes([data[0], data[1]]) as usize;
+    if count == 0 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
+        return Err(format!("Invalid FDAT.T entry count: {count}."));
+    }
+    let total_sectors = data.len() / MODE2_F1_SIZE;
+    let mut offs = Vec::with_capacity(count + 1);
+    for i in 0..=count {
+        let pos = 2 + i * 2;
+        let off = u16::from_le_bytes([data[pos], data[pos + 1]]) as usize;
+        offs.push(off);
+    }
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        let s0 = offs[i];
+        let s1 = offs[i + 1];
+        if s1 < s0 || s1 > total_sectors {
+            return Err(format!(
+                "Invalid FDAT.T offset range for entry {i}: {s0}..{s1} (max {total_sectors})."
+            ));
+        }
+        entries.push(data[s0 * MODE2_F1_SIZE..s1 * MODE2_F1_SIZE].to_vec());
+    }
+    Ok(entries)
+}
+
+fn pack_fdat_entries(entries: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    let count = entries.len();
+    if count == 0 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
+        return Err(format!("Invalid FDAT.T pack count: {count}."));
+    }
+    let mut total_sectors = 1usize;
+    let mut offs = Vec::with_capacity(count + 1);
+    offs.push(total_sectors);
+    for entry in entries {
+        let secs = entry.len().div_ceil(MODE2_F1_SIZE);
+        total_sectors = total_sectors
+            .checked_add(secs)
+            .ok_or_else(|| "FDAT.T sector count overflow.".to_string())?;
+        if total_sectors > u16::MAX as usize {
+            return Err(format!(
+                "Spliced FDAT.T exceeds 16-bit sector table limit ({total_sectors} sectors)."
+            ));
+        }
+        offs.push(total_sectors);
+    }
+    let mut out = vec![0u8; total_sectors * MODE2_F1_SIZE];
+    out[0..2].copy_from_slice(&(count as u16).to_le_bytes());
+    for (i, &off) in offs.iter().enumerate() {
+        let pos = 2 + i * 2;
+        out[pos..pos + 2].copy_from_slice(&(off as u16).to_le_bytes());
+    }
+    for (i, entry) in entries.iter().enumerate() {
+        let dst_off = offs[i] * MODE2_F1_SIZE;
+        out[dst_off..dst_off + entry.len()].copy_from_slice(entry);
+    }
+    Ok(out)
+}
+
+fn walk_len_blocks(entry: &[u8], expected: usize) -> Option<Vec<&[u8]>> {
+    let mut blocks = Vec::with_capacity(expected);
+    let mut off = 0usize;
+    for _ in 0..expected {
+        if off + 4 > entry.len() {
+            return None;
+        }
+        let len = u32::from_le_bytes([
+            entry[off],
+            entry[off + 1],
+            entry[off + 2],
+            entry[off + 3],
+        ]) as usize;
+        off += 4;
+        if off + len > entry.len() {
+            return None;
+        }
+        blocks.push(&entry[off..off + len]);
+        off += len;
+    }
+    Some(blocks)
+}
+
+fn splice_jp_voices_into_usa_fdat(usa_fdat: &[u8], jp_fdat: &[u8]) -> Result<(Vec<u8>, usize), String> {
+    let mut usa_entries = unpack_fdat_entries(usa_fdat)?;
+    let jp_entries = unpack_fdat_entries(jp_fdat)?;
+    if usa_entries.len() < 201 || usa_entries.len() != jp_entries.len() {
+        return Err(format!(
+            "FDAT.T entry count mismatch: USA={} vs JP={}.",
+            usa_entries.len(),
+            jp_entries.len()
+        ));
+    }
+
+    let mut spliced = 0usize;
+    for idx in (1..200).step_by(2) {
+        if usa_entries[idx].is_empty() || jp_entries[idx].is_empty() {
+            continue;
+        }
+        let Some(usa_blocks) = walk_len_blocks(&usa_entries[idx], 19) else {
+            continue;
+        };
+        let Some(jp_blocks) = walk_len_blocks(&jp_entries[idx], 19) else {
+            continue;
+        };
+        let mut out_blocks = usa_blocks.clone();
+        let mut changed = false;
+        for &bi in VOICE_MISSION_BLOCK_INDICES {
+            if usa_blocks[bi] != jp_blocks[bi] {
+                out_blocks[bi] = jp_blocks[bi];
+                changed = true;
+            }
+        }
+        if changed {
+            let mut raw = Vec::new();
+            for blk in out_blocks {
+                raw.extend_from_slice(&(blk.len() as u32).to_le_bytes());
+                raw.extend_from_slice(blk);
+            }
+            let padded_len = raw.len().div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
+            raw.resize(padded_len, 0);
+            usa_entries[idx] = raw;
+            spliced += 1;
+        }
+    }
+
+    let packed = pack_fdat_entries(&usa_entries)?;
+    Ok((packed, spliced))
+}
+
+fn extract_jp_fdat200_subs(jp_fdat: &[u8]) -> Result<Vec<u8>, String> {
+    let entries = unpack_fdat_entries(jp_fdat)?;
+    if entries.len() <= 200 {
+        return Err("JP FDAT.T missing system entry 200.".to_string());
+    }
+    let blocks = walk_len_blocks(&entries[200], 8)
+        .ok_or_else(|| "JP FDAT_200 does not contain expected 8 length-prefixed blocks.".to_string())?;
+    let mut out = Vec::new();
+    for bi in 4..=6 {
+        let len = blocks[bi].len();
+        if len <= 64 || len > 16384 {
+            return Err(format!("JP FDAT_200 subtitle block {bi} has unexpected size {len}."));
+        }
+        out.extend_from_slice(&(len as u32).to_le_bytes());
+        out.extend_from_slice(blocks[bi]);
+    }
+    Ok(out)
+}
+
+fn extract_jp_rtim100_font(iso: &mut IsoDisc, rtim_entry: &DiscFile) -> Result<Vec<u8>, String> {
+    let total_sectors = rtim_entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
+    let mut hdr = [0u8; MODE2_F1_SIZE];
+    iso.read_f1_sector(rtim_entry.lba, &mut hdr)?;
+    let count = u16::from_le_bytes([hdr[0], hdr[1]]) as usize;
+    if count <= 0x64 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
+        return Err(format!("JP RTIM.T does not contain entry 0x64 (count={count})."));
+    }
+    let off0 = u16::from_le_bytes([hdr[2 + 0x64 * 2], hdr[2 + 0x64 * 2 + 1]]) as u32;
+    let off1 = u16::from_le_bytes([hdr[2 + 0x65 * 2], hdr[2 + 0x65 * 2 + 1]]) as u32;
+    if off1 <= off0 || off1 > total_sectors {
+        return Err(format!("Invalid JP RTIM.T entry 0x64 sector range {off0}..{off1}."));
+    }
+    let nsec = off1 - off0;
+    let mut buf = vec![0u8; (nsec as usize) * MODE2_F1_SIZE];
+    let mut sec = [0u8; MODE2_F1_SIZE];
+    for s in 0..nsec {
+        iso.read_f1_sector(rtim_entry.lba + off0 + s, &mut sec)?;
+        let dst = (s as usize) * MODE2_F1_SIZE;
+        buf[dst..dst + MODE2_F1_SIZE].copy_from_slice(&sec);
+    }
+
+    let mut pos = 0usize;
+    while pos + 8 <= buf.len() {
+        let magic = u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
+        if magic != 0x10 {
+            break;
+        }
+        let flags = u32::from_le_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]);
+        let mut p = pos + 8;
+        if (flags & 8) != 0 {
+            if p + 4 > buf.len() {
+                break;
+            }
+            let clen = u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as usize;
+            if clen < 12 || p + clen > buf.len() {
+                break;
+            }
+            p += clen;
+        }
+        if p + 12 > buf.len() {
+            break;
+        }
+        let plen = u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]) as usize;
+        let px = u16::from_le_bytes([buf[p + 4], buf[p + 5]]);
+        let py = u16::from_le_bytes([buf[p + 6], buf[p + 7]]);
+        if plen < 12 || p + plen > buf.len() {
+            break;
+        }
+        let end = p + plen;
+        if (flags & 3) == 0 && px == 832 && py == 256 {
+            return Ok(buf[pos..end].to_vec());
+        }
+        pos = end;
+    }
+
+    Err("JP 12x12 font TIM (4-bit at VRAM 832,256) not found in RTIM[0x64].".to_string())
+}
+
+fn write_overlay_file(
+    out_dir: &Path,
+    canon: &str,
+    sectors: u32,
+    bytes: &[u8],
+    manifest_lines: &mut Vec<String>,
+) -> Result<(), String> {
+    let dest = out_dir.join(canon);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+    }
+    fs::write(&dest, bytes).map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
+    manifest_lines.push(format!("{sectors} {} {canon}", sha1_hex(bytes)));
+    Ok(())
+}
+
+fn load_usa_base_fdat(out_dir: &Path, base_disc_path: Option<&Path>) -> Result<Vec<u8>, String> {
+    if let Some(parent) = out_dir.parent() {
+        let local = parent.join("disc").join(VOICE_FDAT_FILE);
+        if local.is_file() {
+            return fs::read(&local)
+                .map_err(|e| format!("Failed reading USA base {}: {e}", local.display()));
+        }
+    }
+    if let Some(usa_disc) = base_disc_path {
+        let mut iso = IsoDisc::open(usa_disc)?;
+        let files = iso.list_files()?;
+        let entry = files
+            .iter()
+            .find(|f| normalize_iso_path(&f.path) == VOICE_FDAT_FILE)
+            .ok_or_else(|| {
+                format!(
+                    "GG/COM/FDAT.T not found in USA base disc {}.",
+                    usa_disc.display()
+                )
+            })?;
+        return read_iso_f1_file(&mut iso, entry);
+    }
+    Err("USA base GG/COM/FDAT.T not found. Install USA game assets first or pass --disc <USA_DISC>.".to_string())
+}
+
+fn extract_jp_disc_overlay(
+    jp_disc_path: &Path,
+    base_disc_path: Option<&Path>,
+    out_dir: &Path,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<(usize, usize, bool, bool, u64), String> {
+    let mut iso = IsoDisc::open(jp_disc_path)?;
+    let files = iso.list_files()?;
+    let xa_str_targets: Vec<(&DiscFile, OverlayKind, &'static str)> = files
+        .iter()
+        .filter_map(|f| {
+            is_voice_overlay_file(&f.path).and_then(|(kind, canon)| {
+                if kind == OverlayKind::MissionFdat {
+                    None
+                } else {
+                    Some((f, kind, canon))
+                }
+            })
+        })
+        .collect();
+    let fdat_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == VOICE_FDAT_FILE)
+        .ok_or_else(|| format!("GG/COM/FDAT.T not found in {}.", jp_disc_path.display()))?;
+    let rtim_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == RTIM_ARCHIVE_FILE)
+        .ok_or_else(|| format!("GG/COM/RTIM.T not found in {}.", jp_disc_path.display()))?;
+
+    let mut xa_count = 0usize;
+    let mut str_count = 0usize;
+    let mut total_bytes = 0u64;
+    let mut manifest_lines = Vec::with_capacity(xa_str_targets.len() + 4);
+    manifest_lines.push("# Armored Core voice pack overlay manifest".to_string());
+
+    let mut xa_sec = [0u8; MODE2_XA_SIZE];
+    for (idx, (entry, kind, canon)) in xa_str_targets.iter().enumerate() {
+        let dest = out_dir.join(canon);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+        on_progress(ProgressEvent {
+            fraction: 0.05 + (idx as f32 / xa_str_targets.len().max(1) as f32) * 0.65,
+            message: format!("Extracting {canon}..."),
+        });
+
+        let sectors = entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
+        let out_file = File::create(&dest)
+            .map_err(|e| format!("Failed to create {}: {e}", dest.display()))?;
+        let mut writer = BufWriter::with_capacity(256 * 1024, out_file);
+        let mut file_bytes = Vec::with_capacity((sectors as usize) * MODE2_XA_SIZE);
+        for s in 0..sectors {
+            iso.read_xa_sector(entry.lba + s, &mut xa_sec)?;
+            writer
+                .write_all(&xa_sec)
+                .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
+            file_bytes.extend_from_slice(&xa_sec);
+        }
+        writer
+            .flush()
+            .map_err(|e| format!("Failed flushing {}: {e}", dest.display()))?;
+        manifest_lines.push(format!("{sectors} {} {canon}", sha1_hex(&file_bytes)));
+        total_bytes += file_bytes.len() as u64;
+        match kind {
+            OverlayKind::VoiceXa => xa_count += 1,
+            OverlayKind::EndingStr => str_count += 1,
+            OverlayKind::MissionFdat => {}
+        }
+    }
+
+    if xa_count < VOICE_XA_FILES.len() {
+        return Err(format!(
+            "Incomplete voice pack: extracted {xa_count}/{} voice XA files (expected TALK00..05 and CPU00..23).",
+            VOICE_XA_FILES.len()
+        ));
+    }
+
+    on_progress(ProgressEvent {
+        fraction: 0.74,
+        message: "Reading JP GG/COM/FDAT.T...".to_string(),
+    });
+    let jp_fdat = read_iso_f1_file(&mut iso, fdat_entry)?;
+
+    on_progress(ProgressEvent {
+        fraction: 0.80,
+        message: "Splicing JP COM voice banks onto USA FDAT.T...".to_string(),
+    });
+    let usa_fdat = load_usa_base_fdat(out_dir, base_disc_path)?;
+    let (spliced_fdat, _spliced_missions) = splice_jp_voices_into_usa_fdat(&usa_fdat, &jp_fdat)?;
+    let spliced_sectors = (spliced_fdat.len() / MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        VOICE_FDAT_FILE,
+        spliced_sectors,
+        &spliced_fdat,
+        &mut manifest_lines,
+    )?;
+    total_bytes += spliced_fdat.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.89,
+        message: "Extracting JP subtitle text table...".to_string(),
+    });
+    let jp_subs = extract_jp_fdat200_subs(&jp_fdat)?;
+    let sub_sectors = jp_subs.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        JP_SUB_FDAT_FILE,
+        sub_sectors,
+        &jp_subs,
+        &mut manifest_lines,
+    )?;
+    total_bytes += jp_subs.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.94,
+        message: "Extracting JP 12x12 kanji/kana font...".to_string(),
+    });
+    let jp_font = extract_jp_rtim100_font(&mut iso, rtim_entry)?;
+    let font_sectors = jp_font.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        JP_SUB_FONT_FILE,
+        font_sectors,
+        &jp_font,
+        &mut manifest_lines,
+    )?;
+    total_bytes += jp_font.len() as u64;
+
+    let manifest_path = out_dir.join("undub_manifest.txt");
+    let mut manifest_text = manifest_lines.join("\n");
+    manifest_text.push('\n');
+    fs::write(&manifest_path, manifest_text)
+        .map_err(|e| format!("Failed to write {}: {e}", manifest_path.display()))?;
+
+    Ok((xa_count, str_count, true, true, total_bytes))
+}
+
 fn extract_overlay_files(
     iso_path: &Path,
     out_dir: &Path,
@@ -460,11 +927,41 @@ pub fn run_install_undub(
             xa_count,
             str_count,
             fdat_installed,
+            jp_subs_installed: false,
             total_bytes,
         })
     } else {
         on_progress(ProgressEvent {
             fraction: 0.0,
+            message: "Inspecting disc image...".to_string(),
+        });
+        let probe = inspect_voice_disc(&opts.disc_path)?;
+        if probe.is_japan {
+            let (xa_count, str_count, fdat_installed, jp_subs_installed, total_bytes) =
+                extract_jp_disc_overlay(
+                    &opts.disc_path,
+                    opts.base_disc_path.as_deref(),
+                    &opts.out_dir,
+                    on_progress,
+                )?;
+            let msg = format!(
+                "Installed {xa_count} voice XA, {str_count} ending STR, spliced COM voice FDAT.T, and JP subtitles/font."
+            );
+            on_progress(ProgressEvent {
+                fraction: 1.0,
+                message: msg,
+            });
+            return Ok(UndubResult {
+                out_dir: opts.out_dir.clone(),
+                xa_count,
+                str_count,
+                fdat_installed,
+                jp_subs_installed,
+                total_bytes,
+            });
+        }
+        on_progress(ProgressEvent {
+            fraction: 0.03,
             message: "Reading voice files from disc image...".to_string(),
         });
         let (xa_count, str_count, fdat_installed, total_bytes) =
@@ -487,6 +984,7 @@ pub fn run_install_undub(
             xa_count,
             str_count,
             fdat_installed,
+            jp_subs_installed: false,
             total_bytes,
         })
     }
@@ -639,12 +1137,14 @@ mod tests {
         let opts = UndubOptions {
             disc_path: bin_path,
             patch_path: None,
+            base_disc_path: None,
             out_dir: out_dir.clone(),
         };
         let res = run_install_undub(&opts, &mut |_| {}).unwrap();
         assert_eq!(res.xa_count, VOICE_XA_FILES.len());
         assert_eq!(res.str_count, ENDING_STR_FILES.len());
         assert!(res.fdat_installed);
+        assert!(!res.jp_subs_installed);
         assert_eq!(
             res.total_bytes,
             ((VOICE_XA_FILES.len() + ENDING_STR_FILES.len()) * MODE2_XA_SIZE + 4096) as u64
@@ -732,6 +1232,230 @@ mod tests {
         };
         assert!(res.is_err());
         assert!(!tmp_bin.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn build_len_blocks(blocks: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for b in blocks {
+            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            out.extend_from_slice(b);
+        }
+        let padded = out.len().div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
+        out.resize(padded, 0);
+        out
+    }
+
+    fn build_synthetic_fdat_t(tag: u8, voice_tag: u8, sub_tag: u8) -> Vec<u8> {
+        let mut entries: Vec<Vec<u8>> = vec![Vec::new(); 205];
+        // Even mission overlay (code) - must stay USA after splicing.
+        entries[2] = vec![tag; 2048];
+        // Odd mission data (19 blocks; voice blocks are 5 and 13..=18).
+        let mut m3_blocks: Vec<Vec<u8>> = Vec::with_capacity(19);
+        for bi in 0..19 {
+            if VOICE_MISSION_BLOCK_INDICES.contains(&bi) {
+                m3_blocks.push(vec![voice_tag.wrapping_add(bi as u8); 32]);
+            } else {
+                m3_blocks.push(vec![tag.wrapping_add(bi as u8); 32]);
+            }
+        }
+        entries[3] = build_len_blocks(&m3_blocks);
+        // System entry 200 (8 blocks; subtitle tables are 4..=6).
+        let mut s200_blocks: Vec<Vec<u8>> = Vec::with_capacity(8);
+        for bi in 0..8 {
+            if (4..=6).contains(&bi) {
+                s200_blocks.push(vec![sub_tag.wrapping_add(bi as u8); 128]);
+            } else {
+                s200_blocks.push(vec![tag; 32]);
+            }
+        }
+        entries[200] = build_len_blocks(&s200_blocks);
+        // System entry 201 (menu/UI) - must stay USA after splicing.
+        entries[201] = vec![tag.wrapping_add(0x55); 2048];
+        pack_fdat_entries(&entries).unwrap()
+    }
+
+    fn build_synthetic_tim(flags: u32, px: u16, py: u16, fill: u8) -> Vec<u8> {
+        let mut tim = Vec::new();
+        tim.extend_from_slice(&0x10u32.to_le_bytes());
+        tim.extend_from_slice(&flags.to_le_bytes());
+        if (flags & 8) != 0 {
+            let clen = 12u32 + 32;
+            tim.extend_from_slice(&clen.to_le_bytes());
+            tim.extend_from_slice(&256u16.to_le_bytes());
+            tim.extend_from_slice(&500u16.to_le_bytes());
+            tim.extend_from_slice(&16u16.to_le_bytes());
+            tim.extend_from_slice(&1u16.to_le_bytes());
+            tim.extend_from_slice(&[0xFFu8; 32]);
+        }
+        let plen = 12u32 + 32;
+        tim.extend_from_slice(&plen.to_le_bytes());
+        tim.extend_from_slice(&px.to_le_bytes());
+        tim.extend_from_slice(&py.to_le_bytes());
+        tim.extend_from_slice(&4u16.to_le_bytes());
+        tim.extend_from_slice(&4u16.to_le_bytes());
+        tim.extend_from_slice(&vec![fill; 32]);
+        tim
+    }
+
+    fn build_synthetic_jp_disc_and_usa_fdat() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let usa_fdat = build_synthetic_fdat_t(0x10, 0x20, 0x30);
+        let jp_fdat = build_synthetic_fdat_t(0x90, 0xC0, 0xE0);
+        let mut rtim_100 = build_synthetic_tim(0x08, 320, 256, 0x11);
+        let font_tim = build_synthetic_tim(0x08, 832, 256, 0x77);
+        rtim_100.extend_from_slice(&font_tim);
+        let mut rtim_entries: Vec<Vec<u8>> = vec![Vec::new(); 0x65];
+        rtim_entries[0x64] = rtim_100;
+        let jp_rtim = pack_fdat_entries(&rtim_entries).unwrap();
+
+        let mut sectors: Vec<[u8; SECTOR_RAW]> = Vec::new();
+        for lba in 0..16 {
+            sectors.push(make_raw_mode2_sector(lba, &[0u8; 2048], [0; 8]));
+        }
+        let mut pvd = [0u8; 2048];
+        pvd[0] = 1;
+        pvd[1..6].copy_from_slice(b"CD001");
+        pvd[158..162].copy_from_slice(&17u32.to_le_bytes());
+        pvd[166..170].copy_from_slice(&2048u32.to_le_bytes());
+        sectors.push(make_raw_mode2_sector(16, &pvd, [0; 8]));
+        for lba in 17..22 {
+            sectors.push(make_raw_mode2_sector(lba, &[0u8; 2048], [0; 8]));
+        }
+        let boot_lba = 22u32;
+        sectors.push(make_raw_mode2_sector(boot_lba, &[0x55u8; 2048], [0; 8]));
+
+        let mut bgm_dir = Vec::new();
+        push_dir_record(&mut bgm_dir, 19, 2048, 0x02, &[0]);
+        push_dir_record(&mut bgm_dir, 18, 2048, 0x02, &[1]);
+        for (i, path) in VOICE_XA_FILES.iter().enumerate() {
+            let name = path.rsplit('/').next().unwrap();
+            let lba = sectors.len() as u32;
+            let payload = [0xB0u8.wrapping_add(i as u8); 2048];
+            let sub = [1, 0, 0x44 | 0x80, 0, 1, 0, 0x44 | 0x80, 0];
+            sectors.push(make_raw_mode2_sector(lba, &payload, sub));
+            push_dir_record(&mut bgm_dir, lba, 2048, 0x00, format!("{name};1").as_bytes());
+        }
+
+        let mut str_dir = Vec::new();
+        push_dir_record(&mut str_dir, 20, 2048, 0x02, &[0]);
+        push_dir_record(&mut str_dir, 18, 2048, 0x02, &[1]);
+        for (i, path) in ENDING_STR_FILES.iter().enumerate() {
+            let name = path.rsplit('/').next().unwrap();
+            let lba = sectors.len() as u32;
+            let payload = [0xD0u8.wrapping_add(i as u8); 2048];
+            let sub = [1, 0, 0x48, 0, 1, 0, 0x48, 0];
+            sectors.push(make_raw_mode2_sector(lba, &payload, sub));
+            push_dir_record(&mut str_dir, lba, 2048, 0x00, format!("{name};1").as_bytes());
+        }
+
+        let mut com_dir = Vec::new();
+        push_dir_record(&mut com_dir, 21, 2048, 0x02, &[0]);
+        push_dir_record(&mut com_dir, 18, 2048, 0x02, &[1]);
+        let fdat_lba = sectors.len() as u32;
+        for chunk in jp_fdat.chunks(MODE2_F1_SIZE) {
+            sectors.push(make_raw_mode2_sector(sectors.len() as u32, chunk, [0; 8]));
+        }
+        push_dir_record(&mut com_dir, fdat_lba, jp_fdat.len() as u32, 0x00, b"FDAT.T;1");
+        let rtim_lba = sectors.len() as u32;
+        for chunk in jp_rtim.chunks(MODE2_F1_SIZE) {
+            sectors.push(make_raw_mode2_sector(sectors.len() as u32, chunk, [0; 8]));
+        }
+        push_dir_record(&mut com_dir, rtim_lba, jp_rtim.len() as u32, 0x00, b"RTIM.T;1");
+
+        let mut gg_dir = Vec::new();
+        push_dir_record(&mut gg_dir, 18, 2048, 0x02, &[0]);
+        push_dir_record(&mut gg_dir, 17, 2048, 0x02, &[1]);
+        push_dir_record(&mut gg_dir, 19, 2048, 0x02, b"BGM");
+        push_dir_record(&mut gg_dir, 20, 2048, 0x02, b"STR");
+        push_dir_record(&mut gg_dir, 21, 2048, 0x02, b"COM");
+
+        let mut root_dir = Vec::new();
+        push_dir_record(&mut root_dir, 17, 2048, 0x02, &[0]);
+        push_dir_record(&mut root_dir, 17, 2048, 0x02, &[1]);
+        push_dir_record(&mut root_dir, 18, 2048, 0x02, b"GG");
+        push_dir_record(&mut root_dir, boot_lba, 2048, 0x00, b"SLPS_009.00;1");
+
+        sectors[17] = make_raw_mode2_sector(17, &root_dir, [0; 8]);
+        sectors[18] = make_raw_mode2_sector(18, &gg_dir, [0; 8]);
+        sectors[19] = make_raw_mode2_sector(19, &bgm_dir, [0; 8]);
+        sectors[20] = make_raw_mode2_sector(20, &str_dir, [0; 8]);
+        sectors[21] = make_raw_mode2_sector(21, &com_dir, [0; 8]);
+
+        let mut jp_disc = Vec::with_capacity(sectors.len() * SECTOR_RAW);
+        for s in sectors {
+            jp_disc.extend_from_slice(&s);
+        }
+        (jp_disc, usa_fdat, font_tim)
+    }
+
+    #[test]
+    fn jp_disc_probe_splice_and_sub_extract() {
+        let dir = temp_test_dir("jpdisc");
+        let usa_bin = dir.join("usa.bin");
+        let jp_bin = dir.join("jp.bin");
+        let out_dir = dir.join("assets/ac1/undub");
+        let usa_fdat_path = dir.join("assets/ac1/disc/GG/COM/FDAT.T");
+        fs::create_dir_all(usa_fdat_path.parent().unwrap()).unwrap();
+
+        fs::write(&usa_bin, build_synthetic_ac1_bin(0x10)).unwrap();
+        let usa_probe = inspect_voice_disc(&usa_bin).unwrap();
+        assert!(!usa_probe.is_japan);
+        assert_eq!(usa_probe.boot_name, "SLUS_013.23");
+
+        let (jp_disc, usa_fdat, expected_font) = build_synthetic_jp_disc_and_usa_fdat();
+        fs::write(&jp_bin, jp_disc).unwrap();
+        fs::write(&usa_fdat_path, usa_fdat).unwrap();
+
+        let jp_probe = inspect_voice_disc(&jp_bin).unwrap();
+        assert!(jp_probe.is_japan);
+        assert_eq!(jp_probe.boot_name, "SLPS_009.00");
+        assert!(jp_probe.has_fdat && jp_probe.has_rtim);
+
+        let opts = UndubOptions {
+            disc_path: jp_bin,
+            patch_path: None,
+            base_disc_path: None,
+            out_dir: out_dir.clone(),
+        };
+        let res = run_install_undub(&opts, &mut |_| {}).unwrap();
+        assert_eq!(res.xa_count, VOICE_XA_FILES.len());
+        assert_eq!(res.str_count, ENDING_STR_FILES.len());
+        assert!(res.fdat_installed);
+        assert!(res.jp_subs_installed);
+
+        let spliced = fs::read(out_dir.join(VOICE_FDAT_FILE)).unwrap();
+        let entries = unpack_fdat_entries(&spliced).unwrap();
+        assert_eq!(entries.len(), 205);
+        // Even mission overlay and system entry 201 must stay USA.
+        assert_eq!(entries[2][0], 0x10);
+        assert_eq!(entries[201][0], 0x65);
+        // Odd mission entry 3: non-voice blocks stay USA, voice blocks come from JP.
+        let m3 = walk_len_blocks(&entries[3], 19).unwrap();
+        for (bi, blk) in m3.iter().enumerate() {
+            let expected = if VOICE_MISSION_BLOCK_INDICES.contains(&bi) {
+                0xC0u8.wrapping_add(bi as u8)
+            } else {
+                0x10u8.wrapping_add(bi as u8)
+            };
+            assert!(blk.iter().all(|&b| b == expected), "block {bi} mismatch");
+        }
+        // System entry 200 inside spliced FDAT.T must stay USA.
+        let s200 = walk_len_blocks(&entries[200], 8).unwrap();
+        assert_eq!(s200[4][0], 0x34);
+
+        let subs = fs::read(out_dir.join(JP_SUB_FDAT_FILE)).unwrap();
+        let sub_blks = walk_len_blocks(&subs, 3).unwrap();
+        assert_eq!(sub_blks[0][0], 0xE4);
+        assert_eq!(sub_blks[1][0], 0xE5);
+        assert_eq!(sub_blks[2][0], 0xE6);
+
+        let font = fs::read(out_dir.join(JP_SUB_FONT_FILE)).unwrap();
+        assert_eq!(font, expected_font);
+
+        let manifest = fs::read_to_string(out_dir.join("undub_manifest.txt")).unwrap();
+        assert!(manifest.contains(JP_SUB_FDAT_FILE));
+        assert!(manifest.contains(JP_SUB_FONT_FILE));
 
         let _ = fs::remove_dir_all(&dir);
     }

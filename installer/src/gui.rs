@@ -9,7 +9,7 @@ use crate::extract::{
     default_out_dir, find_disc_in_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions,
     ExtractResult,
 };
-use crate::undub::{run_install_undub, UndubOptions, UndubResult};
+use crate::undub::{inspect_voice_disc, run_install_undub, UndubOptions, UndubResult, VoiceDiscProbe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -21,6 +21,7 @@ enum Mode {
 #[derive(Debug, Clone)]
 enum ProbeResult {
     Assets(DiscSummary),
+    VoiceDisc(VoiceDiscProbe),
     Chd(ChdSummary),
 }
 
@@ -240,7 +241,7 @@ impl InstallerApp {
                 }
                 res
             }
-            Mode::InstallUndub => inspect_disc(&path).map(ProbeResult::Assets),
+            Mode::InstallUndub => inspect_voice_disc(&path).map(ProbeResult::VoiceDisc),
             Mode::ExtractChd => {
                 let is_chd = path
                     .extension()
@@ -335,6 +336,7 @@ impl InstallerApp {
                     let opts = UndubOptions {
                         disc_path: input,
                         patch_path: patch_opt,
+                        base_disc_path: None,
                         out_dir: out_dir.unwrap_or(default_undub_dir),
                     };
                     run_install_undub(&opts, &mut |ev| {
@@ -556,7 +558,7 @@ impl eframe::App for InstallerApp {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
                     Mode::InstallUndub => {
-                        "Install Japanese voice XA, ending STR, and COM voice FDAT.T from an .xdelta patch or pre-patched disc image."
+                        "Install Japanese dub and subtitles from a Japan disc image, or Japanese voice XA/STR/COM from a USA disc + .xdelta patch."
                     }
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
@@ -568,7 +570,7 @@ impl eframe::App for InstallerApp {
                 // Disc image input row
                 let input_label = match self.mode {
                     Mode::InstallAssets => "Disc image",
-                    Mode::InstallUndub => "Base disc image (clean USA, or pre-patched disc)",
+                    Mode::InstallUndub => "Japan disc image, or USA disc (with .xdelta patch)",
                     Mode::ExtractChd => "CHD image",
                 };
                 let hint = match self.mode {
@@ -622,6 +624,31 @@ impl eframe::App for InstallerApp {
                                 .color(muted),
                             );
                         }
+                        Ok(ProbeResult::VoiceDisc(v)) => {
+                            let detail = if v.is_japan && v.has_fdat && v.has_rtim {
+                                format!(
+                                    "Detected: Armored Core (Japan) — {} ({} voice XA, {} STR, COM voices + JP subs)",
+                                    v.boot_name, v.xa_count, v.str_count
+                                )
+                            } else if v.is_japan {
+                                format!(
+                                    "Detected: Japan disc — {} ({} voice XA, {} STR)",
+                                    v.boot_name, v.xa_count, v.str_count
+                                )
+                            } else {
+                                format!(
+                                    "Detected: {} ({} voice XA, {} STR — add .xdelta patch or use pre-patched disc)",
+                                    if v.boot_name.is_empty() { "disc" } else { &v.boot_name },
+                                    v.xa_count,
+                                    v.str_count
+                                )
+                            };
+                            ui.label(
+                                egui::RichText::new(detail)
+                                    .size(12.5)
+                                    .color(muted),
+                            );
+                        }
                         Ok(ProbeResult::Chd(summary)) => {
                             let size_mb = summary.total_bytes as f64 / (1024.0 * 1024.0);
                             let mut types: Vec<&str> = Vec::new();
@@ -663,7 +690,7 @@ impl eframe::App for InstallerApp {
                             !running,
                             egui::TextEdit::singleline(&mut self.patch_path)
                                 .desired_width(edit_w)
-                                .hint_text("Optional .xdelta patch (leave blank for pre-patched disc)"),
+                                .hint_text("Optional .xdelta patch (leave blank for Japan or pre-patched disc)"),
                         );
                         if ui
                             .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
@@ -806,7 +833,14 @@ impl eframe::App for InstallerApp {
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
                         Ok(JobOutcome::Undub(ok)) => {
-                            let msg = if ok.fdat_installed {
+                            let msg = if ok.jp_subs_installed {
+                                format!(
+                                    "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font to {}.",
+                                    ok.xa_count,
+                                    ok.str_count,
+                                    ok.out_dir.display()
+                                )
+                            } else if ok.fdat_installed {
                                 format!(
                                     "Installed {} voice XA, {} ending STR, and COM voice FDAT.T to {}.",
                                     ok.xa_count,
