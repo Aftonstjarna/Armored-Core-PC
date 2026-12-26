@@ -19,11 +19,11 @@
  * a link cycle with ac_host. */
 
 #define MAX_UPLOADS               256
-#define MAX_CACHE                 512
-#define HT_SIZE                   1024
+#define MAX_CACHE                 1024
+#define HT_SIZE                   2048
 #define HT_MASK                   (HT_SIZE - 1)
-#define MAX_DEFERRED_REL          512
-#define MAX_MIP_QUEUE             512
+#define MAX_DEFERRED_REL          1024
+#define MAX_MIP_QUEUE             1024
 #define MAX_DUMP_SEEN             4096
 #define MAX_ASYNC_Q               256
 #define MAX_PACK_PATH             512
@@ -505,11 +505,45 @@ static void invalidate_locked(int x, int y, int w, int h) {
     }
 }
 
+static int rect_contains_nonwrap(int ox, int oy, int ow, int oh,
+                                 int ix, int iy, int iw, int ih) {
+    return ix >= ox && ix + iw <= ox + ow &&
+           iy >= oy && iy + ih <= oy + oh;
+}
+
+static void prune_overwritten_uploads_locked(int x, int y, int w, int h, int keep_exact) {
+    int i, write_idx = 0;
+    if (w < 2 || h < 8) {
+        return; /* Ignore 1-row CLUT loads and tiny patches. */
+    }
+    x &= (PSXGPU_VRAM_W - 1);
+    y &= (PSXGPU_VRAM_H - 1);
+    for (i = 0; i < g_upload_count; i++) {
+        const UploadRect *u = &g_uploads[i];
+        if (u->x == x && u->y == y && u->w == w && u->h == h) {
+            if (keep_exact) {
+                g_uploads[write_idx++] = *u;
+            }
+            continue;
+        }
+        if (rects_overlap(u->x, u->y, u->w, u->h, x, y, w, h) &&
+            !rect_contains_nonwrap(u->x, u->y, u->w, u->h, x, y, w, h)) {
+            continue; /* Old upload was completely or partially overwritten. */
+        }
+        g_uploads[write_idx++] = *u;
+    }
+    if (write_idx != g_upload_count) {
+        g_upload_count = write_idx;
+        g_upload_gen++;
+    }
+}
+
 void PsxTex_Invalidate(int x, int y, int w, int h) {
     if (w <= 0 || h <= 0) return;
     ensure_tex_mtx();
     if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
     invalidate_locked(x, y, w, h);
+    prune_overwritten_uploads_locked(x, y, w, h, 0);
     if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
 }
 
@@ -521,6 +555,7 @@ static void track_upload_rect_locked(int x, int y, int w, int h) {
     }
     x &= (PSXGPU_VRAM_W - 1);
     y &= (PSXGPU_VRAM_H - 1);
+    prune_overwritten_uploads_locked(x, y, w, h, 1);
     for (i = 0; i < g_upload_count; i++) {
         if (g_uploads[i].x == x && g_uploads[i].y == y &&
             g_uploads[i].w == w && g_uploads[i].h == h) {
@@ -560,7 +595,7 @@ void PsxTex_TrackUpload(int x, int y, int w, int h) {
 void PsxTex_TrackMove(int sx, int sy, int dx, int dy, int w, int h) {
     UploadRect saved[MAX_UPLOADS];
     int saved_count = 0;
-    int i, write_idx;
+    int i;
     if (w <= 0 || h <= 0) return;
     sx &= (PSXGPU_VRAM_W - 1);
     sy &= (PSXGPU_VRAM_H - 1);
@@ -582,19 +617,17 @@ void PsxTex_TrackMove(int sx, int sy, int dx, int dy, int w, int h) {
     invalidate_locked(dx, dy, w, h);
 
     if (saved_count > 0) {
-        write_idx = 0;
-        for (i = 0; i < g_upload_count; i++) {
-            const UploadRect *u = &g_uploads[i];
-            if (u->x >= dx && u->x + u->w <= dx + w &&
-                u->y >= dy && u->y + u->h <= dy + h) {
-                continue;
+        /* Insertion-sort ascending by seq so enclosing rects precede newer nested sub-rects. */
+        for (i = 1; i < saved_count; i++) {
+            UploadRect tmp = saved[i];
+            int j = i;
+            while (j > 0 && saved[j - 1].seq > tmp.seq) {
+                saved[j] = saved[j - 1];
+                j--;
             }
-            g_uploads[write_idx++] = *u;
+            saved[j] = tmp;
         }
-        if (write_idx != g_upload_count) {
-            g_upload_count = write_idx;
-            g_upload_gen++;
-        }
+        prune_overwritten_uploads_locked(dx, dy, w, h, 0);
         for (i = 0; i < saved_count; i++) {
             track_upload_rect_locked(saved[i].x - sx + dx, saved[i].y - sy + dy,
                                      saved[i].w, saved[i].h);
