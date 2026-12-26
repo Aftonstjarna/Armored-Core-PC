@@ -8,6 +8,7 @@
 #define DISC_SECTOR_F1 2048
 #define DISC_SECTOR_XA 2336
 #define DISC_CACHE_SIZE 8
+#define DISC_OVERLAY_FDAT_LBA 260000 /* valid BCD MSF 57:48:50, strictly above retail USA disc */
 
 typedef struct {
     int lba;
@@ -34,6 +35,18 @@ static int g_has_voice_pack;
 static unsigned short (*g_xa_table)[18];
 static unsigned short g_xa_orig[18][16];
 static int g_xa_orig_valid;
+static int g_fdat_file_id = -1;
+static unsigned char *g_fdat_loc4;
+static int *g_fdat_size_ptr;
+static unsigned short *g_fdat_tbl;
+static int g_fdat_entry_count;
+static unsigned char g_fdat_orig_loc[4];
+static int g_fdat_orig_size;
+static unsigned short g_fdat_orig_tbl[512];
+static int g_fdat_orig_valid;
+static unsigned short g_fdat_jp_tbl[512];
+static int g_fdat_jp_count;
+static int g_fdat_jp_scanned;
 static DiscEntry *g_entries;
 static int g_count;
 static int g_cap;
@@ -55,7 +68,21 @@ static const char *const k_ending_str_paths[5] = {
     "GG/STR/ACED4.STR", "GG/STR/ACED5.STR",
 };
 
+static const char k_voice_fdat_path[] = "GG/COM/FDAT.T";
+
 static int eq_normalized_rel(const char *rel, const char *norm_target);
+
+static unsigned char bcd_byte(int v) {
+    return (unsigned char)(((v / 10) << 4) | (v % 10));
+}
+
+static void lba_to_bcd_msf(int lba, unsigned char out4[4]) {
+    int i = lba + 150;
+    out4[0] = bcd_byte(i / (60 * 75));
+    out4[1] = bcd_byte((i / 75) % 60);
+    out4[2] = bcd_byte(i % 75);
+    out4[3] = 0;
+}
 
 static int is_voice_overlay_path(const char *rel) {
     int i;
@@ -72,6 +99,9 @@ static int is_voice_overlay_path(const char *rel) {
             return 1;
         }
     }
+    if (eq_normalized_rel(rel, k_voice_fdat_path)) {
+        return 1;
+    }
     return 0;
 }
 
@@ -81,6 +111,9 @@ static void scan_overlay_entries(void) {
     char full[1600];
 
     g_has_voice_pack = 0;
+    g_fdat_file_id = -1;
+    g_fdat_jp_scanned = 0;
+    g_fdat_jp_count = 0;
     for (i = 0; i < g_count; i++) {
         g_entries[i].overlay_sectors = 0;
         g_entries[i].jp_dur_scanned = 0;
@@ -92,6 +125,7 @@ static void scan_overlay_entries(void) {
     for (i = 0; i < g_count; i++) {
         FILE *fp;
         long bytes;
+        int sec_sz;
         if (!is_voice_overlay_path(g_entries[i].rel_path)) {
             continue;
         }
@@ -102,11 +136,14 @@ static void scan_overlay_entries(void) {
         if (!fp) {
             continue;
         }
+        sec_sz = g_entries[i].is_xa ? DISC_SECTOR_XA : DISC_SECTOR_F1;
         if (fseek(fp, 0, SEEK_END) == 0) {
             bytes = ftell(fp);
-            if (bytes >= DISC_SECTOR_XA) {
-                g_entries[i].overlay_sectors = (int)(bytes / DISC_SECTOR_XA);
-                if (g_entries[i].is_xa) {
+            if (bytes >= sec_sz) {
+                g_entries[i].overlay_sectors = (int)(bytes / sec_sz);
+                if (eq_normalized_rel(g_entries[i].rel_path, k_voice_fdat_path)) {
+                    g_fdat_file_id = i;
+                } else if (g_entries[i].is_xa) {
                     int k;
                     for (k = 0; k < 18; k++) {
                         if (eq_normalized_rel(g_entries[i].rel_path, k_voice_xa_paths[k])) {
@@ -119,7 +156,7 @@ static void scan_overlay_entries(void) {
         }
         fclose(fp);
     }
-    g_has_voice_pack = (xa_found > 0) ? 1 : 0;
+    g_has_voice_pack = (xa_found > 0 || g_fdat_file_id >= 0) ? 1 : 0;
 }
 
 void Host_PakRegisterImageOps(const HostPakImageOps *ops) {
@@ -176,6 +213,15 @@ void Host_PakClose(void) {
     g_has_voice_pack = 0;
     g_xa_table = NULL;
     g_xa_orig_valid = 0;
+    g_fdat_file_id = -1;
+    g_fdat_loc4 = NULL;
+    g_fdat_size_ptr = NULL;
+    g_fdat_tbl = NULL;
+    g_fdat_entry_count = 0;
+    g_fdat_orig_size = 0;
+    g_fdat_orig_valid = 0;
+    g_fdat_jp_count = 0;
+    g_fdat_jp_scanned = 0;
 }
 
 static int cmp_entry_lba(const void *a, const void *b) {
@@ -399,6 +445,16 @@ int Host_PakFileAt(int lba, int *sectors_out) {
     int lo = 0;
     int hi = g_count - 1;
 
+    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count) {
+        int ov_secs = g_entries[g_fdat_file_id].overlay_sectors;
+        if (ov_secs > 0 && lba >= DISC_OVERLAY_FDAT_LBA && lba < DISC_OVERLAY_FDAT_LBA + ov_secs) {
+            if (sectors_out) {
+                *sectors_out = ov_secs;
+            }
+            return g_fdat_file_id;
+        }
+    }
+
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
         const DiscEntry *e = &g_entries[mid];
@@ -509,12 +565,21 @@ int Host_PakFileSector(int file_id, int rel_sector, unsigned char *body) {
         if (!fp) {
             return -1;
         }
-        off = (long)rel_sector * DISC_SECTOR_XA;
-        if (fseek(fp, off, SEEK_SET) != 0) {
-            return -1;
+        if (e->is_xa) {
+            off = (long)rel_sector * DISC_SECTOR_XA;
+            if (fseek(fp, off, SEEK_SET) != 0) {
+                return -1;
+            }
+            got = fread(body, 1, DISC_SECTOR_XA, fp);
+            return (got == DISC_SECTOR_XA) ? file_id : -1;
+        } else {
+            off = (long)rel_sector * DISC_SECTOR_F1;
+            if (fseek(fp, off, SEEK_SET) != 0) {
+                return -1;
+            }
+            got = fread(body + 8, 1, DISC_SECTOR_F1, fp);
+            return (got > 0) ? file_id : -1;
         }
-        got = fread(body, 1, DISC_SECTOR_XA, fp);
-        return (got == DISC_SECTOR_XA) ? file_id : -1;
     }
     if (g_image_handle != NULL) {
         if (g_image_ops.read_sector(g_image_handle, e->lba + rel_sector, e->is_xa, body) != 0) {
@@ -549,6 +614,12 @@ int Host_PakSector(int lba, unsigned char *body) {
 
     if (!body) {
         return -1;
+    }
+    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count) {
+        int ov_secs = g_entries[g_fdat_file_id].overlay_sectors;
+        if (ov_secs > 0 && lba >= DISC_OVERLAY_FDAT_LBA && lba < DISC_OVERLAY_FDAT_LBA + ov_secs) {
+            return Host_PakFileSector(g_fdat_file_id, lba - DISC_OVERLAY_FDAT_LBA, body);
+        }
     }
     id = Host_PakFileAt(lba, NULL);
     if (id < 0) {
@@ -648,6 +719,67 @@ void Host_PakSyncXaDurations(void) {
            updated, extended);
 }
 
+static void sync_fdat_mount(void) {
+    if (!g_fdat_orig_valid || !g_fdat_loc4 || !g_fdat_size_ptr || !g_fdat_tbl) {
+        return;
+    }
+    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count &&
+        g_entries[g_fdat_file_id].overlay_sectors > 0) {
+        if (!g_fdat_jp_scanned) {
+            char full[1600];
+            FILE *fp;
+            unsigned char sec[DISC_SECTOR_F1];
+            g_fdat_jp_scanned = 1;
+            g_fdat_jp_count = 0;
+            if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, g_entries[g_fdat_file_id].rel_path) < (int)sizeof(full)) {
+                fp = fopen(full, "rb");
+                if (fp) {
+                    if (fread(sec, 1, DISC_SECTOR_F1, fp) == DISC_SECTOR_F1) {
+                        int count = (int)(sec[0] | (sec[1] << 8));
+                        if (count > 0 && count <= 511 && (count + 1) * 2 + 2 <= DISC_SECTOR_F1) {
+                            int i;
+                            for (i = 0; i <= count; i++) {
+                                int off = 2 + i * 2;
+                                g_fdat_jp_tbl[i] = (unsigned short)(sec[off] | (sec[off + 1] << 8));
+                            }
+                            g_fdat_jp_count = count;
+                        }
+                    }
+                    fclose(fp);
+                }
+            }
+        }
+        if (g_fdat_jp_count > 0 && g_fdat_jp_count <= g_fdat_entry_count) {
+            lba_to_bcd_msf(DISC_OVERLAY_FDAT_LBA, g_fdat_loc4);
+            *g_fdat_size_ptr = g_entries[g_fdat_file_id].overlay_sectors * DISC_SECTOR_F1;
+            memcpy(g_fdat_tbl, g_fdat_jp_tbl, (size_t)(g_fdat_jp_count + 1) * sizeof(unsigned short));
+            printf("[disc_fs] voice overlay FDAT.T active (%d entries, %d sectors at virtual LBA %d)\n",
+                   g_fdat_jp_count, g_entries[g_fdat_file_id].overlay_sectors, DISC_OVERLAY_FDAT_LBA);
+            return;
+        }
+    }
+    memcpy(g_fdat_loc4, g_fdat_orig_loc, 4);
+    *g_fdat_size_ptr = g_fdat_orig_size;
+    memcpy(g_fdat_tbl, g_fdat_orig_tbl, (size_t)(g_fdat_entry_count + 1) * sizeof(unsigned short));
+}
+
+void Host_PakBindFdatMount(unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count) {
+    if (!loc4 || !size_out || !tbl || entry_count <= 0 || entry_count > 511) {
+        return;
+    }
+    g_fdat_loc4 = loc4;
+    g_fdat_size_ptr = size_out;
+    g_fdat_tbl = tbl;
+    g_fdat_entry_count = entry_count;
+    if (!g_fdat_orig_valid) {
+        memcpy(g_fdat_orig_loc, loc4, 4);
+        g_fdat_orig_size = *size_out;
+        memcpy(g_fdat_orig_tbl, tbl, (size_t)(entry_count + 1) * sizeof(unsigned short));
+        g_fdat_orig_valid = 1;
+    }
+    sync_fdat_mount();
+}
+
 void Host_PakSetOverlayDir(const char *dir) {
     cache_close_overlays();
     if (!dir || !dir[0]) {
@@ -657,6 +789,7 @@ void Host_PakSetOverlayDir(const char *dir) {
     }
     scan_overlay_entries();
     Host_PakSyncXaDurations();
+    sync_fdat_mount();
 }
 
 void Host_PakSetVoiceLang(int lang) {
@@ -667,6 +800,7 @@ void Host_PakSetVoiceLang(int lang) {
     g_voice_lang = next;
     cache_close_overlays();
     Host_PakSyncXaDurations();
+    sync_fdat_mount();
 }
 
 int Host_PakHasVoicePack(void) {

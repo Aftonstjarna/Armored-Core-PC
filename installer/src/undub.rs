@@ -10,7 +10,7 @@ use oxidelta::vcdiff::header::{
 };
 use oxidelta::vcdiff::varint;
 
-use crate::disc::{open_raw_sector_source, IsoDisc, SectorSource, MODE2_XA_SIZE, SECTOR_RAW};
+use crate::disc::{open_raw_sector_source, IsoDisc, SectorSource, MODE2_F1_SIZE, MODE2_XA_SIZE, SECTOR_RAW};
 use crate::extract::{inspect_disc, sha1_hex, ProgressEvent};
 use crate::manifest::DiscFile;
 
@@ -43,6 +43,15 @@ pub const ENDING_STR_FILES: &[&str] = &[
     "GG/STR/ACED5.STR",
 ];
 
+pub const VOICE_FDAT_FILE: &str = "GG/COM/FDAT.T";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKind {
+    VoiceXa,
+    EndingStr,
+    MissionFdat,
+}
+
 #[derive(Debug, Clone)]
 pub struct UndubOptions {
     pub disc_path: PathBuf,
@@ -55,6 +64,7 @@ pub struct UndubResult {
     pub out_dir: PathBuf,
     pub xa_count: usize,
     pub str_count: usize,
+    pub fdat_installed: bool,
     pub total_bytes: u64,
 }
 
@@ -66,17 +76,20 @@ fn normalize_iso_path(path: &str) -> String {
     s.to_ascii_uppercase()
 }
 
-pub fn is_voice_overlay_file(path: &str) -> Option<(bool, &'static str)> {
+pub fn is_voice_overlay_file(path: &str) -> Option<(OverlayKind, &'static str)> {
     let norm = normalize_iso_path(path);
     for &p in VOICE_XA_FILES {
         if norm == p {
-            return Some((true, p));
+            return Some((OverlayKind::VoiceXa, p));
         }
     }
     for &p in ENDING_STR_FILES {
         if norm == p {
-            return Some((false, p));
+            return Some((OverlayKind::EndingStr, p));
         }
+    }
+    if norm == VOICE_FDAT_FILE {
+        return Some((OverlayKind::MissionFdat, VOICE_FDAT_FILE));
     }
     None
 }
@@ -305,29 +318,31 @@ fn extract_overlay_files(
     prog_base: f32,
     prog_span: f32,
     on_progress: &mut dyn FnMut(ProgressEvent),
-) -> Result<(usize, usize, u64), String> {
+) -> Result<(usize, usize, bool, u64), String> {
     let mut iso = IsoDisc::open(iso_path)?;
     let files = iso.list_files()?;
-    let targets: Vec<(&DiscFile, bool, &'static str)> = files
+    let targets: Vec<(&DiscFile, OverlayKind, &'static str)> = files
         .iter()
-        .filter_map(|f| is_voice_overlay_file(&f.path).map(|(is_xa, canon)| (f, is_xa, canon)))
+        .filter_map(|f| is_voice_overlay_file(&f.path).map(|(kind, canon)| (f, kind, canon)))
         .collect();
 
     if targets.is_empty() {
         return Err(format!(
-            "No Armored Core voice XA or ending STR files found in {}.",
+            "No Armored Core voice XA, ending STR, or FDAT.T files found in {}.",
             iso_path.display()
         ));
     }
 
     let mut xa_count = 0usize;
     let mut str_count = 0usize;
+    let mut fdat_installed = false;
     let mut total_bytes = 0u64;
     let mut manifest_lines = Vec::with_capacity(targets.len() + 1);
     manifest_lines.push("# Armored Core voice pack overlay manifest".to_string());
 
-    let mut sec = [0u8; MODE2_XA_SIZE];
-    for (idx, (entry, is_xa, canon)) in targets.iter().enumerate() {
+    let mut xa_sec = [0u8; MODE2_XA_SIZE];
+    let mut f1_sec = [0u8; MODE2_F1_SIZE];
+    for (idx, (entry, kind, canon)) in targets.iter().enumerate() {
         let dest = out_dir.join(canon);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)
@@ -338,18 +353,31 @@ fn extract_overlay_files(
             message: format!("Extracting {canon}..."),
         });
 
-        let sectors = entry.size.div_ceil(2048) as u32;
+        let sectors = entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
         let out_file = File::create(&dest)
             .map_err(|e| format!("Failed to create {}: {e}", dest.display()))?;
         let mut writer = BufWriter::with_capacity(256 * 1024, out_file);
-        let mut file_bytes = Vec::with_capacity((sectors as usize) * MODE2_XA_SIZE);
-        for s in 0..sectors {
-            iso.read_xa_sector(entry.lba + s, &mut sec)?;
-            writer
-                .write_all(&sec)
-                .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
-            file_bytes.extend_from_slice(&sec);
-        }
+        let mut file_bytes = if *kind == OverlayKind::MissionFdat {
+            let mut buf = Vec::with_capacity((sectors as usize) * MODE2_F1_SIZE);
+            for s in 0..sectors {
+                iso.read_f1_sector(entry.lba + s, &mut f1_sec)?;
+                writer
+                    .write_all(&f1_sec)
+                    .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
+                buf.extend_from_slice(&f1_sec);
+            }
+            buf
+        } else {
+            let mut buf = Vec::with_capacity((sectors as usize) * MODE2_XA_SIZE);
+            for s in 0..sectors {
+                iso.read_xa_sector(entry.lba + s, &mut xa_sec)?;
+                writer
+                    .write_all(&xa_sec)
+                    .map_err(|e| format!("Failed writing {}: {e}", dest.display()))?;
+                buf.extend_from_slice(&xa_sec);
+            }
+            buf
+        };
         writer
             .flush()
             .map_err(|e| format!("Failed flushing {}: {e}", dest.display()))?;
@@ -357,10 +385,11 @@ fn extract_overlay_files(
         let sha = sha1_hex(&file_bytes);
         manifest_lines.push(format!("{sectors} {sha} {canon}"));
         total_bytes += file_bytes.len() as u64;
-        if *is_xa {
-            xa_count += 1;
-        } else {
-            str_count += 1;
+        file_bytes.clear();
+        match kind {
+            OverlayKind::VoiceXa => xa_count += 1,
+            OverlayKind::EndingStr => str_count += 1,
+            OverlayKind::MissionFdat => fdat_installed = true,
         }
     }
 
@@ -377,7 +406,7 @@ fn extract_overlay_files(
     fs::write(&manifest_path, manifest_text)
         .map_err(|e| format!("Failed to write {}: {e}", manifest_path.display()))?;
 
-    Ok((xa_count, str_count, total_bytes))
+    Ok((xa_count, str_count, fdat_installed, total_bytes))
 }
 
 pub fn run_install_undub(
@@ -410,19 +439,27 @@ pub fn run_install_undub(
         let _guard = TempFileGuard::new(tmp_bin.clone());
         apply_vcdiff_patch(&opts.disc_path, patch_path, &tmp_bin, on_progress)?;
 
-        let (xa_count, str_count, total_bytes) =
+        let (xa_count, str_count, fdat_installed, total_bytes) =
             extract_overlay_files(&tmp_bin, &opts.out_dir, 0.72, 0.27, on_progress)?;
 
+        let msg = if fdat_installed {
+            format!(
+                "Installed {xa_count} voice XA, {str_count} ending STR, and COM voice FDAT.T."
+            )
+        } else {
+            format!(
+                "Installed {xa_count} voice XA and {str_count} ending STR files."
+            )
+        };
         on_progress(ProgressEvent {
             fraction: 1.0,
-            message: format!(
-                "Installed {xa_count} voice XA and {str_count} ending STR files."
-            ),
+            message: msg,
         });
         Ok(UndubResult {
             out_dir: opts.out_dir.clone(),
             xa_count,
             str_count,
+            fdat_installed,
             total_bytes,
         })
     } else {
@@ -430,18 +467,26 @@ pub fn run_install_undub(
             fraction: 0.0,
             message: "Reading voice files from disc image...".to_string(),
         });
-        let (xa_count, str_count, total_bytes) =
+        let (xa_count, str_count, fdat_installed, total_bytes) =
             extract_overlay_files(&opts.disc_path, &opts.out_dir, 0.05, 0.94, on_progress)?;
+        let msg = if fdat_installed {
+            format!(
+                "Installed {xa_count} voice XA, {str_count} ending STR, and COM voice FDAT.T."
+            )
+        } else {
+            format!(
+                "Installed {xa_count} voice XA and {str_count} ending STR files."
+            )
+        };
         on_progress(ProgressEvent {
             fraction: 1.0,
-            message: format!(
-                "Installed {xa_count} voice XA and {str_count} ending STR files."
-            ),
+            message: msg,
         });
         Ok(UndubResult {
             out_dir: opts.out_dir.clone(),
             xa_count,
             str_count,
+            fdat_installed,
             total_bytes,
         })
     }
@@ -499,13 +544,13 @@ mod tests {
         pvd[166..170].copy_from_slice(&2048u32.to_le_bytes());
         sectors.push(make_raw_mode2_sector(16, &pvd, [0; 8]));
 
-        // Reserve LBAs 17..21 for dirs: 17=root, 18=GG, 19=GG/BGM, 20=GG/STR
-        for lba in 17..21 {
+        // Reserve LBAs 17..22 for dirs: 17=root, 18=GG, 19=GG/BGM, 20=GG/STR, 21=GG/COM
+        for lba in 17..22 {
             sectors.push(make_raw_mode2_sector(lba, &[0u8; 2048], [0; 8]));
         }
 
-        // LBA 21: SLUS_013.23 (dummy)
-        let boot_lba = 21u32;
+        // LBA 22: SLUS_013.23 (dummy)
+        let boot_lba = 22u32;
         let boot_data = [0x42u8; 2048];
         sectors.push(make_raw_mode2_sector(boot_lba, &boot_data, [0; 8]));
 
@@ -537,11 +582,26 @@ mod tests {
             push_dir_record(&mut str_dir, lba, 2048, 0x00, iso_name.as_bytes());
         }
 
+        let mut com_dir = Vec::new();
+        push_dir_record(&mut com_dir, 21, 2048, 0x02, &[0]);
+        push_dir_record(&mut com_dir, 18, 2048, 0x02, &[1]);
+        let fdat_lba = sectors.len() as u32;
+        let mut fdat_hdr = [0u8; 2048];
+        fdat_hdr[0..2].copy_from_slice(&1u16.to_le_bytes());
+        fdat_hdr[2..4].copy_from_slice(&1u16.to_le_bytes());
+        fdat_hdr[4..6].copy_from_slice(&2u16.to_le_bytes());
+        sectors.push(make_raw_mode2_sector(fdat_lba, &fdat_hdr, [0; 8]));
+        let mut fdat_body = [0u8; 2048];
+        fdat_body.fill(tag_byte.wrapping_add(0x60));
+        sectors.push(make_raw_mode2_sector(fdat_lba + 1, &fdat_body, [0; 8]));
+        push_dir_record(&mut com_dir, fdat_lba, 4096, 0x00, b"FDAT.T;1");
+
         let mut gg_dir = Vec::new();
         push_dir_record(&mut gg_dir, 18, 2048, 0x02, &[0]);
         push_dir_record(&mut gg_dir, 17, 2048, 0x02, &[1]);
         push_dir_record(&mut gg_dir, 19, 2048, 0x02, b"BGM");
         push_dir_record(&mut gg_dir, 20, 2048, 0x02, b"STR");
+        push_dir_record(&mut gg_dir, 21, 2048, 0x02, b"COM");
 
         let mut root_dir = Vec::new();
         push_dir_record(&mut root_dir, 17, 2048, 0x02, &[0]);
@@ -553,6 +613,7 @@ mod tests {
         sectors[18] = make_raw_mode2_sector(18, &gg_dir, [0; 8]);
         sectors[19] = make_raw_mode2_sector(19, &bgm_dir, [0; 8]);
         sectors[20] = make_raw_mode2_sector(20, &str_dir, [0; 8]);
+        sectors[21] = make_raw_mode2_sector(21, &com_dir, [0; 8]);
 
         let mut out = Vec::with_capacity(sectors.len() * SECTOR_RAW);
         for s in sectors {
@@ -583,9 +644,10 @@ mod tests {
         let res = run_install_undub(&opts, &mut |_| {}).unwrap();
         assert_eq!(res.xa_count, VOICE_XA_FILES.len());
         assert_eq!(res.str_count, ENDING_STR_FILES.len());
+        assert!(res.fdat_installed);
         assert_eq!(
             res.total_bytes,
-            ((VOICE_XA_FILES.len() + ENDING_STR_FILES.len()) * MODE2_XA_SIZE) as u64
+            ((VOICE_XA_FILES.len() + ENDING_STR_FILES.len()) * MODE2_XA_SIZE + 4096) as u64
         );
 
         let talk0 = fs::read(out_dir.join("GG/BGM/TALK00.XA")).unwrap();
@@ -597,9 +659,14 @@ mod tests {
         assert_eq!(aced1.len(), MODE2_XA_SIZE);
         assert_eq!(aced1[8], 0xE0);
 
+        let fdat = fs::read(out_dir.join("GG/COM/FDAT.T")).unwrap();
+        assert_eq!(fdat.len(), 4096);
+        assert_eq!(fdat[2048], 0x00);
+
         let manifest = fs::read_to_string(out_dir.join("undub_manifest.txt")).unwrap();
         assert!(manifest.contains("GG/BGM/TALK00.XA"));
         assert!(manifest.contains("GG/STR/ACED5.STR"));
+        assert!(manifest.contains("GG/COM/FDAT.T"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -635,10 +702,11 @@ mod tests {
         {
             let _guard = TempFileGuard::new(tmp_bin.clone());
             apply_vcdiff_patch(&usa_path, &patch_path, &tmp_bin, &mut |_| {}).unwrap();
-            let (xa_count, str_count, _) =
+            let (xa_count, str_count, fdat_installed, _) =
                 extract_overlay_files(&tmp_bin, &out_dir, 0.0, 1.0, &mut |_| {}).unwrap();
             assert_eq!(xa_count, VOICE_XA_FILES.len());
             assert_eq!(str_count, ENDING_STR_FILES.len());
+            assert!(fdat_installed);
         }
         assert!(!tmp_bin.exists(), "temporary patched image must be deleted");
         let talk0 = fs::read(out_dir.join("GG/BGM/TALK00.XA")).unwrap();

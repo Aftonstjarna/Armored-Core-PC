@@ -2325,6 +2325,11 @@ void func_80016678(u16 id, char *name) {
         printf("ERROR!!! over mxt_head_work  mxtid=%d  tsu=%d\n", id, *(u16 *)buf + 1);
     }
     func_80015508(e->tbl, (u16 *)buf + 1, *(u16 *)buf + 1);
+#ifdef AC_NATIVE
+    if (id == 2) {
+        Host_PakBindFdatMount((unsigned char *)&e->loc, &e->size, e->tbl, (int)(*(u16 *)buf));
+    }
+#endif
 }
 
 void func_800167A8(void) {

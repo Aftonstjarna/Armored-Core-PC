@@ -43,6 +43,7 @@ int Host_PakFileSectors(int file_id);
 int Host_PakFileBaseLba(int file_id);
 int Host_PakFileSector(int file_id, int rel_sector, unsigned char *body);
 void Host_PakBindXaTable(unsigned short (*xa_table)[18]);
+void Host_PakBindFdatMount(unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count);
 void Host_PakSyncXaDurations(void);
 
 #endif /* HOST_DISC_FS_H */

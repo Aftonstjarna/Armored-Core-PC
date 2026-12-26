@@ -556,7 +556,7 @@ impl eframe::App for InstallerApp {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
                     Mode::InstallUndub => {
-                        "Install Japanese voice XA and ending STR files from an .xdelta patch or pre-patched disc image."
+                        "Install Japanese voice XA, ending STR, and COM voice FDAT.T from an .xdelta patch or pre-patched disc image."
                     }
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
@@ -806,12 +806,21 @@ impl eframe::App for InstallerApp {
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
                         Ok(JobOutcome::Undub(ok)) => {
-                            let msg = format!(
-                                "Installed {} voice XA and {} ending STR files to {}.",
-                                ok.xa_count,
-                                ok.str_count,
-                                ok.out_dir.display()
-                            );
+                            let msg = if ok.fdat_installed {
+                                format!(
+                                    "Installed {} voice XA, {} ending STR, and COM voice FDAT.T to {}.",
+                                    ok.xa_count,
+                                    ok.str_count,
+                                    ok.out_dir.display()
+                                )
+                            } else {
+                                format!(
+                                    "Installed {} voice XA and {} ending STR files to {}.",
+                                    ok.xa_count,
+                                    ok.str_count,
+                                    ok.out_dir.display()
+                                )
+                            };
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
                         Ok(JobOutcome::Chd(ok)) => {

@@ -287,13 +287,23 @@ pub extern "C" fn ac_installer_install_undub_cli(
     match res {
         Ok(Ok(ok)) => {
             let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
-            println!(
-                "Installed {} voice XA and {} ending STR files ({:.1} MB) -> {}",
-                ok.xa_count,
-                ok.str_count,
-                size_mb,
-                ok.out_dir.display()
-            );
+            if ok.fdat_installed {
+                println!(
+                    "Installed {} voice XA, {} ending STR, and COM voice FDAT.T ({:.1} MB) -> {}",
+                    ok.xa_count,
+                    ok.str_count,
+                    size_mb,
+                    ok.out_dir.display()
+                );
+            } else {
+                println!(
+                    "Installed {} voice XA and {} ending STR files ({:.1} MB) -> {}",
+                    ok.xa_count,
+                    ok.str_count,
+                    size_mb,
+                    ok.out_dir.display()
+                );
+            }
             0
         }
         Ok(Err(err)) => {

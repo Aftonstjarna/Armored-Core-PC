@@ -474,6 +474,130 @@ static void test_voice_overlay_and_xa_durations(void) {
     printf("disc_fs voice overlay tests: done\n");
 }
 
+static void test_fdat_overlay_mount(void) {
+    char dir[512];
+    char p[768];
+    const char *base = getenv("TEMP");
+    unsigned char sec[2048];
+    unsigned char body[2336];
+    unsigned char loc[4];
+    int size = 3 * 2048;
+    unsigned short tbl[3];
+    int i, fdat_id, rtim_id, sectors;
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_fdat_%d", base, test_pid());
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/COM", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/COM", dir); test_mkdir(p);
+
+    /* Base USA GG/COM/FDAT.T: 3 sectors, 2 entries: [1, 2, 3]. */
+    snprintf(p, sizeof(p), "%s/disc/GG/COM/FDAT.T", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write base FDAT.T");
+    if (fp) {
+        memset(sec, 0, sizeof(sec));
+        sec[0] = 2; sec[2] = 1; sec[4] = 2; sec[6] = 3;
+        fwrite(sec, 1, sizeof(sec), fp);
+        for (i = 1; i < 3; i++) {
+            memset(sec, (unsigned char)(0x10 + i), sizeof(sec));
+            fwrite(sec, 1, sizeof(sec), fp);
+        }
+        fclose(fp);
+    }
+    /* Adjacent USA GG/COM/RTIM.T: 1 sector filled with 0x77. */
+    snprintf(p, sizeof(p), "%s/disc/GG/COM/RTIM.T", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write base RTIM.T");
+    if (fp) {
+        memset(sec, 0x77, sizeof(sec));
+        fwrite(sec, 1, sizeof(sec), fp);
+        fclose(fp);
+    }
+    /* Overlay JP GG/COM/FDAT.T: 5 sectors (> USA 3), 2 entries: [1, 3, 5]. */
+    snprintf(p, sizeof(p), "%s/undub/GG/COM/FDAT.T", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write overlay FDAT.T");
+    if (fp) {
+        memset(sec, 0, sizeof(sec));
+        sec[0] = 2; sec[2] = 1; sec[4] = 3; sec[6] = 5;
+        fwrite(sec, 1, sizeof(sec), fp);
+        for (i = 1; i < 5; i++) {
+            memset(sec, (unsigned char)(0xA0 + i), sizeof(sec));
+            fwrite(sec, 1, sizeof(sec), fp);
+        }
+        fclose(fp);
+    }
+
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir);
+    fp = fopen(p, "w");
+    CHECK(fp != NULL, "write fdat overlay disc_index.txt");
+    if (fp) {
+        fprintf(fp, "100 3 6144 f1 0000000000000000000000000000000000000000 GG/COM/FDAT.T\n");
+        fprintf(fp, "103 1 2048 f1 0000000000000000000000000000000000000000 GG/COM/RTIM.T\n");
+        fclose(fp);
+    }
+
+    /* Initial USA mount: LBA 100 => MSF 00:03:25 (BCD 0x00,0x03,0x25,0x00). */
+    loc[0] = 0x00; loc[1] = 0x03; loc[2] = 0x25; loc[3] = 0x00;
+    tbl[0] = 1; tbl[1] = 2; tbl[2] = 3;
+
+    CHECK(Host_PakOpenDir(dir) == 2, "open fdat overlay test dir");
+    fdat_id = Host_PakFind("\\GG\\COM\\FDAT.T;1", NULL, NULL);
+    rtim_id = Host_PakFind("\\GG\\COM\\RTIM.T;1", NULL, NULL);
+    CHECK(fdat_id >= 0 && rtim_id >= 0, "find FDAT.T and RTIM.T");
+
+    Host_PakBindFdatMount(loc, &size, tbl, 2);
+    snprintf(p, sizeof(p), "%s/undub", dir);
+    Host_PakSetOverlayDir(p);
+    CHECK(Host_PakHasVoicePack() == 1, "FDAT.T-only overlay detected");
+
+    Host_PakSetVoiceLang(0);
+    CHECK(loc[0] == 0x00 && loc[1] == 0x03 && loc[2] == 0x25 && size == 6144 && tbl[1] == 2 && tbl[2] == 3,
+          "EN FDAT mount intact");
+    CHECK(Host_PakSector(101, body) == fdat_id && body[8] == 0x11, "EN FDAT sector 1 reads base");
+
+    Host_PakSetVoiceLang(1);
+    /* Virtual LBA 260000 => +150 = 260150 => 57m 48s 50f => BCD 0x57,0x48,0x50,0x00. */
+    CHECK(loc[0] == 0x57 && loc[1] == 0x48 && loc[2] == 0x50 && loc[3] == 0x00,
+          "JP FDAT loc switched to virtual LBA 260000 (got %02X:%02X:%02X)", loc[0], loc[1], loc[2]);
+    CHECK(size == 5 * 2048, "JP FDAT size == 5 * 2048 (got %d)", size);
+    CHECK(tbl[0] == 1 && tbl[1] == 3 && tbl[2] == 5, "JP FDAT table updated (%u,%u,%u)", tbl[0], tbl[1], tbl[2]);
+    CHECK(Host_PakFileAt(260000 + 4, &sectors) == fdat_id && sectors == 5, "Host_PakFileAt virtual FDAT");
+    CHECK(Host_PakSector(260000 + 4, body) == fdat_id && body[8] == 0xA4,
+          "JP FDAT sector 4 reads overlay without bleeding into RTIM.T");
+    CHECK(Host_PakSector(103, body) == rtim_id && body[8] == 0x77, "adjacent RTIM.T untouched");
+
+    /* Soft-reset rebind while JP active must not overwrite USA snapshot. */
+    Host_PakBindFdatMount(loc, &size, tbl, 2);
+    Host_PakSetVoiceLang(0);
+    CHECK(loc[0] == 0x00 && loc[1] == 0x03 && loc[2] == 0x25 && size == 6144 && tbl[1] == 2 && tbl[2] == 3,
+          "USA FDAT mount restored after rebind");
+
+    Host_PakSetOverlayDir(NULL);
+    Host_PakClose();
+
+    snprintf(p, sizeof(p), "%s/disc/GG/COM/FDAT.T", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/COM/RTIM.T", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/COM/FDAT.T", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/COM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/COM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub", dir); test_rmdir(p);
+    test_rmdir(dir);
+
+    printf("disc_fs fdat overlay tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -486,6 +610,7 @@ int main(int argc, char **argv) {
     test_synthetic();
     test_direct_image_ops();
     test_voice_overlay_and_xa_durations();
+    test_fdat_overlay_mount();
     if (assets_dir) {
         test_assets(assets_dir);
     }
