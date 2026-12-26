@@ -357,8 +357,13 @@ void func_801C5F5C(MsnArea *arg0) {
     t->unk11 = 0;
     t->unk10 = 0;
     t->unk22 = *(MsnVec *)&arg0->unk10;
+#ifdef AC_NATIVE
+    t->unk12 = (arg0->unk38->unk0 != 0) ? (arg0->unk38->unk2 / arg0->unk38->unk0) : 0xFFu;
+    t->unk13 = (arg0->unk38->unk0 != 0) ? (arg0->unk38->unk4 / arg0->unk38->unk0) : 0xFFu;
+#else
     t->unk12 = arg0->unk38->unk2 / arg0->unk38->unk0;
     t->unk13 = arg0->unk38->unk4 / arg0->unk38->unk0;
+#endif
     w = arg0->unk20 - arg0->unk18;
     h = arg0->unk22 - arg0->unk1A;
     d = arg0->unk24 - arg0->unk1C;

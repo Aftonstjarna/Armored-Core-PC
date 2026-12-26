@@ -727,7 +727,18 @@ void SpuGetAllKeysStatus(char *status) {
         return;
     }
     for (i = 0; i < AC_MAX_VOICES; i++) {
-        status[i] = (g_voices[i].active && !(endx & (1u << i))) ? 1 : 0;
+        uint16_t envx = PsxSpu_Read16((uint32_t)i * 16u + 0xCu);
+        int ended = (endx & (1u << i)) != 0;
+        if (g_voices[i].active) {
+            if (ended && envx == 0) {
+                g_voices[i].active = 0;
+                status[i] = 0;
+            } else {
+                status[i] = 1;
+            }
+        } else {
+            status[i] = (envx > 0) ? 2 : 0;
+        }
     }
 }
 
@@ -899,7 +910,7 @@ static void seq_tick(short idx) {
     if (!s->used || !s->playing || !s->start) {
         return;
     }
-    if (Host_MusicIsActive()) {
+    if (Host_MusicShouldMuteOrig()) {
         seq_stop_voices(idx);
         return;
     }

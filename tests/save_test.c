@@ -265,6 +265,85 @@ static void test_legacy_migration_no_reimport(const char *base_dir) {
     check(Host_SaveRunCount() == before, "deleted migrated save is not re-imported");
 }
 
+static void test_organic_and_veteran_achievements(void) {
+    uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE];
+    const char *title = NULL;
+    int unlocked = 0;
+    int run_org, run_vet_ok, run_vet_taint, run_analog;
+
+    check(Host_AchCount() == 29, "achievement count is 29");
+    check(Host_AchInfo(26, &title, NULL, &unlocked) && strcmp(title, "Organic") == 0,
+          "index 26 is Organic");
+    check(Host_AchInfo(27, &title, NULL, &unlocked) && strcmp(title, "Veteran Raven") == 0,
+          "index 27 is Veteran Raven");
+    check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 28 is Core Pride");
+
+    /* Organic: requires final_cleared == 1 and human_plus == 0 */
+    run_org = Host_SaveAllocRun();
+    build_test_save(wbuf, "ORG-RUN", 10, 10000, 0xC1);
+    check(Host_SaveWriteSlot(run_org, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_org slot 1");
+    Host_AchBindRun(run_org);
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0);
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Organic stays locked before final mission");
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 1, 1, 0);
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Organic stays locked with H+ >= 1");
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 0, 1, 0);
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Organic unlocks on final clear without H+ (CheckNest)");
+
+    /* Organic via Host_AchOnMissionWin */
+    run_analog = Host_SaveAllocRun();
+    build_test_save(wbuf, "ANA-RUN", 10, 10000, 0xC2);
+    check(Host_SaveWriteSlot(run_analog, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_analog slot 1");
+    Host_AchStartNewGame();
+    Host_AchOnNewGamePreset(0);
+    Host_AchSaveToRun(run_analog);
+    Host_AchOnMissionWin(0x30, 100, 100, 10, 1);
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Organic stays locked on mission win with H+");
+    Host_AchInfo(27, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Veteran stays locked on Analog preset");
+    Host_AchOnMissionWin(0x30, 100, 100, 10, 0);
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Organic unlocks on mission win without H+");
+    Host_AchInfo(27, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Veteran still locked on Analog preset after final win");
+
+    /* Veteran: Original preset, no rebinds, survives save/reload; title-screen change does not taint */
+    run_vet_ok = Host_SaveAllocRun();
+    build_test_save(wbuf, "VET-OK", 10, 10000, 0xC3);
+    check(Host_SaveWriteSlot(run_vet_ok, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_vet_ok slot 1");
+    Host_AchStartNewGame();
+    Host_AchOnNewGamePreset(1);
+    Host_AchSaveToRun(run_vet_ok);
+    Host_AchClearSlot();
+    Host_AchOnControlsChanged(); /* title screen change should not taint saved run */
+    Host_AchBindRun(run_vet_ok);
+    Host_AchOnMissionWin(0x31, 100, 100, 10, 2);
+    Host_AchInfo(27, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Veteran unlocks after Original preset save/reload with no rebinds");
+
+    /* Veteran: changing controls during run taints permanently across save/reload */
+    run_vet_taint = Host_SaveAllocRun();
+    build_test_save(wbuf, "VET-NO", 10, 10000, 0xC4);
+    check(Host_SaveWriteSlot(run_vet_taint, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_vet_taint slot 1");
+    Host_AchStartNewGame();
+    Host_AchOnNewGamePreset(1);
+    Host_AchSaveToRun(run_vet_taint);
+    Host_AchOnControlsChanged();
+    Host_AchBindRun(run_vet_taint);
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 0, 1, 0);
+    Host_AchInfo(27, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Veteran stays locked after control change across reload");
+    Host_AchInfo(26, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Organic still unlocks even when Veteran is tainted");
+
+    Host_SaveRefresh();
+}
+
 int main(void) {
     char tmp_dir[512];
     const char *base = getenv("TEMP");
@@ -282,6 +361,7 @@ int main(void) {
     test_multislot_and_delete(tmp_dir);
     test_achievement_isolation();
     test_legacy_migration_no_reimport(tmp_dir);
+    test_organic_and_veteran_achievements();
 
     rm_tree(tmp_dir);
 

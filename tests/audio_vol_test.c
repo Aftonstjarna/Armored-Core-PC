@@ -1,9 +1,18 @@
+#include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#define test_getpid _getpid
+#else
+#include <unistd.h>
+#define test_getpid getpid
+#endif
 
 #include "backend/psxspu.h"
+#include "host/audio.h"
 #include "host/config.h"
 #include "host/music.h"
 #include "psyq/libsnd.h"
@@ -18,6 +27,7 @@ AcConfig *Host_Config(void) { return &g_test_cfg; }
 const char *Host_CardGetDir(void) { return ""; }
 const char *Host_ExeDir(void) { return ""; }
 int Host_IsPortable(void) { return 0; }
+void Host_Log(const char *fmt, ...) { (void)fmt; }
 
 static int g_fails;
 
@@ -327,11 +337,420 @@ static void test_seq_sample_clock_tempo(void) {
     SsEnd();
 }
 
+static void test_hq_spu_audio(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[16];
+    int16_t buf_gauss[512 * 2];
+    int16_t buf_cubic[512 * 2];
+    short vabid;
+    int i, diffs = 0, pg, pc;
+
+    build_test_vab(vab_hdr, vab_body);
+    /* Alternating ADPCM nibbles so pitch-shifted interpolation differs between Gaussian and cubic. */
+    for (i = 2; i < 16; i++) {
+        vab_body[i] = (i & 1) ? 0x99u : 0x66u;
+    }
+
+    PsxSpu_SetHqAudio(0);
+    check(PsxSpu_GetHqAudio() == 0, "PsxSpu_GetHqAudio returns 0 after SetHqAudio(0)");
+    PsxSpu_Reset();
+    SsInit();
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "HQ SPU test SsVabOpenHead succeeded (gauss)");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "HQ SPU test SsVabTransBody succeeded (gauss)");
+    SsSetMVol(126, 126);
+    SsUtKeyOn(vabid, 0, 0, 65, 0, 127, 127);
+    PsxSpu_Render(buf_gauss, 512);
+    SsVabClose(vabid);
+    SsEnd();
+
+    PsxSpu_SetHqAudio(1);
+    check(PsxSpu_GetHqAudio() == 1, "PsxSpu_GetHqAudio returns 1 after SetHqAudio(1)");
+    PsxSpu_Reset();
+    check(PsxSpu_GetHqAudio() == 1, "PsxSpu_GetHqAudio persists across PsxSpu_Reset");
+    SsInit();
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "HQ SPU test SsVabOpenHead succeeded (cubic)");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "HQ SPU test SsVabTransBody succeeded (cubic)");
+    SsSetMVol(126, 126);
+    SsUtKeyOn(vabid, 0, 0, 65, 0, 127, 127);
+    PsxSpu_Render(buf_cubic, 512);
+    SsVabClose(vabid);
+    SsEnd();
+
+    pg = peak_abs(buf_gauss, 512);
+    pc = peak_abs(buf_cubic, 512);
+    for (i = 0; i < 512 * 2; i++) {
+        if (buf_gauss[i] != buf_cubic[i]) {
+            diffs++;
+        }
+    }
+    printf("[audio_vol_test] HQ SPU gauss_peak=%d cubic_peak=%d diffs=%d\n", pg, pc, diffs);
+    check(pg > 0 && pc > 0, "Both Gaussian and cubic SPU paths produce non-zero output");
+    check(diffs > 0, "HQ cubic SPU output differs from retail Gaussian output");
+    PsxSpu_SetHqAudio(0);
+}
+
+static void test_music_norm_gain(void) {
+    static int16_t pcm[4096 * 2];
+    int i, g_sil, g_quiet, g_loud, g_vquiet, g_vloud;
+
+    memset(pcm, 0, sizeof(pcm));
+    g_sil = Host_MusicComputeNormGainQ12(pcm, 4096);
+    check(g_sil == 4096, "Norm gain for silence is unity (4096)");
+
+    for (i = 0; i < 4096 * 2; i++) pcm[i] = 2000;
+    g_quiet = Host_MusicComputeNormGainQ12(pcm, 4096);
+    check(g_quiet > 4096 && g_quiet <= 10240, "Norm gain boosts quiet PCM");
+
+    for (i = 0; i < 4096 * 2; i++) pcm[i] = 20000;
+    g_loud = Host_MusicComputeNormGainQ12(pcm, 4096);
+    check(g_loud < 4096 && g_loud >= 1024, "Norm gain attenuates loud PCM");
+
+    for (i = 0; i < 4096 * 2; i++) pcm[i] = 100;
+    g_vquiet = Host_MusicComputeNormGainQ12(pcm, 4096);
+    check(g_vquiet == 10240, "Norm gain clamps boost at 10240 (2.5x)");
+
+    for (i = 0; i < 4096 * 2; i++) pcm[i] = 32000;
+    g_vloud = Host_MusicComputeNormGainQ12(pcm, 4096);
+    check(g_vloud == 1024, "Norm gain clamps attenuation at 1024 (0.25x)");
+
+    printf("[audio_vol_test] Norm Q12: sil=%d quiet=%d loud=%d vquiet=%d vloud=%d\n",
+           g_sil, g_quiet, g_loud, g_vquiet, g_vloud);
+}
+
+static int write_test_wav(const char *path, size_t frames, int16_t head_val, size_t head_frames, int16_t body_val) {
+    FILE *fp = fopen(path, "wb");
+    uint8_t hdr[44];
+    uint32_t data_bytes = (uint32_t)(frames * 4u);
+    size_t i;
+    if (!fp) return 0;
+
+    memcpy(hdr + 0, "RIFF", 4);
+    wr_le32(hdr + 4, 36u + data_bytes);
+    memcpy(hdr + 8, "WAVEfmt ", 8);
+    wr_le32(hdr + 16, 16u);
+    wr_le16(hdr + 20, 1u);     /* PCM */
+    wr_le16(hdr + 22, 2u);     /* stereo */
+    wr_le32(hdr + 24, 44100u); /* rate */
+    wr_le32(hdr + 28, 44100u * 4u);
+    wr_le16(hdr + 32, 4u);
+    wr_le16(hdr + 34, 16u);
+    memcpy(hdr + 36, "data", 4);
+    wr_le32(hdr + 40, data_bytes);
+    if (fwrite(hdr, 1, sizeof(hdr), fp) != sizeof(hdr)) {
+        fclose(fp);
+        return 0;
+    }
+    for (i = 0; i < frames; i++) {
+        int16_t v = (i < head_frames) ? head_val : body_val;
+        int16_t lr[2] = { v, v };
+        if (fwrite(lr, sizeof(int16_t), 2, fp) != 2) {
+            fclose(fp);
+            return 0;
+        }
+    }
+    fclose(fp);
+    return 1;
+}
+
+static void mix_discard(int frames) {
+    static int16_t scratch[4096 * 2];
+    while (frames > 0) {
+        int n = frames > 4096 ? 4096 : frames;
+        memset(scratch, 0, (size_t)n * 2u * sizeof(int16_t));
+        Host_MusicMix(scratch, n);
+        frames -= n;
+    }
+}
+
+static void test_music_modes_with_temp_wavs(void) {
+    const char *tmp_base = getenv("TMPDIR");
+    char dir[256], wav0[320], wav1[320], np[64];
+    static int16_t buf[1024 * 2];
+    AcConfig *c = Host_Config();
+    int p_raw, p_norm, i, saw_orig = 0;
+
+    if (!tmp_base || !tmp_base[0]) {
+#ifdef _WIN32
+        tmp_base = getenv("TEMP");
+        if (!tmp_base || !tmp_base[0]) tmp_base = ".";
+#else
+        tmp_base = "/tmp";
+#endif
+    }
+    snprintf(dir, sizeof(dir), "%s/ac1-audio-vol-test-%lu", tmp_base, (unsigned long)test_getpid());
+    snprintf(wav0, sizeof(wav0), "%s/BGM00_00.wav", dir);
+    snprintf(wav1, sizeof(wav1), "%s/BGM00_01.wav", dir);
+    SDL_CreateDirectory(dir);
+
+    /* 1.5s = 66150 frames (> 1s fade-in and > 3 * 150ms seamless loop seam). */
+    check(write_test_wav(wav0, 66150, 12000, 6615, -2000), "Write temp BGM00_00.wav");
+    check(write_test_wav(wav1, 66150, 10000, 66150, 10000), "Write temp BGM00_01.wav");
+
+    c->custom_music = 1;
+    c->music_volume = 100;
+    c->music_loop = 1;
+    c->music_shuffle = 0;
+    c->music_include_orig = 0;
+    c->music_live_reload = 0;
+    c->music_seamless_loop = 0;
+    c->music_crossfade = 0;
+    c->music_finish_track = 0;
+    c->music_normalize = 0;
+    Host_MusicSetGameMasterVol(126);
+    Host_MusicSetGameBgmVol(126);
+    Host_MusicSetDir(dir);
+    Host_MusicRefresh();
+    Host_MusicInit();
+
+    /* 1. Normalization: compare unnormalized vs normalized amplitude after fade-in. */
+    Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
+    check(Host_MusicIsActive() == 1, "Custom track BGM00_00 started");
+    mix_discard(45000);
+    c->music_normalize = 0;
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 1024);
+    p_raw = peak_abs(buf, 1024);
+    c->music_normalize = 1;
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 1024);
+    p_norm = peak_abs(buf, 1024);
+    printf("[audio_vol_test] Music normalize peak: raw=%d norm=%d\n", p_raw, p_norm);
+    check(p_raw > 0 && p_norm > p_raw, "music_normalize increases quiet track output");
+
+    /* 2. Seamless loop: head is +12000, body is -2000; tail crossfades up to positive. */
+    c->music_normalize = 0;
+    c->music_seamless_loop = 1;
+    mix_discard(66150 - 47048 - 1024); /* land near end of tail seam (65126..66150) */
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 1024);
+    check(buf[1023 * 2] > 0, "music_seamless_loop blends tail toward positive track head");
+
+    /* 3. Crossfade: switch from negative-body track 0 to positive track 1 with 1s crossfade. */
+    c->music_seamless_loop = 0;
+    c->music_crossfade = 1;
+    Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
+    mix_discard(45000);
+    Host_MusicOnXaStart(0, 1);
+    Host_MusicWaitIdle();
+    check(Host_MusicIsActive() == 1, "Crossfade switch keeps music active");
+    mix_discard(22050); /* halfway through 1s crossfade */
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 256);
+    check(peak_abs(buf, 256) > 0, "Crossfade produces audio mid-transition");
+
+    /* 4. Finish track: requesting slot 1 defers until track 0 ends. */
+    c->music_crossfade = 0;
+    c->music_finish_track = 0;
+    Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
+    c->music_finish_track = 1;
+    Host_MusicGetNowPlaying(np, sizeof(np));
+    check(strstr(np, "BGM00_00") != NULL, "Now playing reports BGM00_00 before deferred switch");
+    Host_MusicOnXaStart(0, 1);
+    Host_MusicWaitIdle();
+    Host_MusicGetNowPlaying(np, sizeof(np));
+    check(strstr(np, "BGM00_00") != NULL, "music_finish_track keeps BGM00_00 playing immediately");
+    mix_discard(66200);
+    Host_MusicWaitIdle();
+    Host_MusicGetNowPlaying(np, sizeof(np));
+    check(strstr(np, "BGM00_01") != NULL, "music_finish_track switches to BGM00_01 at track end");
+
+    /* 5. Include original in random rotation: verify path runs cleanly and can select orig. */
+    c->music_finish_track = 0;
+    c->music_include_orig = 1;
+    c->music_shuffle = 1;
+    for (i = 0; i < 64; i++) {
+        Host_MusicOnXaStop();
+        Host_MusicOnXaStart(0, 0);
+        Host_MusicWaitIdle();
+        if (!Host_MusicIsActive()) {
+            saw_orig = 1;
+            break;
+        }
+    }
+    printf("[audio_vol_test] music_include_orig selected orig within 64 tries: %d\n", saw_orig);
+    check(saw_orig == 1, "music_include_orig allows selecting original track in rotation");
+
+    /* 6. Async live reload: modifying the playing WAV triggers an off-thread reload. */
+    c->music_include_orig = 0;
+    c->music_shuffle = 0;
+    c->music_normalize = 0;
+    c->music_seamless_loop = 1;
+    c->music_live_reload = 1;
+    Host_MusicOnXaStop();
+    Host_MusicOnXaStart(0, 0);
+    Host_MusicWaitIdle();
+    check(Host_MusicIsActive() == 1, "Live reload test BGM00_00 started");
+    check(write_test_wav(wav0, 66154, 9000, 66154, 9000), "Rewrite temp BGM00_00.wav for live reload");
+    mix_discard(90000); /* > 2s MUSIC_RELOAD_CHECK_FRAMES */
+    Host_MusicWaitIdle();
+    mix_discard(45000); /* past 1s fade-in */
+    memset(buf, 0, sizeof(buf));
+    Host_MusicMix(buf, 1024);
+    p_raw = peak_abs(buf, 1024);
+    printf("[audio_vol_test] music_live_reload peak=%d (expected ~9000)\n", p_raw);
+    check(p_raw > 6000, "music_live_reload swaps in updated WAV asynchronously");
+
+    c->music_live_reload = 0;
+    c->music_seamless_loop = 0;
+    Host_MusicShutdown();
+    c->custom_music = 0;
+    c->music_include_orig = 0;
+    c->music_shuffle = 0;
+    SDL_RemovePath(wav0);
+    SDL_RemovePath(wav1);
+    SDL_RemovePath(dir);
+}
+
+static void test_audio_target_frames(void) {
+    int base = Host_AudioCalcTargetFrames(0, 0);
+    int f_1024 = Host_AudioCalcTargetFrames(48000, 1024);
+    int f_2048 = Host_AudioCalcTargetFrames(48000, 2048);
+    int f_8192 = Host_AudioCalcTargetFrames(48000, 8192);
+    int dev_44k_2048 = (int)(((int64_t)2048 * 44100 + 47999) / 48000);
+
+    printf("[audio_vol_test] target_frames: base=%d 48k/1024=%d 48k/2048=%d 48k/8192=%d\n",
+           base, f_1024, f_2048, f_8192);
+    check(base == 4416, "Host_AudioCalcTargetFrames(0, 0) returns 6 VBlanks (4416)");
+    check(f_1024 >= 4416, "Host_AudioCalcTargetFrames(48000, 1024) >= 4416");
+    check(f_2048 >= dev_44k_2048 * 2 + 1472,
+          "Host_AudioCalcTargetFrames(48000, 2048) scales for device period");
+    check(f_8192 == 8832, "Host_AudioCalcTargetFrames(48000, 8192) clamps at 12 VBlanks (8832)");
+}
+
+static void build_key_status_vab(uint8_t *hdr, uint8_t *body) {
+    uint8_t *prog0;
+    uint8_t *tone0;
+    uint8_t *tone1;
+    uint8_t *sz_tbl;
+    int i;
+
+    memset(hdr, 0, 0x820 + 16 * 32 + 512);
+    memcpy(hdr, "pBAV", 4);
+    wr_le32(hdr + 4, 7u); /* v7 => vag_mul = 8 */
+    wr_le16(hdr + 18, 1); /* ps = 1 prog */
+    wr_le16(hdr + 20, 2); /* ts = 2 tones */
+    wr_le16(hdr + 22, 2); /* vs = 2 vags */
+    hdr[24] = 127;
+    hdr[25] = 64;
+
+    prog0 = hdr + 0x20;
+    prog0[0] = 2;   /* tones */
+    prog0[1] = 127; /* mvol */
+    prog0[4] = 64;  /* mpan */
+
+    /* Tone 0: one-shot VAG 1 (1 block = 16 bytes) */
+    tone0 = hdr + 0x820;
+    tone0[2] = 127;
+    tone0[3] = 64;
+    tone0[4] = 60;
+    tone0[6] = 0;
+    tone0[7] = 127;
+    wr_le16(tone0 + 16, 0x00FFu); /* fast attack, max sustain level */
+    wr_le16(tone0 + 18, 0x1FC0u); /* flat sustain, fast release */
+    wr_le16(tone0 + 20, 0);
+    wr_le16(tone0 + 22, 1);
+
+    /* Tone 1: looping VAG 2 (2 blocks = 32 bytes), slower release */
+    tone1 = hdr + 0x820 + 32;
+    tone1[2] = 127;
+    tone1[3] = 64;
+    tone1[4] = 60;
+    tone1[6] = 0;
+    tone1[7] = 127;
+    wr_le16(tone1 + 16, 0x00FFu); /* fast attack, max sustain level */
+    wr_le16(tone1 + 18, 0x1FC8u); /* flat sustain, release shift=8 (~512 samples) */
+    wr_le16(tone1 + 20, 0);
+    wr_le16(tone1 + 22, 2);
+
+    sz_tbl = hdr + 0x820 + 16 * 32;
+    wr_le16(sz_tbl + 2, 2); /* VAG 1: 2 * 8 = 16 bytes (1 block) */
+    wr_le16(sz_tbl + 4, 4); /* VAG 2: 4 * 8 = 32 bytes (2 blocks) */
+
+    memset(body, 0, 48);
+    /* VAG 1: one-shot end flag */
+    body[0] = 0x00;
+    body[1] = 0x01;
+    for (i = 2; i < 16; i++) body[i] = 0x77;
+
+    /* VAG 2 block 0: loop start */
+    body[16] = 0x00;
+    body[17] = 0x04;
+    for (i = 18; i < 32; i++) body[i] = 0x77;
+
+    /* VAG 2 block 1: loop end + repeat */
+    body[32] = 0x00;
+    body[33] = 0x03;
+    for (i = 34; i < 48; i++) body[i] = 0x77;
+}
+
+static void test_spu_key_status(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[48];
+    int16_t buf[1024 * 2];
+    char status[24];
+    short vabid;
+    long v0, v1;
+    uint32_t endx;
+
+    PsxSpu_Reset();
+    SsInit();
+    build_key_status_vab(vab_hdr, vab_body);
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "key_status VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "key_status VAB body upload succeeded");
+
+    v0 = SsUtKeyOnV(0, vabid, 0, 0, 60, 0, 127, 127);
+    v1 = SsUtKeyOnV(1, vabid, 0, 1, 60, 0, 127, 127);
+    check(v0 == 0 && v1 == 1, "SsUtKeyOnV keyed voices 0 and 1");
+
+    /* Before first render: active=1, endx=0, envx=0 -> must report 1 (SPU_ON). */
+    SpuGetAllKeysStatus(status);
+    check(status[0] == 1 && status[1] == 1, "SpuGetAllKeysStatus reports 1 immediately after key-on");
+
+    /* Render past end of both VAGs (28 samples for VAG 1, 56 samples for VAG 2). */
+    PsxSpu_Render(buf, 256);
+    endx = (uint32_t)PsxSpu_Read16(0x19C) | ((uint32_t)PsxSpu_Read16(0x19E) << 16);
+    check((endx & 0x3u) == 0x3u, "Both one-shot and looping VAG set ENDX after first pass");
+
+    SpuGetAllKeysStatus(status);
+    check(status[0] == 0, "One-shot voice reports 0 (SPU_OFF) after ENDX and ENVX==0");
+    check(status[1] == 1, "Looping voice stays 1 (SPU_ON) despite ENDX while ENVX>0");
+
+    /* Key off looping voice: releasing with ENVX>0 must report 2 (SPU_OFF_ENV_ON). */
+    check(SsUtKeyOffV(1) == 0, "SsUtKeyOffV succeeded on looping voice");
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 2, "Keyed-off voice with ENVX>0 reports 2 (SPU_OFF_ENV_ON)");
+
+    PsxSpu_Render(buf, 1024);
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 0, "Keyed-off voice drops to 0 (SPU_OFF) after release finishes");
+
+    /* Also confirm SsUtAllKeyOff clears immediately or after release. */
+    v1 = SsUtKeyOnV(1, vabid, 0, 1, 60, 0, 127, 127);
+    PsxSpu_Render(buf, 128);
+    SsUtAllKeyOff(0);
+    SpuGetAllKeysStatus(status);
+    check(status[1] == 0, "SsUtAllKeyOff clears ENVX and reports 0");
+
+    SsVabClose(vabid);
+    SsEnd();
+}
+
 int main(void) {
     test_master_vol_spu_and_music();
     test_bgm_vol_music();
     test_live_seq_vol_and_cc7();
     test_seq_sample_clock_tempo();
+    test_hq_spu_audio();
+    test_music_norm_gain();
+    test_music_modes_with_temp_wavs();
+    test_audio_target_frames();
+    test_spu_key_status();
 
     if (g_fails != 0) {
         fprintf(stderr, "audio_vol_test: %d failure(s)\n", g_fails);

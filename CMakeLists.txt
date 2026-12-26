@@ -93,6 +93,7 @@ add_library(ac_backend STATIC
     backend/psxgpu.c
     backend/psxgpu_hd.c
     backend/psxgpu_hw.c
+    backend/psxgpu_tex.c
     backend/psxspu.c
     backend/sharpen.c
     backend/xadec.c
@@ -213,6 +214,14 @@ set(AC1_SYM_INPUTS
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat162/fdat162.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat164/fdat164.c
     ${CMAKE_SOURCE_DIR}/games/ac1/src/fdat166/fdat166.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat160_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat162_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat164_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat166_203.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat180_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat182_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat184_204.c
+    ${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/fdat186_204.c
 )
 set(AC1_LINK_STAGE_SRCS)
 foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
@@ -293,6 +302,15 @@ add_executable(ac1
     games/ac1/src/fdat164/fdat164_relocs.c
     games/ac1/src/fdat166/fdat166.c
     games/ac1/src/fdat166/fdat166_relocs.c
+    games/ac1/src/vs_cross/fdat160_203.c
+    games/ac1/src/vs_cross/fdat162_203.c
+    games/ac1/src/vs_cross/fdat164_203.c
+    games/ac1/src/vs_cross/fdat166_203.c
+    games/ac1/src/vs_cross/fdat180_204.c
+    games/ac1/src/vs_cross/fdat182_204.c
+    games/ac1/src/vs_cross/fdat184_204.c
+    games/ac1/src/vs_cross/fdat186_204.c
+    games/ac1/src/vs_cross/vs_stage_cross_relocs.c
 )
 set_source_files_properties(
     games/ac1/src/fdat202/fdat202.c
@@ -455,7 +473,7 @@ target_link_libraries(pacer_test PRIVATE ${AC_MATH_LIB})
 target_link_options(pacer_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless audio volume scaling and live SEQ voice update test suite.
-add_executable(audio_vol_test tests/audio_vol_test.c host/music.c)
+add_executable(audio_vol_test tests/audio_vol_test.c host/music.c host/audio.c)
 target_compile_options(audio_vol_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(audio_vol_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
 target_link_libraries(audio_vol_test PRIVATE ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} ${AC_MATH_LIB})
@@ -493,3 +511,24 @@ target_compile_options(input_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(input_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(input_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(input_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless CD seek/read pacing test suite.
+add_executable(cd_speed_test tests/cd_speed_test.c psyq/libcd.c psyq/libapi.c psyq/psyq_log.c backend/xadec.c)
+target_compile_options(cd_speed_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
+target_include_directories(cd_speed_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(cd_speed_test PRIVATE ${AC_MATH_LIB})
+target_link_options(cd_speed_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless config preset test suite.
+add_executable(config_preset_test tests/config_preset_test.c host/config.c)
+target_compile_options(config_preset_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(config_preset_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(config_preset_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(config_preset_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless VRAM texture cache, hashing, and HD pack test suite.
+add_executable(tex_cache_test tests/tex_cache_test.c backend/psxgpu_tex.c)
+target_compile_options(tex_cache_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(tex_cache_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(tex_cache_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(tex_cache_test PRIVATE ${AC_LOW_LINK_FLAGS})

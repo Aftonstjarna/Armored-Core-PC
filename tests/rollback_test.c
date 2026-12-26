@@ -431,8 +431,74 @@ static void test_helpers(void) {
     }
 }
 
+static void test_sio_spin_clock(void) {
+    uint64_t last_ms = 0;
+
+    /* First call initializes baseline and returns 0. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1000ull) == 0);
+    CHECK(last_ms == 1000ull);
+
+    /* Sub-16 ms calls return 0 and keep baseline. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1015ull) == 0);
+    CHECK(last_ms == 1000ull);
+
+    /* Normal spin intervals advance by 16 ms steps and preserve remainder. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1016ull) == 1);
+    CHECK(last_ms == 1016ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1048ull) == 2);
+    CHECK(last_ms == 1048ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1098ull) == 3);
+    CHECK(last_ms == 1096ull);
+
+    /* Stale gaps > 250 ms (e.g. after rollback match or menu idle) reset baseline instead of dumping ticks. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 1347ull) == 0);
+    CHECK(last_ms == 1347ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 6347ull) == 0);
+    CHECK(last_ms == 6347ull);
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 45347ull) == 0);
+    CHECK(last_ms == 45347ull);
+
+    /* Clock regression / wrap resets baseline and returns 0. */
+    CHECK(Host_SioSpinClockAdvance(&last_ms, 100ull) == 0);
+    CHECK(last_ms == 100ull);
+
+    /* NULL pointer is ignored safely. */
+    CHECK(Host_SioSpinClockAdvance(NULL, 500ull) == 0);
+    printf("[PASS] sio_spin_clock\n");
+}
+
+static void test_negotiate_mode(void) {
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_ROLLBACK) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_RB_FAST) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_ROLLBACK) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_RB_FAST) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_ROLLBACK) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_RB_FAST) == AC_NETCODE_RB_FAST);
+    printf("[PASS] negotiate_mode\n");
+}
+
+static void test_link_lobby_adopt(void) {
+    /* Active LAN session: TCP host is always authoritative, regardless of who entered first. */
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 1, 0) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 1, 1) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 0, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 0, 1) == 1);
+    /* Non-LAN fallback preserves retail waited_first == 0 behavior. */
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 0, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 0, 1) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 1, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 1, 1) == 0);
+    printf("[PASS] link_lobby_adopt\n");
+}
+
 int main(void) {
     test_helpers();
+    test_sio_spin_clock();
+    test_negotiate_mode();
+    test_link_lobby_adopt();
     run_sim_scenario("zero_latency",       120, 0, 6, 0, 0,  0, -1);
     run_sim_scenario("zero_lat_delay1",    120, 1, 6, 0, 0,  0, -1);
     run_sim_scenario("latency_2t",         120, 0, 6, 2, 0,  0, -1);

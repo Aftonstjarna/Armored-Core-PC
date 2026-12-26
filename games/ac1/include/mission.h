@@ -603,7 +603,7 @@ typedef struct MsnMine {
     s16 unk8;          /* 0x08: rotation */
     s16 unkA;
     s16 unkC;
-    u16 unkE;          /* 0x0E: its bit in the visibility bitmap D_801AC860 */
+    s16 unkE;          /* 0x0E: area index (-1: none) / bit in the visibility bitmap D_801AC860 */
     u8 unk10[0x4];
     struct MsnMineTask * __ptr32 unk14; /* 0x14: its task */
     u8 unk18[0x4];

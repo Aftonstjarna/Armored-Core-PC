@@ -1,0 +1,306 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "host/config.h"
+
+/* Minimal stubs so host/config.c links standalone for preset verification. */
+void (*Gte_PreciseHook)(int, int, int, int, int, int) = NULL;
+void PsxHd_SetGpu(int on) { (void)on; }
+void PsxHd_SetScale(int scale) { (void)scale; }
+void PsxHd_SetWide(int wide) { (void)wide; }
+void PsxHd_SetPgxp(int on) { (void)on; }
+void PsxHd_SetPgxpTex(int on) { (void)on; }
+void PsxHd_SetPgxpZbuf(int on) { (void)on; }
+void PsxHd_SetMipmaps(int on) { (void)on; }
+void PsxHd_SetAnisotropy(int level) { (void)level; }
+void PsxHd_SetHdTextures(int on) { (void)on; }
+void PsxHd_SetDumpTextures(int on) { (void)on; }
+void PsxHd_SetTexturesDir(const char *dir) { (void)dir; }
+void PsxHd_SetSharpen(int pct) { (void)pct; }
+int PsxHd_On(void) { return 0; }
+void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+}
+void PsxSpu_SetHqAudio(int on) { (void)on; }
+void Host_InputSetDeadzonePct(int pct) { (void)pct; }
+void Host_InputSetAnalogCurve(int blended) { (void)blended; }
+void Host_AudioSetMasterVolume(int vol) { (void)vol; }
+void Host_MusicSetDir(const char *dir) { (void)dir; }
+void Host_MusicRefresh(void) {}
+void Psyq_CdSetLoadSpeed(int speed) { (void)speed; }
+void Host_ApplyWindowConfig(void) {}
+void Host_LogSyncConfig(void) {}
+const char *Host_DataDir(void) { return ""; }
+const char *Host_ExeDir(void) { return ""; }
+int Host_IsPortable(void) { return 0; }
+int Host_ResolveAutoScale(void) { return 2; }
+
+static int g_fails;
+
+static void check(int cond, const char *msg) {
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        g_fails++;
+    }
+}
+
+static void init_custom_sentinel(AcConfig *c) {
+    Host_ConfigDefaults(c);
+    snprintf(c->disc_image, sizeof(c->disc_image), "/games/ac1.chd");
+    c->fullscreen = 1;
+    c->vsync = 0;
+    c->master_volume = 73;
+    c->music_volume = 42;
+    c->lan_port = 9999;
+    snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "10.0.0.5");
+}
+
+static void check_untouched_fields(const AcConfig *c, const char *label) {
+    char msg[128];
+    snprintf(msg, sizeof(msg), "%s: disc_image untouched", label);
+    check(strcmp(c->disc_image, "/games/ac1.chd") == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: fullscreen untouched", label);
+    check(c->fullscreen == 1, msg);
+    snprintf(msg, sizeof(msg), "%s: vsync untouched", label);
+    check(c->vsync == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: master_volume untouched", label);
+    check(c->master_volume == 73, msg);
+    snprintf(msg, sizeof(msg), "%s: music_volume untouched", label);
+    check(c->music_volume == 42, msg);
+    snprintf(msg, sizeof(msg), "%s: lan_port untouched", label);
+    check(c->lan_port == 9999, msg);
+    snprintf(msg, sizeof(msg), "%s: lan_host_ip untouched", label);
+    check(strcmp(c->lan_host_ip, "10.0.0.5") == 0, msg);
+}
+
+int main(void) {
+    AcConfig c;
+    AcConfig before;
+
+    init_custom_sentinel(&c);
+    Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+    check(c.gpu_renderer == 1, "modern: gpu_renderer == 1");
+    check(c.scale == 0, "modern: scale == 0 (auto)");
+    check(c.scale_filter == 0, "modern: scale_filter == 0 (nearest)");
+    check(c.movie_filter == 1, "modern: movie_filter == 1 (linear)");
+    check(c.wide == 1, "modern: wide == 1 (16:9)");
+    check(c.ui_aspect == AC_UI_ASPECT_AUTO, "modern: ui_aspect == AUTO");
+    check(c.pgxp == 1 && c.pgxp_tex == 1 && c.pgxp_zbuf == 1, "modern: pgxp flags all on");
+    check(c.mipmaps == 1 && c.anisotropy == 16, "modern: mipmaps + 16x AF");
+    check(c.unlock_draw_distance == 1, "modern: unlock_draw_distance == 1");
+    check(c.framerate == AC_FPS_60, "modern: framerate == 60");
+    check(c.ps1_slowdown == 0, "modern: ps1_slowdown == 0");
+    check(c.cd_load_speed == AC_CD_SPEED_INSTANT, "modern: cd_load_speed == INSTANT");
+    check(c.analog_curve == 1 && c.analog_360 == 1, "modern: analog curve+360 on");
+    check(c.hq_spu_audio == 1, "modern: hq_spu_audio == 1");
+    check(c.autosave == 1, "modern: autosave == 1");
+    check(c.emblem_tools == 1, "modern: emblem_tools == 1");
+    check_untouched_fields(&c, "modern");
+
+    init_custom_sentinel(&c);
+    Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
+    check(c.gpu_renderer == 1, "original: gpu_renderer == 1");
+    check(c.scale == 1, "original: scale == 1 (1x)");
+    check(c.scale_filter == 0, "original: scale_filter == 0 (nearest)");
+    check(c.movie_filter == 0, "original: movie_filter == 0 (nearest)");
+    check(c.wide == 0, "original: wide == 0 (4:3)");
+    check(c.ui_aspect == AC_UI_ASPECT_4_3, "original: ui_aspect == 4:3");
+    check(c.pgxp == 0 && c.pgxp_tex == 0 && c.pgxp_zbuf == 0, "original: pgxp flags all off");
+    check(c.mipmaps == 0 && c.anisotropy == 1, "original: mipmaps off + 1x AF");
+    check(c.unlock_draw_distance == 0, "original: unlock_draw_distance == 0");
+    check(c.framerate == AC_FPS_ORIGINAL, "original: framerate == ORIGINAL");
+    check(c.ps1_slowdown == 1, "original: ps1_slowdown == 1");
+    check(c.cd_load_speed == AC_CD_SPEED_PS1, "original: cd_load_speed == PS1");
+    check(c.analog_curve == 0 && c.analog_360 == 0, "original: analog curve+360 off");
+    check(c.hq_spu_audio == 0, "original: hq_spu_audio == 0");
+    check(c.autosave == 0, "original: autosave == 0");
+    check(c.emblem_tools == 0, "original: emblem_tools == 0");
+    check_untouched_fields(&c, "original");
+
+    before = c;
+    Host_ConfigApplyPreset(&c, AC_PRESET_KEEP);
+    check(memcmp(&c, &before, sizeof(c)) == 0, "keep: config unchanged");
+
+    Host_ConfigApplyPreset(&c, 99);
+    check(memcmp(&c, &before, sizeof(c)) == 0, "unknown preset: config unchanged");
+
+    Host_ConfigApplyPreset(NULL, AC_PRESET_MODERN);
+
+    /* Auto P2 (Fewer Parts) defaults and preset persistence. */
+    Host_ConfigDefaults(&c);
+    check(c.vs_auto_p2 == 1, "defaults: vs_auto_p2 == 1");
+    Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+    check(c.vs_auto_p2 == 1, "modern: vs_auto_p2 stays 1");
+    Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
+    check(c.vs_auto_p2 == 1, "original: vs_auto_p2 stays 1");
+
+    /* Ac1_CountEquippedParts matches fdat201.c CD part loads (range 4..9).
+     * Note: ac_spec[0x84] counts R arm, weapon arms, and non-radar back weapons (NOT L arm blade). */
+    {
+        unsigned char spec[0x90];
+        /* Full 9-part AC (normal arms, booster, R/L arms, R/L back weapons) */
+        memset(spec, 0, sizeof(spec));
+        spec[0x2C] = 0;    /* normal arms (< 8) */
+        spec[0x2D] = 1;    /* booster equipped */
+        spec[0x2F] = 2;    /* back R weapon */
+        spec[0x30] = 3;    /* back L weapon */
+        spec[0x31] = 4;    /* arm L blade */
+        spec[0x84] = 3;    /* wpn_cnt: R arm + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 9, "parts: full 9-part AC");
+
+        /* Dropped back L weapon => 8 parts */
+        spec[0x30] = 0xFF;
+        spec[0x84] = 2;    /* R arm + R back = 2 */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: dropped back L weapon");
+
+        /* Back R radar (0x18..0x1E) + empty back L => 8 parts (radar counts as part, not wpn) */
+        spec[0x2F] = 0x18;
+        spec[0x30] = 0xFF;
+        spec[0x84] = 1;    /* R arm only = 1; radar excluded from wpn_cnt */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: back radar + empty back L");
+
+        /* Dropped right arm (encoded as 0 in x2E, detected via wpn_cnt) => 8 parts */
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x2E] = 0;
+        spec[0x84] = 2;    /* R back + L back = 2 (no R arm) */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: dropped right arm");
+
+        /* Weapon arms (arms >= 8, no L/R arm weapons) => 7 parts */
+        spec[0x2C] = 8;
+        spec[0x31] = 0xFF;
+        spec[0x2E] = 0;
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x84] = 3;    /* weapon arms (1) + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 7, "parts: weapon arms with both backs");
+
+        /* Tank legs (booster == 0xFF) => 8 parts */
+        spec[0x2C] = 0;
+        spec[0x2D] = 0xFF;
+        spec[0x31] = 4;
+        spec[0x2F] = 2;
+        spec[0x30] = 3;
+        spec[0x84] = 3;    /* R arm + R back + L back = 3 */
+        check(Ac1_CountEquippedParts(spec) == 8, "parts: tank legs (no booster)");
+
+        /* Naked tank (4 frame parts only) => 4 parts */
+        spec[0x2C] = 0;
+        spec[0x2D] = 0xFF;
+        spec[0x2F] = 0xFF;
+        spec[0x30] = 0xFF;
+        spec[0x31] = 0xFF;
+        spec[0x2E] = 0;
+        spec[0x84] = 0;
+        check(Ac1_CountEquippedParts(spec) == 4, "parts: naked tank (4 frame parts)");
+        check(Ac1_CountEquippedParts(NULL) == 0, "parts: NULL spec returns 0");
+    }
+
+    /* Ac1_ResolveLinkAutoP2 matches identically on both host and guest. */
+    {
+        unsigned short host_on  = 0xA203u; /* magic | host | auto_p2=1 */
+        unsigned short host_off = 0xA202u; /* magic | host | auto_p2=0 */
+        unsigned short cli_on   = 0xA201u; /* magic | cli  | auto_p2=1 */
+        unsigned short cli_off  = 0xA200u; /* magic | cli  | auto_p2=0 */
+        unsigned short old_peer = 0x0000u;
+
+        check(Ac1_ResolveLinkAutoP2(host_on, cli_off, 1) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, host_on, 0) == 1,
+              "auto_p2 resolve: host ON + client OFF => 1");
+        check(Ac1_ResolveLinkAutoP2(host_on, cli_off, 0) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, host_on, 1) == 1,
+              "auto_p2 resolve: host ON + client OFF (swapped M/S) => 1");
+        check(Ac1_ResolveLinkAutoP2(host_off, cli_on, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, host_off, 0) == 0,
+              "auto_p2 resolve: host OFF + client ON => 0");
+        check(Ac1_ResolveLinkAutoP2(host_on, old_peer, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, old_peer, 0) == 0,
+              "auto_p2 resolve: legacy peer without magic => 0");
+        /* Fallback tie (neither reports host bit) uses Master's preference. */
+        check(Ac1_ResolveLinkAutoP2(cli_on, cli_off, 1) == 1 &&
+              Ac1_ResolveLinkAutoP2(cli_off, cli_on, 0) == 1,
+              "auto_p2 resolve: tie fallback uses master (ON)");
+        check(Ac1_ResolveLinkAutoP2(cli_off, cli_on, 1) == 0 &&
+              Ac1_ResolveLinkAutoP2(cli_on, cli_off, 0) == 0,
+              "auto_p2 resolve: tie fallback uses master (OFF)");
+    }
+
+    /* VS map pool config defaults, presets, and pure stage helpers. */
+    {
+        unsigned char list[10];
+        int i, seen_mask, rb;
+        Host_ConfigDefaults(&c);
+        check(c.vs_all_maps == 1, "defaults: vs_all_maps == 1");
+        check(c.vs_link_map == 0, "defaults: vs_link_map == 0");
+        Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+        check(c.vs_all_maps == 1, "modern: vs_all_maps == 1");
+        Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
+        check(c.vs_all_maps == 0, "original: vs_all_maps == 0");
+
+        check(Ac1_IsValidVsStage(0x50) && Ac1_IsValidVsStage(0x54) &&
+              Ac1_IsValidVsStage(0x5A) && Ac1_IsValidVsStage(0x5E),
+              "vs stages: all 10 valid");
+        check(!Ac1_IsValidVsStage(0x4F) && !Ac1_IsValidVsStage(0x55) &&
+              !Ac1_IsValidVsStage(0x59) && !Ac1_IsValidVsStage(0x5F),
+              "vs stages: out-of-range invalid");
+
+        check(Ac1_VsStagePreviewTim(0x50) == 0x39 && Ac1_VsStagePreviewTim(0x54) == 0x3D &&
+              Ac1_VsStagePreviewTim(0x5A) == 0x34 && Ac1_VsStagePreviewTim(0x5E) == 0x38,
+              "vs stages: preview TIM indices match MENU_TIM.T");
+
+        check(Ac1_VsStageList(0, 0, list) == 5 && list[0] == 0x50 && list[4] == 0x54,
+              "vs list: split original 5");
+        check(Ac1_VsStageList(1, 0, list) == 5 && list[0] == 0x5A && list[4] == 0x5E,
+              "vs list: link original 5");
+        check(Ac1_VsStageList(0, 1, list) == 10 && list[0] == 0x50 && list[5] == 0x5A && list[9] == 0x5E,
+              "vs list: split all 10");
+        check(Ac1_VsStageList(1, 1, list) == 10 && list[0] == 0x5A && list[5] == 0x50 && list[9] == 0x54,
+              "vs list: link all 10");
+
+        check(Ac1_VsStageInPool(0x5A, 0, 0) == 0 && Ac1_VsStageInPool(0x5A, 0, 1) == 1,
+              "vs in pool: cross-mode membership (split)");
+        check(Ac1_VsStageInPool(0x50, 1, 0) == 0 && Ac1_VsStageInPool(0x50, 1, 1) == 1,
+              "vs in pool: cross-mode membership (link)");
+
+        check(Ac1_VsStageStep(0x54, 1, 0, 0) == 0x50, "vs step: split orig wrap fwd");
+        check(Ac1_VsStageStep(0x50, -1, 0, 0) == 0x54, "vs step: split orig wrap back");
+        check(Ac1_VsStageStep(0x54, 1, 0, 1) == 0x5A, "vs step: split all cross to link");
+        check(Ac1_VsStageStep(0x5E, 1, 0, 1) == 0x50, "vs step: split all wrap fwd");
+        check(Ac1_VsStageStep(0x50, -1, 0, 1) == 0x5E, "vs step: split all wrap back");
+        check(Ac1_VsStageStep(0x5E, 1, 1, 1) == 0x50, "vs step: link all cross to split");
+        check(Ac1_VsStageStep(0x5A, 1, 0, 0) == 0x50, "vs step: out-of-pool resets to list[0]");
+
+        /* Retail 5-map random thresholds */
+        check(Ac1_VsStagePickRandom(0xCD, 0, 0) == 0x50 &&
+              Ac1_VsStagePickRandom(0x9A, 0, 0) == 0x51 &&
+              Ac1_VsStagePickRandom(0x67, 0, 0) == 0x52 &&
+              Ac1_VsStagePickRandom(0x34, 0, 0) == 0x53 &&
+              Ac1_VsStagePickRandom(0x00, 0, 0) == 0x54,
+              "vs random: retail 5-map thresholds");
+
+        /* All 10 maps reachable across 0..255 */
+        seen_mask = 0;
+        Ac1_VsStageList(0, 1, list);
+        for (rb = 0; rb < 256; rb++) {
+            unsigned char s = Ac1_VsStagePickRandom((unsigned char)rb, 0, 1);
+            for (i = 0; i < 10; i++) {
+                if (list[i] == s) seen_mask |= (1 << i);
+            }
+        }
+        check(seen_mask == 0x3FF, "vs random: all 10 maps covered");
+
+        /* All 10 names non-empty and <= 15 chars */
+        for (i = 0; i < 10; i++) {
+            const char *name = Ac1_VsStageName(list[i]);
+            check(name && name[0] != '\0' && strlen(name) <= 15, "vs name: non-empty <= 15 chars");
+        }
+    }
+
+    if (g_fails != 0) {
+        fprintf(stderr, "config_preset_test: %d failure(s)\n", g_fails);
+        return 1;
+    }
+    printf("config_preset_test: all checks passed\n");
+    return 0;
+}

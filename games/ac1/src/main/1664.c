@@ -45,6 +45,39 @@ void func_80011FD8(u32 *arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+void Ac1_LoadFirstTim(u32 *arg0) {
+    MainTim tim;
+
+    OpenTIM(arg0);
+    if (ReadTIM(&tim) != NULL) {
+        if (tim.caddr != NULL) {
+            LoadImage(tim.crect, tim.caddr);
+        }
+        if (tim.paddr != NULL) {
+            LoadImage(tim.prect, tim.paddr);
+        }
+    }
+}
+
+void Ac1_LoadTimsSkipFirst(u32 *arg0) {
+    MainTim tim;
+
+    OpenTIM(arg0);
+    if (ReadTIM(&tim) == NULL) {
+        return;
+    }
+    while (ReadTIM(&tim) != NULL) {
+        if (tim.caddr != NULL) {
+            LoadImage(tim.crect, tim.caddr);
+        }
+        if (tim.paddr != NULL) {
+            LoadImage(tim.prect, tim.paddr);
+        }
+    }
+}
+#endif
+
 /* The loading screen's vsync callback: on the first quarter of every 0x100 steps of its phase (D_80049FA0, +0x40 a
    call) it redraws the 256x48 band at x 32, y 96 as a textured quad (POLY_FT4) whose grey level pulses with rsin of the phase
    (100 +- 42). The fields are written as setXY4/setUV4/setPolyFT4 would, after the clut and tpage. */
@@ -607,6 +640,15 @@ notup:
 void func_800131D0(Obj800131D0 *arg0, s32 arg1, s32 arg2) {
     s32 tmp;
 
+#ifdef AC_NATIVE
+    if (arg1 == 0) {
+        arg0->unk4 = (arg1 + 1) >> 1;
+        arg0->unk0 = (arg2 >= 0) ? -1 : 1;
+        arg0->unk6 = abs(arg2);
+        arg0->unk2 = arg0->unk0 + ((arg2 >= 0) ? 1 : -1);
+        return;
+    }
+#endif
     tmp = abs(arg2 % arg1);
     arg0->unk4 = (arg1 + 1) >> 1;
     arg0->unk0 = arg2 / arg1;
@@ -2077,6 +2119,9 @@ void func_800161F8(void) {
 /* The vertical-blank callback: counts frames in D_80049F94 and calls the hook in D_80049F98 when one is set. */
 void func_80016220(void) {
     D_80049F94++;
+#ifdef AC_NATIVE
+    Host_SioResetSpinTick();
+#endif
     if (D_80049F98 != 0) {
 #ifdef AC_NATIVE
         ((void (*)(void))(uptr)D_80049F98)();
@@ -2104,6 +2149,9 @@ s32 func_80016278(s32 arg0) {
 s32 func_8001628C(void) {
     volatile s32 *counter;
 
+#ifdef AC_NATIVE
+    Host_SioResetSpinTick();
+#endif
     counter = &D_80049F94;
     return *counter;
 }
@@ -3723,7 +3771,7 @@ INCLUDE_RODATA("asm/USA/main/nonmatchings/1664", D_80011E14);
    shadow's address in a register to a store at the join: the code-less boundary `(u8)v & 0x100` resets both the
    pointer and b's copy, so CSE forgets them at the join; the copy then outranks b and the pointer in global alloc. */
 #ifdef AC_NATIVE
-s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2) {
+intptr_t func_800309A8(u32 arg0, u32 arg1, uptr arg2) {
     return Host_SioControl(arg0, arg1, arg2);
 }
 #else

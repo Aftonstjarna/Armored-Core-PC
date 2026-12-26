@@ -54,6 +54,9 @@ uint32_t Gte_Cfc2(int reg);
 void Gte_Lwc2(int reg, const void *addr);
 void Gte_Swc2(int reg, void *addr);
 void Gte_Command(uint32_t op);
+/* Estimated PS1 GTE cycle counter (psx-spx command latencies) for hardware slowdown modeling. */
+uint64_t Gte_TakeCycles(void);
+void Gte_ResetCycles(void);
 
 /* PG.2 (no-wobble HD output): called after every RTPS with the integer SXY2 word and a float
  * projection of the same point from the unshifted MAC1..3 (x = view x * H / z + OFX, y the same,

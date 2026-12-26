@@ -21,7 +21,7 @@ void func_801C8580(Elem801C8580 *arg0, s32 arg1) {
 /* A lift's handler (FDAT_002's func_801C5EF8 without the area's message): 0x8100, a hit by kind 2 while it is not
    waiting, calls the lift unless the area has a message; 0x8200 calls it, 0x8201 sends it down: a lift that has not
    gone its whole way leaves rest and starts (func_801C8580). */
-s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc **arg2, ...) {
+s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc * __ptr32 *arg2, ...) {
     MsnArea *a;
     s32 n;
 
@@ -189,8 +189,13 @@ void func_801C8B2C(MsnArea *arg0) {
     t->unk11 = 0;
     t->unk10 = 0;
     t->unk22 = *(MsnVec *)&arg0->unk10;
+#ifdef AC_NATIVE
+    t->unk12 = (arg0->unk38->unk0 != 0) ? (arg0->unk38->unk2 / arg0->unk38->unk0) : 0xFFu;
+    t->unk13 = (arg0->unk38->unk0 != 0) ? (arg0->unk38->unk4 / arg0->unk38->unk0) : 0xFFu;
+#else
     t->unk12 = arg0->unk38->unk2 / arg0->unk38->unk0;
     t->unk13 = arg0->unk38->unk4 / arg0->unk38->unk0;
+#endif
     w = arg0->unk20 - arg0->unk18;
     h = arg0->unk22 - arg0->unk1A;
     d = arg0->unk24 - arg0->unk1C;

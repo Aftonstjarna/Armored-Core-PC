@@ -1,4 +1,5 @@
 #include "host/sio_lan.h"
+#include "host/host.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -101,6 +102,7 @@ static int g_connecting = 0;
 static int g_connected = 0;
 static uint64_t g_last_connect_try_ms = 0;
 static uint64_t g_last_tick_ms = 0;
+static uint64_t g_last_pump_ms = 0;
 
 /* Local/peer serial control state (RTS/DTR/CTS/mode/baud). */
 static uint8_t g_local_dtr = 0;
@@ -148,6 +150,25 @@ static uint8_t g_rb_ready_buf[32];
 static uint8_t g_rb_ready_len = 0;
 static uint8_t g_rb_ready_valid = 0;
 
+/* Non-blocking background DNS resolution state for hostname joins. */
+typedef enum {
+    SIO_DNS_IDLE = 0,
+    SIO_DNS_RESOLVING,
+    SIO_DNS_OK,
+    SIO_DNS_FAILED,
+} SioDnsState;
+
+typedef struct {
+    uint32_t gen;
+    char host[256];
+} SioDnsJob;
+
+static SDL_Mutex *g_dns_mtx = NULL;
+static SioDnsState g_dns_state = SIO_DNS_IDLE;
+static uint32_t g_dns_gen = 0;
+static struct in_addr g_dns_addr;
+static uint64_t g_dns_retry_ms = 0;
+
 /* Passive TCP lockstep exchange RTT/jitter estimate (no extra wire traffic). */
 static uint64_t g_last_tx_data_ms = 0;
 static int g_tcp_rtt_valid = 0;
@@ -156,6 +177,67 @@ static int g_tcp_jitter_q4 = 0;
 
 static uint64_t now_ms(void) {
     return (uint64_t)SDL_GetTicks();
+}
+
+static void sio_dns_ensure_mtx(void) {
+    if (!g_dns_mtx) {
+        g_dns_mtx = SDL_CreateMutex();
+    }
+}
+
+static void sio_dns_reset(void) {
+    sio_dns_ensure_mtx();
+    if (g_dns_mtx) SDL_LockMutex(g_dns_mtx);
+    g_dns_gen++;
+    g_dns_state = SIO_DNS_IDLE;
+    g_dns_retry_ms = 0;
+    if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+}
+
+static int SDLCALL sio_dns_worker(void *arg) {
+    SioDnsJob *job = (SioDnsJob *)arg;
+    struct addrinfo hints, *res = NULL, *it;
+    struct in_addr found_addr;
+    int found = 0;
+
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(job->host, NULL, &hints, &res) == 0 && res) {
+        for (it = res; it != NULL; it = it->ai_next) {
+            if (it->ai_family == AF_INET && it->ai_addr && it->ai_addrlen >= (socklen_t)sizeof(struct sockaddr_in)) {
+                found_addr = ((const struct sockaddr_in *)it->ai_addr)->sin_addr;
+                found = 1;
+                break;
+            }
+        }
+    }
+    if (res) {
+        freeaddrinfo(res);
+    }
+
+    if (g_dns_mtx) SDL_LockMutex(g_dns_mtx);
+    if (job->gen == g_dns_gen) {
+        if (found) {
+            g_dns_addr = found_addr;
+            g_dns_state = SIO_DNS_OK;
+        } else {
+            g_dns_state = SIO_DNS_FAILED;
+            g_dns_retry_ms = now_ms();
+        }
+    }
+    if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+
+    free(job);
+    return 0;
+}
+
+static void sio_maybe_pump_host(void) {
+    uint64_t t = now_ms();
+    if (g_last_pump_ms == 0 || t < g_last_pump_ms || t - g_last_pump_ms >= 16ull) {
+        g_last_pump_ms = t;
+        Host_PumpNetworkTick();
+    }
 }
 
 static void set_nonblock(sio_sock_t fd) {
@@ -261,6 +343,7 @@ static void disconnect_peer(const char *reason) {
     frame_decoder_reset();
     Host_SioClearRbFrames();
     sio_reset_latency();
+    Host_SioResetSpinTick();
     if (had_rx) {
         DeliverEvent(SIO_EV_CLASS, SIO_EV_ERROR);
     }
@@ -366,63 +449,115 @@ static void set_local_rts(uint8_t rts, uint8_t manual) {
     }
 }
 
-static void start_join_connect(void) {
-    struct addrinfo hints, *res = NULL, *it;
-    char port_str[16];
-    sio_sock_t fd = SIO_INVALID_SOCK;
+static int try_connect_sockaddr(int family, int socktype, int protocol,
+                                const struct sockaddr *sa, int sa_len) {
+    sio_sock_t fd = socket(family, socktype, protocol);
     int rc;
+
+    if (fd == SIO_INVALID_SOCK) {
+        return 0;
+    }
+    set_nonblock(fd);
+    set_nodelay(fd);
+    rc = connect(fd, sa, sa_len);
+    if (rc == 0) {
+        g_peer_fd = fd;
+        g_connecting = 0;
+        g_connected = 1;
+        g_peer_rts = 0;
+        g_peer_rts_latched = 0;
+        g_peer_rx_credits = 0;
+        ring_reset();
+        frame_decoder_reset();
+        printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
+        fflush(stdout);
+        if (g_local_rts) {
+            send_ctrl_rts(g_local_rts, 0);
+        }
+        if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
+            send_rx_grant((uint16_t)g_rx_pending_len);
+        }
+        return 1;
+    }
+    if (sio_in_progress()) {
+        g_peer_fd = fd;
+        g_connecting = 1;
+        g_connected = 0;
+        return 1;
+    }
+    sio_close(fd);
+    return 0;
+}
+
+static void start_join_connect(void) {
+    struct sockaddr_in sa4;
+    SioDnsState dns_state;
+    struct in_addr dns_addr;
+    uint64_t dns_retry_ms;
+    uint32_t dns_gen;
 
     if (g_peer_fd != SIO_INVALID_SOCK) {
         return;
     }
     g_last_connect_try_ms = now_ms();
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    snprintf(port_str, sizeof(port_str), "%d", g_port);
 
-    if (getaddrinfo(g_join_host, port_str, &hints, &res) != 0 || !res) {
+    memset(&sa4, 0, sizeof(sa4));
+    sa4.sin_family = AF_INET;
+    sa4.sin_port = htons((uint16_t)g_port);
+    if (inet_pton(AF_INET, g_join_host, &sa4.sin_addr) == 1) {
+        (void)try_connect_sockaddr(AF_INET, SOCK_STREAM, 0,
+                                   (const struct sockaddr *)&sa4, (int)sizeof(sa4));
         return;
     }
-    for (it = res; it != NULL; it = it->ai_next) {
-        fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-        if (fd == SIO_INVALID_SOCK) {
-            continue;
-        }
-        set_nonblock(fd);
-        set_nodelay(fd);
-        rc = connect(fd, it->ai_addr, (int)it->ai_addrlen);
-        if (rc == 0) {
-            g_peer_fd = fd;
-            g_connecting = 0;
-            g_connected = 1;
-            g_peer_rts = 0;
-            g_peer_rts_latched = 0;
-            g_peer_rx_credits = 0;
-            ring_reset();
-            frame_decoder_reset();
-            printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
-            fflush(stdout);
-            if (g_local_rts) {
-                send_ctrl_rts(g_local_rts, 0);
-            }
-            if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
-                send_rx_grant((uint16_t)g_rx_pending_len);
-            }
-            freeaddrinfo(res);
-            return;
-        }
-        if (sio_in_progress()) {
-            g_peer_fd = fd;
-            g_connecting = 1;
-            g_connected = 0;
-            freeaddrinfo(res);
-            return;
-        }
-        sio_close(fd);
-        fd = SIO_INVALID_SOCK;
+
+    sio_dns_ensure_mtx();
+    if (g_dns_mtx) SDL_LockMutex(g_dns_mtx);
+    dns_state = g_dns_state;
+    dns_addr = g_dns_addr;
+    dns_retry_ms = g_dns_retry_ms;
+    dns_gen = g_dns_gen;
+
+    if (dns_state == SIO_DNS_OK) {
+        if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+        sa4.sin_addr = dns_addr;
+        (void)try_connect_sockaddr(AF_INET, SOCK_STREAM, 0,
+                                   (const struct sockaddr *)&sa4, (int)sizeof(sa4));
+        return;
     }
-    freeaddrinfo(res);
+    if (dns_state == SIO_DNS_RESOLVING) {
+        if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+        return;
+    }
+    if (dns_state == SIO_DNS_IDLE ||
+        (dns_state == SIO_DNS_FAILED && now_ms() - dns_retry_ms >= 2000ull)) {
+        SioDnsJob *job = (SioDnsJob *)malloc(sizeof(SioDnsJob));
+        SDL_Thread *t;
+        if (!job) {
+            g_dns_state = SIO_DNS_FAILED;
+            g_dns_retry_ms = now_ms();
+            if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+            return;
+        }
+        job->gen = dns_gen;
+        snprintf(job->host, sizeof(job->host), "%s", g_join_host);
+        g_dns_state = SIO_DNS_RESOLVING;
+        if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+
+        t = SDL_CreateThread(sio_dns_worker, "sio-dns", job);
+        if (t) {
+            SDL_DetachThread(t);
+        } else {
+            if (g_dns_mtx) SDL_LockMutex(g_dns_mtx);
+            if (job->gen == g_dns_gen) {
+                g_dns_state = SIO_DNS_FAILED;
+                g_dns_retry_ms = now_ms();
+            }
+            if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+            free(job);
+        }
+        return;
+    }
+    if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
 }
 
 int Host_SioConfigureHost(int port) {
@@ -597,7 +732,18 @@ void Host_SioGetStatus(char *out, size_t out_sz) {
         if (g_connected) {
             snprintf(out, out_sz, "Connected (%s:%d)", g_join_host, g_port);
         } else {
-            snprintf(out, out_sz, "Connecting to %s:%d...", g_join_host, g_port);
+            SioDnsState dns_state;
+            sio_dns_ensure_mtx();
+            if (g_dns_mtx) SDL_LockMutex(g_dns_mtx);
+            dns_state = g_dns_state;
+            if (g_dns_mtx) SDL_UnlockMutex(g_dns_mtx);
+            if (dns_state == SIO_DNS_RESOLVING) {
+                snprintf(out, out_sz, "Resolving %s...", g_join_host);
+            } else if (dns_state == SIO_DNS_FAILED) {
+                snprintf(out, out_sz, "DNS failed: %s", g_join_host);
+            } else {
+                snprintf(out, out_sz, "Connecting to %s:%d...", g_join_host, g_port);
+            }
         }
     } else {
         snprintf(out, out_sz, "Idle");
@@ -850,26 +996,21 @@ void Host_SioPoll(int wait_ms) {
     }
 }
 
+void Host_SioResetSpinTick(void) {
+    g_last_tick_ms = 0;
+}
+
 int Host_SioSpinTick(void) {
-    uint64_t t;
     if (g_mode == SIO_MODE_OFF) {
         return 0;
     }
     Host_SioPoll(1);
-    t = now_ms();
-    if (g_last_tick_ms == 0) {
-        g_last_tick_ms = t;
-        return 0;
-    }
-    if (t - g_last_tick_ms >= 16ull) {
-        uint64_t steps = (t - g_last_tick_ms) / 16ull;
-        g_last_tick_ms += steps * 16ull;
-        return (int)steps;
-    }
-    return 0;
+    sio_maybe_pump_host();
+    return Host_SioSpinClockAdvance(&g_last_tick_ms, now_ms());
 }
 
 void Host_SioShutdown(void) {
+    sio_dns_reset();
     disconnect_peer("shutdown");
     if (g_listen_fd != SIO_INVALID_SOCK) {
         sio_close(g_listen_fd);
@@ -881,6 +1022,7 @@ void Host_SioShutdown(void) {
     g_peer_rx_credits = 0;
     g_poll_cb = NULL;
     g_last_tick_ms = 0;
+    g_last_pump_ms = 0;
     Host_SioClearRbFrames();
     sio_reset_latency();
 }
@@ -931,6 +1073,7 @@ int Host_SioRead(int fd, void *buf, int len) {
                 return 0;
             }
             Host_SioPoll(1);
+            sio_maybe_pump_host();
         }
         (void)ring_pop((uint8_t *)buf, len);
         set_local_rts(0, 0);
@@ -968,6 +1111,7 @@ int Host_SioWrite(int fd, const void *buf, int len) {
                 return (off > 0) ? off : -1;
             }
             Host_SioPoll(1);
+            sio_maybe_pump_host();
         }
         g_peer_rx_credits -= chunk;
         pkt[0] = SIO_MSG_DATA;
@@ -991,7 +1135,7 @@ void Host_SioClose(int fd) {
     (void)fd;
 }
 
-int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
+intptr_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
     Host_SioPoll(0);
 
     switch (cmd) {
@@ -1062,6 +1206,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             g_rx_pending_len = 0;
             g_peer_rts_latched = 0;
             ring_reset();
+            Host_SioResetSpinTick();
             return 0;
         case 1:
         case 2:
@@ -1073,6 +1218,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             g_rx_pending_buf = NULL;
             g_rx_pending_len = 0;
             set_local_rts(0, 0);
+            Host_SioResetSpinTick();
             return 0;
         default:
             return 0;
@@ -1083,8 +1229,9 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             set_local_rts(arg != 0, 1);
             return 0;
         case 1:
-            if (g_connected && !g_peer_rts && !g_peer_rts_latched) {
+            if (!g_connected || (!g_peer_rts && !g_peer_rts_latched)) {
                 Host_SioPoll(1);
+                sio_maybe_pump_host();
             }
             if (g_connected && (g_peer_rts || g_peer_rts_latched)) {
                 g_peer_rts_latched = 0;
@@ -1096,7 +1243,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
         }
     case 4:
         if (sub == 0) {
-            int32_t prev = (int32_t)(uintptr_t)g_poll_cb;
+            intptr_t prev = (intptr_t)(uintptr_t)g_poll_cb;
             g_poll_cb = (SioPollCb)arg;
             return prev;
         }

@@ -20,6 +20,10 @@ void PsxGpu_Reset(int display);
  * follow each other; a command cut off at the end is dropped (logged). */
 void PsxGpu_Gp0(const uint32_t *words, int count);
 
+/* Estimated PS1 GPU cycle counter (53.69 MHz model) accumulated by 1x primitives and transfers. */
+uint64_t PsxGpu_TakeCycles(void);
+void PsxGpu_ResetCycles(void);
+
 /* VRAM transfers (DMA / libgpu, not clipped by the draw area, coordinates wrap). */
 void PsxGpu_Fill(int x, int y, int w, int h, uint32_t rgb24);
 void PsxGpu_LoadImage(int x, int y, int w, int h, const uint16_t *src);

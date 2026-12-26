@@ -8,14 +8,55 @@
 #include "host/config.h"
 #include "host/host.h"
 #include "host/interp.h"
+#include "psyq/libapi.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+static inline int fdat204_unlock_draw_dist(void) {
+    return Host_Config()->unlock_draw_distance != 0;
+}
+static inline void *fdat204_safe_ot(void *slot) {
+    u32 *base = gRenderGlobal.ot;
+    u32 *p = (u32 *)slot;
+    if (base == NULL) return slot;
+    if (p < base) {
+        if (p >= base - 0x400) return base;
+        return slot;
+    }
+    if (p > base + 0x1FFF && p < base + 0x3800) {
+        return base + 0x1FFE;
+    }
+    return slot;
+}
+static inline void fdat204_add_prim(void *ot, void *p) {
+    void *safe_ot = fdat204_safe_ot(ot);
+    setaddr(p, getaddr(safe_ot));
+    setaddr(safe_ot, p);
+    Pgxp_TagPacket(safe_ot, p);
+}
+#undef addPrim
+#define addPrim(ot, p) fdat204_add_prim((ot), (p))
+static inline s32 fdat204_wide_margin(void) {
+    return PsxHd_Margin(320);
+}
+static inline s32 fdat204_half_margin(void) {
+    s32 m = PsxHd_Margin(320);
+    return m > 0 ? ((m + 1) / 2) + 2 : 0;
+}
+static inline s32 fdat204_ui_margin(void) {
+    return Host_UiMargin(320);
+}
+static inline Vec2s fdat204_ui_pos(const void *pos, s32 dx) {
+    Vec2s p = *(const Vec2s *)pos;
+    p.x = (s16)(p.x + dx);
+    return p;
+}
 static int g_fdat204_subframe;
 static int g_fdat204_flush_sfx = 1;
 static int g_fdat204_end_tick = 1;
 static int g_fdat204_vsync_mode = 0;
 static s32 g_fdat204_walk_speed_q8[2];
 static u8 g_fdat204_walk_analog[2];
+static int s_fdat204_p2_first;
 void func_8004C7C8(void);
 void func_8004D004(SVECTOR *a, SVECTOR *b);
 void func_8004D09C(s32 arg0, s32 arg1);
@@ -201,6 +242,32 @@ s32 func_8004BF3C(void) {
                 gMission.flags &= ~0x80;
                 PL_FLAGS(0) |= 0x30;
                 PL_FLAGS(1) |= 0x30;
+#ifdef AC_NATIVE
+                if (((u32)D_80040FA0[0].unk4 & 0x60u) == 0) {
+                    if (((u32)D_80040FA0[0].unk0 & 0x60u) == 0x40u) {
+                    leave:
+                        func_8004D09C(0x37, 0x64);
+                        PL_FLAGS(0) &= ~0x30;
+                        PL_FLAGS(1) &= ~0x30;
+                        func_80061AD4(0, 0);
+                        ret = 1;
+                        func_80061AD4(0, 0);
+                        break;
+                    }
+                    if (((u32)D_80040FA0[0].unk0 & 0x60u) == 0x20u) {
+                        goto again;
+                    }
+                }
+                if (((u32)D_80040FA0[1].unk4 & 0x60u) != 0) {
+                    goto next;
+                }
+                if (((u32)D_80040FA0[1].unk0 & 0x60u) == 0x40u) {
+                    goto leave;
+                }
+                if (((u32)D_80040FA0[1].unk0 & 0x60u) != 0x20u) {
+                    goto next;
+                }
+#else
                 if (D_80040FA0[0].unk4 == 0) {
                     if (D_80040FA0[0].unk0 == 0x40) {
                     leave:
@@ -225,6 +292,7 @@ s32 func_8004BF3C(void) {
                 if (D_80040FA0[1].unk0 != 0x20) {
                     goto next;
                 }
+#endif
             again:
                 func_8004D09C(0x36, 0x64);
             }
@@ -1683,6 +1751,14 @@ void func_8004F964(void) {
             func_800165E4(1, 0x64, q);
             func_80011FD8(q);
         }
+#ifdef AC_NATIVE
+        if (D_801AB678 >= 0x5Au && D_801AB678 <= 0x5Eu) {
+            extern void Ac1_LoadFirstTim(u32 *arg0);
+            func_800165E4(1, 0x50, q);
+            Ac1_LoadFirstTim((u32 *)q);
+            DrawSync(0);
+        }
+#endif
         func_800165E4(1, D_801AB678, q);
         func_80011FD8(q);
         p = (s32 *)gHeapTop;
@@ -1744,6 +1820,16 @@ void func_8004F964(void) {
             }
             D_801AB68C = m * 22;
         }
+#ifdef AC_NATIVE
+        {
+            int parts0 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[0] + 0x254);
+            int parts1 = Ac1_CountEquippedParts((const u8 *)&D_80040FA0[1] + 0x254);
+            s_fdat204_p2_first = (Host_Config()->vs_auto_p2 && parts0 < parts1) ? 1 : 0;
+            Host_Log("[vs] splitscreen auto_p2=%d parts=(p1:%d, p2:%d) p2_buff=%s\n",
+                     Host_Config()->vs_auto_p2 ? 1 : 0, parts0, parts1,
+                     s_fdat204_p2_first ? "p1" : "p2");
+        }
+#endif
         D_80039D18 = &D_80040FA0[0];
         func_8004F2A8(0);
         b = (u8 *)D_801AB6F0;
@@ -2022,22 +2108,31 @@ void func_80050888(void) {
     s32 k;
 
     if (D_801B4104 != 0) {
+#ifdef AC_NATIVE
+        const s32 wide_m = fdat204_wide_margin();
+        const s32 ui_m = fdat204_ui_margin();
+        const s32 bar_dx = (D_80039D18 == &D_80040FA0[0]) ? ((wide_m / 2) - ui_m) : -(wide_m / 2);
+        Vec2s en_pos = fdat204_ui_pos(&D_8008942C, bar_dx);
+        func_8005FB00(&en_pos, &D_80089420, 0, D_800894C0, 0xF, 0);
+#else
+        const s32 bar_dx = 0;
         func_8005FB00(&D_8008942C, &D_80089420, 0, D_800894C0, 0xF, 0);
-        func_8005145C(8, 0xA, 0x10, 0x38, 0, "ENERGY");
+#endif
+        func_8005145C(8 + bar_dx, 0xA, 0x10, 0x38, 0, "ENERGY");
         e = 60 - PLAYER->unk1E * 60 / PLAYER->unk264;
         t = 60 - PLAYER->unk26A * 60 / PLAYER->unk264;
         if (e != 0) {
-            func_8005D784(9, 0x1D, 0xD, e + 0x1D, (CVECTOR *)&D_80089430, 0xF, 2);
+            func_8005D784(9 + bar_dx, 0x1D, 0xD + bar_dx, e + 0x1D, (CVECTOR *)&D_80089430, 0xF, 2);
         }
         if (e != 60) {
             if (PLAYER->unk20 & 1) {
-                func_8005D784(9, e + 0x1D, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
             } else {
                 if (e < t) {
                     s32 u = t + 0x1D;
 
-                    func_8005D784(9, e + 0x1D, 0xD, u, (CVECTOR *)&D_800894C0[9], 0xF, -1);
-                    func_8005D784(9, u, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                    func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, u, (CVECTOR *)&D_800894C0[9], 0xF, -1);
+                    func_8005D784(9 + bar_dx, u, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
 #ifdef AC_NATIVE
                     if (!g_fdat204_subframe) {
                         PLAYER->unk246 = 0;
@@ -2063,7 +2158,7 @@ void func_80050888(void) {
                         }
                     }
 #endif
-                    func_8005D784(9, e + 0x1D, 0xD, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
+                    func_8005D784(9 + bar_dx, e + 0x1D, 0xD + bar_dx, 0x59, (CVECTOR *)&D_800894C0[10], 0xF, -1);
                 }
 #ifdef AC_NATIVE
                 if (!g_fdat204_subframe) {
@@ -2605,7 +2700,13 @@ void func_80051D14(Marker *m) {
         y = m->y;
     }
 #endif
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if (x >= -0x6B - half_m && x <= 0x6B + half_m && y >= -0x4A && y <= 0x4A) {
+#else
     if (x >= -0x6B && x <= 0x6B && y >= -0x4A && y <= 0x4A) {
+#endif
         x += 0x4F;
         y += 0x3C;
         if (m->pos.pad & 8) {
@@ -2627,6 +2728,9 @@ void func_80051D14(Marker *m) {
             }
         }
     }
+#ifdef AC_NATIVE
+    }
+#endif
 }
 
 /* FDAT_202's func_80051C94 (a marker frame, four sprites before D_800895B0) for this unit. */
@@ -2695,7 +2799,13 @@ void func_80052020(Marker *m) {
         y = m->y;
     }
 #endif
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if (x >= -0x6B - half_m && x <= 0x6B + half_m && y >= -0x4A && y <= 0x4A) {
+#else
     if (x >= -0x6B && x <= 0x6B && y >= -0x4A && y <= 0x4A) {
+#endif
         x += 0x4F;
         y += 0x3C;
         if (m->pos.pad & 8) {
@@ -2712,6 +2822,9 @@ void func_80052020(Marker *m) {
                           func_8005145C(x + 0x17, y + 7, 0x10, 0x38, 0, buf) + 0x16, 0xC);
         }
     }
+#ifdef AC_NATIVE
+    }
+#endif
 }
 
 /* Draws the sight at the player's aim point when there is one in front of the camera, on screen. */
@@ -2735,11 +2848,22 @@ void func_80052244(s32 *a) {
     }
     x = (v.vx * 160) / v.vz;
     y = (v.vy * 160) / v.vz;
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if ((u32)(x + 0x57 + half_m) < (u32)(0xAF + 2 * half_m) && (u32)(y + 0x44) < 0x89) {
+            pos.x = x + 0x47;
+            pos.y = y + 0x34;
+            func_8005FB00(&pos, &D_8008AB18, 0, &D_800894C4, 0x10, 2);
+        }
+    }
+#else
     if ((u32)(x + 0x57) < 0xAF && (u32)(y + 0x44) < 0x89) {
         pos.x = x + 0x47;
         pos.y = y + 0x34;
         func_8005FB00(&pos, &D_8008AB18, 0, &D_800894C4, 0x10, 2);
     }
+#endif
 }
 
 void func_80052330(s32 arg0, s32 arg1, s32 arg2) {
@@ -2802,7 +2926,13 @@ void func_80052368(Marker *m) {
         y = m->y;
     }
 #endif
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if (x >= -0x64 - half_m && x <= 0x64 + half_m && y >= -0x4C && y <= 0x4C) {
+#else
     if (x >= -0x64 && x <= 0x64 && y >= -0x4C && y <= 0x4C) {
+#endif
         x += 0x4F;
         y += 0x3C;
         if (m->pos.pad & 8) {
@@ -2831,6 +2961,9 @@ void func_80052368(Marker *m) {
             }
         }
     }
+#ifdef AC_NATIVE
+    }
+#endif
 }
 
 s32 func_80052658(Obj80052658 *arg0, s32 arg1, s32 arg2, s32 arg3) {
@@ -4458,6 +4591,16 @@ void func_8005631C(void) {
     a = 0x21000;
     b = 0x23000;
     p = D_8013E960;
+#ifdef AC_NATIVE
+    {
+        u8 *pool = (u8 *)malloc2(0x100000);
+        if (pool != NULL) {
+            p = pool;
+            a = 0x7E000;
+            b = 0x80000;
+        }
+    }
+#endif
     D_801ADCC8 = p;
     D_801ADB7C = p;
     D_801ADB80 = p + a;
@@ -5629,6 +5772,7 @@ void func_80059508(s32 n) {
     SVECTOR *v = gRenderGlobal.vtxSrc;
     RenderScratchE *sp = (RenderScratchE *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
+    const s32 half_m = fdat204_half_margin();
     Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
@@ -5648,6 +5792,15 @@ void func_80059508(s32 n) {
         p->p = sp->dq;
         p->sz = sp->sz;
         p->sxy = sp->sxy.w;
+#ifdef AC_NATIVE
+        if (sp->sxy.h.x < -half_m) {
+            p->clip = 1;
+        } else if (sp->sxy.h.x > 158 + half_m) {
+            p->clip = 2;
+        } else {
+            p->clip = 0;
+        }
+#else
         if (sp->sxy.h.x < 0) {
             p->clip = 1;
         } else if (sp->sxy.h.x > 158) {
@@ -5655,6 +5808,7 @@ void func_80059508(s32 n) {
         } else {
             p->clip = 0;
         }
+#endif
         if (sp->sxy.h.y < 0) {
             p->clip |= 4;
         } else if (sp->sxy.h.y > 120) {
@@ -5672,6 +5826,15 @@ void func_80059508(s32 n) {
     p->p = sp->dq;
     p->sz = sp->sz;
     p->sxy = sp->sxy.w;
+#ifdef AC_NATIVE
+    if (sp->sxy.h.x < -half_m) {
+        p->clip = 1;
+    } else if (sp->sxy.h.x > 158 + half_m) {
+        p->clip = 2;
+    } else {
+        p->clip = 0;
+    }
+#else
     if (sp->sxy.h.x < 0) {
         p->clip = 1;
     } else if (sp->sxy.h.x > 158) {
@@ -5679,6 +5842,7 @@ void func_80059508(s32 n) {
     } else {
         p->clip = 0;
     }
+#endif
     if (sp->sxy.h.y < 0) {
         p->clip |= 4;
     } else if (sp->sxy.h.y > 120) {
@@ -6375,11 +6539,22 @@ s32 func_8005B7D4(SVECTOR *v) {
         clip = 0x10;
     }
 
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if ((s16)sp[0x28] < -half_m) {
+            clip |= 1;
+        } else if ((s16)sp[0x28] >= 158 + half_m) {
+            clip |= 2;
+        }
+    }
+#else
     if ((s16)sp[0x28] < 0) {
         clip |= 1;
     } else if ((s16)sp[0x28] >= 158) {
         clip |= 2;
     }
+#endif
 
     if ((s16)sp[0x29] < 0) {
         clip |= 4;
@@ -6508,7 +6683,11 @@ void func_8005BAA8(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
         rel.vx = (a->unk10 - cam->vx) << 2;
         rel.vy = (a->unk12 - cam->vy) << 2;
         rel.vz = (a->unk14 - cam->vz) << 2;
+#ifdef AC_NATIVE
+        if (!fdat204_unlock_draw_dist() && flag == 0 && (a->flags & 0x2000)) {
+#else
         if (flag == 0 && (a->flags & 0x2000)) {
+#endif
             d = (a->unk34 >> 8) & 0xFFF0;
             if (!(a->unk18 - d < cam->vx && cam->vx < a->unk20 + d && a->unk1A - d < cam->vy && cam->vy < a->unk22 + d
                   && a->unk1C - d < cam->vz && cam->vz < a->unk24 + d)) {
@@ -6630,8 +6809,14 @@ void func_8005BAA8(Area *a, s32 flag, DrawPart **pA, DrawPart **pB, SVECTOR *cam
 void func_8005BFE0(void) {
     SVECTOR cam;
     u8 unused[0x20];
+#ifdef AC_NATIVE
+    DrawPart listA[513];
+    DrawPart listB[513];
+    const int unlock_dist = fdat204_unlock_draw_dist();
+#else
     DrawPart listA[129];
     DrawPart listB[193];
+#endif
     DrawPart *pA;
     DrawPart *pB;
     Area *a;
@@ -6662,7 +6847,11 @@ void func_8005BFE0(void) {
     while (--n != -1) {
         l = *links++;
         a = (Area *)&D_801D4488[l & 0x1FF];
+#ifdef AC_NATIVE
+        if (!unlock_dist && (a->flags & 0x1000)) {
+#else
         if (a->flags & 0x1000) {
+#endif
             VSCRATCH->vx = (cam.vx - a->unk10) >> 1;
             VSCRATCH->vy = (cam.vy - a->unk12) >> 1;
             VSCRATCH->vz = (cam.vz - a->unk14) >> 1;
@@ -6676,8 +6865,15 @@ void func_8005BFE0(void) {
             continue;
         }
         gRenderGlobal.visible[(l & 0x1FF) >> 5] |= 1 << (l & 0x1F);
+#ifdef AC_NATIVE
+        f = unlock_dist ? 0 : (l & 0x4000);
+        if ((pA - listA) < 512 && (pB - listB) < 512) {
+            func_8005BAA8(a, f != 0, &pA, &pB, &cam);
+        }
+#else
         f = l & 0x4000;
         func_8005BAA8(a, f != 0, &pA, &pB, &cam);
+#endif
     }
     pA->mtx = pB->mtx = -1;
     func_8005A134(listA);
@@ -7295,6 +7491,89 @@ void func_8005DAFC(s32 arg0, u8 flags, u8 *colors) {
         }
     }
     g = y - 0x180;
+#ifdef AC_NATIVE
+    {
+        const s32 half_m = fdat204_half_margin();
+        if (g > 0 && (flags & 1)) {
+            if (g >= 0x200) {
+                g = 0x1FF;
+            }
+            func_8005D784(-half_m, 0, 0x9E + half_m, g, &c0, 0x1FFF, -1);
+        }
+        if (horizon > 0) {
+            if (horizon - h < 0x78 && (flags & 2)) {
+                pos[1] = horizon - h;
+                ang = ratan2(gRenderGlobal.cam.ang.vx - gRenderGlobal.cam.pos.vx,
+                             gRenderGlobal.cam.ang.vz - gRenderGlobal.cam.pos.vz) >> 1;
+                if (half_m > 0) {
+                    s32 ang_start = (ang - half_m) & 0x1FF;
+                    s32 idx = ang_start >> 7;
+                    s32 u = ang_start & 0x7F;
+                    s32 rem = 0x9E + 2 * half_m;
+                    pos[0] = (s16)(-half_m);
+                    p = pos;
+                    col = &D_80089F78;
+                    while (rem > 0) {
+                        s32 sw = 0x80 - u;
+                        if (sw > rem) {
+                            sw = rem;
+                        }
+                        t->u = (u8)u;
+                        t->w = (u8)sw;
+                        t->v = D_80089F7C[idx & 3];
+                        func_8005D954(p, t, col, 0x1FFF, 0, sw, h);
+                        pos[0] += (s16)sw;
+                        rem -= sw;
+                        u = 0;
+                        idx++;
+                    }
+                } else {
+                    frac = ang & 0x1FF;
+                    row = &D_80089F7C[frac >> 7];
+                    frac = ang & 0x7F;
+                    pos[0] = 0;
+                    t->u = frac;
+                    t->w = -0x80 - frac;
+                    t->v = *row++;
+                    p = pos;
+                    col = &D_80089F78;
+                    func_8005D954(p, t, col, 0x1FFF, 0, t->w, h);
+                    pos[0] += t->w;
+                    t->u = 0;
+                    t->w = 0x80;
+                    t->v = *row;
+                    func_8005D954(p, t, col, 0x1FFF, 0, t->w, h);
+                    pos[0] += 0x80;
+                    row++;
+                    if (frac < 0x40) {
+                        t->w = frac + 0x40;
+                        t->v = *row;
+                        func_8005D954(p, t, col, 0x1FFF, 0, t->w, h);
+                    } else {
+                        t->v = *row++;
+                        func_8005D954(p, t, col, 0x1FFF, 0, t->w, h);
+                        pos[0] += 0x80;
+                        t->w = frac - 0x40;
+                        t->v = *row;
+                        func_8005D954(p, t, col, 0x1FFF, 0, t->w, h);
+                    }
+                }
+            }
+            if (g < 0x78 && (flags & 1)) {
+                if (g < 0) {
+                    g = 0;
+                }
+                func_8005D5B0(-half_m, g, 0x9E + half_m, y, &c0, &c0, &c1, &c1, 0x1FFF, -1);
+            }
+        }
+        if (horizon < 0x78 && (flags & 4)) {
+            if (horizon < 0) {
+                horizon = 0;
+            }
+            func_8005D784(-half_m, horizon, 0x9E + half_m, 0x78, &c2, 0x1FFF, -1);
+        }
+    }
+#else
     if (g > 0 && (flags & 1)) {
         if (g >= 0x200) {
             g = 0x1FF;
@@ -7349,6 +7628,7 @@ void func_8005DAFC(s32 arg0, u8 flags, u8 *colors) {
         }
         func_8005D784(0, horizon, 0x9E, 0x78, &c2, 0x1FFF, -1);
     }
+#endif
 }
 
 void func_8005DEE4(LineNode *n) {
@@ -8150,7 +8430,11 @@ void func_800602C8(void) {
 
     if (D_801B4F88 != 0) {
         range = 0xFFFF;
+#ifdef AC_NATIVE
+        if (!fdat204_unlock_draw_dist() && (((Area *)gRenderGlobal.area)->flags & 0x4000)) {
+#else
         if (((Area *)gRenderGlobal.area)->flags & 0x4000) {
+#endif
             range = (((Area *)gRenderGlobal.area)->unk34 & 0xFFF) << 4;
         }
         a = (Actor *)D_801AB748;
@@ -8215,7 +8499,11 @@ void func_800602C8(void) {
                     if (gRenderGlobal.visible[k >> 5] & (1 << (k & 0x1F))) {
                         SetRotMatrix(&gRenderGlobal.view);
                         SetTransMatrix((MATRIX *)((u8 *)&gRenderGlobal.viewTrans - 0x14));
+#ifdef AC_NATIVE
+                        if (func_80060B08(fdat204_unlock_draw_dist() ? range : 4000, &o->pos, 500, 500) != 0) {
+#else
                         if (func_80060B08(4000, &o->pos, 500, 500) != 0) {
+#endif
                         draw:
                             func_8005C340(o->pos.pad + 0xA0, &o->pos, &o->rot, (ModelInst * __ptr32 *)&o->model, o->part, o->unk1A, 0, 0xFF, 0, D_80039C70,
                                           (ColorRampSrc *)D_80089F44, 0, k, o->dz + 100, o->dz + 120, 0, 0);
@@ -8283,11 +8571,19 @@ void func_800602C8(void) {
 
 s32 func_80060AC4(s32 arg0, s32 arg1) {
     s32 flags;
+#ifdef AC_NATIVE
+    const s32 half_m = fdat204_half_margin();
 
+    flags = 1;
+    if (arg0 >= -0x4F - half_m) {
+        flags = (arg0 >= 0x4F + half_m) * 2;
+    }
+#else
     flags = 1;
     if (arg0 >= -0x4F) {
         flags = (arg0 >= 0x4F) * 2;
     }
+#endif
     if (arg1 < -0x3C) {
         flags |= 4;
     } else if (arg1 >= 0x3C) {
@@ -8427,6 +8723,11 @@ void func_80060C54(s32 view) {
             } else {
                 otz += 100;
             }
+#ifdef AC_NATIVE
+            if (otz > 0x1FFE) {
+                otz = 0x1FFE;
+            }
+#endif
             addPrim(sp->ot + otz, prim);
 #ifdef AC_NATIVE
             if (!g_fdat204_subframe && e->period != 0 && gRenderGlobal.frame % e->period == 0) {
@@ -8812,6 +9113,13 @@ static void fdat204_draw_pass(void) {
     gRenderGlobal.area = RG_VIEW[0].area;
     D_80039D18 = &D_80040FA0[0];
     func_8006176C();
+    {
+        u8 *cur_db = (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC));
+        s32 wide_m = fdat204_wide_margin();
+        /* DRAWENV layout: RECT clip (8 bytes), short ofs[2] at offset +8. */
+        *(s16 *)(cur_db + 8 + 8) = (s16)(2 - (wide_m / 2));       /* unk0[0].ofs[0] (P1) */
+        *(s16 *)(cur_db + 0x64 + 8) = (s16)(0xA0 + (wide_m / 2)); /* unk0[1].ofs[0] (P2) */
+    }
     SetDrawEnv(env0, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 8);
     AddPrim((u8 *)gRenderGlobal.ot + 0x7FFC, env0);
     if (*(u32 *)((Player80039D18 *)D_80040FA0)[0].unk254 & 0x10000) {
@@ -8834,7 +9142,8 @@ static void fdat204_draw_pass(void) {
     D_800AD958 = 0x90;
     func_80050E60();
     if (*(u8 *)&D_801B419B != 0) {
-        func_8005D784(0, 0, 0x140, 0xF0, (CVECTOR *)&gRenderGlobal.visible[0x10], 2, 2);
+        const s32 wide_m = fdat204_wide_margin();
+        func_8005D784(-wide_m, 0, 0x140 + wide_m, 0xF0, (CVECTOR *)&gRenderGlobal.visible[0x10], 2, 2);
     }
     if (D_801AB68A >= 0x10 && *(u16 *)&D_801AB68C != 0) {
         t = (*(u16 *)&D_801AB68C - 1) * 100 / 22;
@@ -8870,6 +9179,21 @@ static void fdat204_draw_pass(void) {
     func_8005FB00(&D_80089FB8, &D_80089F90, 0, (s32 *)&D_80089F90.rgb, 4, 0);
     func_8005FB00(&D_80089FBC, &D_80089F9C, 0, (s32 *)&D_80089F9C.rgb, 4, 0);
     func_8005FB00(&D_80089FC0, &D_80089FA8, 0, (s32 *)&D_80089FA8.rgb, 4, 0);
+    {
+        const s32 wide_m = fdat204_wide_margin();
+        if (wide_m > 0) {
+            CVECTOR bezel_bg = { 28, 32, 28, 0 };
+            CVECTOR bezel_trim = { 12, 14, 12, 0 };
+            func_8005D784(-wide_m, 0, 0, 0x28, &bezel_bg, 4, -1);
+            func_8005D784(0x140, 0, 0x140 + wide_m, 0x28, &bezel_bg, 4, -1);
+            func_8005D784(-wide_m, 0x27, 0, 0x28, &bezel_trim, 4, -1);
+            func_8005D784(0x140, 0x27, 0x140 + wide_m, 0x28, &bezel_trim, 4, -1);
+            func_8005D784(-wide_m, 0xA0, 0, 0xF0, &bezel_bg, 4, -1);
+            func_8005D784(0x140, 0xA0, 0x140 + wide_m, 0xF0, &bezel_bg, 4, -1);
+            func_8005D784(-wide_m, 0xA0, 0, 0xA1, &bezel_trim, 4, -1);
+            func_8005D784(0x140, 0xA0, 0x140 + wide_m, 0xA1, &bezel_trim, 4, -1);
+        }
+    }
     SetDrawEnv(env2, (u8 *)(*(Elem800561A8 * __ptr32 *)((u8 *)&gRenderGlobal - 0xC)) + 0xC0);
     AddPrim((u8 *)gRenderGlobal.ot + 0x14, env2);
     gRenderGlobal.ot = ((Elem800561A8 *)D_801ADCC4[0])->ot[0];
@@ -10772,6 +11096,7 @@ void func_80066EBC(s32 n) {
     SVECTOR *v = gRenderGlobal.vtxSrc;
     ProjScratch *sc = (ProjScratch *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
+    const s32 half_m = fdat204_half_margin();
     Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
@@ -10805,6 +11130,15 @@ void func_80066EBC(s32 n) {
                     p->zcls = 0;
                 }
                 p->sxy = sc->s.sxy;
+#ifdef AC_NATIVE
+                if ((s16)sc->s.h.x < -half_m) {
+                    p->clip = 1;
+                } else if ((s16)sc->s.h.x > 158 + half_m) {
+                    p->clip = 2;
+                } else {
+                    p->clip = 0;
+                }
+#else
                 if ((s16)sc->s.h.x < 0) {
                     p->clip = 1;
                 } else if ((s16)sc->s.h.x > 158) {
@@ -10812,6 +11146,7 @@ void func_80066EBC(s32 n) {
                 } else {
                     p->clip = 0;
                 }
+#endif
                 if ((s16)sc->s.h.y < 0) {
                     p->clip |= 4;
                 } else if ((s16)sc->s.h.y > 120) {
@@ -10843,6 +11178,15 @@ void func_80066EBC(s32 n) {
             p->zcls = 0;
         }
         p->sxy = sc->s.sxy;
+#ifdef AC_NATIVE
+        if ((s16)sc->s.h.x < -half_m) {
+            p->clip = 1;
+        } else if ((s16)sc->s.h.x > 158 + half_m) {
+            p->clip = 2;
+        } else {
+            p->clip = 0;
+        }
+#else
         if ((s16)sc->s.h.x < 0) {
             p->clip = 1;
         } else if ((s16)sc->s.h.x > 158) {
@@ -10850,6 +11194,7 @@ void func_80066EBC(s32 n) {
         } else {
             p->clip = 0;
         }
+#endif
         if ((s16)sc->s.h.y >= 0) {
             if ((s16)sc->s.h.y > 120) {
                 p->clip |= 8;
@@ -11154,6 +11499,7 @@ void func_80067D20(s32 n) {
     SVECTOR *v = gRenderGlobal.vtxSrc;
     ProjScratch *sc = (ProjScratch *)Ac1_Scratchpad;
 #ifdef AC_NATIVE
+    const s32 half_m = fdat204_half_margin();
     Ac1PgxpVtx cur_pv, next_pv;
 #endif
 
@@ -11187,6 +11533,15 @@ void func_80067D20(s32 n) {
                     p->zcls = 0;
                 }
                 p->sxy = sc->s.sxy;
+#ifdef AC_NATIVE
+                if ((s16)sc->s.h.x < -half_m) {
+                    p->clip = 1;
+                } else if ((s16)sc->s.h.x > 158 + half_m) {
+                    p->clip = 2;
+                } else {
+                    p->clip = 0;
+                }
+#else
                 if ((s16)sc->s.h.x < 0) {
                     p->clip = 1;
                 } else if ((s16)sc->s.h.x > 158) {
@@ -11194,6 +11549,7 @@ void func_80067D20(s32 n) {
                 } else {
                     p->clip = 0;
                 }
+#endif
                 if ((s16)sc->s.h.y < 0) {
                     p->clip |= 4;
                 } else if ((s16)sc->s.h.y > 120) {
@@ -11225,6 +11581,15 @@ void func_80067D20(s32 n) {
             p->zcls = 0;
         }
         p->sxy = sc->s.sxy;
+#ifdef AC_NATIVE
+        if ((s16)sc->s.h.x < -half_m) {
+            p->clip = 1;
+        } else if ((s16)sc->s.h.x > 158 + half_m) {
+            p->clip = 2;
+        } else {
+            p->clip = 0;
+        }
+#else
         if ((s16)sc->s.h.x < 0) {
             p->clip = 1;
         } else if ((s16)sc->s.h.x > 158) {
@@ -11232,6 +11597,7 @@ void func_80067D20(s32 n) {
         } else {
             p->clip = 0;
         }
+#endif
         if ((s16)sc->s.h.y >= 0) {
             if ((s16)sc->s.h.y > 120) {
                 p->clip |= 8;
@@ -12917,6 +13283,12 @@ s32 func_8006D65C(s32 area, SVECTOR *pos) {
 s32 func_8006D990(s32 arg0, Obj8008800C *arg1) {
     Elem8007229C *r;
 
+#ifdef AC_NATIVE
+    arg0 = (s16)arg0;
+    if (arg0 < 0 || arg0 >= D_801EC48C) {
+        arg0 = -1;
+    }
+#endif
     if (arg0 == -1) {
         r = (Elem8007229C *)func_8006D65C(0, (SVECTOR *)arg1);
     } else {
@@ -16671,8 +17043,14 @@ void func_800771D0(void) {
     DrawSync(0);
     SsSetMVol(0, 0);
     c = &D_80041BC2;
+#ifdef AC_NATIVE
+    if (*c == 0xFF) {
+        *c = 0;
+    }
+#else
     while (*c == 0xFF) {
     }
+#endif
     if (D_80041BBE != 0xFFFF) {
         start = func_8001628C();
         while (CdControl(9, 0, 0) == 0) {
@@ -16992,6 +17370,25 @@ void func_80077CD8(void) {
     if ((D_80041344 & 0x800) && !(D_80041348 & 0x800)) {
         D_80041590 = (D_80041590 & ~0x10000) | ((((D_80041590 >> 16) ^ 1) & 1) << 16);
     }
+#ifdef AC_NATIVE
+    {
+        int first = s_fdat204_p2_first ? 1 : 0;
+        int order[2] = { first, first ^ 1 };
+        int k;
+        for (k = 0; k < 2; k++) {
+            int idx = order[k];
+            D_80039D18 = &D_80040FA0[idx];
+            func_80077AA0();
+            obj = D_80039D18->unk394;
+            if (obj->unk54 != NULL) {
+                obj->unk54(obj, 0);
+            }
+            if (obj->unk0 != 0) {
+                func_800775B8(obj, idx);
+            }
+        }
+    }
+#else
     D_80039D18 = &D_80040FA0[0];
     func_80077AA0();
     obj = D_80039D18->unk394;
@@ -17010,6 +17407,7 @@ void func_80077CD8(void) {
     if (obj->unk0 != 0) {
         func_800775B8(obj, 1);
     }
+#endif
 }
 
 void func_80077E78(void) {
@@ -22254,7 +22652,7 @@ Obj80085394 *func_80084EA4(s32 arg0, Vec3s *pos, Obj8004F0B8 *arg2, SVECTOR *arg
     return obj;
 }
 
-Obj80085394 *func_80084FF4(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, s32 arg4, SVECTOR *arg5, SVECTOR *dir,
+Obj80085394 *func_80084FF4(s32 arg0, Vec3s *pos, s32 *arg2, s32 *arg3, uptr arg4, SVECTOR *arg5, SVECTOR *dir,
                            s32 arg7, s32 arg8) {
     Obj80085394 *obj = func_80088928(1);
 
@@ -23192,7 +23590,7 @@ void func_8008800C(Obj8008800C *arg0) {
     func_80087EE0(arg0, &arg0->unk24, arg0->unk1A, arg0->unk1C, arg0->unk1E, arg0->unk20);
 }
 
-Obj80085394 *func_80088084(s32 pos, SVECTOR *v, s32 pad, s32 kind) {
+Obj80085394 *func_80088084(uptr pos, SVECTOR *v, s32 pad, s32 kind) {
     Obj80085394 *obj = func_80088928(0);
 
     if (obj != &D_8008A7A4) {
@@ -23251,7 +23649,7 @@ void func_800881B4(Obj8008800C *arg0) {
     arg0->unkE = func_8006D990(arg0->unkE, arg0);
 }
 
-Obj80085394 *func_80088300(Vec3s *p, s32 *a, s32 *b, s32 pos, SVECTOR *v, SVECTOR *w, s32 life) {
+Obj80085394 *func_80088300(Vec3s *p, s32 *a, s32 *b, uptr pos, SVECTOR *v, SVECTOR *w, s32 life) {
     Obj80085394 *obj = func_80088928(1);
     s32 big;
 
@@ -23284,7 +23682,7 @@ void func_80088444(Obj8008800C *arg0) {
     }
 }
 
-Obj80085394 *func_800884DC(s32 pos, SVECTOR *v) {
+Obj80085394 *func_800884DC(uptr pos, SVECTOR *v) {
     Obj80085394 *obj = func_80088928(0);
 
     if (obj == &D_8008A7A4) {
@@ -23320,7 +23718,7 @@ void func_800885A0(Obj8008800C *arg0) {
     }
 }
 
-Obj80085394 *func_8008868C(s32 pos, SVECTOR *v, s32 pad) {
+Obj80085394 *func_8008868C(uptr pos, SVECTOR *v, s32 pad) {
     Obj80085394 *obj = func_80088928(0);
     CVECTOR col = { 0, 0, 0, 0 };
 

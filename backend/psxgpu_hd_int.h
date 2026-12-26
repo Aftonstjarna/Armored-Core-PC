@@ -23,6 +23,7 @@ typedef struct {
     void *tex;      /* GPU: the render texture, NULL until used */
     void *ztex;     /* GPU: the D32_FLOAT depth texture, NULL until used */
     int zclear;     /* 1 = clear depth buffer on next render pass / flush */
+    int shown_wide; /* 1 if the frame drawn on this surface used wide margins */
 } PsxHdSurf;
 
 enum { PSXHD_TRI, PSXHD_RECT, PSXHD_LINE, PSXHD_FILL, PSXHD_COPY };

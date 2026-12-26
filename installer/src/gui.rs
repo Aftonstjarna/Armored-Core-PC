@@ -48,11 +48,43 @@ impl Default for WorkerState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsPreset {
+    #[default]
+    Keep,
+    Modern,
+    Original,
+}
+
+impl SettingsPreset {
+    pub fn summary(self) -> &'static str {
+        match self {
+            SettingsPreset::Modern => {
+                "HD auto scale, 16:9, 60 FPS, PGXP, mipmaps + 16x AF, unlocked draw distance, 360 analog, instant loads, HQ SPU, autosave."
+            }
+            SettingsPreset::Original => {
+                "1x 4:3, original FPS + PS1 slowdown, PGXP off, default draw distance, 8-way analog, PS1 CD loads, Gaussian SPU."
+            }
+            SettingsPreset::Keep => "Leaves your existing settings.ini unchanged.",
+        }
+    }
+}
+
+pub fn resolve_initial_preset(first_run: bool, requested: SettingsPreset) -> SettingsPreset {
+    if first_run && requested == SettingsPreset::Keep {
+        SettingsPreset::Modern
+    } else {
+        requested
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GuiConfig {
     pub default_out_dir: Option<PathBuf>,
     pub first_run: bool,
     pub embedded: bool,
+    pub initial_preset: SettingsPreset,
+    pub initial_portable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,6 +99,9 @@ pub enum GuiLaunchMode {
 pub struct GuiExit {
     pub mode: GuiLaunchMode,
     pub path: Option<PathBuf>,
+    pub preset: SettingsPreset,
+    pub portable: bool,
+    pub apply_options: bool,
 }
 
 struct InstallerApp {
@@ -76,6 +111,9 @@ struct InstallerApp {
     image_path: String,
     out_dir: String,
     out_dir_edited: bool,
+    preset: SettingsPreset,
+    portable: bool,
+    options_ready_to_apply: bool,
     detected: Option<Result<ProbeResult, String>>,
     worker: Arc<Mutex<WorkerState>>,
 }
@@ -87,6 +125,13 @@ impl InstallerApp {
             .as_ref()
             .cloned()
             .unwrap_or_else(|| default_out_dir("ac1"));
+        let preset = resolve_initial_preset(config.first_run, config.initial_preset);
+        let portable = config.initial_portable;
+        if let Ok(mut ex) = exit_state.lock() {
+            ex.preset = preset;
+            ex.portable = portable;
+            ex.apply_options = false;
+        }
         let mut app = Self {
             config,
             exit_state,
@@ -94,6 +139,9 @@ impl InstallerApp {
             image_path: String::new(),
             out_dir: initial_out.display().to_string(),
             out_dir_edited: false,
+            preset,
+            portable,
+            options_ready_to_apply: false,
             detected: None,
             worker: Arc::new(Mutex::new(WorkerState::default())),
         };
@@ -241,6 +289,7 @@ impl InstallerApp {
         }
 
         let worker = Arc::clone(&self.worker);
+        let exit_state = Arc::clone(&self.exit_state);
         let repaint_ctx = ctx.clone();
         thread::spawn(move || {
             let res: Result<JobOutcome, String> = match mode {
@@ -276,11 +325,26 @@ impl InstallerApp {
                 st.running = false;
                 if res.is_ok() {
                     st.fraction = 1.0;
+                    if mode == Mode::InstallAssets && !verify_only {
+                        if let Ok(mut ex) = exit_state.lock() {
+                            ex.apply_options = true;
+                        }
+                    }
                 }
                 st.result = Some(res);
             }
             repaint_ctx.request_repaint();
         });
+    }
+
+    fn sync_exit_options(&self) {
+        if let Ok(mut ex) = self.exit_state.lock() {
+            ex.preset = self.preset;
+            ex.portable = self.portable;
+            if self.options_ready_to_apply {
+                ex.apply_options = true;
+            }
+        }
     }
 }
 
@@ -354,6 +418,14 @@ impl eframe::App for InstallerApp {
                 st.was_verify_only,
             )
         };
+
+        if !running
+            && !was_verify_only
+            && matches!(result, Some(Ok(JobOutcome::Assets(_))))
+        {
+            self.options_ready_to_apply = true;
+            self.sync_exit_options();
+        }
 
         let accent = egui::Color32::from_rgb(0xD8, 0x58, 0x00);
         let accent_hover = egui::Color32::from_rgb(0xEB, 0x6A, 0x14);
@@ -547,6 +619,66 @@ impl eframe::App for InstallerApp {
                     }
                 });
 
+                if self.mode == Mode::InstallAssets {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new("Settings preset").color(text_col));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let choices: &[(SettingsPreset, &str)] = if self.config.first_run {
+                            &[
+                                (SettingsPreset::Modern, "Modern"),
+                                (SettingsPreset::Original, "Original"),
+                            ]
+                        } else {
+                            &[
+                                (SettingsPreset::Keep, "Keep Current"),
+                                (SettingsPreset::Modern, "Modern"),
+                                (SettingsPreset::Original, "Original"),
+                            ]
+                        };
+                        for &(val, label) in choices {
+                            let selected = self.preset == val;
+                            let btn = egui::Button::new(
+                                egui::RichText::new(label).color(text_col),
+                            )
+                            .fill(if selected {
+                                accent
+                            } else {
+                                egui::Color32::from_rgb(0x17, 0x1A, 0x1F)
+                            })
+                            .stroke(egui::Stroke::new(
+                                1.0_f32,
+                                if selected {
+                                    accent_hover
+                                } else {
+                                    egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                                },
+                            ));
+                            if ui.add_enabled(!running, btn).clicked() {
+                                self.preset = val;
+                                self.sync_exit_options();
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(self.preset.summary())
+                            .size(12.5)
+                            .color(muted),
+                    );
+                    ui.add_space(8.0);
+                    let cb = ui.add_enabled(
+                        !running,
+                        egui::Checkbox::new(
+                            &mut self.portable,
+                            "Portable install (store saves and settings.ini next to the binary)",
+                        ),
+                    );
+                    if cb.changed() {
+                        self.sync_exit_options();
+                    }
+                }
+
                 if running {
                     ui.add_space(16.0);
                     ui.add(
@@ -629,6 +761,9 @@ impl eframe::App for InstallerApp {
                                 if let Ok(mut ex) = self.exit_state.lock() {
                                     ex.mode = GuiLaunchMode::ExtractedDir;
                                     ex.path = Some(dir);
+                                    ex.preset = self.preset;
+                                    ex.portable = self.portable;
+                                    ex.apply_options = true;
                                 }
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
@@ -674,6 +809,9 @@ impl eframe::App for InstallerApp {
                                 if let Ok(mut ex) = self.exit_state.lock() {
                                     ex.mode = GuiLaunchMode::DirectDisc;
                                     ex.path = Some(PathBuf::from(self.image_path.trim()));
+                                    ex.preset = self.preset;
+                                    ex.portable = self.portable;
+                                    ex.apply_options = true;
                                 }
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
@@ -714,8 +852,8 @@ pub fn run_gui_with_config(config: GuiConfig) -> Result<GuiExit, String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([560.0, 395.0])
-            .with_min_inner_size([460.0, 330.0]),
+            .with_inner_size([580.0, 495.0])
+            .with_min_inner_size([480.0, 440.0]),
         centered: true,
         ..Default::default()
     };
@@ -730,4 +868,36 @@ pub fn run_gui_with_config(config: GuiConfig) -> Result<GuiExit, String> {
     .map_err(|e| format!("Failed to launch GUI: {e}"))?;
     let out = exit_state.lock().map(|g| g.clone()).unwrap_or_default();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_initial_preset_defaults_modern_on_first_run() {
+        assert_eq!(
+            resolve_initial_preset(true, SettingsPreset::Keep),
+            SettingsPreset::Modern
+        );
+        assert_eq!(
+            resolve_initial_preset(true, SettingsPreset::Original),
+            SettingsPreset::Original
+        );
+        assert_eq!(
+            resolve_initial_preset(false, SettingsPreset::Keep),
+            SettingsPreset::Keep
+        );
+        assert_eq!(
+            resolve_initial_preset(false, SettingsPreset::Modern),
+            SettingsPreset::Modern
+        );
+    }
+
+    #[test]
+    fn preset_summaries_are_non_empty() {
+        assert!(!SettingsPreset::Keep.summary().is_empty());
+        assert!(!SettingsPreset::Modern.summary().is_empty());
+        assert!(!SettingsPreset::Original.summary().is_empty());
+    }
 }

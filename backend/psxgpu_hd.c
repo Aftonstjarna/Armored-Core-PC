@@ -10,6 +10,7 @@
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_hd.h"
 #include "backend/psxgpu_hd_int.h"
+#include "backend/psxgpu_tex.h"
 
 /* HD surfaces (PG.1). A surface is one draw / display buffer rect of VRAM kept at S x S pixels
  * per VRAM pixel in the PS1 format (15-bit BGR + mask bit). Primitives are drawn into it at
@@ -127,11 +128,20 @@ static void gpu_copy(Surf *s, int x, int y, int w, int h);
 static int ensure(Surf *s) {
     if (gpu) {
         if (s->tex == NULL) {
-            s->m = PsxHd_Margin(s->w);
-            s->tex = PsxHw_Create(PITCH(s), s->h * scale);
-            if (s->tex == NULL) {
-                printf("[gpu] HD surface %dx%d at %dx: no GPU texture\n", s->w, s->h, scale);
-                return 0;
+            for (;;) {
+                s->m = PsxHd_Margin(s->w);
+                s->tex = PsxHw_Create(PITCH(s), s->h * scale);
+                if (s->tex != NULL) {
+                    break;
+                }
+                if (scale <= 1) {
+                    printf("[gpu] HD surface %dx%d at %dx: no GPU texture\n", s->w, s->h, scale);
+                    return 0;
+                }
+                release_all();
+                scale--;
+                serial++;
+                printf("[gpu] HD surface %dx%d: stepped down to %dx (GPU limit)\n", s->w, s->h, scale);
             }
             /* margins black, the buffer from the 1x VRAM (which holds everything drawn so far) */
             PsxHw_MarkDirty(s->y, s->h);
@@ -141,16 +151,35 @@ static int ensure(Surf *s) {
         return 1;
     }
     if (s->px == NULL) {
-        s->m = PsxHd_Margin(s->w);
-        s->px = calloc((size_t)PITCH(s) * s->h * scale, sizeof(uint16_t));
-        if (s->px == NULL) {
-            printf("[gpu] HD surface %dx%d at %dx: out of memory\n", s->w, s->h, scale);
-            return 0;
+        for (;;) {
+            s->m = PsxHd_Margin(s->w);
+            s->px = calloc((size_t)PITCH(s) * (size_t)s->h * (size_t)scale, sizeof(uint16_t));
+            if (s->px != NULL) {
+                break;
+            }
+            if (scale <= 1) {
+                printf("[gpu] HD surface %dx%d at %dx: out of memory\n", s->w, s->h, scale);
+                return 0;
+            }
+            release_all();
+            scale--;
+            serial++;
+            printf("[gpu] HD surface %dx%d: stepped down to %dx (out of memory)\n", s->w, s->h, scale);
         }
         copy_from_vram(s, s->x, s->y, s->w, s->h);
     }
     return 1;
 }
+
+void PsxHd_SetMipmaps(int on) { PsxTex_SetMipmaps(on); }
+int PsxHd_Mipmaps(void) { return PsxTex_Mipmaps(); }
+void PsxHd_SetAnisotropy(int level) { PsxTex_SetAnisotropy(level); }
+int PsxHd_Anisotropy(void) { return PsxTex_Anisotropy(); }
+void PsxHd_SetHdTextures(int on) { PsxTex_SetHdEnabled(on); }
+int PsxHd_HdTextures(void) { return PsxTex_HdEnabled(); }
+void PsxHd_SetDumpTextures(int on) { PsxTex_SetDumpEnabled(on); }
+int PsxHd_DumpTextures(void) { return PsxTex_DumpEnabled(); }
+void PsxHd_SetTexturesDir(const char *dir) { PsxTex_SetDir(dir); }
 
 /* ---- queue and worker threads ---- */
 
@@ -320,6 +349,9 @@ static Cmd *push(int type, Surf *s, const PsxGpuState *st) {
     c->s = s;
     c->st = *st;
     c->wide = frame_wide;
+    if (type != PSXHD_FILL && type != PSXHD_COPY) {
+        s->shown_wide = frame_wide;
+    }
     c->layer = logging ? layer_of(PsxHd_Packet) : 0;
     c->blend = 0;
     c->dx = 0;
@@ -402,7 +434,7 @@ void PsxHd_Sync(void) {
 }
 
 void PsxHd_SetScale(int s) {
-    s = s < 1 ? 1 : s > 8 ? 8 : s;
+    s = s < 1 ? 1 : s > 12 ? 12 : s;
     if (s != scale) {
         flush();
         release_all();
@@ -436,7 +468,7 @@ int PsxHd_SharpenActive(void) {
 }
 
 void PsxHd_SetWide(int mode) {
-    mode = (mode < 0 || mode > PSXHD_ASPECT_16_10) ? PSXHD_ASPECT_4_3 : mode;
+    mode = (mode < 0 || mode > PSXHD_ASPECT_21_9) ? PSXHD_ASPECT_4_3 : mode;
     if (mode != wide) {
         flush();
         release_all();
@@ -449,14 +481,21 @@ int PsxHd_Wide(void) {
     return wide;
 }
 
-int PsxHd_Margin(int w) {
-    if (wide == PSXHD_ASPECT_16_9) {
+int PsxHd_MarginForMode(int mode, int w) {
+    if (mode == PSXHD_ASPECT_16_9) {
         return (w + 3) / 6;
     }
-    if (wide == PSXHD_ASPECT_16_10) {
+    if (mode == PSXHD_ASPECT_16_10) {
         return (w + 5) / 10;
     }
+    if (mode == PSXHD_ASPECT_21_9) {
+        return (w * 3 + 4) / 8;
+    }
     return 0;
+}
+
+int PsxHd_Margin(int w) {
+    return PsxHd_MarginForMode(wide, w);
 }
 
 void PsxHd_PillarboxFrame(void) {
@@ -565,9 +604,17 @@ static void hd_clip(const PsxGpuState *st, const Surf *s, int wide_draw, int *x0
     *y0 = (st->clip_y0 - s->y) * scale;
     *x1 = (st->clip_x1 + 1 - OX(s)) * scale - 1;
     *y1 = (st->clip_y1 + 1 - s->y) * scale - 1;
-    if (wide_draw && st->clip_x0 == s->x && st->clip_x1 == s->x + s->w - 1) {
-        *x0 = 0;
-        *x1 = PITCH(s) - 1;
+    if (wide_draw) {
+        if (st->clip_x0 == s->x && st->clip_x1 == s->x + s->w - 1) {
+            *x0 = 0;
+            *x1 = PITCH(s) - 1;
+        } else if (st->clip_x0 == s->x + 2 && st->clip_x1 == s->x + s->w / 2 - 1) {
+            /* Splitscreen P1 left half: extend left edge into wide margin */
+            *x0 = 0;
+        } else if (st->clip_x0 == s->x + s->w / 2 && st->clip_x1 == s->x + s->w - 3) {
+            /* Splitscreen P2 right half: extend right edge into wide margin */
+            *x1 = PITCH(s) - 1;
+        }
     }
 }
 
@@ -580,9 +627,17 @@ void PsxHd_CmdClipAt(const PsxHdCmd *c, int sc, int *x0, int *y0, int *x1, int *
     *y0 = (st->clip_y0 - s->y) * sc;
     *x1 = (st->clip_x1 + 1 - OX(s)) * sc - 1;
     *y1 = (st->clip_y1 + 1 - s->y) * sc - 1;
-    if (c->wide && st->clip_x0 == s->x && st->clip_x1 == s->x + s->w - 1) {
-        *x0 = 0;
-        *x1 = pitch - 1;
+    if (c->wide) {
+        if (st->clip_x0 == s->x && st->clip_x1 == s->x + s->w - 1) {
+            *x0 = 0;
+            *x1 = pitch - 1;
+        } else if (st->clip_x0 == s->x + 2 && st->clip_x1 == s->x + s->w / 2 - 1) {
+            /* Splitscreen P1 left half: extend left edge into wide margin */
+            *x0 = 0;
+        } else if (st->clip_x0 == s->x + s->w / 2 && st->clip_x1 == s->x + s->w - 3) {
+            /* Splitscreen P2 right half: extend right edge into wide margin */
+            *x1 = pitch - 1;
+        }
     }
     if (*x0 < 0) *x0 = 0;
     if (*y0 < 0) *y0 = 0;
@@ -1300,6 +1355,9 @@ void PsxHd_Refresh(int x, int y, int w, int h) {
         } else {
             copy_from_vram(s, fx, fy, fw, fh);
         }
+        if (fx == s->x && fy == s->y && fw == s->w && fh == s->h) {
+            s->shown_wide = 0;
+        }
         serial++;
     }
 }
@@ -1321,12 +1379,13 @@ int PsxHd_ReadDisplay(int x, int y, int w, int h, uint32_t *out, int *ow, int *o
             continue;
         }
         pitch = PITCH(s);
-        /* the whole buffer width is shown with its margins */
-        x0 = x == s->x && w == s->w ? 0 : (x - OX(s)) * scale;
-        ww = x == s->x && w == s->w ? pitch : w * scale;
+        /* the whole buffer width is shown with its margins only for wide frames */
+        int whole = x == s->x && w == s->w && s->shown_wide;
+        x0 = whole ? 0 : (x - OX(s)) * scale;
+        ww = whole ? pitch : w * scale;
         *ow = ww;
         *oh = h * scale;
-        last_margin = x == s->x && w == s->w ? s->m * scale : 0;
+        last_margin = whole ? s->m * scale : 0;
         if (out == NULL) {
             return 1;
         }
@@ -1385,7 +1444,7 @@ int PsxHd_DisplayTexture(int x, int y, int w, int h, void **tex, int *tw, int *t
     }
     for (i = 0; i < nsurf; i++) {
         Surf *s = &surf[i];
-        int whole = x == s->x && w == s->w;
+        int whole = x == s->x && w == s->w && s->shown_wide;
 
         if (!contains(s, x, y, w, h) || !ensure(s)) {
             continue;
@@ -1677,7 +1736,7 @@ static void blend_data(void) {
 
 static void package(uint64_t t, uint64_t period) {
     Surf *s = log_sp;
-    int whole = log_st.clip_x0 == s->x && log_st.clip_x1 == s->x + s->w - 1;
+    int whole = log_st.clip_x0 == s->x && log_st.clip_x1 == s->x + s->w - 1 && s->shown_wide;
     int bx = whole ? 0 : (log_st.clip_x0 - OX(s)) * scale, by = (log_st.clip_y0 - s->y) * scale;
     int bw = whole ? PITCH(s) : (log_st.clip_x1 - log_st.clip_x0 + 1) * scale;
     int bh = (log_st.clip_y1 - log_st.clip_y0 + 1) * scale;

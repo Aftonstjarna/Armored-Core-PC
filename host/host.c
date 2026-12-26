@@ -9,10 +9,13 @@
 #ifdef _WIN32
 #include <ctype.h>
 #include <direct.h>
+#include <process.h>
 #define ac_getcwd _getcwd
+#define ac_getpid _getpid
 #else
 #include <unistd.h>
 #define ac_getcwd getcwd
+#define ac_getpid getpid
 #endif
 
 #include "backend/pgxp.h"
@@ -22,6 +25,7 @@
 #include "host/audio.h"
 #include "host/card.h"
 #include "host/config.h"
+#include "host/cutscene.h"
 #include "host/emblem/emblem_host.h"
 #include "host/host.h"
 #include "host/input.h"
@@ -57,6 +61,7 @@ static jmp_buf g_soft_reset_jmp;
 static int g_soft_reset_jmp_valid;
 static int g_soft_reset_latched;
 static int g_soft_reset_skip_startup;
+static int g_lan_disconnect_pending;
 
 /* Dummy MMIO backing buffers for PS1 SIO and interrupt controller registers (kept in low BSS/data < 2 GB).
  * Offset 0x04 is SioPort.stat: bit 7 set means no link cable is attached, so VS mode picks split-screen
@@ -90,6 +95,9 @@ static int g_shot_count;
 
 static SDL_Window *g_window;
 static SDL_Renderer *g_renderer;
+static int g_win_minimized;
+static int g_win_hidden;
+static int g_win_occluded;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
 static uint32_t *g_frame_buf;
@@ -314,12 +322,43 @@ int Host_IsHeadless(void) {
     return g_no_window;
 }
 
+static void apply_texture_scale_mode(SDL_Texture *tex, int scale_filter) {
+    SDL_ScaleMode mode = SDL_SCALEMODE_NEAREST;
+    if (scale_filter == 1) {
+        mode = SDL_SCALEMODE_PIXELART;
+    } else if (scale_filter == 2) {
+        mode = SDL_SCALEMODE_LINEAR;
+    }
+    if (!SDL_SetTextureScaleMode(tex, mode)) {
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+}
+
+static int host_window_can_present(void) {
+    SDL_WindowFlags wf;
+    int rw = 0, rh = 0;
+
+    if (g_no_window || !g_window || !g_renderer ||
+        g_win_minimized || g_win_hidden || g_win_occluded) {
+        return 0;
+    }
+    wf = SDL_GetWindowFlags(g_window);
+    if ((wf & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) != 0) {
+        return 0;
+    }
+    SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+    if (rw <= 0 || rh <= 0) {
+        return 0;
+    }
+    return 1;
+}
+
 void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
     int rw = 0, rh = 0;
     float target_ar, win_ar;
     SDL_FRect dst;
 
-    if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0) {
+    if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0 || !host_window_can_present()) {
         return;
     }
     if (!g_texture || g_tex_w != w || g_tex_h != h) {
@@ -355,6 +394,7 @@ void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
         dst.w = (float)w;
         dst.h = (float)h;
     }
+    apply_texture_scale_mode(g_texture, Host_Config()->movie_filter ? 2 : 0);
     SDL_UpdateTexture(g_texture, NULL, pixels, w * 4);
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
     SDL_RenderClear(g_renderer);
@@ -394,6 +434,56 @@ void Host_ApplyWindowConfig(void) {
     if (g_renderer) {
         SDL_SetRenderVSync(g_renderer, c->vsync ? 1 : 0);
     }
+}
+
+int Host_ResolveAutoScale(void) {
+    int rw = 0, rh = 0, s;
+    if (g_renderer) {
+        SDL_GetRenderOutputSize(g_renderer, &rw, &rh);
+    } else if (g_window) {
+        SDL_GetWindowSizeInPixels(g_window, &rw, &rh);
+    }
+    if (rh <= 0) {
+        return 2;
+    }
+    s = (rh + 120) / 240;
+    if (s < 1) s = 1;
+    if (s > 12) s = 12;
+    return s;
+}
+
+void Host_UpdateAutoScale(void) {
+    AcConfig *c = Host_Config();
+    if (c->scale == 0) {
+        PsxHd_SetScale(Host_ResolveAutoScale());
+    }
+}
+
+int Host_UiMargin(int w) {
+    int screen_m = PsxHd_Margin(w);
+    int ui_aspect = Host_Config()->ui_aspect;
+    int ui_mode, ui_m;
+
+    if (screen_m <= 0) {
+        return 0;
+    }
+    switch (ui_aspect) {
+    case AC_UI_ASPECT_4_3:   ui_mode = PSXHD_ASPECT_4_3;   break;
+    case AC_UI_ASPECT_16_10: ui_mode = PSXHD_ASPECT_16_10; break;
+    case AC_UI_ASPECT_16_9:  ui_mode = PSXHD_ASPECT_16_9;  break;
+    case AC_UI_ASPECT_21_9:  ui_mode = PSXHD_ASPECT_21_9;  break;
+    case AC_UI_ASPECT_AUTO:
+    default:
+        return screen_m;
+    }
+    ui_m = PsxHd_MarginForMode(ui_mode, w);
+    if (ui_m < 0) ui_m = 0;
+    if (ui_m > screen_m) ui_m = screen_m;
+    return ui_m;
+}
+
+void Host_RequestLanDisconnect(void) {
+    g_lan_disconnect_pending = 1;
 }
 
 int Host_CameraDistanceStep(void) {
@@ -507,9 +597,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d vsync=%d scale=%d filter=%d wide=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
-             c->framerate, c->vsync, c->scale, c->scale_filter, c->wide,
-             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->deadzone_pct, c->analog_curve,
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d vs_auto_p2=%d vs_all_maps=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+             c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
+             c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->mipmaps, c->anisotropy, c->hd_textures, c->dump_textures,
+             c->unlock_draw_distance, c->vs_auto_p2, c->vs_all_maps, c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
     host_log_env_if_set("SteamGameId");
@@ -632,7 +723,17 @@ int Host_SoftResetConsumeSkipStartup(void) {
 }
 
 static void host_check_soft_reset(void) {
-    unsigned short raw = Host_PadRawButtons(0);
+    unsigned short raw;
+    if (g_lan_disconnect_pending) {
+        g_lan_disconnect_pending = 0;
+        if (g_soft_reset_jmp_valid) {
+            Host_RollbackEndMatch(-1);
+            Host_NetEndLockstep();
+            Host_SioShutdown();
+            longjmp(g_soft_reset_jmp, 1);
+        }
+    }
+    raw = Host_PadRawButtons(0);
     if ((raw & AC_SOFT_RESET_MASK) == AC_SOFT_RESET_MASK) {
         if (!g_soft_reset_latched && g_soft_reset_jmp_valid) {
             g_soft_reset_latched = 1;
@@ -659,6 +760,48 @@ static void pump_events(void) {
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_EVENT_QUIT) {
             Host_Quit("window closed");
+        }
+        if (ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            Host_UpdateAutoScale();
+        }
+        switch (ev.type) {
+        case SDL_EVENT_WINDOW_MINIMIZED:
+            g_win_minimized = 1;
+            Host_Log("[host] window minimized\n");
+            break;
+        case SDL_EVENT_WINDOW_RESTORED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            Host_Log("[host] window restored\n");
+            break;
+        case SDL_EVENT_WINDOW_HIDDEN:
+            g_win_hidden = 1;
+            break;
+        case SDL_EVENT_WINDOW_SHOWN:
+            g_win_hidden = 0;
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            break;
+        case SDL_EVENT_WINDOW_OCCLUDED:
+            g_win_occluded = 1;
+            Host_Log("[host] window occluded\n");
+            break;
+        case SDL_EVENT_WINDOW_EXPOSED:
+            g_win_occluded = 0;
+            Host_ResetVBlankClock();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            Host_InputOnFocusLost();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            Host_InputOnFocusGained();
+            Host_ResetVBlankClock();
+            break;
+        default:
+            break;
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
@@ -699,7 +842,8 @@ static void pump_events(void) {
 
 static void compute_dst_rect(int w, int h, int wide_mode, SDL_FRect *dst) {
     int rw = 0, rh = 0;
-    float target_ar = (wide_mode == PSXHD_ASPECT_16_9) ? (16.0f / 9.0f)
+    float target_ar = (wide_mode == PSXHD_ASPECT_21_9) ? (21.0f / 9.0f)
+                    : (wide_mode == PSXHD_ASPECT_16_9) ? (16.0f / 9.0f)
                     : (wide_mode == PSXHD_ASPECT_16_10) ? (16.0f / 10.0f)
                     : (4.0f / 3.0f);
 
@@ -747,18 +891,6 @@ static void draw_scanlines(const SDL_FRect *dst, int scanlines) {
     SDL_SetRenderDrawBlendMode(g_renderer, SDL_BLENDMODE_NONE);
 }
 
-static void apply_texture_scale_mode(SDL_Texture *tex, int scale_filter) {
-    SDL_ScaleMode mode = SDL_SCALEMODE_NEAREST;
-    if (scale_filter == 1) {
-        mode = SDL_SCALEMODE_PIXELART;
-    } else if (scale_filter == 2) {
-        mode = SDL_SCALEMODE_LINEAR;
-    }
-    if (!SDL_SetTextureScaleMode(tex, mode)) {
-        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    }
-}
-
 static void present_frame(void) {
     AcConfig *c = Host_Config();
     int w = 0, h = 0, ok = 0, wide_mode = PSXHD_ASPECT_4_3;
@@ -771,7 +903,7 @@ static void present_frame(void) {
         }
         return;
     }
-    if (!g_renderer) {
+    if (!g_renderer || !host_window_can_present()) {
         return;
     }
     if (PsxHd_Gpu()) {
@@ -817,7 +949,8 @@ static void present_frame(void) {
                 compute_dst_rect(sw, sh, wide_mode, &dst);
                 SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
                 SDL_RenderClear(g_renderer);
-                apply_texture_scale_mode(g_gpu_wrap, c->scale_filter);
+                apply_texture_scale_mode(g_gpu_wrap,
+                                         (Psyq_CdStreaming() == 2) ? (c->movie_filter ? 2 : 0) : c->scale_filter);
                 SDL_RenderTexture(g_renderer, g_gpu_wrap, NULL, &dst);
                 draw_scanlines(&dst, c->scanlines);
                 if (Host_OverlayIsVisible()) {
@@ -869,7 +1002,8 @@ static void present_frame(void) {
         }
         compute_dst_rect(w, h, wide_mode, &dst);
         if (g_texture) {
-            apply_texture_scale_mode(g_texture, c->scale_filter);
+            apply_texture_scale_mode(g_texture,
+                                     (Psyq_CdStreaming() == 2) ? (c->movie_filter ? 2 : 0) : c->scale_filter);
             Host_OverlayComposite(g_frame_buf, w, h);
             SDL_UpdateTexture(g_texture, NULL, g_frame_buf, w * 4);
             SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
@@ -908,6 +1042,7 @@ static void host_vblank_tick_core(void) {
     Host_OverlayTick();
     Host_SioPoll(0);
     Host_RollbackPollRx();
+    Psyq_CdSetBypass(g_fast || Host_SioIsEnabled());
     Psyq_VBlank();
     Host_AudioFeed();
 }
@@ -936,9 +1071,44 @@ static void host_fire_vblanks(int n) {
     }
 }
 
+static void host_sleep_ns(uint64_t ns) {
+    Host_AudioTopUp();
+    if (ns == 0) {
+        return;
+    }
+    if (ns <= 8000000ULL || !Host_AudioIsOpen()) {
+        SDL_DelayPrecise(ns);
+        return;
+    }
+    {
+        uint64_t end_ns = SDL_GetTicksNS() + ns;
+        for (;;) {
+            uint64_t now = SDL_GetTicksNS();
+            if (now >= end_ns) {
+                break;
+            }
+            {
+                uint64_t rem = end_ns - now;
+                SDL_DelayPrecise(rem > 8000000ULL ? 8000000ULL : rem);
+            }
+            Host_AudioTopUp();
+        }
+    }
+}
+
 void Host_CombatTickWait(void) {
     uint64_t sleep_ns = 0;
+    uint64_t gpu_cycles = PsxGpu_TakeCycles();
+    uint64_t gte_cycles = Gte_TakeCycles();
     int vbs;
+
+    if (!g_fast && Host_Config()->ps1_slowdown &&
+        Host_Config()->framerate == AC_FPS_ORIGINAL && !Host_RollbackIsActive()) {
+        uint64_t prev_gpu = g_pacer.clock_valid ? gpu_cycles : 0ULL;
+        AcPacer_SetCombatTickNs(&g_pacer, AcPacer_EstimatePs1TickNs(gte_cycles, prev_gpu));
+    } else {
+        AcPacer_SetCombatTickNs(&g_pacer, 0);
+    }
 
     vbs = AcPacer_CombatTickWaitBegin(&g_pacer, SDL_GetTicksNS(), g_fast, &sleep_ns);
     if (g_fast) {
@@ -948,12 +1118,14 @@ void Host_CombatTickWait(void) {
         return;
     }
     if (sleep_ns > 0) {
-        SDL_DelayPrecise(sleep_ns);
+        host_sleep_ns(sleep_ns);
     }
     vbs = AcPacer_DrainVBlanks(&g_pacer, g_pacer.tick_end_ns);
     host_fire_vblanks(vbs);
     pump_events();
+    Host_AudioTopUp();
     present_frame();
+    Host_AudioTopUp();
     AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
     Host_RollbackPollRx();
 
@@ -965,11 +1137,14 @@ void Host_CombatTickWait(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
     }
 }
 
 void Host_SubframeBegin(int fps_mode) {
-    AcPacer_SubframeBegin(&g_pacer, fps_mode, g_fast, Host_Config()->vsync != 0,
+    AcPacer_SubframeBegin(&g_pacer, fps_mode, g_fast,
+                          Host_Config()->vsync != 0 && host_window_can_present(),
                           host_display_hz(), SDL_GetTicksNS());
 }
 
@@ -984,18 +1159,26 @@ void Host_SubframeSync(void) {
 
     pre_sleep_ns = AcPacer_SubframePreSleepNs(&g_pacer, SDL_GetTicksNS());
     if (pre_sleep_ns > 0) {
-        SDL_DelayPrecise(pre_sleep_ns);
+        if (pre_sleep_ns > AC_COMBAT_TICK_NS) {
+            pre_sleep_ns = AC_COMBAT_TICK_NS;
+        }
+        host_sleep_ns(pre_sleep_ns);
     }
     pump_events();
+    Host_AudioTopUp();
     present_frame();
     Host_RollbackPollRx();
     post_sleep_ns = AcPacer_SubframeAfterPresent(&g_pacer, SDL_GetTicksNS(), &vbs);
     if (post_sleep_ns > 0) {
-        SDL_DelayPrecise(post_sleep_ns);
+        if (post_sleep_ns > AC_COMBAT_TICK_NS) {
+            post_sleep_ns = AC_COMBAT_TICK_NS;
+        }
+        host_sleep_ns(post_sleep_ns);
         AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
         vbs = AcPacer_DrainVBlanks(&g_pacer, SDL_GetTicksNS());
     }
     host_fire_vblanks(vbs);
+    Host_AudioTopUp();
 
     if (!g_no_window && Host_OverlayIsOpen()) {
         while (!g_no_window && Host_OverlayIsOpen()) {
@@ -1005,14 +1188,21 @@ void Host_SubframeSync(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
         g_pacer.tick_end_ns = SDL_GetTicksNS();
         g_pacer.sub_count = g_pacer.max_subs;
     }
 }
 
 void Host_SubframeFinish(void) {
-    int vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
+    int vbs;
+    if (g_pacer.sub_count == 0) {
+        pump_events();
+    }
+    vbs = AcPacer_SubframeFinish(&g_pacer, SDL_GetTicksNS());
     host_fire_vblanks(vbs);
+    Host_AudioTopUp();
 }
 
 void Host_PacerSetNudgeNs(int64_t nudge_ns) {
@@ -1030,11 +1220,13 @@ void Host_VBlank(void) {
 
     if (g_pacer.clock_valid) {
         AcPacer_Invalidate(&g_pacer);
+        PsxGpu_ResetCycles();
+        Gte_ResetCycles();
         Host_ResetVBlankClock();
     }
     if (!g_fast) {
         float disp_hz = host_display_hz();
-        use_vsync_60 = (!g_no_window && g_renderer && Host_Config()->vsync != 0 &&
+        use_vsync_60 = (host_window_can_present() && Host_Config()->vsync != 0 &&
                         disp_hz >= 58.5f && disp_hz <= 61.5f);
         if (!use_vsync_60) {
             Uint64 target = g_clock_t0 + (g_vblank_count + 1ULL) * AC_VBLANK_PERIOD_NS;
@@ -1042,7 +1234,12 @@ void Host_VBlank(void) {
             if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
                 Host_ResetVBlankClock();
             } else if (target > now) {
-                SDL_DelayPrecise(target - now);
+                Uint64 wait = target - now;
+                if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                    Host_ResetVBlankClock();
+                    wait = AC_VBLANK_PERIOD_NS;
+                }
+                host_sleep_ns(wait);
             }
         }
     }
@@ -1052,9 +1249,15 @@ void Host_VBlank(void) {
         Uint64 target = g_clock_t0 + g_vblank_count * AC_VBLANK_PERIOD_NS;
         Uint64 now;
         present_frame();
+        Host_AudioTopUp();
         now = SDL_GetTicksNS();
         if (now + 500000ULL < target) {
-            SDL_DelayPrecise(target - now);
+            Uint64 wait = target - now;
+            if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                Host_ResetVBlankClock();
+                wait = AC_VBLANK_PERIOD_NS;
+            }
+            host_sleep_ns(wait);
         } else if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
             Host_ResetVBlankClock();
         } else if (now >= target) {
@@ -1062,6 +1265,7 @@ void Host_VBlank(void) {
         }
     } else {
         present_frame();
+        Host_AudioTopUp();
     }
 
     if (!g_no_window && Host_OverlayIsOpen()) {
@@ -1072,6 +1276,8 @@ void Host_VBlank(void) {
             SDL_DelayPrecise(AC_VBLANK_PERIOD_NS);
         }
         Host_ResetVBlankClock();
+        Host_AudioClear();
+        Host_AudioTopUp();
     }
 
     host_vblank_post();
@@ -1169,6 +1375,143 @@ static int load_boot_exe(void) {
     return 0;
 }
 
+static int copy_file_host(const char *src, const char *dst) {
+    FILE *in, *out;
+    unsigned char buf[8192];
+    size_t n;
+    in = fopen(src, "rb");
+    if (!in) {
+        return -1;
+    }
+    out = fopen(dst, "wb");
+    if (!out) {
+        fclose(in);
+        return -1;
+    }
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            return -1;
+        }
+    }
+    fclose(in);
+    fclose(out);
+    return 0;
+}
+
+typedef struct {
+    const char *src_dir;
+    const char *dst_dir;
+    int depth;
+    int copied;
+} CloneDirCtx;
+
+static int clone_dir_recursive(const char *src_dir, const char *dst_dir, int depth);
+
+static SDL_EnumerationResult SDLCALL clone_dir_cb(void *userdata, const char *dirname, const char *fname) {
+    CloneDirCtx *ctx = (CloneDirCtx *)userdata;
+    char src_path[1400];
+    char dst_path[1400];
+    SDL_PathInfo info;
+    size_t dlen;
+    const char *sep;
+    (void)dirname;
+
+    if (!fname || strcmp(fname, ".") == 0 || strcmp(fname, "..") == 0) {
+        return SDL_ENUM_CONTINUE;
+    }
+    dlen = strlen(ctx->src_dir);
+    sep = (dlen > 0 && (ctx->src_dir[dlen - 1] == '/' || ctx->src_dir[dlen - 1] == '\\')) ? "" : "/";
+    snprintf(src_path, sizeof(src_path), "%s%s%s", ctx->src_dir, sep, fname);
+    dlen = strlen(ctx->dst_dir);
+    sep = (dlen > 0 && (ctx->dst_dir[dlen - 1] == '/' || ctx->dst_dir[dlen - 1] == '\\')) ? "" : "/";
+    snprintf(dst_path, sizeof(dst_path), "%s%s%s", ctx->dst_dir, sep, fname);
+
+    if (!SDL_GetPathInfo(src_path, &info)) {
+        return SDL_ENUM_CONTINUE;
+    }
+    if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        if (ctx->depth < 8) {
+            ctx->copied += clone_dir_recursive(src_path, dst_path, ctx->depth + 1);
+        }
+    } else if (info.type == SDL_PATHTYPE_FILE) {
+        if (copy_file_host(src_path, dst_path) == 0) {
+            ctx->copied++;
+        }
+    }
+    return SDL_ENUM_CONTINUE;
+}
+
+static int clone_dir_recursive(const char *src_dir, const char *dst_dir, int depth) {
+    CloneDirCtx ctx;
+    SDL_CreateDirectory(dst_dir);
+    ctx.src_dir = src_dir;
+    ctx.dst_dir = dst_dir;
+    ctx.depth = depth;
+    ctx.copied = 0;
+    SDL_EnumerateDirectory(src_dir, clone_dir_cb, &ctx);
+    return ctx.copied;
+}
+
+static int setup_cloned_save_dir(void) {
+    const char *src = Host_CardGetDir();
+    const char *tmp = getenv("TMPDIR");
+    char dst[1200];
+    int copied;
+#ifdef _WIN32
+    if (!tmp || !tmp[0]) tmp = getenv("TEMP");
+    if (!tmp || !tmp[0]) tmp = getenv("TMP");
+    if (!tmp || !tmp[0]) tmp = ".";
+#else
+    if (!tmp || !tmp[0]) tmp = "/tmp";
+#endif
+    snprintf(dst, sizeof(dst), "%s/ac1-lan-clone-%lu/saves/", tmp, (unsigned long)ac_getpid());
+    if (src && src[0] && dir_exists_host(src)) {
+        copied = clone_dir_recursive(src, dst, 0);
+    } else {
+        SDL_CreateDirectory(dst);
+        copied = 0;
+    }
+    Host_CardSetDir(dst);
+    printf("[host] cloned %d save file(s) from %s -> %s\n",
+           copied, (src && src[0]) ? src : "(none)", dst);
+    fflush(stdout);
+    return 0;
+}
+
+#ifdef AC_HAVE_INSTALLER
+static void apply_installer_options(AcConfig *cfg, const AcInstallerOptions *opts,
+                                    int launching, int launch_dir, const char *chosen_path) {
+    char marker[1200];
+    if (!opts || !opts->apply_options) {
+        return;
+    }
+    snprintf(marker, sizeof(marker), "%sportable.txt", Host_ExeDir());
+    if (opts->portable) {
+        if (!Host_IsPortable() || !file_exists(marker)) {
+            Host_SetPortable(1);
+        }
+    } else if (Host_IsPortable()) {
+        Host_SetPortable(0);
+    }
+    if (opts->preset == AC_INSTALLER_PRESET_MODERN ||
+        opts->preset == AC_INSTALLER_PRESET_ORIGINAL) {
+        Host_ConfigApplyPreset(cfg, opts->preset);
+    }
+    if (launching) {
+        if (launch_dir) {
+            cfg->disc_image[0] = '\0';
+        } else if (chosen_path && chosen_path[0]) {
+            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
+        }
+    }
+    if (!g_no_window) {
+        Host_ConfigSave();
+    }
+}
+#endif
+
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
     const char *exe_dir;
@@ -1180,6 +1523,9 @@ int main(int argc, char **argv) {
     char exe_saves[1200];
     int has_save_dir = 0;
     int force_portable = 0;
+    int clone_saves = 0;
+    int dump_fmvs = 0;
+    int dump_fmvs_raw = 0;
     int assets_explicit = 0;
     const char *log_path_cli = NULL;
     const char *disc_image_cli = NULL;
@@ -1222,6 +1568,8 @@ int main(int argc, char **argv) {
             snprintf(g_log_cli_path, sizeof(g_log_cli_path), "%s", log_path_cli);
         } else if (strcmp(argv[i], "--portable") == 0) {
             force_portable = 1;
+        } else if (strcmp(argv[i], "--clone-saves") == 0) {
+            clone_saves = 1;
         } else if (strcmp(argv[i], "--no-window") == 0) {
             g_no_window = 1;
         } else if (strcmp(argv[i], "--renderer") == 0 && i + 1 < argc) {
@@ -1249,8 +1597,8 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
     Host_ConfigLoad();
-    if (!g_no_window && Host_ConfigNeedsWrite()) {
-        Host_ConfigSave();
+    if (clone_saves) {
+        setup_cloned_save_dir();
     }
     cfg = Host_Config();
 
@@ -1299,6 +1647,13 @@ int main(int argc, char **argv) {
             cfg->diag_collision = 1;
         } else if (strcmp(argv[i], "--portable") == 0) {
             /* handled in first pass */
+        } else if (strcmp(argv[i], "--clone-saves") == 0) {
+            /* handled in first pass */
+        } else if (strcmp(argv[i], "--dump-fmvs") == 0) {
+            dump_fmvs = 1;
+        } else if (strcmp(argv[i], "--dump-fmvs-raw") == 0) {
+            dump_fmvs = 1;
+            dump_fmvs_raw = 1;
         } else if (strcmp(argv[i], "--music-dir") == 0 && i + 1 < argc) {
             snprintf(cfg->music_dir, sizeof(cfg->music_dir), "%s", argv[++i]);
             cfg->custom_music = 1;
@@ -1332,8 +1687,13 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--skip-movies") == 0) {
             cfg->skip_fmvs = 1;
         } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
-            int s = atoi(argv[++i]);
-            cfg->scale = s < 1 ? 1 : (s > 8 ? 8 : s);
+            const char *sv = argv[++i];
+            if (SDL_strcasecmp(sv, "auto") == 0 || strcmp(sv, "0") == 0) {
+                cfg->scale = 0;
+            } else {
+                int s = atoi(sv);
+                cfg->scale = s < 1 ? 1 : (s > 12 ? 12 : s);
+            }
         } else if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
             const char *f = argv[++i];
             if (strcmp(f, "nearest") == 0 || strcmp(f, "0") == 0) {
@@ -1358,8 +1718,26 @@ int main(int argc, char **argv) {
                 cfg->wide = PSXHD_ASPECT_16_9;
             } else if (strcmp(a, "16:10") == 0 || strcmp(a, "2") == 0) {
                 cfg->wide = PSXHD_ASPECT_16_10;
+            } else if (strcmp(a, "21:9") == 0 || strcmp(a, "3") == 0) {
+                cfg->wide = PSXHD_ASPECT_21_9;
             } else {
-                fprintf(stderr, "[host] invalid --aspect value (expected 4:3, 16:10, or 16:9): %s\n", a);
+                fprintf(stderr, "[host] invalid --aspect value (expected 4:3, 16:10, 16:9, or 21:9): %s\n", a);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--ui-aspect") == 0 && i + 1 < argc) {
+            const char *a = argv[++i];
+            if (SDL_strcasecmp(a, "auto") == 0 || strcmp(a, "0") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_AUTO;
+            } else if (strcmp(a, "4:3") == 0 || strcmp(a, "1") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_4_3;
+            } else if (strcmp(a, "16:10") == 0 || strcmp(a, "2") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_16_10;
+            } else if (strcmp(a, "16:9") == 0 || strcmp(a, "3") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_16_9;
+            } else if (strcmp(a, "21:9") == 0 || strcmp(a, "4") == 0) {
+                cfg->ui_aspect = AC_UI_ASPECT_21_9;
+            } else {
+                fprintf(stderr, "[host] invalid --ui-aspect value (expected auto, 4:3, 16:10, 16:9, or 21:9): %s\n", a);
                 return 1;
             }
         } else if (strcmp(argv[i], "--pgxp") == 0) {
@@ -1374,6 +1752,31 @@ int main(int argc, char **argv) {
             cfg->pgxp_zbuf = 1;
         } else if (strcmp(argv[i], "--no-pgxp-zbuf") == 0) {
             cfg->pgxp_zbuf = 0;
+        } else if (strcmp(argv[i], "--mipmaps") == 0) {
+            cfg->mipmaps = 1;
+        } else if (strcmp(argv[i], "--no-mipmaps") == 0) {
+            cfg->mipmaps = 0;
+        } else if (strcmp(argv[i], "--anisotropy") == 0 && i + 1 < argc) {
+            int av = atoi(argv[++i]);
+            if (av >= 16) cfg->anisotropy = 16;
+            else if (av >= 8) cfg->anisotropy = 8;
+            else if (av >= 4) cfg->anisotropy = 4;
+            else if (av >= 2) cfg->anisotropy = 2;
+            else cfg->anisotropy = 1;
+        } else if (strcmp(argv[i], "--hd-textures") == 0) {
+            cfg->hd_textures = 1;
+        } else if (strcmp(argv[i], "--no-hd-textures") == 0) {
+            cfg->hd_textures = 0;
+        } else if (strcmp(argv[i], "--textures-dir") == 0 && i + 1 < argc) {
+            snprintf(cfg->textures_dir, sizeof(cfg->textures_dir), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--dump-textures") == 0) {
+            cfg->dump_textures = 1;
+        } else if (strcmp(argv[i], "--no-dump-textures") == 0) {
+            cfg->dump_textures = 0;
+        } else if (strcmp(argv[i], "--unlock-draw-distance") == 0) {
+            cfg->unlock_draw_distance = 1;
+        } else if (strcmp(argv[i], "--no-unlock-draw-distance") == 0) {
+            cfg->unlock_draw_distance = 0;
         } else if (strcmp(argv[i], "--sharpen") == 0 && i + 1 < argc) {
             int sh = atoi(argv[++i]);
             cfg->sharpen = sh < 0 ? 0 : (sh > 100 ? 100 : sh);
@@ -1402,6 +1805,25 @@ int main(int argc, char **argv) {
             cfg->framerate = AC_FPS_60;
         } else if (strcmp(argv[i], "--no-smooth-60") == 0) {
             cfg->framerate = AC_FPS_ORIGINAL;
+        } else if (strcmp(argv[i], "--ps1-slowdown") == 0) {
+            cfg->ps1_slowdown = 1;
+        } else if (strcmp(argv[i], "--no-ps1-slowdown") == 0) {
+            cfg->ps1_slowdown = 0;
+        } else if (strcmp(argv[i], "--cd-load-speed") == 0 && i + 1 < argc) {
+            const char *sv = argv[++i];
+            if (SDL_strcasecmp(sv, "instant") == 0 || strcmp(sv, "0") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_INSTANT;
+            } else if (SDL_strcasecmp(sv, "fast") == 0 || SDL_strcasecmp(sv, "4x") == 0 || strcmp(sv, "1") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_FAST;
+            } else if (SDL_strcasecmp(sv, "medium") == 0 || SDL_strcasecmp(sv, "2x") == 0 || strcmp(sv, "2") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_MEDIUM;
+            } else if (SDL_strcasecmp(sv, "ps1") == 0 || SDL_strcasecmp(sv, "original") == 0 ||
+                       SDL_strcasecmp(sv, "1x") == 0 || strcmp(sv, "3") == 0) {
+                cfg->cd_load_speed = AC_CD_SPEED_PS1;
+            } else {
+                fprintf(stderr, "[host] invalid --cd-load-speed value (expected instant, fast, medium, ps1, or 0..3): %s\n", sv);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--camera-dist") == 0 && i + 1 < argc) {
             int v = atoi(argv[++i]);
             if (v <= 4 && v >= 0) cfg->camera_step = v;
@@ -1463,6 +1885,14 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "[host] invalid --lan-netgraph mode: %s\n", nv);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--vs-auto-p2") == 0) {
+            cfg->vs_auto_p2 = 1;
+        } else if (strcmp(argv[i], "--no-vs-auto-p2") == 0) {
+            cfg->vs_auto_p2 = 0;
+        } else if (strcmp(argv[i], "--vs-all-maps") == 0) {
+            cfg->vs_all_maps = 1;
+        } else if (strcmp(argv[i], "--no-vs-all-maps") == 0) {
+            cfg->vs_all_maps = 0;
         } else if (strcmp(argv[i], "--vblanks") == 0 && i + 1 < argc) {
             g_max_vblanks = strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--shot-dir") == 0 && i + 1 < argc) {
@@ -1470,7 +1900,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--scale 1..8] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -1506,26 +1936,28 @@ int main(int argc, char **argv) {
 
     if (open_installer) {
 #ifdef AC_HAVE_INSTALLER
+        AcInstallerOptions inst_opts;
         int irc;
+        inst_opts.preset = AC_INSTALLER_PRESET_KEEP;
+        inst_opts.portable = Host_IsPortable() ? 1 : 0;
+        inst_opts.apply_options = 0;
         chosen_path[0] = '\0';
-        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0, chosen_path, sizeof(chosen_path));
+        irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0,
+                                   chosen_path, sizeof(chosen_path), &inst_opts);
         if (irc == AC_INSTALLER_LAUNCH_DIR) {
             if (chosen_path[0]) {
                 assets_dir = chosen_path;
             }
-            cfg->disc_image[0] = '\0';
-            if (!g_no_window) {
-                Host_ConfigSave();
-            }
+            apply_installer_options(cfg, &inst_opts, 1, 1, chosen_path);
             direct_disc_mode = 0;
         } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
-            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
-            if (!g_no_window) {
-                Host_ConfigSave();
-            }
+            apply_installer_options(cfg, &inst_opts, 1, 0, chosen_path);
             disc_image_cli = cfg->disc_image;
             direct_disc_mode = 1;
         } else if (irc == AC_INSTALLER_CANCELLED) {
+            if (inst_opts.apply_options) {
+                apply_installer_options(cfg, &inst_opts, 0, 0, NULL);
+            }
             return 0;
         } else {
             return 1;
@@ -1571,25 +2003,30 @@ int main(int argc, char **argv) {
 
 #ifdef AC_HAVE_INSTALLER
     if (nfiles <= 0 && !g_no_window && !assets_explicit) {
+        AcInstallerOptions inst_opts;
         int irc;
+        inst_opts.preset = AC_INSTALLER_PRESET_MODERN;
+        inst_opts.portable = Host_IsPortable() ? 1 : 0;
+        inst_opts.apply_options = 0;
         chosen_path[0] = '\0';
-        irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path));
+        irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path), &inst_opts);
         if (irc == AC_INSTALLER_LAUNCH_DIR) {
             if (chosen_path[0]) {
                 assets_dir = chosen_path;
             }
-            cfg->disc_image[0] = '\0';
-            Host_ConfigSave();
+            apply_installer_options(cfg, &inst_opts, 1, 1, chosen_path);
             nfiles = Host_PakOpenDir(assets_dir);
             direct_disc_mode = 0;
             disc_source = assets_dir;
         } else if (irc == AC_INSTALLER_LAUNCH_DISC && chosen_path[0]) {
-            snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
-            Host_ConfigSave();
+            apply_installer_options(cfg, &inst_opts, 1, 0, chosen_path);
             nfiles = Host_PakOpenImage(cfg->disc_image);
             direct_disc_mode = 1;
             disc_source = cfg->disc_image;
         } else if (irc == AC_INSTALLER_CANCELLED) {
+            if (inst_opts.apply_options) {
+                apply_installer_options(cfg, &inst_opts, 0, 0, NULL);
+            }
             return 0;
         } else {
             return 1;
@@ -1601,10 +2038,25 @@ int main(int argc, char **argv) {
         host_log_close();
         return 1;
     }
+    if (!g_no_window && Host_ConfigNeedsWrite()) {
+        Host_ConfigSave();
+    }
     Host_Log("[host] opened %s%s (%d files)\n",
              direct_disc_mode ? "disc image " : "",
              disc_source ? disc_source : assets_dir,
              nfiles);
+
+    if (dump_fmvs) {
+        int dumped = 0, skipped = 0;
+        char out_dir[1024];
+        int rc;
+        out_dir[0] = '\0';
+        rc = Host_CutsceneDumpAll(dump_fmvs_raw, &dumped, &skipped, out_dir, sizeof(out_dir));
+        printf("[host] FMV dump %s: %d dumped, %d skipped -> %s\n",
+               rc == 0 ? "done" : "failed", dumped, skipped, out_dir[0] ? out_dir : "(none)");
+        host_log_close();
+        return rc == 0 ? 0 : 1;
+    }
 
     if (load_boot_exe() != 0) {
         host_log_close();
@@ -1678,6 +2130,7 @@ int main(int argc, char **argv) {
     }
 
     PsxHd_SetThreads(0);
+    Psyq_CdSetBypass(g_fast ? 1 : 0);
     Host_ConfigApply();
     Host_AchLoad();
     Host_MusicInit();

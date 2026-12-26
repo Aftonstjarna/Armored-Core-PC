@@ -266,9 +266,32 @@ void Ac1_RelocateMission(u8 mission_id) {
     }
 }
 
-/* Link VS arena overlay relocations (FDAT_180..FDAT_188). */
+/* Link VS arena overlay relocations (FDAT_180..FDAT_188 native, FDAT_160..FDAT_166 cross-mode). */
+extern void Ac1_RelocateFdat160ForLink(void);
+extern void Ac1_RelocateFdat162ForLink(void);
+extern void Ac1_RelocateFdat164ForLink(void);
+extern void Ac1_RelocateFdat166ForLink(void);
+extern void Ac1_RelocateFdat180ForVs(void);
+extern void Ac1_RelocateFdat182ForVs(void);
+extern void Ac1_RelocateFdat184ForVs(void);
+extern void Ac1_RelocateFdat186ForVs(void);
+extern void Ac1_RelocateFdat188ForVs(void);
+
 void Ac1_RelocateLinkStage(u8 stage_id) {
     switch (stage_id) {
+    case 0x50:
+        Ac1_RelocateFdat160ForLink();
+        break;
+    case 0x51:
+        Ac1_RelocateFdat162ForLink();
+        break;
+    case 0x52:
+        Ac1_RelocateFdat164ForLink();
+        break;
+    case 0x53:
+    case 0x54:
+        Ac1_RelocateFdat166ForLink();
+        break;
     case 0x5A:
         Ac1_RelocateFdat180();
         break;
@@ -291,7 +314,7 @@ void Ac1_RelocateLinkStage(u8 stage_id) {
     }
 }
 
-/* VS arena overlay relocations (FDAT_168 is identical to FDAT_166). */
+/* VS arena overlay relocations (FDAT_168 is identical to FDAT_166; FDAT_180..188 cross-mode). */
 void Ac1_RelocateVsStage(u8 stage_id) {
     switch (stage_id) {
     case 0x50:
@@ -306,6 +329,21 @@ void Ac1_RelocateVsStage(u8 stage_id) {
     case 0x53:
     case 0x54:
         Ac1_RelocateFdat166();
+        break;
+    case 0x5A:
+        Ac1_RelocateFdat180ForVs();
+        break;
+    case 0x5B:
+        Ac1_RelocateFdat182ForVs();
+        break;
+    case 0x5C:
+        Ac1_RelocateFdat184ForVs();
+        break;
+    case 0x5D:
+        Ac1_RelocateFdat186ForVs();
+        break;
+    case 0x5E:
+        Ac1_RelocateFdat188ForVs();
         break;
     default:
         printf("[ac1] WARNING: VS stage overlay 0x%02X not yet compiled\n", (unsigned)stage_id);
@@ -643,7 +681,7 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         Ac1_RelocateFdat202();
         return func_8004C340();
     }
-    if (mode == 1 && mission_id >= 0x5A && mission_id <= 0x5E) {
+    if (mode == 1 && Ac1_IsValidVsStage(mission_id)) {
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_203 (link VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
@@ -651,7 +689,7 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         Ac1_RelocateFdat203();
         return f203_func_8004BF94();
     }
-    if (mode == 2 && mission_id >= 0x50 && mission_id <= 0x54) {
+    if (mode == 2 && Ac1_IsValidVsStage(mission_id)) {
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X, Ac1_Scratchpad=%p)\n",

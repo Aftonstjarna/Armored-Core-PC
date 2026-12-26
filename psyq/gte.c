@@ -424,25 +424,37 @@ static void op_nccs_v(int vn, int sf, int lm) {
     push_rgb_from_mac();
 }
 
+static uint64_t g_gte_cycles;
+
+uint64_t Gte_TakeCycles(void) {
+    uint64_t c = g_gte_cycles;
+    g_gte_cycles = 0;
+    return c;
+}
+
+void Gte_ResetCycles(void) {
+    g_gte_cycles = 0;
+}
+
 void Gte_Command(uint32_t op) {
     int sf = (op >> 19) & 1, lm = (op >> 10) & 1;
     flag_ = 0;
     switch (op & 0x3F) {
-    case 0x01: op_rtps(sf, lm); break;
-    case 0x06: op_nclip(); break;
-    case 0x10: op_dpcs(sf, lm); break;
-    case 0x12: op_mvmva(op, sf, lm); break;
-    case 0x13: op_ncds_v(0, sf, lm); break;
-    case 0x16: op_ncds_v(0, sf, lm); op_ncds_v(1, sf, lm); op_ncds_v(2, sf, lm); break;
-    case 0x1B: op_nccs_v(0, sf, lm); break;
-    case 0x1E: op_ncs(sf, lm); break;
-    case 0x28: op_sqr(sf, lm); break;
-    case 0x29: op_dpcl(sf, lm); break;
-    case 0x2D: op_avsz3(); break;
-    case 0x30: op_rtpt(sf, lm); break;
-    case 0x3D: op_gpf(sf, lm); break;
-    case 0x3E: op_gpl(sf, lm); break;
-    case 0x3F: op_nccs_v(0, sf, lm); op_nccs_v(1, sf, lm); op_nccs_v(2, sf, lm); break;
+    case 0x01: g_gte_cycles += 15ULL; op_rtps(sf, lm); break;
+    case 0x06: g_gte_cycles += 8ULL;  op_nclip(); break;
+    case 0x10: g_gte_cycles += 8ULL;  op_dpcs(sf, lm); break;
+    case 0x12: g_gte_cycles += 8ULL;  op_mvmva(op, sf, lm); break;
+    case 0x13: g_gte_cycles += 19ULL; op_ncds_v(0, sf, lm); break;
+    case 0x16: g_gte_cycles += 44ULL; op_ncds_v(0, sf, lm); op_ncds_v(1, sf, lm); op_ncds_v(2, sf, lm); break;
+    case 0x1B: g_gte_cycles += 17ULL; op_nccs_v(0, sf, lm); break;
+    case 0x1E: g_gte_cycles += 14ULL; op_ncs(sf, lm); break;
+    case 0x28: g_gte_cycles += 5ULL;  op_sqr(sf, lm); break;
+    case 0x29: g_gte_cycles += 8ULL;  op_dpcl(sf, lm); break;
+    case 0x2D: g_gte_cycles += 5ULL;  op_avsz3(); break;
+    case 0x30: g_gte_cycles += 23ULL; op_rtpt(sf, lm); break;
+    case 0x3D: g_gte_cycles += 5ULL;  op_gpf(sf, lm); break;
+    case 0x3E: g_gte_cycles += 5ULL;  op_gpl(sf, lm); break;
+    case 0x3F: g_gte_cycles += 39ULL; op_nccs_v(0, sf, lm); op_nccs_v(1, sf, lm); op_nccs_v(2, sf, lm); break;
     default: PSYQ_LOG("command 0x%08X not modelled", op); break;
     }
     if (flag_ & F_ERROR_BITS) flag_ |= 0x80000000u;
@@ -454,6 +466,7 @@ void Gte_Reset(void) {
     memset(c_, 0, sizeof(c_));
     d_[GTE_LZCR] = 32;
     precise_xform_on_ = 0;
+    g_gte_cycles = 0;
 }
 
 static int32_t lzc(int32_t v) {

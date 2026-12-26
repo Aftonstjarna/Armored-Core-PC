@@ -11,12 +11,16 @@
 #include "host/host.h"
 
 #define CUTSCENE_AUDIO_RATE 44100
-#define CUTSCENE_MAX_WIDTH  960
+#define CUTSCENE_MAX_WIDTH  4096
+#define CUTSCENE_MAX_HEIGHT 2160
+#define CUTSCENE_MAX_FPS    60.0
 #define CUTSCENE_MAX_PCM    (96u * 1024u * 1024u)
 
 typedef struct {
     int width;
     int height;
+    int need_scale;
+    int cap_fps;
     double fps;
     int has_audio;
 } CutsceneInfo;
@@ -99,6 +103,203 @@ static int find_in_dir_stem_or_lba(const char *dir, const char *stem, int lba, c
         }
     }
     return 0;
+}
+
+static void resolve_cutscenes_dir(char *out, size_t out_sz) {
+    AcConfig *c = Host_Config();
+    char exe_dir_clean[1152];
+    if (c->cutscenes_dir[0]) {
+        snprintf(out, out_sz, "%s", c->cutscenes_dir);
+        return;
+    }
+    snprintf(exe_dir_clean, sizeof(exe_dir_clean), "%scutscenes", Host_ExeDir());
+    if (Host_IsPortable() || dir_exists(exe_dir_clean)) {
+        snprintf(out, out_sz, "%s", exe_dir_clean);
+    } else {
+        snprintf(out, out_sz, "%scutscenes", Host_CardGetDir());
+    }
+}
+
+void Host_CutsceneLogMovie(const char *stem, int lba, int replaced) {
+    static struct { char stem[64]; int lba; int replaced; } seen[64];
+    static int nseen;
+    char dir[1152], log_path[1280];
+    const char *s = (stem && stem[0]) ? stem : "unknown";
+    FILE *fp;
+    int i;
+
+    for (i = 0; i < nseen; i++) {
+        if (seen[i].lba == lba && seen[i].replaced == replaced && strcmp(seen[i].stem, s) == 0) {
+            return;
+        }
+    }
+    if (nseen < 64) {
+        snprintf(seen[nseen].stem, sizeof(seen[nseen].stem), "%s", s);
+        seen[nseen].lba = lba;
+        seen[nseen].replaced = replaced;
+        nseen++;
+    }
+    resolve_cutscenes_dir(dir, sizeof(dir));
+    if (!dir[0]) {
+        return;
+    }
+    if (Host_Config()->custom_cutscenes) {
+        SDL_CreateDirectory(dir);
+    } else if (!dir_exists(dir)) {
+        return;
+    }
+    snprintf(log_path, sizeof(log_path), "%s/movies.log", dir);
+    fp = fopen(log_path, "a");
+    if (!fp) {
+        return;
+    }
+    fprintf(fp, "stem=%s lba=%d files=%s.mp4,%d.mp4 status=%s\n",
+            s, lba, s, lba, replaced ? "replaced" : "original");
+    fclose(fp);
+}
+
+static int is_str_path(const char *path) {
+    size_t n;
+    if (!path) return 0;
+    n = strlen(path);
+    if (n >= 6 && SDL_strcasecmp(path + n - 6, ".str;1") == 0) return 1;
+    if (n >= 4 && SDL_strcasecmp(path + n - 4, ".str") == 0) return 1;
+    return 0;
+}
+
+static void extract_stem(const char *path, char *out, size_t out_sz) {
+    const char *base = strrchr(path, '/');
+    const char *bslash = strrchr(path, '\\');
+    const char *dot;
+    size_t len;
+    if (bslash && (!base || bslash > base)) {
+        base = bslash;
+    }
+    base = base ? (base + 1) : path;
+    dot = strrchr(base, '.');
+    len = dot ? (size_t)(dot - base) : strlen(base);
+    if (len >= out_sz) {
+        len = out_sz - 1;
+    }
+    memcpy(out, base, len);
+    out[len] = '\0';
+}
+
+static int spawn_wait_quiet(const char *const *args) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_Process *proc;
+    int exitcode = -1;
+    if (!props) {
+        return -1;
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, false);
+    proc = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!proc) {
+        return -1;
+    }
+    SDL_WaitProcess(proc, true, &exitcode);
+    SDL_DestroyProcess(proc);
+    return exitcode;
+}
+
+int Host_CutsceneDumpAll(int raw_str, int *out_dumped, int *out_skipped, char *out_dir, size_t out_dir_sz) {
+    char base_dir[1152], dump_dir[1280];
+    int total, i, dumped = 0, skipped = 0, failed = 0;
+
+    if (out_dumped) *out_dumped = 0;
+    if (out_skipped) *out_skipped = 0;
+    resolve_cutscenes_dir(base_dir, sizeof(base_dir));
+    if (!base_dir[0]) {
+        return -1;
+    }
+    snprintf(dump_dir, sizeof(dump_dir), "%s/dump", base_dir);
+    if (out_dir && out_dir_sz > 0) {
+        snprintf(out_dir, out_dir_sz, "%s", dump_dir);
+    }
+    SDL_CreateDirectory(base_dir);
+    if (!SDL_CreateDirectory(dump_dir)) {
+        return -1;
+    }
+    total = Host_PakEntryCount();
+    for (i = 0; i < total; i++) {
+        int lba = 0, sectors = 0, is_xa = 0, s;
+        char rel[512], stem[128], dst_path[1536], str_path[1536];
+        unsigned char body[2336];
+        SDL_PathInfo info;
+        FILE *fp;
+
+        if (Host_PakGetEntry(i, &lba, &sectors, &is_xa, rel, sizeof(rel)) != 0 || sectors <= 0 || !is_str_path(rel)) {
+            continue;
+        }
+        extract_stem(rel, stem, sizeof(stem));
+        if (!stem[0]) {
+            continue;
+        }
+        snprintf(dst_path, sizeof(dst_path), "%s/%s.%s", dump_dir, stem, raw_str ? "str" : "mp4");
+        if (SDL_GetPathInfo(dst_path, &info)) {
+            skipped++;
+            continue;
+        }
+        if (raw_str) {
+            snprintf(str_path, sizeof(str_path), "%s", dst_path);
+        } else {
+            snprintf(str_path, sizeof(str_path), "%s/%s.str.tmp", dump_dir, stem);
+        }
+        fp = fopen(str_path, "wb");
+        if (!fp) {
+            failed++;
+            continue;
+        }
+        for (s = 0; s < sectors; s++) {
+            if (Host_PakSector(lba + s, body) < 0) {
+                break;
+            }
+            if (fwrite(body, 1, sizeof(body), fp) != sizeof(body)) {
+                break;
+            }
+        }
+        fclose(fp);
+        if (s != sectors) {
+            SDL_RemovePath(str_path);
+            failed++;
+            continue;
+        }
+        if (raw_str) {
+            dumped++;
+        } else {
+            const char *args[] = {
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "psxstr", "-i", str_path,
+                "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", dst_path, NULL
+            };
+            if (spawn_wait_quiet(args) == 0) {
+                SDL_RemovePath(str_path);
+                dumped++;
+            } else {
+                char fallback_str[1536];
+                snprintf(fallback_str, sizeof(fallback_str), "%s/%s.str", dump_dir, stem);
+                SDL_RemovePath(dst_path);
+                if (!SDL_GetPathInfo(fallback_str, &info) && SDL_RenamePath(str_path, fallback_str)) {
+                    printf("[cutscene] ffmpeg unavailable/failed for %s; kept raw %s\n", stem, fallback_str);
+                    dumped++;
+                } else {
+                    SDL_RemovePath(str_path);
+                    failed++;
+                }
+            }
+        }
+    }
+    if (out_dumped) *out_dumped = dumped;
+    if (out_skipped) *out_skipped = skipped;
+    printf("[cutscene] dump complete: %d dumped, %d skipped, %d failed (dir=%s)\n", dumped, skipped, failed, dump_dir);
+    fflush(stdout);
+    return (failed > 0 && dumped == 0) ? -1 : 0;
 }
 
 int Host_CutsceneFind(const char *stem, int lba, char *out, size_t out_sz) {
@@ -204,6 +405,8 @@ static void probe_cutscene(const char *path, CutsceneInfo *info) {
 
     info->width = 640;
     info->height = 480;
+    info->need_scale = 0;
+    info->cap_fps = 0;
     info->fps = 30.0;
     info->has_audio = 0;
 
@@ -222,12 +425,25 @@ static void probe_cutscene(const char *path, CutsceneInfo *info) {
     }
     SDL_free(data);
 
+    if (info->fps > CUTSCENE_MAX_FPS) {
+        info->fps = CUTSCENE_MAX_FPS;
+        info->cap_fps = 1;
+    }
     if (info->width > CUTSCENE_MAX_WIDTH) {
         info->height = (int)(((long long)info->height * CUTSCENE_MAX_WIDTH) / info->width);
         info->width = CUTSCENE_MAX_WIDTH;
+        info->need_scale = 1;
     }
-    info->width &= ~1;
-    info->height &= ~1;
+    if (info->height > CUTSCENE_MAX_HEIGHT) {
+        info->width = (int)(((long long)info->width * CUTSCENE_MAX_HEIGHT) / info->height);
+        info->height = CUTSCENE_MAX_HEIGHT;
+        info->need_scale = 1;
+    }
+    if ((info->width & 1) || (info->height & 1)) {
+        info->width &= ~1;
+        info->height &= ~1;
+        info->need_scale = 1;
+    }
     if (info->width < 2) info->width = 2;
     if (info->height < 2) info->height = 2;
 }
@@ -362,18 +578,29 @@ int Host_CutscenePlay(const char *stem, int lba) {
     }
     snprintf(scale_expr, sizeof(scale_expr), "scale=%d:%d", info.width, info.height);
     {
-        const char *args[] = {
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel", "error",
-            "-i", path,
-            "-an",
-            "-vf", scale_expr,
-            "-pix_fmt", "bgra",
-            "-f", "rawvideo",
-            "-",
-            NULL
-        };
+        const char *args[16];
+        int argc = 0;
+        args[argc++] = "ffmpeg";
+        args[argc++] = "-nostdin";
+        args[argc++] = "-loglevel";
+        args[argc++] = "error";
+        args[argc++] = "-i";
+        args[argc++] = path;
+        args[argc++] = "-an";
+        if (info.need_scale) {
+            args[argc++] = "-vf";
+            args[argc++] = scale_expr;
+        }
+        if (info.cap_fps) {
+            args[argc++] = "-r";
+            args[argc++] = "60";
+        }
+        args[argc++] = "-pix_fmt";
+        args[argc++] = "bgra";
+        args[argc++] = "-f";
+        args[argc++] = "rawvideo";
+        args[argc++] = "-";
+        args[argc] = NULL;
         proc = spawn_pipe_stdout(args);
     }
     if (!proc) {

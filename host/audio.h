@@ -5,6 +5,9 @@
 
 void Host_AudioOpen(int no_window);
 void Host_AudioFeed(void);
+void Host_AudioTopUp(void);
+int Host_AudioIsOpen(void);
+int Host_AudioCalcTargetFrames(int dev_freq, int dev_sample_frames);
 void Host_AudioClose(void);
 void Host_AudioClear(void);
 void Host_AudioPushPcm(const int16_t *stereo, int frames);

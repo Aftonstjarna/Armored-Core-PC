@@ -9,6 +9,8 @@ void Host_InputInit(int split_pads);
 void Host_InputShutdown(void);
 void Host_InputHandleEvent(const SDL_Event *ev);
 void Host_InputPoll(int no_window);
+void Host_InputOnFocusLost(void);
+void Host_InputOnFocusGained(void);
 int Host_InputAddPress(const char *spec);
 void Host_InputSetDeadzonePct(int pct);
 void Host_InputSetAnalogCurve(int blended);

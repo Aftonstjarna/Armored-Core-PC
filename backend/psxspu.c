@@ -55,6 +55,15 @@ static int16_t rev_out[2][64];
 static int rev_pos; /* ring position (44.1 kHz samples) */
 static uint32_t rev_addr; /* current buffer address, bytes */
 static int rev_phase;
+static int hq_audio;
+
+void PsxSpu_SetHqAudio(int on) {
+    hq_audio = on ? 1 : 0;
+}
+
+int PsxSpu_GetHqAudio(void) {
+    return hq_audio;
+}
 
 static void log_once(int id, const char *what) {
     static unsigned char seen[64];
@@ -463,11 +472,25 @@ void PsxSpu_Render(int16_t *out, int n) {
             int sample, step, idx, ip;
             idx = v->counter >> 12;
             ip = (v->counter >> 4) & 0xFF;
-            /* interpolation over s[idx .. idx + 3] (oldest .. new) */
-            sample = (gauss_tbl[0xFF - ip] * v->s[idx]) >> 15;
-            sample += (gauss_tbl[0x1FF - ip] * v->s[idx + 1]) >> 15;
-            sample += (gauss_tbl[0x100 + ip] * v->s[idx + 2]) >> 15;
-            sample += (gauss_tbl[ip] * v->s[idx + 3]) >> 15;
+            if (hq_audio) {
+                double y0 = (double)v->s[idx];
+                double y1 = (double)v->s[idx + 1];
+                double y2 = (double)v->s[idx + 2];
+                double y3 = (double)v->s[idx + 3];
+                double t = (double)(v->counter & 0xFFFu) / 4096.0;
+                double a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
+                double a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+                double a2 = -0.5 * y0 + 0.5 * y2;
+                double a3 = y1;
+                double val = ((a0 * t + a1) * t + a2) * t + a3;
+                sample = clamp16((int)(val >= 0.0 ? val + 0.5 : val - 0.5));
+            } else {
+                /* interpolation over s[idx .. idx + 3] (oldest .. new) */
+                sample = (gauss_tbl[0xFF - ip] * v->s[idx]) >> 15;
+                sample += (gauss_tbl[0x1FF - ip] * v->s[idx + 1]) >> 15;
+                sample += (gauss_tbl[0x100 + ip] * v->s[idx + 2]) >> 15;
+                sample += (gauss_tbl[ip] * v->s[idx + 3]) >> 15;
+            }
             if (non & (1u << i)) sample = (int16_t)noise_level;
             sample = (sample * v->level) >> 15;
             v->vol_level[0] = volume_step(regs[i * 8 + 0], &v->vol_env[0], v->vol_level[0]);
