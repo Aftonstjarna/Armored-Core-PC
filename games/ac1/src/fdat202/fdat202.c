@@ -5,6 +5,7 @@
 #include "render.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include <stdio.h>
 #include "host/achievements.h"
 #include "host/cheats.h"
 #include "host/config.h"
@@ -26987,6 +26988,19 @@ void func_8008D3B0(void) {
     }
     func_8008CC88();
     D_801A5F24[0]->unk8 = (s32)sp->next;
+#ifdef AC_NATIVE
+    {
+        SVECTOR raw_pos = *(SVECTOR *)&D_801A26C0;
+        s32 yaw_deg = ((((s32)((Actor *)D_801A26B8)->unk10.vy & 0xFFF) * 360 + 2048) / 4096) % 360;
+        char coord_buf[40];
+        char yaw_buf[16];
+        snprintf(coord_buf, sizeof(coord_buf), "X:%d Y:%d Z:%d",
+                 (int)raw_pos.vx, (int)raw_pos.vy, (int)raw_pos.vz);
+        snprintf(yaw_buf, sizeof(yaw_buf), "YAW:%d", (int)yaw_deg);
+        func_80051150(8, 213, 0, 0x80, 7, coord_buf);
+        func_80051150(8, 223, 0, 0x80, 7, yaw_buf);
+    }
+#endif
     func_800571F0();
 }
 
