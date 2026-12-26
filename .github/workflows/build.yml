@@ -128,6 +128,9 @@ jobs:
           ./build/linux64/audio_vol_test
           ./build/linux64/rollback_test
           ./build/linux64/input_test
+          ./build/linux64/cd_speed_test
+          ./build/linux64/config_preset_test
+          ./build/linux64/tex_cache_test
           ./build/linux64/emblem_convert_test
           ./build/linux64/emblem_disc_test
           ./build/linux64/emblem_history_test
@@ -254,6 +257,9 @@ jobs:
           ./build/win64/audio_vol_test.exe
           ./build/win64/rollback_test.exe
           ./build/win64/input_test.exe
+          ./build/win64/cd_speed_test.exe
+          ./build/win64/config_preset_test.exe
+          ./build/win64/tex_cache_test.exe
           ./build/win64/emblem_convert_test.exe
           ./build/win64/emblem_disc_test.exe
           ./build/win64/emblem_history_test.exe
