@@ -76,6 +76,7 @@ typedef struct {
     int anisotropy;    /* 1, 2, 4, 8, or 16: hardware anisotropic filtering level (default 1) */
     int hd_textures;   /* 0/1: load hash-based HD replacement PNG packs (default 0) */
     int dump_textures; /* 0/1: dump seen VRAM textures to <textures_dir>/dumps/ (default 0) */
+    int true_color;    /* 0 = PS1 15-bit (dithered), 1 = 24-bit true color (default 0) */
     char textures_dir[512]; /* empty = default <exe_dir>/textures/ or <data_dir>/textures/ */
     int unlock_draw_distance; /* 0 = Default, 1 = Unlocked (default 0) */
     int sharpen;       /* 0..100 (default 0) */

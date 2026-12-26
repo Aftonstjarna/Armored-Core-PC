@@ -84,6 +84,8 @@ int PsxHd_HdTextures(void);
 void PsxHd_SetDumpTextures(int on);
 int PsxHd_DumpTextures(void);
 void PsxHd_SetTexturesDir(const char *dir);
+void PsxHd_SetTrueColor(int on);
+int PsxHd_TrueColor(void);
 
 /* PR.2b sharpening of the HD picture (contrast adaptive, strength 0..100, 0 = off): applied by
  * PsxHd_ReadDisplay and by the host's GPU publish (PsxHw_Sharpen), only with a scale above 1

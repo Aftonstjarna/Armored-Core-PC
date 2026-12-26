@@ -36000,7 +36000,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 13
 #define AC1_OPT_VS_COUNT 8
-#define AC1_OPT_GFX_COUNT 20
+#define AC1_OPT_GFX_COUNT 21
 #define AC1_OPT_GAME_COUNT 15
 
 enum {
@@ -36170,6 +36170,7 @@ static const char *ac1_opt_row_label(int row) {
         "ANISOTROPIC",
         "HD TEXTURES",
         "DUMP TEXTURES",
+        "COLOR DEPTH",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
@@ -36247,6 +36248,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Anisotropic filter (up to 16x).>",
         "Load PNG packs from textures/.>",
         "Save seen textures to dumps/.>",
+        "PS1 15-bit dither or 24-bit.>",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
@@ -36461,6 +36463,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case 19:
             ac1_opt_copy_str(out, out_sz, c->dump_textures ? "ON" : "OFF");
+            return;
+        case 20:
+            ac1_opt_copy_str(out, out_sz, c->true_color ? "24-BIT" : "PS1 15-BIT");
             return;
         }
     } else {
@@ -36766,6 +36771,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         }
         case 18: c->hd_textures = !c->hd_textures; break;
         case 19: c->dump_textures = !c->dump_textures; break;
+        case 20: c->true_color = !c->true_color; break;
         default: return 0;
         }
         s_opt_dirty = 1;

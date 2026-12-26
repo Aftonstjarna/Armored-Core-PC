@@ -171,6 +171,11 @@ static int ensure(Surf *s) {
     return 1;
 }
 
+static int g_true_color;
+
+void PsxHd_SetTrueColor(int on) { g_true_color = on != 0; }
+int PsxHd_TrueColor(void) { return g_true_color; }
+
 void PsxHd_SetMipmaps(int on) { PsxTex_SetMipmaps(on); }
 int PsxHd_Mipmaps(void) { return PsxTex_Mipmaps(); }
 void PsxHd_SetAnisotropy(int level) { PsxTex_SetAnisotropy(level); }
@@ -871,7 +876,7 @@ static void draw_tri(const Cmd *c, int part, int parts) {
     Edge e[3];
     int pitch, cx0, cy0, cx1, cy1;
     int miny, maxy, Y, i, k, natt;
-    int dith = st->dither && (gouraud || (t != NULL && !t->raw));
+    int dith = !g_true_color && st->dither && (gouraud || (t != NULL && !t->raw));
     int block = 0;
     int umin = 0, umax = 0;
     int persp = 0;
@@ -1188,7 +1193,7 @@ static void draw_line(const Cmd *c, int part, int parts) {
     int dx = b->x - a->x, dy = b->y - a->y;
     int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
     int xmajor = adx >= ady;
-    int dith = st->dither && gouraud;
+    int dith = !g_true_color && st->dither && gouraud;
     int pitch, cx0, cy0, cx1, cy1;
     int64_t ac, bc, aw, bw, len;
     int m, m0, m1, j;

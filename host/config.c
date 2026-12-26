@@ -39,6 +39,7 @@ enum {
     CFG_KEY_ANISOTROPY,
     CFG_KEY_HD_TEXTURES,
     CFG_KEY_DUMP_TEXTURES,
+    CFG_KEY_TRUE_COLOR,
     CFG_KEY_TEXTURES_DIR,
     CFG_KEY_UNLOCK_DRAW_DISTANCE,
     CFG_KEY_SHARPEN,
@@ -274,6 +275,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->anisotropy = 1;
     c->hd_textures = 0;
     c->dump_textures = 0;
+    c->true_color = 0;
     c->unlock_draw_distance = 0;
     c->sharpen = 0;
     c->scanlines = 0;
@@ -351,6 +353,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp_zbuf = 1;
         c->mipmaps = 1;
         c->anisotropy = 16;
+        c->true_color = 1;
         c->unlock_draw_distance = 1;
         c->framerate = AC_FPS_60;
         c->ps1_slowdown = 0;
@@ -373,6 +376,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp_zbuf = 0;
         c->mipmaps = 0;
         c->anisotropy = 1;
+        c->true_color = 0;
         c->unlock_draw_distance = 0;
         c->framerate = AC_FPS_ORIGINAL;
         c->ps1_slowdown = 1;
@@ -527,6 +531,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "dump_textures") == 0) {
             c->dump_textures = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_DUMP_TEXTURES] = 1;
+        } else if (strcmp(key, "true_color") == 0) {
+            c->true_color = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_TRUE_COLOR] = 1;
         } else if (strcmp(key, "textures_dir") == 0) {
             snprintf(c->textures_dir, sizeof(c->textures_dir), "%s", val);
             seen[CFG_KEY_TEXTURES_DIR] = 1;
@@ -804,6 +811,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "hd_textures=%d\n", c->hd_textures ? 1 : 0);
     fprintf(fp, "# Dump seen VRAM textures as PNGs into <textures_dir>/dumps/ (0/1)\n");
     fprintf(fp, "dump_textures=%d\n", c->dump_textures ? 1 : 0);
+    fprintf(fp, "# Color depth: 0 = PS1 15-bit (dithered), 1 = 24-bit true color\n");
+    fprintf(fp, "true_color=%d\n", c->true_color ? 1 : 0);
     fprintf(fp, "# Optional override folder for HD texture packs (empty = companion textures/ or data dir)\n");
     fprintf(fp, "textures_dir=%s\n", c->textures_dir);
     fprintf(fp, "# Unlock draw distance to remove terrain, enemy, and object pop-in (0/1)\n");
@@ -954,6 +963,7 @@ void Host_ConfigApply(void) {
     PsxHd_SetAnisotropy(c->anisotropy);
     PsxHd_SetHdTextures(c->hd_textures);
     PsxHd_SetDumpTextures(c->dump_textures);
+    PsxHd_SetTrueColor(c->true_color);
     if (c->textures_dir[0]) {
         PsxHd_SetTexturesDir(c->textures_dir);
     } else {
