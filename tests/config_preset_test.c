@@ -233,10 +233,16 @@ int main(void) {
         Host_ConfigDefaults(&c);
         check(c.vs_all_maps == 1, "defaults: vs_all_maps == 1");
         check(c.vs_link_map == 0, "defaults: vs_link_map == 0");
+        check(c.vs_autoload_save == 0, "defaults: vs_autoload_save == 0");
         Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
         check(c.vs_all_maps == 1, "modern: vs_all_maps == 1");
+        check(c.vs_autoload_save == 0, "modern: vs_autoload_save stays 0 from defaults");
+        c.vs_autoload_save = 1;
+        Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
+        check(c.vs_autoload_save == 1, "modern: vs_autoload_save preserves user choice");
         Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
         check(c.vs_all_maps == 0, "original: vs_all_maps == 0");
+        check(c.vs_autoload_save == 0, "original: vs_autoload_save reset to 0");
 
         check(Ac1_IsValidVsStage(0x50) && Ac1_IsValidVsStage(0x54) &&
               Ac1_IsValidVsStage(0x5A) && Ac1_IsValidVsStage(0x5E),

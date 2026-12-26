@@ -32568,6 +32568,54 @@ void func_800A4F1C(void) {
     func_800309A8(4, 0, NULL);
 }
 
+#ifdef AC_NATIVE
+static int ac1_vs_autoload_first_save(void) {
+    static u8 buf[AC_SAVE_PAYLOAD_SIZE];
+    int run_id;
+    int slot_idx;
+    u8 saved_vs_stage;
+    u8 saved_vs_time;
+
+    if (!Host_Config()->vs_autoload_save) {
+        return 0;
+    }
+    Host_SaveRefresh();
+    run_id = Host_SaveActiveRunId();
+    if (run_id <= 0 || Host_SaveFindRunPage(run_id) < 0) {
+        run_id = Host_SaveRunIdAt(0);
+    }
+    if (run_id <= 0) {
+        return 0;
+    }
+    slot_idx = Host_SaveFirstSlot(run_id);
+    if (slot_idx < 0) {
+        return 0;
+    }
+    if (!Host_SaveReadSlot(run_id, slot_idx, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        return 0;
+    }
+    saved_vs_stage = D_80048663;
+    saved_vs_time = D_80048664;
+    if (!ac1_save_unpack_buffer(buf, run_id)) {
+        return 0;
+    }
+    if (s_title_opts_touched) {
+        D_80048663 = saved_vs_stage;
+        D_80048664 = saved_vs_time;
+    }
+    ac1_sync_audio_from_config();
+    func_800AE838();
+    *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
+    func_80083A58();
+    if (slot_idx == AC_SAVE_SLOT_AUTO) {
+        Host_Log("[vs] autoloaded Run %02d AUTO\n", run_id);
+    } else {
+        Host_Log("[vs] autoloaded Run %02d slot %02d\n", run_id, slot_idx);
+    }
+    return 1;
+}
+#endif
+
 void func_800A4F44(void) {
     Obj8004DEB0 *obj;
 
@@ -32629,6 +32677,11 @@ void func_800A50C4(Obj8004DEB0 *arg0) {
 
 void func_800A5118(Obj8004DEB0 *arg0) {
     if (func_800517C8() == 0) {
+#ifdef AC_NATIVE
+        if (D_80039CAD == 0) {
+            ac1_vs_autoload_first_save();
+        }
+#endif
         func_8005EB80(1);
         func_80074A18();
         func_80073740();
@@ -32650,6 +32703,15 @@ void func_800A51B8(Obj8004DEB0 *arg0) {
     if (func_800517C8() == 0) {
         func_8005CAE0(D_800BDD08, 0x10, 0x10, 2);
         if (D_80039CAD == 0) {
+#ifdef AC_NATIVE
+            if ((D_80031A5E != 0xFF && D_80031A5E >= 0x1F) ||
+                (D_80031A5F != 0xFF && D_80031A5F >= 0x1F)) {
+                MoveImage(D_800B6FCC, 0x300, 0x1C0);
+                MoveImage(D_800B6FD4, 0, 0x1ED);
+                MoveImage(D_800B6FD4, 0, 0x1EE);
+                DrawSync(0);
+            }
+#endif
             D_80039CAE = 0x5A;
             *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
             D_80039D0A = 0;
@@ -34017,6 +34079,35 @@ void func_800A9068(void) {
 void func_800A9070(Obj8004DEB0 *arg0) {
     if (func_800517C8() == 0) {
         func_800A9068();
+#ifdef AC_NATIVE
+        if (D_80039CAB == 0 && ac1_vs_autoload_first_save()) {
+            s16 i, k;
+            D_80048538_2[0] = D_80048630;
+            D_80048538_2[1] = D_80048630;
+            ((Blk7 *)D_80040E38)[0] = *(Blk7 *)&D_80039D20;
+            ((Blk7 *)D_80040E38)[1] = *(Blk7 *)&D_80039D20;
+            *(Blk24 *)D_800419B8 = *(Blk24 *)D_80031BD4;
+            *(Blk24 *)(D_800419B8 + 0x24) = *(Blk24 *)D_80031BD4;
+            *(BlkA0 *)D_80040E60 = *(BlkA0 *)D_80031A94;
+            *(BlkA0 *)(D_80040E60 + 0xA0) = *(BlkA0 *)D_80031A94;
+            for (i = 0; i < 4; i++) {
+                for (k = 0; k < 4; k++) {
+                    D_8004AC60_b[0][i][k] = D_80031A64_b[i][k];
+                    D_8004AC60_b[1][i][k] = D_80031A64_b[i][k];
+                }
+            }
+            for (i = 0; i < 12; i++) {
+                D_80040830_2[0][i] = (&D_80031A58)[i];
+                D_80040830_2[1][i] = (&D_80031A58)[i];
+            }
+            D_80039D1C[0] = D_80039CA0;
+            D_80039D1C[1] = D_80039CA0;
+            (&D_80039D28)[0] = D_80039CA2;
+            (&D_80039D28)[1] = D_80039CA2;
+            (&D_80039D12)[0] = D_80039CA3;
+            (&D_80039D12)[1] = D_80039CA3;
+        }
+#endif
         func_8005EB80(1);
         func_80074A18();
         func_80073740();
@@ -34058,6 +34149,15 @@ void func_800A9118(Obj8004DEB0 *arg0) {
             D_80039D0E = 999;
         }
         if (D_80039CAB == 0) {
+#ifdef AC_NATIVE
+            if ((D_80031A5E != 0xFF && D_80031A5E >= 0x1F) ||
+                (D_80031A5F != 0xFF && D_80031A5F >= 0x1F)) {
+                MoveImage(D_800B6FCC, 0x300, 0x1C0);
+                MoveImage(D_800B6FD4, 0, 0x1ED);
+                MoveImage(D_800B6FD4, 0, 0x1EE);
+                DrawSync(0);
+            }
+#endif
             D_8017F4C0.x = 0x2C0;
             D_8017F4C0.y = 0x100;
             D_8017F4C0.w = 0x80;
@@ -34129,6 +34229,16 @@ void func_800A953C(Obj8008E70C *arg0) {
             D_80041A88[i] = D_801F36D0[i];
             D_80041894[i] = D_801BC478[i];
         }
+#ifdef AC_NATIVE
+        if (D_80039CAB == 0 &&
+            ((D_80031A5E != 0xFF && D_80031A5E >= 0x1F) ||
+             (D_80031A5F != 0xFF && D_80031A5F >= 0x1F))) {
+            MoveImage(D_800B6FCC, 0x300, 0x1C0);
+            MoveImage(D_800B6FD4, 0, 0x1ED);
+            MoveImage(D_800B6FD4, 0, 0x1EE);
+            DrawSync(0);
+        }
+#endif
         arg0->unk8C->unk1 = D_80039CAB = 1;
         func_800A9614();
         arg0->unk74 = func_800A96E8;
@@ -35882,7 +35992,7 @@ enum {
 };
 
 #define AC1_OPT_AUDIO_COUNT 13
-#define AC1_OPT_VS_COUNT 15
+#define AC1_OPT_VS_COUNT 16
 #define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
 
@@ -35908,16 +36018,17 @@ enum {
     AC1_VS_LINK_MAP = 2,
     AC1_VS_TIME = 3,
     AC1_VS_AUTO_P2 = 4,
-    AC1_VS_LOCAL_IP = 5,
-    AC1_VS_PORT = 6,
-    AC1_VS_HOST_IP = 7,
-    AC1_VS_NETCODE = 8,
-    AC1_VS_INPUT_DELAY = 9,
-    AC1_VS_NETGRAPH = 10,
-    AC1_VS_HOST_GAME = 11,
-    AC1_VS_JOIN_GAME = 12,
-    AC1_VS_DISCONNECT = 13,
-    AC1_VS_STATUS = 14,
+    AC1_VS_AUTOLOAD_SAVE = 5,
+    AC1_VS_LOCAL_IP = 6,
+    AC1_VS_PORT = 7,
+    AC1_VS_HOST_IP = 8,
+    AC1_VS_NETCODE = 9,
+    AC1_VS_INPUT_DELAY = 10,
+    AC1_VS_NETGRAPH = 11,
+    AC1_VS_HOST_GAME = 12,
+    AC1_VS_JOIN_GAME = 13,
+    AC1_VS_DISCONNECT = 14,
+    AC1_VS_STATUS = 15,
 };
 
 enum {
@@ -36035,6 +36146,7 @@ static const char *ac1_opt_row_label(int row) {
         "LINK MAP",
         "VS TIME LIMIT",
         "AUTO P2",
+        "AUTOLOAD SAVE",
         "LOCAL IP",
         "NET PORT",
         "HOST IP",
@@ -36119,6 +36231,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Link VS stage (when SELECT).>",
         "Change VS battle time limit.>",
         "Assign AC with fewer parts to P2.>",
+        "Load first save slot in VS.>",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
@@ -36274,6 +36387,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_VS_AUTO_P2:
             ac1_opt_copy_str(out, out_sz, c->vs_auto_p2 ? "FEWER PARTS" : "OFF");
+            return;
+        case AC1_VS_AUTOLOAD_SAVE:
+            ac1_opt_copy_str(out, out_sz, c->vs_autoload_save ? "ON" : "OFF");
             return;
         case AC1_VS_LOCAL_IP:
             ac1_lan_format_val(0, out, (size_t)out_sz);
@@ -36609,6 +36725,10 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             return 1;
         case AC1_VS_AUTO_P2:
             c->vs_auto_p2 = !c->vs_auto_p2;
+            s_opt_dirty = 1;
+            return 1;
+        case AC1_VS_AUTOLOAD_SAVE:
+            c->vs_autoload_save = !c->vs_autoload_save;
             s_opt_dirty = 1;
             return 1;
         case AC1_VS_PORT: {

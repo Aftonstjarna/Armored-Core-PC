@@ -35,6 +35,7 @@ void Host_SaveAchPath(int run_id, char *out, size_t out_sz);
 int Host_SaveGetSlotMeta(int run_id, int slot_idx, AcSaveSlotMeta *out);
 int Host_SaveBestLoadRow(int run_id);
 int Host_SaveBestSaveRow(int run_id);
+int Host_SaveFirstSlot(int run_id);
 
 int Host_SaveReadSlot(int run_id, int slot_idx, void *buf, int len);
 int Host_SaveWriteSlot(int run_id, int slot_idx, const void *buf, int len);

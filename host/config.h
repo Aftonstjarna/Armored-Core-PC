@@ -121,9 +121,10 @@ typedef struct {
     int lan_rollback;    /* AC_NETCODE_*: 0 = Original TCP, 1 = Rollback, 2 = Fast Rollback */
     int lan_input_delay; /* -1 = AUTO, 0..4 combat ticks (default -1) */
     int lan_netgraph;    /* AC_NETGRAPH_*: 0 = Off, 1 = Compact, 2 = Graph (default 0) */
-    int vs_auto_p2;      /* 0 = Off, 1 = Assign AC with fewer equipped parts to P2 (default 1) */
-    int vs_all_maps;     /* 0 = Original 5-map pool, 1 = All 10 VS maps in both modes (default 1) */
-    int vs_link_map;     /* 0..9: Link VS stage index when VS STAGE is SELECT (default 0) */
+    int vs_auto_p2;       /* 0 = Off, 1 = Assign AC with fewer equipped parts to P2 (default 1) */
+    int vs_all_maps;      /* 0 = Original 5-map pool, 1 = All 10 VS maps in both modes (default 1) */
+    int vs_autoload_save; /* 0 = Off (default), 1 = Autoload first save slot when entering VS */
+    int vs_link_map;      /* 0..9: Link VS stage index when VS STAGE is SELECT (default 0) */
 
     /* Garage: the emblem editor tools (docs/EMBLEM_TOOLS.md), each 0/1 (default 1, the grid 0) */
     int emblem_tools;
