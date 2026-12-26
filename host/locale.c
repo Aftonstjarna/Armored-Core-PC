@@ -12,11 +12,13 @@
 
 #include "host/locale.h"
 
-#define LOC_MAX_STRINGS 256
+#define LOC_MAX_STRINGS      512
+#define LOC_MAX_TRANSLATIONS 256
+#define LOC_STR_POOL_SIZE    65536
 
 typedef struct {
-    char *key;
-    char *val;
+    const char *key;
+    const char *val;
 } LocaleStrEntry;
 
 static AcLocaleInfo g_locales[AC_LOC_MAX_LOCALES];
@@ -24,8 +26,12 @@ static int g_locale_count;
 static int g_locale_inited;
 
 static char g_ui_code[16] = "en";
+static char g_ui_str_pool[LOC_STR_POOL_SIZE];
+static size_t g_ui_str_used;
 static LocaleStrEntry g_ui_strings[LOC_MAX_STRINGS];
 static int g_ui_string_count;
+static LocaleStrEntry g_tr_strings[LOC_MAX_TRANSLATIONS];
+static int g_tr_string_count;
 
 static const char *const k_voice_xa_paths[18] = {
     "GG/BGM/TALK00.XA", "GG/BGM/TALK01.XA", "GG/BGM/TALK02.XA",
@@ -188,14 +194,86 @@ static const char *default_name_for_code(const char *code) {
 }
 
 static void ui_strings_clear(void) {
-    int i;
-    for (i = 0; i < g_ui_string_count; i++) {
-        free(g_ui_strings[i].key);
-        free(g_ui_strings[i].val);
-        g_ui_strings[i].key = NULL;
-        g_ui_strings[i].val = NULL;
-    }
+    g_ui_str_used = 0;
     g_ui_string_count = 0;
+    g_tr_string_count = 0;
+}
+
+static int hex_nibble(unsigned char ch) {
+    if (ch >= '0' && ch <= '9') return (int)(ch - '0');
+    if (ch >= 'a' && ch <= 'f') return (int)(ch - 'a') + 10;
+    if (ch >= 'A' && ch <= 'F') return (int)(ch - 'A') + 10;
+    return -1;
+}
+
+static const char *pool_store_bytes(const char *src, size_t len) {
+    char *dst;
+    if (g_ui_str_used + len + 1 > LOC_STR_POOL_SIZE) {
+        return NULL;
+    }
+    dst = g_ui_str_pool + g_ui_str_used;
+    if (len > 0) {
+        memcpy(dst, src, len);
+    }
+    dst[len] = '\0';
+    g_ui_str_used += len + 1;
+    return dst;
+}
+
+static const char *pool_store_decoded(const char *raw, size_t len, int is_quoted) {
+    char tmp[1024];
+    size_t i = 0, out = 0;
+    if (!is_quoted) {
+        return pool_store_bytes(raw, len);
+    }
+    while (i < len && out + 1 < sizeof(tmp)) {
+        if (raw[i] == '\\' && i + 1 < len) {
+            unsigned char nx = (unsigned char)raw[i + 1];
+            if (nx == '\\') {
+                tmp[out++] = '\\';
+                i += 2;
+                continue;
+            }
+            if (nx == '"') {
+                tmp[out++] = '"';
+                i += 2;
+                continue;
+            }
+            if (nx == 'x' && i + 3 < len) {
+                int hi = hex_nibble((unsigned char)raw[i + 2]);
+                int lo = hex_nibble((unsigned char)raw[i + 3]);
+                if (hi >= 0 && lo >= 0) {
+                    tmp[out++] = (char)((hi << 4) | lo);
+                    i += 4;
+                    continue;
+                }
+            }
+        }
+        tmp[out++] = raw[i++];
+    }
+    return pool_store_bytes(tmp, out);
+}
+
+static void strip_trailing_eol(char *s) {
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+}
+
+static void trim_ascii_ws(char *s) {
+    size_t len;
+    char *p = s;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (p != s) {
+        memmove(s, p, strlen(p) + 1);
+    }
+    len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) {
+        s[--len] = '\0';
+    }
 }
 
 static void ensure_en_registered(void) {
@@ -619,6 +697,7 @@ int Host_LocaleSetUi(const char *code) {
     char path[1600];
     char line[1024];
     FILE *fp;
+    int in_translate = 0;
 
     copy_lower(low, sizeof(low), (code && code[0]) ? code : "en");
     ui_strings_clear();
@@ -634,21 +713,41 @@ int Host_LocaleSetUi(const char *code) {
     if (!join_path(path, sizeof(path), info->dir, "strings.ini")) {
         return 0;
     }
-    fp = fopen(path, "r");
+    fp = fopen(path, "rb");
     if (!fp) {
         return 0;
     }
-    while (fgets(line, sizeof(line), fp) != NULL && g_ui_string_count < LOC_MAX_STRINGS) {
+    while (fgets(line, sizeof(line), fp) != NULL) {
         char *eq;
         char *key;
         char *val;
-        char *kdup;
-        char *vdup;
+        const char *kstored;
+        const char *vstored;
         size_t klen, vlen;
+        int kquoted = 0, vquoted = 0;
 
-        trim_whitespace(line);
-        if (!line[0] || line[0] == '#' || line[0] == ';' || line[0] == '[') {
+        strip_trailing_eol(line);
+        if (!line[0]) {
             continue;
+        }
+        /* Skip comments/sections when line starts with optional ASCII ws followed by #, ;, or [. */
+        {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+            if (!*p || *p == '#' || *p == ';') {
+                continue;
+            }
+            if (*p == '[') {
+                char *rb = strchr(p + 1, ']');
+                if (rb) {
+                    *rb = '\0';
+                    trim_ascii_ws(p + 1);
+                    in_translate = (loc_stricmp(p + 1, "translate") == 0) ? 1 : 0;
+                    continue;
+                }
+            }
         }
         eq = strchr(line, '=');
         if (!eq) {
@@ -657,25 +756,55 @@ int Host_LocaleSetUi(const char *code) {
         *eq = '\0';
         key = line;
         val = eq + 1;
-        trim_whitespace(key);
-        trim_whitespace(val);
-        if (!key[0]) {
-            continue;
+        if (!in_translate) {
+            trim_ascii_ws(key);
+        } else {
+            klen = strlen(key);
+            if (klen >= 2 && key[0] == '"' && key[klen - 1] == '"') {
+                key[klen - 1] = '\0';
+                key++;
+                kquoted = 1;
+            }
         }
         klen = strlen(key);
-        vlen = strlen(val);
-        kdup = (char *)malloc(klen + 1);
-        vdup = (char *)malloc(vlen + 1);
-        if (!kdup || !vdup) {
-            free(kdup);
-            free(vdup);
-            break;
+        if (klen == 0) {
+            continue;
         }
-        memcpy(kdup, key, klen + 1);
-        memcpy(vdup, val, vlen + 1);
-        g_ui_strings[g_ui_string_count].key = kdup;
-        g_ui_strings[g_ui_string_count].val = vdup;
-        g_ui_string_count++;
+        vlen = strlen(val);
+        if (vlen >= 2 && val[0] == '"' && val[vlen - 1] == '"') {
+            val[vlen - 1] = '\0';
+            val++;
+            vlen -= 2;
+            vquoted = 1;
+        } else {
+            trim_ascii_ws(val);
+            vlen = strlen(val);
+        }
+        if (in_translate) {
+            if (g_tr_string_count >= LOC_MAX_TRANSLATIONS) {
+                continue;
+            }
+            kstored = pool_store_decoded(key, klen, kquoted);
+            vstored = pool_store_decoded(val, vlen, vquoted);
+            if (!kstored || !vstored) {
+                break;
+            }
+            g_tr_strings[g_tr_string_count].key = kstored;
+            g_tr_strings[g_tr_string_count].val = vstored;
+            g_tr_string_count++;
+        } else {
+            if (g_ui_string_count >= LOC_MAX_STRINGS) {
+                continue;
+            }
+            kstored = pool_store_bytes(key, klen);
+            vstored = pool_store_decoded(val, vlen, vquoted);
+            if (!kstored || !vstored) {
+                break;
+            }
+            g_ui_strings[g_ui_string_count].key = kstored;
+            g_ui_strings[g_ui_string_count].val = vstored;
+            g_ui_string_count++;
+        }
     }
     fclose(fp);
     return 1;
@@ -696,4 +825,17 @@ const char *Host_LocaleStr(const char *key, const char *fallback_en) {
         }
     }
     return fallback_en;
+}
+
+const char *Host_LocaleTranslate(const char *en_text) {
+    int i;
+    if (!en_text || !en_text[0] || g_tr_string_count == 0) {
+        return en_text;
+    }
+    for (i = 0; i < g_tr_string_count; i++) {
+        if (strcmp(g_tr_strings[i].key, en_text) == 0) {
+            return g_tr_strings[i].val;
+        }
+    }
+    return en_text;
 }

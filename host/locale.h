@@ -38,5 +38,6 @@ const char *Host_LocaleNextWithAnyCap(const char *cur_code, unsigned int cap_mas
 int Host_LocaleSetUi(const char *code);
 const char *Host_LocaleUiCode(void);
 const char *Host_LocaleStr(const char *key, const char *fallback_en);
+const char *Host_LocaleTranslate(const char *en_text);
 
 #endif /* HOST_LOCALE_H */

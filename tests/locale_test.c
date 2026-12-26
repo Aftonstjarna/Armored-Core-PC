@@ -94,7 +94,18 @@ int main(void) {
     snprintf(p, sizeof(p), "%s/GG/COM", es_dir); test_mkdir(p);
     snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", es_dir); write_file(p, dummy, sizeof(dummy));
     snprintf(p, sizeof(p), "%s/strings.ini", es_dir);
-    write_file(p, "# Spanish UI\nopt_audio=SONIDO\nempty_key=\n", 41);
+    {
+        static const char k_es_ini[] =
+            "# Spanish UI\n"
+            "[ui]\n"
+            "opt_audio=SONIDO\n"
+            "quoted_ws=\"   HOLA>\"\n"
+            "empty_key=\n"
+            "[translate]\n"
+            "Save data?>=\"   \x94\\\\\x97\x70>\"\n"
+            "Hex test>=\"\x8f\x6f\x8c\x82\\x3e\"\n";
+        write_file(p, k_es_ini, sizeof(k_es_ini) - 1);
+    }
 
     check(Host_LocaleScan(assets, "", "") == 3, "scan finds en, es, jp");
     check(strcmp(Host_LocaleGet(1)->code, "es") == 0, "sorted order: index 1 is es");
@@ -114,13 +125,26 @@ int main(void) {
     check(strcmp(Host_LocaleNextWithCap("jp", AC_LOC_HAS_SUB, 1, 1), "off") == 0, "sub fwd: jp -> off");
     check(strcmp(Host_LocaleNextWithCap("off", AC_LOC_HAS_SUB, -1, 1), "jp") == 0, "sub rev: off -> jp");
 
-    /* UI string lookup and fallback. */
+    /* UI string lookup, [translate], quotes, SJIS trail 0x5C escape, and 32-bit pool check. */
     check(Host_LocaleSetUi("es") == 1, "Host_LocaleSetUi(es) succeeds");
     check(strcmp(Host_LocaleUiCode(), "es") == 0, "ui code is es");
-    check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "SONIDO") == 0, "strings.ini resolves opt_audio");
+    {
+        const char *s = Host_LocaleStr("opt_audio", "AUDIO");
+        check(strcmp(s, "SONIDO") == 0, "strings.ini resolves opt_audio");
+        check(((unsigned long long)(size_t)s) < 0x100000000ULL, "Host_LocaleStr ptr fits in 32 bits");
+    }
+    check(strcmp(Host_LocaleStr("quoted_ws", "X"), "   HOLA>") == 0, "quoted [ui] value preserves leading spaces");
     check(strcmp(Host_LocaleStr("missing_key", "FALLBACK"), "FALLBACK") == 0, "missing key returns fallback");
+    {
+        const char *t1 = Host_LocaleTranslate("Save data?>");
+        check(strcmp(t1, "   \x94\\\x97\x70>") == 0, "translate decodes escaped SJIS trail 0x5C and preserves spaces");
+        check(((unsigned long long)(size_t)t1) < 0x100000000ULL, "Host_LocaleTranslate ptr fits in 32 bits");
+        check(strcmp(Host_LocaleTranslate("Hex test>"), "\x8f\x6f\x8c\x82>") == 0, "translate decodes \\xHH escape");
+        check(strcmp(Host_LocaleTranslate("Untranslated>"), "Untranslated>") == 0, "missing translate returns original");
+    }
     check(Host_LocaleSetUi("en") == 1, "Host_LocaleSetUi(en) succeeds");
     check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "AUDIO") == 0, "en uses fallback string");
+    check(strcmp(Host_LocaleTranslate("Save data?>"), "Save data?>") == 0, "en clears translate table");
 
     /* Phase 2: multi-cap helpers, menus, FMV cap, and "auto" ("MATCH DUB") display name. */
     snprintf(p, sizeof(p), "%s/STR", jp_dir);
