@@ -211,7 +211,8 @@ impl InstallerApp {
                 Mode::InstallAssets => self.default_assets_dir_for("ac1").display().to_string(),
                 Mode::InstallUndub => self
                     .default_assets_dir_for("ac1")
-                    .join("undub")
+                    .join("locale")
+                    .join("jp")
                     .display()
                     .to_string(),
                 Mode::ExtractChd => String::new(),
@@ -292,7 +293,7 @@ impl InstallerApp {
                 Some(PathBuf::from(trimmed))
             }
         };
-        let default_undub_dir = self.default_assets_dir_for("ac1").join("undub");
+        let default_undub_dir = self.default_assets_dir_for("ac1").join("locale").join("jp");
         {
             let mut st = self.worker.lock().unwrap();
             if st.running {
@@ -508,7 +509,7 @@ impl eframe::App for InstallerApp {
                         },
                     ));
                     let undub_btn = egui::Button::new(
-                        egui::RichText::new("Voice Pack").color(text_col),
+                        egui::RichText::new("Locale Pack").color(text_col),
                     )
                     .fill(if self.mode == Mode::InstallUndub {
                         accent
@@ -924,7 +925,7 @@ impl eframe::App for InstallerApp {
 
                         let primary_label = match self.mode {
                             Mode::InstallAssets => "Extract",
-                            Mode::InstallUndub => "Install Voice Pack",
+                            Mode::InstallUndub => "Install Locale Pack",
                             Mode::ExtractChd => "Extract CUE/BIN",
                         };
                         let extract_btn = egui::Button::new(

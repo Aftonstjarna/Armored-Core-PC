@@ -44,8 +44,8 @@ pub const ENDING_STR_FILES: &[&str] = &[
 ];
 
 pub const VOICE_FDAT_FILE: &str = "GG/COM/FDAT.T";
-pub const JP_SUB_FDAT_FILE: &str = "GG/COM/FDAT_200_JP_SUB.BIN";
-pub const JP_SUB_FONT_FILE: &str = "GG/COM/RTIM_100_JP_FONT.TIM";
+pub const SUB_FDAT_FILE: &str = "GG/COM/FDAT_200_SUB.BIN";
+pub const SUB_FONT_FILE: &str = "GG/COM/RTIM_100_FONT.TIM";
 const RTIM_ARCHIVE_FILE: &str = "GG/COM/RTIM.T";
 const VOICE_MISSION_BLOCK_INDICES: &[usize] = &[5, 13, 14, 15, 16, 17, 18];
 
@@ -615,12 +615,25 @@ fn write_overlay_file(
     Ok(())
 }
 
+fn write_locale_ini(out_dir: &Path, code: &str, name: &str, encoding: &str) -> Result<(), String> {
+    let path = out_dir.join("locale.ini");
+    let body = format!("code={code}\nname={name}\nencoding={encoding}\n");
+    fs::write(&path, body).map_err(|e| format!("Failed writing {}: {e}", path.display()))
+}
+
 fn load_usa_base_fdat(out_dir: &Path, base_disc_path: Option<&Path>) -> Result<Vec<u8>, String> {
     if let Some(parent) = out_dir.parent() {
-        let local = parent.join("disc").join(VOICE_FDAT_FILE);
-        if local.is_file() {
-            return fs::read(&local)
-                .map_err(|e| format!("Failed reading USA base {}: {e}", local.display()));
+        let one_up = parent.join("disc").join(VOICE_FDAT_FILE);
+        if one_up.is_file() {
+            return fs::read(&one_up)
+                .map_err(|e| format!("Failed reading USA base {}: {e}", one_up.display()));
+        }
+        if let Some(grandparent) = parent.parent() {
+            let two_up = grandparent.join("disc").join(VOICE_FDAT_FILE);
+            if two_up.is_file() {
+                return fs::read(&two_up)
+                    .map_err(|e| format!("Failed reading USA base {}: {e}", two_up.display()));
+            }
         }
     }
     if let Some(usa_disc) = base_disc_path {
@@ -748,7 +761,7 @@ fn extract_jp_disc_overlay(
     let sub_sectors = jp_subs.len().div_ceil(MODE2_F1_SIZE) as u32;
     write_overlay_file(
         out_dir,
-        JP_SUB_FDAT_FILE,
+        SUB_FDAT_FILE,
         sub_sectors,
         &jp_subs,
         &mut manifest_lines,
@@ -763,14 +776,15 @@ fn extract_jp_disc_overlay(
     let font_sectors = jp_font.len().div_ceil(MODE2_F1_SIZE) as u32;
     write_overlay_file(
         out_dir,
-        JP_SUB_FONT_FILE,
+        SUB_FONT_FILE,
         font_sectors,
         &jp_font,
         &mut manifest_lines,
     )?;
     total_bytes += jp_font.len() as u64;
 
-    let manifest_path = out_dir.join("undub_manifest.txt");
+    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis")?;
+    let manifest_path = out_dir.join("locale_manifest.txt");
     let mut manifest_text = manifest_lines.join("\n");
     manifest_text.push('\n');
     fs::write(&manifest_path, manifest_text)
@@ -867,7 +881,8 @@ fn extract_overlay_files(
         ));
     }
 
-    let manifest_path = out_dir.join("undub_manifest.txt");
+    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis")?;
+    let manifest_path = out_dir.join("locale_manifest.txt");
     let mut manifest_text = manifest_lines.join("\n");
     manifest_text.push('\n');
     fs::write(&manifest_path, manifest_text)
@@ -1163,10 +1178,14 @@ mod tests {
         assert_eq!(fdat.len(), 4096);
         assert_eq!(fdat[2048], 0x00);
 
-        let manifest = fs::read_to_string(out_dir.join("undub_manifest.txt")).unwrap();
+        let manifest = fs::read_to_string(out_dir.join("locale_manifest.txt")).unwrap();
         assert!(manifest.contains("GG/BGM/TALK00.XA"));
         assert!(manifest.contains("GG/STR/ACED5.STR"));
         assert!(manifest.contains("GG/COM/FDAT.T"));
+        let loc_ini = fs::read_to_string(out_dir.join("locale.ini")).unwrap();
+        assert!(loc_ini.contains("code=jp"));
+        assert!(loc_ini.contains("name=JAPANESE"));
+        assert!(loc_ini.contains("encoding=sjis"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1394,7 +1413,7 @@ mod tests {
         let dir = temp_test_dir("jpdisc");
         let usa_bin = dir.join("usa.bin");
         let jp_bin = dir.join("jp.bin");
-        let out_dir = dir.join("assets/ac1/undub");
+        let out_dir = dir.join("assets/ac1/locale/jp");
         let usa_fdat_path = dir.join("assets/ac1/disc/GG/COM/FDAT.T");
         fs::create_dir_all(usa_fdat_path.parent().unwrap()).unwrap();
 
@@ -1405,7 +1424,13 @@ mod tests {
 
         let (jp_disc, usa_fdat, expected_font) = build_synthetic_jp_disc_and_usa_fdat();
         fs::write(&jp_bin, jp_disc).unwrap();
-        fs::write(&usa_fdat_path, usa_fdat).unwrap();
+        fs::write(&usa_fdat_path, &usa_fdat).unwrap();
+
+        // Confirm USA FDAT.T resolution works from both locale/jp/ (2 levels up) and legacy undub/ (1 level up).
+        let loaded_two_up = load_usa_base_fdat(&out_dir, None).unwrap();
+        assert_eq!(loaded_two_up, usa_fdat);
+        let loaded_one_up = load_usa_base_fdat(&dir.join("assets/ac1/undub"), None).unwrap();
+        assert_eq!(loaded_one_up, usa_fdat);
 
         let jp_probe = inspect_voice_disc(&jp_bin).unwrap();
         assert!(jp_probe.is_japan);
@@ -1444,18 +1469,23 @@ mod tests {
         let s200 = walk_len_blocks(&entries[200], 8).unwrap();
         assert_eq!(s200[4][0], 0x34);
 
-        let subs = fs::read(out_dir.join(JP_SUB_FDAT_FILE)).unwrap();
+        let subs = fs::read(out_dir.join(SUB_FDAT_FILE)).unwrap();
         let sub_blks = walk_len_blocks(&subs, 3).unwrap();
         assert_eq!(sub_blks[0][0], 0xE4);
         assert_eq!(sub_blks[1][0], 0xE5);
         assert_eq!(sub_blks[2][0], 0xE6);
 
-        let font = fs::read(out_dir.join(JP_SUB_FONT_FILE)).unwrap();
+        let font = fs::read(out_dir.join(SUB_FONT_FILE)).unwrap();
         assert_eq!(font, expected_font);
 
-        let manifest = fs::read_to_string(out_dir.join("undub_manifest.txt")).unwrap();
-        assert!(manifest.contains(JP_SUB_FDAT_FILE));
-        assert!(manifest.contains(JP_SUB_FONT_FILE));
+        let loc_ini = fs::read_to_string(out_dir.join("locale.ini")).unwrap();
+        assert!(loc_ini.contains("code=jp"));
+        assert!(loc_ini.contains("name=JAPANESE"));
+        assert!(loc_ini.contains("encoding=sjis"));
+
+        let manifest = fs::read_to_string(out_dir.join("locale_manifest.txt")).unwrap();
+        assert!(manifest.contains(SUB_FDAT_FILE));
+        assert!(manifest.contains(SUB_FONT_FILE));
 
         let _ = fs::remove_dir_all(&dir);
     }
