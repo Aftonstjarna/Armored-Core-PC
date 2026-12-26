@@ -8,7 +8,9 @@
 #define DISC_SECTOR_F1 2048
 #define DISC_SECTOR_XA 2336
 #define DISC_CACHE_SIZE 8
-#define DISC_OVERLAY_FDAT_LBA 260000 /* valid BCD MSF 57:48:50, strictly above retail USA disc */
+#define DISC_MAX_ARCHIVE_MOUNTS 4
+#define DISC_OVERLAY_BASE_LBA 260000 /* valid BCD MSF 57:48:50, strictly above retail USA disc */
+#define DISC_OVERLAY_STRIDE 32768
 
 typedef struct {
     int lba;
@@ -28,26 +30,36 @@ typedef struct {
     FILE *fp;
 } CacheSlot;
 
+typedef struct {
+    const char *rel_path;
+    int virtual_lba;
+    int file_id;
+    unsigned char *loc4;
+    int *size_ptr;
+    unsigned short *tbl;
+    int entry_count;
+    unsigned char orig_loc[4];
+    int orig_size;
+    unsigned short orig_tbl[512];
+    int orig_valid;
+    unsigned short ov_tbl[512];
+    int ov_count;
+    int ov_scanned;
+} ArchiveMountSlot;
+
 static char g_disc_root[1024];
-static char g_overlay_root[1024];
+static char g_voice_overlay_root[1024];
+static char g_sub_overlay_root[1024];
 static int g_voice_lang;
 static int g_has_voice_pack;
-static int g_has_jp_sub_pack;
+static int g_has_sub_table;
+static int g_has_sub_font;
+static const char *g_sub_table_rel;
+static const char *g_sub_font_rel;
 static unsigned short (*g_xa_table)[18];
 static unsigned short g_xa_orig[18][16];
 static int g_xa_orig_valid;
-static int g_fdat_file_id = -1;
-static unsigned char *g_fdat_loc4;
-static int *g_fdat_size_ptr;
-static unsigned short *g_fdat_tbl;
-static int g_fdat_entry_count;
-static unsigned char g_fdat_orig_loc[4];
-static int g_fdat_orig_size;
-static unsigned short g_fdat_orig_tbl[512];
-static int g_fdat_orig_valid;
-static unsigned short g_fdat_jp_tbl[512];
-static int g_fdat_jp_count;
-static int g_fdat_jp_scanned;
+static ArchiveMountSlot g_mounts[DISC_MAX_ARCHIVE_MOUNTS];
 static DiscEntry *g_entries;
 static int g_count;
 static int g_cap;
@@ -70,8 +82,10 @@ static const char *const k_ending_str_paths[5] = {
 };
 
 static const char k_voice_fdat_path[] = "GG/COM/FDAT.T";
-static const char k_jp_sub_fdat_path[] = "GG/COM/FDAT_200_JP_SUB.BIN";
-static const char k_jp_sub_font_path[] = "GG/COM/RTIM_100_JP_FONT.TIM";
+static const char k_sub_fdat_canon[] = "GG/COM/FDAT_200_SUB.BIN";
+static const char k_sub_fdat_legacy[] = "GG/COM/FDAT_200_JP_SUB.BIN";
+static const char k_sub_font_canon[] = "GG/COM/RTIM_100_FONT.TIM";
+static const char k_sub_font_legacy[] = "GG/COM/RTIM_100_JP_FONT.TIM";
 
 static int eq_normalized_rel(const char *rel, const char *norm_target);
 
@@ -108,22 +122,51 @@ static int is_voice_overlay_path(const char *rel) {
     return 0;
 }
 
-static void scan_overlay_entries(void) {
+static long probe_overlay_file(const char *root, const char *rel) {
+    char full[1600];
+    FILE *fp;
+    long sz = -1;
+    if (!root || !root[0] || !rel || !rel[0]) {
+        return -1;
+    }
+    if (snprintf(full, sizeof(full), "%s/%s", root, rel) >= (int)sizeof(full)) {
+        return -1;
+    }
+    fp = fopen(full, "rb");
+    if (!fp) {
+        return -1;
+    }
+    if (fseek(fp, 0, SEEK_END) == 0) {
+        sz = ftell(fp);
+    }
+    fclose(fp);
+    return sz;
+}
+
+static void init_mount_slots(void) {
+    int i;
+    for (i = 0; i < DISC_MAX_ARCHIVE_MOUNTS; i++) {
+        g_mounts[i].virtual_lba = DISC_OVERLAY_BASE_LBA + i * DISC_OVERLAY_STRIDE;
+        g_mounts[i].file_id = -1;
+        g_mounts[i].ov_scanned = 0;
+        g_mounts[i].ov_count = 0;
+    }
+    g_mounts[0].rel_path = k_voice_fdat_path;
+}
+
+static void scan_voice_overlay_entries(void) {
     int i;
     int xa_found = 0;
     char full[1600];
 
+    init_mount_slots();
     g_has_voice_pack = 0;
-    g_has_jp_sub_pack = 0;
-    g_fdat_file_id = -1;
-    g_fdat_jp_scanned = 0;
-    g_fdat_jp_count = 0;
     for (i = 0; i < g_count; i++) {
         g_entries[i].overlay_sectors = 0;
         g_entries[i].jp_dur_scanned = 0;
         memset(g_entries[i].jp_dur, 0, sizeof(g_entries[i].jp_dur));
     }
-    if (!g_overlay_root[0]) {
+    if (!g_voice_overlay_root[0]) {
         return;
     }
     for (i = 0; i < g_count; i++) {
@@ -133,7 +176,7 @@ static void scan_overlay_entries(void) {
         if (!is_voice_overlay_path(g_entries[i].rel_path)) {
             continue;
         }
-        if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, g_entries[i].rel_path) >= (int)sizeof(full)) {
+        if (snprintf(full, sizeof(full), "%s/%s", g_voice_overlay_root, g_entries[i].rel_path) >= (int)sizeof(full)) {
             continue;
         }
         fp = fopen(full, "rb");
@@ -146,7 +189,7 @@ static void scan_overlay_entries(void) {
             if (bytes >= sec_sz) {
                 g_entries[i].overlay_sectors = (int)(bytes / sec_sz);
                 if (eq_normalized_rel(g_entries[i].rel_path, k_voice_fdat_path)) {
-                    g_fdat_file_id = i;
+                    g_mounts[0].file_id = i;
                 } else if (g_entries[i].is_xa) {
                     int k;
                     for (k = 0; k < 18; k++) {
@@ -160,26 +203,32 @@ static void scan_overlay_entries(void) {
         }
         fclose(fp);
     }
-    g_has_voice_pack = (xa_found > 0 || g_fdat_file_id >= 0) ? 1 : 0;
-    {
-        FILE *fs_sub = NULL;
-        FILE *fs_fnt = NULL;
-        long sub_sz = 0, fnt_sz = 0;
-        if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_fdat_path) < (int)sizeof(full)) {
-            fs_sub = fopen(full, "rb");
-            if (fs_sub) {
-                if (fseek(fs_sub, 0, SEEK_END) == 0) sub_sz = ftell(fs_sub);
-                fclose(fs_sub);
-            }
-        }
-        if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_font_path) < (int)sizeof(full)) {
-            fs_fnt = fopen(full, "rb");
-            if (fs_fnt) {
-                if (fseek(fs_fnt, 0, SEEK_END) == 0) fnt_sz = ftell(fs_fnt);
-                fclose(fs_fnt);
-            }
-        }
-        g_has_jp_sub_pack = (sub_sz > 12 && fnt_sz > 20) ? 1 : 0;
+    g_has_voice_pack = (xa_found > 0 || g_mounts[0].file_id >= 0) ? 1 : 0;
+}
+
+static void scan_sub_overlay_entries(void) {
+    g_has_sub_table = 0;
+    g_has_sub_font = 0;
+    g_sub_table_rel = NULL;
+    g_sub_font_rel = NULL;
+
+    if (!g_sub_overlay_root[0]) {
+        return;
+    }
+    if (probe_overlay_file(g_sub_overlay_root, k_sub_fdat_canon) > 12) {
+        g_has_sub_table = 1;
+        g_sub_table_rel = k_sub_fdat_canon;
+    } else if (probe_overlay_file(g_sub_overlay_root, k_sub_fdat_legacy) > 12) {
+        g_has_sub_table = 1;
+        g_sub_table_rel = k_sub_fdat_legacy;
+    }
+
+    if (probe_overlay_file(g_sub_overlay_root, k_sub_font_canon) > 20) {
+        g_has_sub_font = 1;
+        g_sub_font_rel = k_sub_font_canon;
+    } else if (probe_overlay_file(g_sub_overlay_root, k_sub_font_legacy) > 20) {
+        g_has_sub_font = 1;
+        g_sub_font_rel = k_sub_font_legacy;
     }
 }
 
@@ -237,15 +286,8 @@ void Host_PakClose(void) {
     g_has_voice_pack = 0;
     g_xa_table = NULL;
     g_xa_orig_valid = 0;
-    g_fdat_file_id = -1;
-    g_fdat_loc4 = NULL;
-    g_fdat_size_ptr = NULL;
-    g_fdat_tbl = NULL;
-    g_fdat_entry_count = 0;
-    g_fdat_orig_size = 0;
-    g_fdat_orig_valid = 0;
-    g_fdat_jp_count = 0;
-    g_fdat_jp_scanned = 0;
+    memset(g_mounts, 0, sizeof(g_mounts));
+    init_mount_slots();
 }
 
 static int cmp_entry_lba(const void *a, const void *b) {
@@ -341,8 +383,11 @@ int Host_PakOpenDir(const char *assets_dir) {
     if (g_count > 1) {
         qsort(g_entries, (size_t)g_count, sizeof(DiscEntry), cmp_entry_lba);
     }
-    if (g_overlay_root[0]) {
-        scan_overlay_entries();
+    if (g_voice_overlay_root[0]) {
+        scan_voice_overlay_entries();
+    }
+    if (g_sub_overlay_root[0]) {
+        scan_sub_overlay_entries();
     }
     return g_count;
 }
@@ -385,8 +430,11 @@ int Host_PakOpenImage(const char *image_path) {
     if (g_count > 1) {
         qsort(g_entries, (size_t)g_count, sizeof(DiscEntry), cmp_entry_lba);
     }
-    if (g_overlay_root[0]) {
-        scan_overlay_entries();
+    if (g_voice_overlay_root[0]) {
+        scan_voice_overlay_entries();
+    }
+    if (g_sub_overlay_root[0]) {
+        scan_sub_overlay_entries();
     }
     return g_count;
 }
@@ -469,13 +517,20 @@ int Host_PakFileAt(int lba, int *sectors_out) {
     int lo = 0;
     int hi = g_count - 1;
 
-    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count) {
-        int ov_secs = g_entries[g_fdat_file_id].overlay_sectors;
-        if (ov_secs > 0 && lba >= DISC_OVERLAY_FDAT_LBA && lba < DISC_OVERLAY_FDAT_LBA + ov_secs) {
-            if (sectors_out) {
-                *sectors_out = ov_secs;
+    if (g_voice_lang == 1) {
+        int m;
+        for (m = 0; m < DISC_MAX_ARCHIVE_MOUNTS; m++) {
+            int fid = g_mounts[m].file_id;
+            if (fid >= 0 && fid < g_count) {
+                int ov_secs = g_entries[fid].overlay_sectors;
+                int vlba = g_mounts[m].virtual_lba;
+                if (ov_secs > 0 && lba >= vlba && lba < vlba + ov_secs) {
+                    if (sectors_out) {
+                        *sectors_out = ov_secs;
+                    }
+                    return fid;
+                }
             }
-            return g_fdat_file_id;
         }
     }
 
@@ -526,7 +581,7 @@ static FILE *open_cached(int file_id, int is_overlay) {
     int i;
     int lru = 0;
     char full[1600];
-    const char *root = is_overlay ? g_overlay_root : g_disc_root;
+    const char *root = is_overlay ? g_voice_overlay_root : g_disc_root;
     FILE *fp;
 
     g_tick++;
@@ -639,10 +694,17 @@ int Host_PakSector(int lba, unsigned char *body) {
     if (!body) {
         return -1;
     }
-    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count) {
-        int ov_secs = g_entries[g_fdat_file_id].overlay_sectors;
-        if (ov_secs > 0 && lba >= DISC_OVERLAY_FDAT_LBA && lba < DISC_OVERLAY_FDAT_LBA + ov_secs) {
-            return Host_PakFileSector(g_fdat_file_id, lba - DISC_OVERLAY_FDAT_LBA, body);
+    if (g_voice_lang == 1) {
+        int m;
+        for (m = 0; m < DISC_MAX_ARCHIVE_MOUNTS; m++) {
+            int fid = g_mounts[m].file_id;
+            if (fid >= 0 && fid < g_count) {
+                int ov_secs = g_entries[fid].overlay_sectors;
+                int vlba = g_mounts[m].virtual_lba;
+                if (ov_secs > 0 && lba >= vlba && lba < vlba + ov_secs) {
+                    return Host_PakFileSector(fid, lba - vlba, body);
+                }
+            }
         }
     }
     id = Host_PakFileAt(lba, NULL);
@@ -670,7 +732,7 @@ static void scan_overlay_xa_durations(DiscEntry *e) {
         last_audio[ch] = -1;
         eof_sec[ch] = -1;
     }
-    if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, e->rel_path) >= (int)sizeof(full)) {
+    if (snprintf(full, sizeof(full), "%s/%s", g_voice_overlay_root, e->rel_path) >= (int)sizeof(full)) {
         return;
     }
     fp = fopen(full, "rb");
@@ -743,19 +805,24 @@ void Host_PakSyncXaDurations(void) {
            updated, extended);
 }
 
-static void sync_fdat_mount(void) {
-    if (!g_fdat_orig_valid || !g_fdat_loc4 || !g_fdat_size_ptr || !g_fdat_tbl) {
+static void sync_archive_mount(int slot_idx) {
+    ArchiveMountSlot *ms;
+    if (slot_idx < 0 || slot_idx >= DISC_MAX_ARCHIVE_MOUNTS) {
         return;
     }
-    if (g_voice_lang == 1 && g_fdat_file_id >= 0 && g_fdat_file_id < g_count &&
-        g_entries[g_fdat_file_id].overlay_sectors > 0) {
-        if (!g_fdat_jp_scanned) {
+    ms = &g_mounts[slot_idx];
+    if (!ms->orig_valid || !ms->loc4 || !ms->size_ptr || !ms->tbl) {
+        return;
+    }
+    if (g_voice_lang == 1 && ms->file_id >= 0 && ms->file_id < g_count &&
+        g_entries[ms->file_id].overlay_sectors > 0) {
+        if (!ms->ov_scanned) {
             char full[1600];
             FILE *fp;
             unsigned char sec[DISC_SECTOR_F1];
-            g_fdat_jp_scanned = 1;
-            g_fdat_jp_count = 0;
-            if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, g_entries[g_fdat_file_id].rel_path) < (int)sizeof(full)) {
+            ms->ov_scanned = 1;
+            ms->ov_count = 0;
+            if (snprintf(full, sizeof(full), "%s/%s", g_voice_overlay_root, g_entries[ms->file_id].rel_path) < (int)sizeof(full)) {
                 fp = fopen(full, "rb");
                 if (fp) {
                     if (fread(sec, 1, DISC_SECTOR_F1, fp) == DISC_SECTOR_F1) {
@@ -764,56 +831,91 @@ static void sync_fdat_mount(void) {
                             int i;
                             for (i = 0; i <= count; i++) {
                                 int off = 2 + i * 2;
-                                g_fdat_jp_tbl[i] = (unsigned short)(sec[off] | (sec[off + 1] << 8));
+                                ms->ov_tbl[i] = (unsigned short)(sec[off] | (sec[off + 1] << 8));
                             }
-                            g_fdat_jp_count = count;
+                            ms->ov_count = count;
                         }
                     }
                     fclose(fp);
                 }
             }
         }
-        if (g_fdat_jp_count > 0 && g_fdat_jp_count <= g_fdat_entry_count) {
-            lba_to_bcd_msf(DISC_OVERLAY_FDAT_LBA, g_fdat_loc4);
-            *g_fdat_size_ptr = g_entries[g_fdat_file_id].overlay_sectors * DISC_SECTOR_F1;
-            memcpy(g_fdat_tbl, g_fdat_jp_tbl, (size_t)(g_fdat_jp_count + 1) * sizeof(unsigned short));
-            printf("[disc_fs] voice overlay FDAT.T active (%d entries, %d sectors at virtual LBA %d)\n",
-                   g_fdat_jp_count, g_entries[g_fdat_file_id].overlay_sectors, DISC_OVERLAY_FDAT_LBA);
+        if (ms->ov_count > 0 && ms->ov_count <= ms->entry_count) {
+            lba_to_bcd_msf(ms->virtual_lba, ms->loc4);
+            *ms->size_ptr = g_entries[ms->file_id].overlay_sectors * DISC_SECTOR_F1;
+            memcpy(ms->tbl, ms->ov_tbl, (size_t)(ms->ov_count + 1) * sizeof(unsigned short));
+            printf("[disc_fs] voice overlay %s active (%d entries, %d sectors at virtual LBA %d)\n",
+                   ms->rel_path ? ms->rel_path : "archive",
+                   ms->ov_count, g_entries[ms->file_id].overlay_sectors, ms->virtual_lba);
             return;
         }
     }
-    memcpy(g_fdat_loc4, g_fdat_orig_loc, 4);
-    *g_fdat_size_ptr = g_fdat_orig_size;
-    memcpy(g_fdat_tbl, g_fdat_orig_tbl, (size_t)(g_fdat_entry_count + 1) * sizeof(unsigned short));
+    memcpy(ms->loc4, ms->orig_loc, 4);
+    *ms->size_ptr = ms->orig_size;
+    memcpy(ms->tbl, ms->orig_tbl, (size_t)(ms->entry_count + 1) * sizeof(unsigned short));
+}
+
+static void sync_all_archive_mounts(void) {
+    int i;
+    for (i = 0; i < DISC_MAX_ARCHIVE_MOUNTS; i++) {
+        sync_archive_mount(i);
+    }
 }
 
 void Host_PakBindFdatMount(unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count) {
+    ArchiveMountSlot *ms = &g_mounts[0];
     if (!loc4 || !size_out || !tbl || entry_count <= 0 || entry_count > 511) {
         return;
     }
-    g_fdat_loc4 = loc4;
-    g_fdat_size_ptr = size_out;
-    g_fdat_tbl = tbl;
-    g_fdat_entry_count = entry_count;
-    if (!g_fdat_orig_valid) {
-        memcpy(g_fdat_orig_loc, loc4, 4);
-        g_fdat_orig_size = *size_out;
-        memcpy(g_fdat_orig_tbl, tbl, (size_t)(entry_count + 1) * sizeof(unsigned short));
-        g_fdat_orig_valid = 1;
+    if (ms->virtual_lba == 0) {
+        init_mount_slots();
     }
-    sync_fdat_mount();
+    ms->rel_path = k_voice_fdat_path;
+    ms->loc4 = loc4;
+    ms->size_ptr = size_out;
+    ms->tbl = tbl;
+    ms->entry_count = entry_count;
+    if (!ms->orig_valid) {
+        memcpy(ms->orig_loc, loc4, 4);
+        ms->orig_size = *size_out;
+        memcpy(ms->orig_tbl, tbl, (size_t)(entry_count + 1) * sizeof(unsigned short));
+        ms->orig_valid = 1;
+    }
+    sync_archive_mount(0);
+}
+
+void Host_PakSetVoiceOverlayDir(const char *dir) {
+    cache_close_overlays();
+    if (!dir || !dir[0]) {
+        g_voice_overlay_root[0] = '\0';
+    } else if (snprintf(g_voice_overlay_root, sizeof(g_voice_overlay_root), "%s", dir) >= (int)sizeof(g_voice_overlay_root)) {
+        g_voice_overlay_root[0] = '\0';
+    }
+    scan_voice_overlay_entries();
+    Host_PakSyncXaDurations();
+    sync_all_archive_mounts();
+}
+
+void Host_PakSetSubOverlayDir(const char *dir) {
+    if (!dir || !dir[0]) {
+        g_sub_overlay_root[0] = '\0';
+    } else if (snprintf(g_sub_overlay_root, sizeof(g_sub_overlay_root), "%s", dir) >= (int)sizeof(g_sub_overlay_root)) {
+        g_sub_overlay_root[0] = '\0';
+    }
+    scan_sub_overlay_entries();
+}
+
+const char *Host_PakGetVoiceOverlayDir(void) {
+    return g_voice_overlay_root;
+}
+
+const char *Host_PakGetSubOverlayDir(void) {
+    return g_sub_overlay_root;
 }
 
 void Host_PakSetOverlayDir(const char *dir) {
-    cache_close_overlays();
-    if (!dir || !dir[0]) {
-        g_overlay_root[0] = '\0';
-    } else if (snprintf(g_overlay_root, sizeof(g_overlay_root), "%s", dir) >= (int)sizeof(g_overlay_root)) {
-        g_overlay_root[0] = '\0';
-    }
-    scan_overlay_entries();
-    Host_PakSyncXaDurations();
-    sync_fdat_mount();
+    Host_PakSetVoiceOverlayDir(dir);
+    Host_PakSetSubOverlayDir(dir);
 }
 
 void Host_PakSetVoiceLang(int lang) {
@@ -824,28 +926,36 @@ void Host_PakSetVoiceLang(int lang) {
     g_voice_lang = next;
     cache_close_overlays();
     Host_PakSyncXaDurations();
-    sync_fdat_mount();
+    sync_all_archive_mounts();
 }
 
 int Host_PakHasVoicePack(void) {
     return g_has_voice_pack;
 }
 
-int Host_PakHasJpSubPack(void) {
-    return g_has_jp_sub_pack;
+int Host_PakHasSubPack(void) {
+    return g_has_sub_table;
 }
 
-int Host_PakLoadJpSubFont(void *dst, int max_bytes) {
+int Host_PakHasSubFont(void) {
+    return g_has_sub_font;
+}
+
+int Host_PakHasJpSubPack(void) {
+    return (g_has_sub_table && g_has_sub_font) ? 1 : 0;
+}
+
+int Host_PakLoadSubFont(void *dst, int max_bytes) {
     char full[1600];
     FILE *fp;
     long sz;
     size_t nread;
     unsigned char *out = (unsigned char *)dst;
 
-    if (!g_overlay_root[0] || !dst || max_bytes < 20) {
+    if (!g_sub_overlay_root[0] || !g_sub_font_rel || !dst || max_bytes < 20) {
         return 0;
     }
-    if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_font_path) >= (int)sizeof(full)) {
+    if (snprintf(full, sizeof(full), "%s/%s", g_sub_overlay_root, g_sub_font_rel) >= (int)sizeof(full)) {
         return 0;
     }
     fp = fopen(full, "rb");
@@ -873,16 +983,16 @@ int Host_PakLoadJpSubFont(void *dst, int max_bytes) {
     return (int)sz;
 }
 
-int Host_PakLoadJpSubTable(int diff_idx, void *dst, int max_bytes) {
+int Host_PakLoadSubTable(int diff_idx, void *dst, int max_bytes) {
     char full[1600];
     FILE *fp;
     int i;
     unsigned char hdr[4];
 
-    if (diff_idx < 0 || diff_idx > 2 || !g_overlay_root[0] || !dst || max_bytes <= 0) {
+    if (diff_idx < 0 || diff_idx > 2 || !g_sub_overlay_root[0] || !g_sub_table_rel || !dst || max_bytes <= 0) {
         return 0;
     }
-    if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_fdat_path) >= (int)sizeof(full)) {
+    if (snprintf(full, sizeof(full), "%s/%s", g_sub_overlay_root, g_sub_table_rel) >= (int)sizeof(full)) {
         return 0;
     }
     fp = fopen(full, "rb");
@@ -921,6 +1031,14 @@ int Host_PakLoadJpSubTable(int diff_idx, void *dst, int max_bytes) {
     }
     fclose(fp);
     return 0;
+}
+
+int Host_PakLoadJpSubFont(void *dst, int max_bytes) {
+    return Host_PakLoadSubFont(dst, max_bytes);
+}
+
+int Host_PakLoadJpSubTable(int diff_idx, void *dst, int max_bytes) {
+    return Host_PakLoadSubTable(diff_idx, dst, max_bytes);
 }
 
 void Host_PakBindXaTable(unsigned short (*xa_table)[18]) {

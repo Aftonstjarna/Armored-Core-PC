@@ -1,0 +1,159 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define test_mkdir(p) _mkdir(p)
+#define test_rmdir(p) _rmdir(p)
+#define test_pid() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define test_mkdir(p) mkdir((p), 0700)
+#define test_rmdir(p) rmdir(p)
+#define test_pid() ((int)getpid())
+#endif
+
+#include "host/locale.h"
+
+static int g_fails;
+
+static void check(int cond, const char *msg) {
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        g_fails++;
+    }
+}
+
+static void write_file(const char *path, const char *data, size_t len) {
+    FILE *fp = fopen(path, "wb");
+    if (fp) {
+        fwrite(data, 1, len, fp);
+        fclose(fp);
+    }
+}
+
+int main(void) {
+    char root[256], assets[320], loc_dir[384], jp_dir[448], es_dir[448], undub_dir[384];
+    char p[512];
+    char dummy[64];
+    const AcLocaleInfo *info;
+
+    memset(dummy, 0x42, sizeof(dummy));
+    snprintf(root, sizeof(root), "/tmp/ac_locale_test_%d", test_pid());
+    snprintf(assets, sizeof(assets), "%s/assets/ac1", root);
+    snprintf(loc_dir, sizeof(loc_dir), "%s/locale", assets);
+    snprintf(jp_dir, sizeof(jp_dir), "%s/jp", loc_dir);
+    snprintf(es_dir, sizeof(es_dir), "%s/es", loc_dir);
+    snprintf(undub_dir, sizeof(undub_dir), "%s/undub", assets);
+
+    test_mkdir(root);
+    snprintf(p, sizeof(p), "%s/assets", root); test_mkdir(p);
+    test_mkdir(assets);
+
+    /* Empty install: only built-in "en". */
+    check(Host_LocaleScan(assets, "", "") == 1, "empty scan returns 1 (en)");
+    info = Host_LocaleGet(0);
+    check(info && strcmp(info->code, "en") == 0 && strcmp(info->name, "ENGLISH") == 0, "index 0 is built-in en");
+    check(strcmp(Host_LocaleNextWithCap("en", AC_LOC_HAS_VOICE, 1, 0), "en") == 0, "voice stepper stays en");
+    check(strcmp(Host_LocaleNextWithCap("en", AC_LOC_HAS_SUB, 1, 1), "off") == 0, "sub stepper wraps en -> off");
+    check(strcmp(Host_LocaleNextWithCap("off", AC_LOC_HAS_SUB, 1, 1), "en") == 0, "sub stepper advances off -> en");
+
+    /* Legacy undub/ fallback registers as "jp" when locale/jp/ is absent. */
+    test_mkdir(undub_dir);
+    snprintf(p, sizeof(p), "%s/GG", undub_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", undub_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", undub_dir); write_file(p, dummy, sizeof(dummy));
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", undub_dir); write_file(p, dummy, sizeof(dummy));
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", undub_dir); write_file(p, dummy, sizeof(dummy));
+
+    check(Host_LocaleScan(assets, "", "") == 2, "legacy undub fallback registers jp");
+    info = Host_LocaleFind("jp");
+    check(info != NULL, "jp found via undub fallback");
+    check(info && strcmp(info->dir, undub_dir) == 0, "jp dir points to undub");
+    check(info && (info->caps & (AC_LOC_HAS_VOICE | AC_LOC_HAS_SUB | AC_LOC_HAS_FONT)) ==
+          (AC_LOC_HAS_VOICE | AC_LOC_HAS_SUB | AC_LOC_HAS_FONT), "legacy jp has voice+sub+font");
+
+    /* Create canonical locale/jp/ and locale/es/. locale/jp/ must take precedence over undub/. */
+    test_mkdir(loc_dir);
+    test_mkdir(jp_dir);
+    snprintf(p, sizeof(p), "%s/locale.ini", jp_dir);
+    write_file(p, "code=jp\nname=JAPANESE\nencoding=sjis\n", 36);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", jp_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", jp_dir); write_file(p, dummy, sizeof(dummy));
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", jp_dir); write_file(p, dummy, sizeof(dummy));
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", jp_dir); write_file(p, dummy, sizeof(dummy));
+
+    /* Spanish ASCII subtitle + strings.ini pack (no font TIM required for ascii!). */
+    test_mkdir(es_dir);
+    snprintf(p, sizeof(p), "%s/locale.ini", es_dir);
+    write_file(p, "code=es\nname=espanol\nencoding=ascii\n", 36);
+    snprintf(p, sizeof(p), "%s/GG", es_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", es_dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", es_dir); write_file(p, dummy, sizeof(dummy));
+    snprintf(p, sizeof(p), "%s/strings.ini", es_dir);
+    write_file(p, "# Spanish UI\nopt_audio=SONIDO\nempty_key=\n", 41);
+
+    check(Host_LocaleScan(assets, "", "") == 3, "scan finds en, es, jp");
+    check(strcmp(Host_LocaleGet(1)->code, "es") == 0, "sorted order: index 1 is es");
+    check(strcmp(Host_LocaleGet(2)->code, "jp") == 0, "sorted order: index 2 is jp");
+    check(strcmp(Host_LocaleFind("jp")->dir, jp_dir) == 0, "locale/jp overrides legacy undub");
+    check(strcmp(Host_LocaleDisplayName("es"), "ESPANOL") == 0, "es display name uppercased from locale.ini");
+    check(Host_LocaleHasCap("es", AC_LOC_HAS_SUB) == 1, "ascii es has sub without font TIM");
+    check(Host_LocaleHasCap("es", AC_LOC_HAS_VOICE) == 0, "es has no voice cap");
+    check(Host_LocaleHasCap("es", AC_LOC_HAS_STRINGS) == 1, "es has strings cap");
+
+    /* Stepper cycling across capabilities. */
+    check(strcmp(Host_LocaleNextWithCap("en", AC_LOC_HAS_VOICE, 1, 0), "jp") == 0, "voice fwd: en -> jp");
+    check(strcmp(Host_LocaleNextWithCap("jp", AC_LOC_HAS_VOICE, 1, 0), "en") == 0, "voice fwd: jp -> en");
+    check(strcmp(Host_LocaleNextWithCap("off", AC_LOC_HAS_SUB, 1, 1), "en") == 0, "sub fwd: off -> en");
+    check(strcmp(Host_LocaleNextWithCap("en", AC_LOC_HAS_SUB, 1, 1), "es") == 0, "sub fwd: en -> es");
+    check(strcmp(Host_LocaleNextWithCap("es", AC_LOC_HAS_SUB, 1, 1), "jp") == 0, "sub fwd: es -> jp");
+    check(strcmp(Host_LocaleNextWithCap("jp", AC_LOC_HAS_SUB, 1, 1), "off") == 0, "sub fwd: jp -> off");
+    check(strcmp(Host_LocaleNextWithCap("off", AC_LOC_HAS_SUB, -1, 1), "jp") == 0, "sub rev: off -> jp");
+
+    /* UI string lookup and fallback. */
+    check(Host_LocaleSetUi("es") == 1, "Host_LocaleSetUi(es) succeeds");
+    check(strcmp(Host_LocaleUiCode(), "es") == 0, "ui code is es");
+    check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "SONIDO") == 0, "strings.ini resolves opt_audio");
+    check(strcmp(Host_LocaleStr("missing_key", "FALLBACK"), "FALLBACK") == 0, "missing key returns fallback");
+    check(Host_LocaleSetUi("en") == 1, "Host_LocaleSetUi(en) succeeds");
+    check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "AUDIO") == 0, "en uses fallback string");
+
+    /* Cleanup */
+    snprintf(p, sizeof(p), "%s/strings.ini", es_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", es_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", es_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", es_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/locale.ini", es_dir); remove(p);
+    test_rmdir(es_dir);
+
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", jp_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", jp_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/locale.ini", jp_dir); remove(p);
+    test_rmdir(jp_dir);
+    test_rmdir(loc_dir);
+
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", undub_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", undub_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", undub_dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", undub_dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", undub_dir); test_rmdir(p);
+    test_rmdir(undub_dir);
+
+    test_rmdir(assets);
+    snprintf(p, sizeof(p), "%s/assets", root); test_rmdir(p);
+    test_rmdir(root);
+
+    if (g_fails != 0) {
+        fprintf(stderr, "locale_test: %d failure(s)\n", g_fails);
+        return 1;
+    }
+    printf("locale_test: all checks passed\n");
+    return 0;
+}

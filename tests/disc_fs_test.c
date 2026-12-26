@@ -675,6 +675,82 @@ static void test_jp_sub_pack(void) {
     printf("disc_fs JP sub pack tests: done\n");
 }
 
+static void test_decoupled_voice_and_sub_overlays(void) {
+    char root[512], vdir[640], sdir[640], p[768];
+    const char *base = getenv("TEMP");
+    unsigned char buf[128];
+    unsigned char tim[64];
+    unsigned char sec[2048];
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(root, sizeof(root), "%s/ac_disc_fs_split_%d", base, test_pid());
+    snprintf(vdir, sizeof(vdir), "%s/jp", root);
+    snprintf(sdir, sizeof(sdir), "%s/es", root);
+    test_mkdir(root);
+    test_mkdir(vdir);
+    snprintf(p, sizeof(p), "%s/GG", vdir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", vdir); test_mkdir(p);
+    test_mkdir(sdir);
+    snprintf(p, sizeof(p), "%s/GG", sdir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", sdir); test_mkdir(p);
+
+    /* Voice dir has only FDAT.T; sub dir has canonical FDAT_200_SUB.BIN + RTIM_100_FONT.TIM. */
+    memset(sec, 0x33, sizeof(sec));
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", vdir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(sec, 1, sizeof(sec), fp); fclose(fp); }
+
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", sdir);
+    fp = fopen(p, "wb");
+    if (fp) {
+        const unsigned char h0[4] = { 4, 0, 0, 0 };
+        const unsigned char h1[4] = { 4, 0, 0, 0 };
+        const unsigned char h2[4] = { 4, 0, 0, 0 };
+        const unsigned char b0[4] = { 0x11, 0x22, 0x33, 0x44 };
+        fwrite(h0, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(h1, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(h2, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fclose(fp);
+    }
+
+    Host_PakSetVoiceOverlayDir(vdir);
+    Host_PakSetSubOverlayDir(sdir);
+    CHECK(strcmp(Host_PakGetVoiceOverlayDir(), vdir) == 0, "voice overlay root stored independently");
+    CHECK(strcmp(Host_PakGetSubOverlayDir(), sdir) == 0, "sub overlay root stored independently");
+    CHECK(Host_PakHasSubPack() == 1, "canonical FDAT_200_SUB.BIN detected without font");
+    CHECK(Host_PakHasSubFont() == 0, "font absent reported accurately");
+    CHECK(Host_PakHasJpSubPack() == 0, "JP sub pack still requires font TIM");
+    CHECK(Host_PakLoadSubTable(0, buf, sizeof(buf)) == 4 && buf[0] == 0x11 && buf[3] == 0x44,
+          "load canonical FDAT_200_SUB.BIN table 0");
+
+    memset(tim, 0x66, sizeof(tim));
+    tim[0] = 0x10; tim[1] = 0; tim[2] = 0; tim[3] = 0;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", sdir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(tim, 1, sizeof(tim), fp); fclose(fp); }
+
+    Host_PakSetSubOverlayDir(sdir);
+    CHECK(Host_PakHasSubFont() == 1, "canonical RTIM_100_FONT.TIM detected");
+    CHECK(Host_PakLoadSubFont(buf, sizeof(buf)) == (int)sizeof(tim) && buf[10] == 0x66,
+          "load canonical RTIM_100_FONT.TIM");
+
+    Host_PakSetOverlayDir(NULL);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT.T", vdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", vdir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", vdir); test_rmdir(p);
+    test_rmdir(vdir);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_SUB.BIN", sdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_FONT.TIM", sdir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", sdir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", sdir); test_rmdir(p);
+    test_rmdir(sdir);
+    test_rmdir(root);
+
+    printf("disc_fs decoupled overlay tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -689,6 +765,7 @@ int main(int argc, char **argv) {
     test_voice_overlay_and_xa_durations();
     test_fdat_overlay_mount();
     test_jp_sub_pack();
+    test_decoupled_voice_and_sub_overlays();
     if (assets_dir) {
         test_assets(assets_dir);
     }

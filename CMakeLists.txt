@@ -151,6 +151,7 @@ add_library(ac_host STATIC
     host/host.c
     host/input.c
     host/interp.c
+    host/locale.c
     host/music.c
     host/overlay.c
     host/pacer.c
@@ -400,6 +401,7 @@ if(AC_EMBED_INSTALLER)
                 ${CMAKE_SOURCE_DIR}/installer/src/ffi.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/undub.rs
                 ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/moa/manifest.txt
@@ -518,6 +520,13 @@ target_compile_options(cd_speed_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
 target_include_directories(cd_speed_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
 target_link_libraries(cd_speed_test PRIVATE ${AC_MATH_LIB})
 target_link_options(cd_speed_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless locale registry and strings.ini test suite.
+add_executable(locale_test tests/locale_test.c host/locale.c)
+target_compile_options(locale_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(locale_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(locale_test PRIVATE ${AC_MATH_LIB})
+target_link_options(locale_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless config preset test suite.
 add_executable(config_preset_test tests/config_preset_test.c host/config.c)
