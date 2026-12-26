@@ -2,6 +2,15 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.3.1] - 2026-12-26
+
+Early release; playtesting ongoing.
+
+### Changes
+- **VS Mode autoload first save slot:** Added an opt-in **AUTOLOAD SAVE** toggle under **Options → VS Settings** (`vs_autoload_save` in `settings.ini`, `--vs-autoload-save` / `--no-vs-autoload-save`) that loads slot `01` (falling back to `AUTO` or the lowest occupied slot) on initial entry into Splitscreen VS and Link VS while keeping in-lobby Garage edits across rematches.
+- **VS Settings cleanup & persistence:** Removed duplicated LAN connection rows from **Options → VS Settings** (keeping them in **VS Mode → LAN VS**) so all 8 VS settings fit on one screen, and persisted **VS STAGE** (`vs_stage_mode`) and **VS TIME LIMIT** (`vs_time_limit`) in `settings.ini` across lobbies, save loads, and restarts.
+- **Splitscreen VS stability:** Fixed a crash in Splitscreen VS when switching to a missile weapon or soft-resetting before a target lock is active.
+
 ## [0.3.0] - 2026-12-26
 
 Early release; playtesting ongoing.
