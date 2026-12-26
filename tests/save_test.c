@@ -164,6 +164,11 @@ static void test_multislot_and_delete(const char *base_dir) {
     check(Host_SaveBestLoadRow(run1) == 0, "best load row is newest (AUTO)");
     check(Host_SaveBestSaveRow(run1) == 50, "best save row is newest manual (50)");
 
+    /* First slot selection: prefers slot 1 over newer AUTO, then AUTO, then lowest manual >= 2 */
+    check(Host_SaveFirstSlot(run1) == 1, "first slot prefers slot 1 over newer AUTO");
+    check(Host_SaveFirstSlot(0) == -1, "first slot returns -1 for invalid run id");
+    check(Host_SaveFirstSlot(99) == -1, "first slot returns -1 for missing run");
+
     /* Overwriting AUTO must leave manual slots intact */
     build_test_save(wbuf, "AUTO-NEW", 6, 15000, 0xA1);
     check(Host_SaveWriteSlot(run1, 0, wbuf, AC_SAVE_PAYLOAD_SIZE), "overwrite run1 AUTO");
@@ -176,8 +181,11 @@ static void test_multislot_and_delete(const char *base_dir) {
     check(Host_SaveDeleteSlot(run1, 50), "delete run1 slot 50");
     check(!Host_SaveGetSlotMeta(run1, 50, &meta), "run1 slot 50 now empty");
     check(Host_SaveGetSlotMeta(run1, 99, &meta) && meta.occupied, "run1 slot 99 still present");
+    check(Host_SaveDeleteSlot(run1, 1), "delete run1 slot 1");
+    check(Host_SaveFirstSlot(run1) == AC_SAVE_SLOT_AUTO, "first slot falls back to AUTO when slot 1 empty");
     check(Host_SaveDeleteSlot(run1, 0), "delete run1 AUTO");
     check(!Host_SaveGetSlotMeta(run1, 0, &meta), "run1 AUTO now empty");
+    check(Host_SaveFirstSlot(run1) == 99, "first slot falls back to first occupied manual slot >= 2");
 
     /* Deleting the last remaining slot on run2 removes its directory */
     Host_SaveSetActiveRun(run2);

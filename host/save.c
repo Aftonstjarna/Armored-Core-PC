@@ -640,6 +640,27 @@ int Host_SaveBestSaveRow(int run_id) {
     return best;
 }
 
+int Host_SaveFirstSlot(int run_id) {
+    AcSaveSlotMeta meta;
+    int slot;
+
+    if (run_id <= 0) {
+        return -1;
+    }
+    if (Host_SaveGetSlotMeta(run_id, 1, &meta) && meta.occupied) {
+        return 1;
+    }
+    if (Host_SaveGetSlotMeta(run_id, AC_SAVE_SLOT_AUTO, &meta) && meta.occupied) {
+        return AC_SAVE_SLOT_AUTO;
+    }
+    for (slot = 2; slot <= AC_SAVE_MAX_MANUAL_SLOTS; slot++) {
+        if (Host_SaveGetSlotMeta(run_id, slot, &meta) && meta.occupied) {
+            return slot;
+        }
+    }
+    return -1;
+}
+
 int Host_SaveReadSlot(int run_id, int slot_idx, void *buf, int len) {
     char path[1400];
     FILE *fp;

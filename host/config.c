@@ -85,6 +85,7 @@ enum {
     CFG_KEY_LAN_NETGRAPH,
     CFG_KEY_VS_AUTO_P2,
     CFG_KEY_VS_ALL_MAPS,
+    CFG_KEY_VS_AUTOLOAD_SAVE,
     CFG_KEY_VS_LINK_MAP,
     CFG_KEY_EMBLEM_TOOLS,
     CFG_KEY_EMBLEM_UNDO,
@@ -311,6 +312,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->lan_netgraph = AC_NETGRAPH_OFF;
     c->vs_auto_p2 = 1;
     c->vs_all_maps = 1;
+    c->vs_autoload_save = 0;
     c->vs_link_map = 0;
 
     c->emblem_tools = 1;
@@ -377,6 +379,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->autosave = 0;
         c->emblem_tools = 0;
         c->vs_all_maps = 0;
+        c->vs_autoload_save = 0;
     }
 }
 
@@ -669,6 +672,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "vs_all_maps") == 0) {
             c->vs_all_maps = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_VS_ALL_MAPS] = 1;
+        } else if (strcmp(key, "vs_autoload_save") == 0) {
+            c->vs_autoload_save = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_VS_AUTOLOAD_SAVE] = 1;
         } else if (strcmp(key, "vs_link_map") == 0) {
             c->vs_link_map = clamp_int(atoi(val), 0, 9);
             seen[CFG_KEY_VS_LINK_MAP] = 1;
@@ -880,6 +886,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "vs_auto_p2=%d\n", c->vs_auto_p2 ? 1 : 0);
     fprintf(fp, "# Merge Splitscreen and Link VS into a shared 10-map pool (0 = Original 5, 1 = All 10)\n");
     fprintf(fp, "vs_all_maps=%d\n", c->vs_all_maps ? 1 : 0);
+    fprintf(fp, "# Autoload the first save slot when entering Link or Splitscreen VS (0/1)\n");
+    fprintf(fp, "vs_autoload_save=%d\n", c->vs_autoload_save ? 1 : 0);
     fprintf(fp, "# Link VS stage index (0..9) used when VS STAGE is set to SELECT\n");
     fprintf(fp, "vs_link_map=%d\n", clamp_int(c->vs_link_map, 0, 9));
 
