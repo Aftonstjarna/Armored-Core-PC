@@ -490,6 +490,18 @@ fn walk_len_blocks(entry: &[u8], expected: usize) -> Option<Vec<&[u8]>> {
     Some(blocks)
 }
 
+fn finalize_t_archive_entry(raw: &mut Vec<u8>) {
+    let min_len = raw.len() + 4;
+    let padded_len = min_len.div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
+    raw.resize(padded_len, 0);
+    let body_end = padded_len - 4;
+    let mut sum = 0x1234_5678u32;
+    for chunk in raw[..body_end].chunks_exact(4) {
+        sum = sum.wrapping_add(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    raw[body_end..padded_len].copy_from_slice(&sum.to_le_bytes());
+}
+
 fn splice_jp_voices_into_usa_fdat(usa_fdat: &[u8], jp_fdat: &[u8]) -> Result<(Vec<u8>, usize), String> {
     let mut usa_entries = unpack_fdat_entries(usa_fdat)?;
     let jp_entries = unpack_fdat_entries(jp_fdat)?;
@@ -526,8 +538,7 @@ fn splice_jp_voices_into_usa_fdat(usa_fdat: &[u8], jp_fdat: &[u8]) -> Result<(Ve
                 raw.extend_from_slice(&(blk.len() as u32).to_le_bytes());
                 raw.extend_from_slice(blk);
             }
-            let padded_len = raw.len().div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
-            raw.resize(padded_len, 0);
+            finalize_t_archive_entry(&mut raw);
             usa_entries[idx] = raw;
             spliced += 1;
         }
@@ -781,8 +792,7 @@ fn normalize_jp_mis_t(jp_mis: &[u8]) -> Result<Vec<u8>, String> {
     if repacked.len() < MIN_PART_DESC_BYTES {
         repacked.resize(MIN_PART_DESC_BYTES, 0);
     }
-    let padded_len = repacked.len().div_ceil(MODE2_F1_SIZE) * MODE2_F1_SIZE;
-    repacked.resize(padded_len, 0);
+    finalize_t_archive_entry(&mut repacked);
     entries[0x331] = repacked;
     pack_fdat_entries(&entries)
 }
@@ -2023,6 +2033,7 @@ mod tests {
             };
             assert!(blk.iter().all(|&b| b == expected), "block {bi} mismatch");
         }
+        assert!(verify_t_archive_entry_checksum(&entries[3]), "spliced FDAT[3] checksum mismatch");
         // System entry 200 inside spliced FDAT.T must stay USA.
         let s200 = walk_len_blocks(&entries[200], 8).unwrap();
         assert_eq!(s200[4][0], 0x34);
@@ -2050,6 +2061,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn verify_t_archive_entry_checksum(entry: &[u8]) -> bool {
+        if entry.len() < 4 || entry.len() % 4 != 0 {
+            return false;
+        }
+        let body_end = entry.len() - 4;
+        let mut sum = 0x1234_5678u32;
+        for chunk in entry[..body_end].chunks_exact(4) {
+            sum = sum.wrapping_add(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+        let stored = u32::from_le_bytes([
+            entry[body_end],
+            entry[body_end + 1],
+            entry[body_end + 2],
+            entry[body_end + 3],
+        ]);
+        sum == stored
+    }
+
     #[test]
     fn normalize_jp_mis_t_repacks_to_78_byte_even_records() {
         let mut entries: Vec<Vec<u8>> = vec![Vec::new(); 0x332];
@@ -2072,6 +2101,7 @@ mod tests {
         let out_desc = &out_entries[0x331];
         assert!(out_desc.len() >= 0xC31 * 4);
         assert_eq!(out_desc.len() % MODE2_F1_SIZE, 0);
+        assert!(verify_t_archive_entry_checksum(out_desc), "normalized MIS[0x331] checksum mismatch");
         // Record 0: 4 bytes + CRLF at [4..6]
         assert_eq!(&out_desc[0..6], &[0x90, 0xB6, 0x91, 0xCC, b'\r', b'\n']);
         // Record 1 at stride 78: "ABC \r\n" (even 4 bytes before CR)
