@@ -41,6 +41,12 @@ void PsxSpu_SetHqAudio(int on) { (void)on; }
 void Host_InputSetDeadzonePct(int pct) { (void)pct; }
 void Host_InputSetAnalogCurve(int blended) { (void)blended; }
 void Host_AudioSetMasterVolume(int vol) { (void)vol; }
+const char *Host_LocaleDir(const char *code) { (void)code; return ""; }
+int Host_LocaleSetUi(const char *code) { (void)code; return 1; }
+void Host_PakSetVoiceOverlayDir(const char *dir) { (void)dir; }
+void Host_PakSetSubOverlayDir(const char *dir) { (void)dir; }
+const char *Host_PakGetVoiceOverlayDir(void) { return ""; }
+const char *Host_PakGetSubOverlayDir(void) { return ""; }
 void Host_PakSetVoiceLang(int lang) { (void)lang; }
 void Host_MusicSetDir(const char *dir) { (void)dir; }
 void Host_MusicRefresh(void) {}
@@ -370,6 +376,25 @@ int main(void) {
         }
         Host_ConfigLoad();
         check(Host_Config()->sub_lang == 0, "config: sub_lang=-3 clamps to 0");
+
+        /* Multi-locale string codes roundtrip cleanly. */
+        fp = fopen(ini, "w");
+        if (fp) {
+            fprintf(fp, "ui_lang=ES\nvoice_lang=JP\nsub_lang=fr\n");
+            fclose(fp);
+        }
+        Host_ConfigLoad();
+        check(strcmp(Host_Config()->ui_locale, "es") == 0, "config: ui_lang=ES loads es");
+        check(strcmp(Host_Config()->voice_locale, "jp") == 0 && Host_Config()->voice_lang == 1,
+              "config: voice_lang=JP loads jp");
+        check(strcmp(Host_Config()->sub_locale, "fr") == 0 && Host_Config()->sub_lang == 2,
+              "config: sub_lang=fr loads fr");
+        Host_ConfigSave();
+        Host_ConfigDefaults(Host_Config());
+        Host_ConfigLoad();
+        check(strcmp(Host_Config()->ui_locale, "es") == 0, "config: ui_locale roundtrips");
+        check(strcmp(Host_Config()->voice_locale, "jp") == 0, "config: voice_locale roundtrips");
+        check(strcmp(Host_Config()->sub_locale, "fr") == 0, "config: sub_locale roundtrips");
 
         remove(ini);
         test_rmdir(dir);

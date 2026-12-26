@@ -29,6 +29,7 @@
 #include "host/emblem/emblem_host.h"
 #include "host/host.h"
 #include "host/input.h"
+#include "host/locale.h"
 #ifdef AC_HAVE_INSTALLER
 #include "host/installer.h"
 #endif
@@ -597,10 +598,15 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d true_color=%d draw_dist=%d voice_lang=%d sub_lang=%d voice_pack=%d sub_pack=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d vs_stage=%d vs_time=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d true_color=%d draw_dist=%d ui_locale=%s voice_locale=%s sub_locale=%s locales=%d voice_pack=%d sub_pack=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d vs_stage=%d vs_time=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->mipmaps, c->anisotropy, c->hd_textures, c->dump_textures, c->true_color,
-             c->unlock_draw_distance, c->voice_lang, c->sub_lang, Host_PakHasVoicePack(), Host_PakHasJpSubPack(),
+             c->unlock_draw_distance,
+             c->ui_locale[0] ? c->ui_locale : "en",
+             c->voice_locale[0] ? c->voice_locale : "en",
+             c->sub_locale[0] ? c->sub_locale : "en",
+             Host_LocaleCount(),
+             Host_PakHasVoicePack(), Host_PakHasSubPack(),
              c->vs_auto_p2, c->vs_all_maps, c->vs_autoload_save, c->vs_stage_mode, c->vs_time_limit,
              c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
@@ -1628,23 +1634,29 @@ int main(int argc, char **argv) {
             open_installer = 1;
         } else if (strcmp(argv[i], "--install") == 0 && i + 1 < argc) {
             install_image = argv[++i];
-        } else if (strcmp(argv[i], "--install-undub") == 0 && i + 1 < argc) {
+        } else if ((strcmp(argv[i], "--install-undub") == 0 || strcmp(argv[i], "--install-locale") == 0) && i + 1 < argc) {
             install_undub = argv[++i];
+        } else if (strcmp(argv[i], "--ui-lang") == 0 && i + 1 < argc) {
+            Host_ConfigSetUiLocale(cfg, argv[++i]);
         } else if (strcmp(argv[i], "--voice-lang") == 0 && i + 1 < argc) {
             const char *vl = argv[++i];
-            if (SDL_strcasecmp(vl, "jp") == 0 || SDL_strcasecmp(vl, "japanese") == 0 || strcmp(vl, "1") == 0) {
-                cfg->voice_lang = 1;
+            if (strcmp(vl, "1") == 0) {
+                Host_ConfigSetVoiceLocale(cfg, "jp");
+            } else if (strcmp(vl, "0") == 0) {
+                Host_ConfigSetVoiceLocale(cfg, "en");
             } else {
-                cfg->voice_lang = 0;
+                Host_ConfigSetVoiceLocale(cfg, vl);
             }
         } else if (strcmp(argv[i], "--subtitles") == 0 && i + 1 < argc) {
             const char *sl = argv[++i];
-            if (SDL_strcasecmp(sl, "off") == 0 || SDL_strcasecmp(sl, "none") == 0 || strcmp(sl, "0") == 0) {
-                cfg->sub_lang = 0;
-            } else if (SDL_strcasecmp(sl, "jp") == 0 || SDL_strcasecmp(sl, "japanese") == 0 || strcmp(sl, "2") == 0) {
-                cfg->sub_lang = 2;
+            if (strcmp(sl, "0") == 0) {
+                Host_ConfigSetSubLocale(cfg, "off");
+            } else if (strcmp(sl, "1") == 0) {
+                Host_ConfigSetSubLocale(cfg, "en");
+            } else if (strcmp(sl, "2") == 0) {
+                Host_ConfigSetSubLocale(cfg, "jp");
             } else {
-                cfg->sub_lang = 1;
+                Host_ConfigSetSubLocale(cfg, sl);
             }
         } else if (strcmp(argv[i], "--verify-disc") == 0 && i + 1 < argc) {
             verify_image = argv[++i];
@@ -1929,7 +1941,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--voice-lang en|jp] [--subtitles off|en|jp] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--ui-lang CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -1959,13 +1971,13 @@ int main(int argc, char **argv) {
             const char *ext = strrchr(install_undub, '.');
             int is_patch = (ext && (SDL_strcasecmp(ext, ".xdelta") == 0 || SDL_strcasecmp(ext, ".vcdiff") == 0));
             if (!out_p) {
-                snprintf(undub_out, sizeof(undub_out), "%s/undub", assets_dir);
+                snprintf(undub_out, sizeof(undub_out), "%s/locale/jp", assets_dir);
                 out_p = undub_out;
             }
             const char *base_disc = disc_image_cli ? disc_image_cli : (cfg->disc_image[0] ? cfg->disc_image : NULL);
             if (is_patch) {
                 if (!base_disc) {
-                    fprintf(stderr, "[host] --install-undub with a patch requires --disc <USA_DISC>\n");
+                    fprintf(stderr, "[host] --install-locale with a patch requires --disc <USA_DISC>\n");
                     return 1;
                 }
                 return ac_installer_install_undub_cli(base_disc, install_undub, NULL, out_p);
@@ -2086,35 +2098,19 @@ int main(int argc, char **argv) {
         host_log_close();
         return 1;
     }
-    {
-        char undub_cand[1280];
-        const char *resolved_undub = NULL;
-        snprintf(undub_cand, sizeof(undub_cand), "%s/undub", assets_dir);
-        if (dir_exists_host(undub_cand)) {
-            resolved_undub = undub_cand;
-        } else if (direct_disc_mode) {
-            static char cands[3][1280];
-            int ci;
-            snprintf(cands[0], sizeof(cands[0]), "%sassets/ac1/undub", exe_dir);
-            snprintf(cands[1], sizeof(cands[1]), "%sassets/ac1/undub", Host_DataDir());
-            snprintf(cands[2], sizeof(cands[2]), "%sundub", Host_DataDir());
-            for (ci = 0; ci < 3; ci++) {
-                if (dir_exists_host(cands[ci])) {
-                    resolved_undub = cands[ci];
-                    break;
-                }
-            }
-        }
-        Host_PakSetOverlayDir(resolved_undub ? resolved_undub : undub_cand);
-        Host_PakSetVoiceLang(cfg->voice_lang);
-    }
+    Host_LocaleScan(assets_dir, exe_dir, Host_DataDir());
+    Host_LocaleSetUi(cfg->ui_locale);
+    Host_PakSetVoiceOverlayDir(Host_LocaleDir(cfg->voice_locale));
+    Host_PakSetSubOverlayDir(strcmp(cfg->sub_locale, "off") == 0 ? "" : Host_LocaleDir(cfg->sub_locale));
+    Host_PakSetVoiceLang(strcmp(cfg->voice_locale, "en") != 0 ? 1 : 0);
     if (!g_no_window && Host_ConfigNeedsWrite()) {
         Host_ConfigSave();
     }
-    Host_Log("[host] opened %s%s (%d files%s)\n",
+    Host_Log("[host] opened %s%s (%d files, %d locale(s)%s)\n",
              direct_disc_mode ? "disc image " : "",
              disc_source ? disc_source : assets_dir,
              nfiles,
+             Host_LocaleCount(),
              Host_PakHasVoicePack() ? ", voice pack ready" : "");
 
     if (dump_fmvs) {

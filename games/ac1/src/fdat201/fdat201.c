@@ -14,6 +14,7 @@
 #include "host/cutscene.h"
 #include "host/disc_fs.h"
 #include "host/host.h"
+#include "host/locale.h"
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/save.h"
@@ -36328,13 +36329,16 @@ static const char *ac1_opt_row_desc(int row) {
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
-        if (row == AC1_AUDIO_VOICE_LANG && !Host_PakHasVoicePack()) {
-            return "English only (install undub pack).>";
+        if (row == AC1_AUDIO_VOICE_LANG && Host_LocaleCountWithCap(AC_LOC_HAS_VOICE) <= 1) {
+            return "English only (install locale pack).>";
+        }
+        if (row == AC1_AUDIO_VOICE_LANG) {
+            return "Voice dub language.>";
         }
         if (row == AC1_AUDIO_SUB_LANG) {
-            return Host_PakHasJpSubPack()
-                ? "Subtitle language (Off / EN / JP).>"
-                : "Off or English (JP needs JP disc).>";
+            return (Host_LocaleCountWithCap(AC_LOC_HAS_SUB) > 1)
+                ? "Subtitle language.>"
+                : "Off or English (install locale).>";
         }
         if (row == AC1_AUDIO_NEXT_TRACK) {
             char np[48];
@@ -36381,19 +36385,23 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, c->hq_spu_audio ? "CUBIC" : "GAUSSIAN");
             return;
         case AC1_AUDIO_VOICE_LANG:
-            if (c->voice_lang == 1) {
-                ac1_opt_copy_str(out, out_sz, Host_PakHasVoicePack() ? "JAPANESE" : "NO PACK");
-            } else {
+            if (strcmp(c->voice_locale, "en") == 0) {
                 ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            } else if (Host_LocaleHasCap(c->voice_locale, AC_LOC_HAS_VOICE)) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleDisplayName(c->voice_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, "NO PACK");
             }
             return;
         case AC1_AUDIO_SUB_LANG:
-            if (c->sub_lang == 2) {
-                ac1_opt_copy_str(out, out_sz, Host_PakHasJpSubPack() ? "JAPANESE" : "NO PACK");
-            } else if (c->sub_lang == 1) {
-                ac1_opt_copy_str(out, out_sz, "ENGLISH");
-            } else {
+            if (strcmp(c->sub_locale, "off") == 0) {
                 ac1_opt_copy_str(out, out_sz, "OFF");
+            } else if (strcmp(c->sub_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            } else if (Host_LocaleHasCap(c->sub_locale, AC_LOC_HAS_SUB)) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleDisplayName(c->sub_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, "NO PACK");
             }
             return;
         case AC1_AUDIO_CUSTOM_MUSIC:
@@ -36692,24 +36700,17 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->hq_spu_audio = !c->hq_spu_audio;
             break;
         case AC1_AUDIO_VOICE_LANG:
-            if (!Host_PakHasVoicePack()) {
-                if (c->voice_lang != 0) {
-                    c->voice_lang = 0;
+            if (Host_LocaleCountWithCap(AC_LOC_HAS_VOICE) <= 1) {
+                if (strcmp(c->voice_locale, "en") != 0) {
+                    Host_ConfigSetVoiceLocale(c, "en");
                     break;
                 }
                 return 0;
             }
-            c->voice_lang = !c->voice_lang;
+            Host_ConfigSetVoiceLocale(c, Host_LocaleNextWithCap(c->voice_locale, AC_LOC_HAS_VOICE, delta, 0));
             break;
         case AC1_AUDIO_SUB_LANG:
-            if (Host_PakHasJpSubPack()) {
-                int step = (delta < 0) ? -1 : 1;
-                c->sub_lang = (c->sub_lang + step + 3) % 3;
-            } else if (c->sub_lang == 2) {
-                c->sub_lang = 0;
-            } else {
-                c->sub_lang = !c->sub_lang;
-            }
+            Host_ConfigSetSubLocale(c, Host_LocaleNextWithCap(c->sub_locale, AC_LOC_HAS_SUB, delta, 1));
             D_80048660 = (u8)(c->sub_lang != 0 ? 1 : 0);
             D_80039D10 = D_80048660;
             break;
@@ -36888,8 +36889,13 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!ac1_opt_can_edit_text_msg()) return 0;
         D_80048660 = !D_80048660;
         D_80039D10 = D_80048660;
-        c->sub_lang = D_80048660 ? ((c->sub_lang == 2) ? 2 : 1) : 0;
+        if (!D_80048660) {
+            Host_ConfigSetSubLocale(c, "off");
+        } else if (strcmp(c->sub_locale, "off") == 0) {
+            Host_ConfigSetSubLocale(c, "en");
+        }
         s_opt_dirty = 1;
+        Host_ConfigApply();
         return 1;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
     case AC1_GAME_DEADZONE:

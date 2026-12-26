@@ -6,11 +6,13 @@
 #ifdef AC_NATIVE
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include "host/achievements.h"
 #include "host/cheats.h"
 #include "host/config.h"
 #include "host/disc_fs.h"
 #include "host/host.h"
+#include "host/locale.h"
 extern void Ac1_LoadFirstTim(u32 *arg0);
 #include "host/interp.h"
 #include "psyq/libapi.h"
@@ -1678,9 +1680,13 @@ void func_8004F508(void) {
     func_800165E4(1, 0x64, q);
     func_80011FD8(q);
 #ifdef AC_NATIVE
-    if (Host_Config()->sub_lang == 2 && Host_PakHasJpSubPack()) {
-        if (Host_PakLoadJpSubFont(q, 0x20000) > 0) {
-            Ac1_LoadFirstTim(q);
+    {
+        const char *sub_loc = Host_Config()->sub_locale;
+        if (sub_loc[0] && strcmp(sub_loc, "off") != 0 && strcmp(sub_loc, "en") != 0 &&
+            Host_LocaleHasCap(sub_loc, AC_LOC_HAS_SUB) && Host_PakHasSubPack() && Host_PakHasSubFont()) {
+            if (Host_PakLoadSubFont(q, 0x20000) > 0) {
+                Ac1_LoadFirstTim(q);
+            }
         }
     }
 #endif
@@ -1719,8 +1725,12 @@ void func_8004F508(void) {
         break;
     }
 #ifdef AC_NATIVE
-    if (Host_Config()->sub_lang == 2 && Host_PakHasJpSubPack()) {
-        (void)Host_PakLoadJpSubTable(D_8004121C, (u8 *)&D_801ED850, 0x4000);
+    {
+        const char *sub_loc = Host_Config()->sub_locale;
+        if (sub_loc[0] && strcmp(sub_loc, "off") != 0 && strcmp(sub_loc, "en") != 0 &&
+            Host_LocaleHasCap(sub_loc, AC_LOC_HAS_SUB) && Host_PakHasSubPack()) {
+            (void)Host_PakLoadSubTable(D_8004121C, (u8 *)&D_801ED850, 0x4000);
+        }
     }
 #endif
     func_800154D8((u8 *)D_800B1248, (u8 *)(p + 1), (u32)*p >> 2);
