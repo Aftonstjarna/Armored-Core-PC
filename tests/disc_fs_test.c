@@ -301,6 +301,179 @@ static void test_direct_image_ops(void) {
     printf("disc_fs direct image tests: done\n");
 }
 
+static void test_voice_overlay_and_xa_durations(void) {
+    char dir[512];
+    char p[768];
+    const char *base = getenv("TEMP");
+    unsigned char sec[2336];
+    unsigned char body[2336];
+    unsigned short xa_table[21][18];
+    int i, talk_id, adj_id, str_id, sectors;
+    FILE *fp;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_ovl_%d", base, test_pid());
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/BGM", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/STR", dir); test_mkdir(p);
+
+    /* Base USA TALK00.XA: 2 sectors filled with 0x11; adjacent TALK01.XA: 1 sector filled with 0x22. */
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM/TALK00.XA", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write base TALK00.XA");
+    if (fp) {
+        memset(sec, 0x11, sizeof(sec));
+        sec[1] = 0; sec[2] = 0x44;
+        for (i = 0; i < 2; i++) fwrite(sec, 1, sizeof(sec), fp);
+        fclose(fp);
+    }
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM/TALK01.XA", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write base TALK01.XA");
+    if (fp) {
+        memset(sec, 0x22, sizeof(sec));
+        sec[1] = 0; sec[2] = 0x44;
+        fwrite(sec, 1, sizeof(sec), fp);
+        fclose(fp);
+    }
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACED1.STR", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write base ACED1.STR");
+    if (fp) {
+        memset(sec, 0x33, sizeof(sec));
+        fwrite(sec, 1, sizeof(sec), fp);
+        fclose(fp);
+    }
+
+    /* Overlay JP TALK00.XA: 40 sectors (> USA 2 sectors!), ch 0 EOF at sector 35, ch 1 last audio at 20. */
+    snprintf(p, sizeof(p), "%s/undub/GG/BGM/TALK00.XA", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write overlay TALK00.XA");
+    if (fp) {
+        for (i = 0; i < 40; i++) {
+            memset(sec, 0xAA, sizeof(sec));
+            sec[0] = 1;
+            if (i <= 35 && (i % 2 == 0)) {
+                sec[1] = 0;
+                sec[2] = (i == 34) ? (unsigned char)(0x44 | 0x80) : 0x44;
+            } else if (i == 35) {
+                sec[1] = 0;
+                sec[2] = (unsigned char)(0x44 | 0x80);
+            } else if (i <= 20) {
+                sec[1] = 1;
+                sec[2] = 0x44;
+            } else {
+                sec[1] = 2;
+                sec[2] = 0x00; /* non-audio padding */
+            }
+            sec[8] = (unsigned char)(i & 0xFF);
+            fwrite(sec, 1, sizeof(sec), fp);
+        }
+        fclose(fp);
+    }
+    snprintf(p, sizeof(p), "%s/undub/GG/STR/ACED1.STR", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write overlay ACED1.STR");
+    if (fp) {
+        for (i = 0; i < 3; i++) {
+            memset(sec, 0xDD, sizeof(sec));
+            sec[8] = (unsigned char)(0x50 + i);
+            fwrite(sec, 1, sizeof(sec), fp);
+        }
+        fclose(fp);
+    }
+
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir);
+    fp = fopen(p, "w");
+    CHECK(fp != NULL, "write overlay disc_index.txt");
+    if (fp) {
+        fprintf(fp, "100 2 4096 xa 0000000000000000000000000000000000000000 GG/BGM/TALK00.XA\n");
+        fprintf(fp, "102 1 2048 xa 0000000000000000000000000000000000000000 GG/BGM/TALK01.XA\n");
+        fprintf(fp, "200 1 2048 xa 0000000000000000000000000000000000000000 GG/STR/ACED1.STR\n");
+        fclose(fp);
+    }
+
+    memset(xa_table, 0, sizeof(xa_table));
+    /* Row 3 (TALK00.XA): top flag bits 0xE000, USA short duration 0x0002; loc words at [16..17]. */
+    xa_table[3][0] = 0xE002u;
+    xa_table[3][1] = 0xE001u;
+    xa_table[3][2] = 0x0000u; /* unused channel must stay 0 */
+    xa_table[3][16] = 0x1234u;
+    xa_table[3][17] = 0x5678u;
+
+    CHECK(Host_PakOpenDir(dir) == 3, "open overlay test dir");
+    talk_id = Host_PakFind("\\GG\\BGM\\TALK00.XA;1", NULL, NULL);
+    adj_id = Host_PakFind("\\GG\\BGM\\TALK01.XA;1", NULL, NULL);
+    str_id = Host_PakFind("\\GG\\STR\\ACED1.STR;1", NULL, NULL);
+    CHECK(talk_id >= 0 && adj_id >= 0 && str_id >= 0, "find overlay test files");
+
+    Host_PakBindXaTable(xa_table);
+    snprintf(p, sizeof(p), "%s/undub", dir);
+    Host_PakSetOverlayDir(p);
+    CHECK(Host_PakHasVoicePack() == 1, "voice pack detected");
+
+    /* Voice lang 0 (English): returns base USA sectors and durations. */
+    Host_PakSetVoiceLang(0);
+    CHECK(Host_PakFileSectors(talk_id) == 2, "EN TALK00 sectors == 2");
+    CHECK(Host_PakFileSector(talk_id, 0, body) == talk_id && body[0] == 0x11, "EN TALK00 reads base");
+    CHECK(Host_PakFileSector(talk_id, 2, body) == -1, "EN TALK00 stops at EOF");
+    CHECK(xa_table[3][0] == 0xE002u && xa_table[3][1] == 0xE001u, "EN durations untouched");
+
+    /* Voice lang 1 (Japanese): returns overlay sectors, prevents LBA bleed into TALK01.XA, patches durations. */
+    Host_PakSetVoiceLang(1);
+    CHECK(Host_PakFileSectors(talk_id) == 40, "JP TALK00 sectors == 40");
+    CHECK(Host_PakFileAt(100, &sectors) == talk_id && sectors == 40, "Host_PakFileAt reports overlay sectors");
+    CHECK(Host_PakFileSector(talk_id, 2, body) == talk_id && body[0] == 1 && body[3] == 0xAA && body[8] == 2,
+          "JP TALK00 sector 2 reads overlay instead of TALK01.XA");
+    CHECK(Host_PakFileSector(talk_id, 39, body) == talk_id && body[8] == 39, "JP TALK00 sector 39 valid");
+    CHECK(Host_PakFileSector(talk_id, 40, body) == -1, "JP TALK00 sector 40 EOF");
+    CHECK(Host_PakFileSector(adj_id, 0, body) == adj_id && body[0] == 0x22, "TALK01.XA unaffected");
+    CHECK(Host_PakFileSectors(str_id) == 3, "JP ACED1.STR sectors == 3");
+    CHECK(Host_PakFileSector(str_id, 2, body) == str_id && body[0] == 0xDD && body[8] == 0x52,
+          "JP ACED1.STR sector 2 reads overlay");
+
+    /* ch0: end_sec=35 => (35+14)/15 + 3 = 6; ch1: end_sec=19 => (19+14)/15 + 3 = 5. */
+    CHECK(xa_table[3][0] == 0xE006u, "JP ch0 duration patched (got 0x%04X)", xa_table[3][0]);
+    CHECK(xa_table[3][1] == 0xE005u, "JP ch1 duration patched (got 0x%04X)", xa_table[3][1]);
+    CHECK(xa_table[3][2] == 0x0000u, "JP unused ch2 stays 0");
+    CHECK(xa_table[3][16] == 0x1234u && xa_table[3][17] == 0x5678u, "CdlLOC words [16..17] untouched");
+
+    /* Simulate soft-reset rebinding while JP durations are active: must not corrupt USA snapshot. */
+    Host_PakBindXaTable(xa_table);
+    Host_PakSetVoiceLang(0);
+    CHECK(xa_table[3][0] == 0xE002u && xa_table[3][1] == 0xE001u,
+          "restored USA durations after soft-reset rebind (got 0x%04X 0x%04X)", xa_table[3][0], xa_table[3][1]);
+
+    Host_PakSetOverlayDir(NULL);
+    CHECK(Host_PakHasVoicePack() == 0, "clearing overlay clears voice pack flag");
+    Host_PakClose();
+
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM/TALK00.XA", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM/TALK01.XA", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR/ACED1.STR", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/BGM/TALK00.XA", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/STR/ACED1.STR", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc_index.txt", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/BGM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG/STR", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/disc", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/BGM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG/STR", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub/GG", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/undub", dir); test_rmdir(p);
+    test_rmdir(dir);
+
+    printf("disc_fs voice overlay tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -312,6 +485,7 @@ int main(int argc, char **argv) {
     }
     test_synthetic();
     test_direct_image_ops();
+    test_voice_overlay_and_xa_durations();
     if (assets_dir) {
         test_assets(assets_dir);
     }

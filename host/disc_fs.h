@@ -35,4 +35,14 @@ int Host_PakEntryCount(void);
 int Host_PakGetEntry(int index, int *lba_out, int *sectors_out, int *is_xa_out, char *path_out, size_t path_out_sz);
 int Host_PakSector(int lba, unsigned char *body);
 
+/* Voice/FMV overlay support (e.g. Japanese undub XA and ending STR files). */
+void Host_PakSetOverlayDir(const char *dir);
+void Host_PakSetVoiceLang(int lang);
+int Host_PakHasVoicePack(void);
+int Host_PakFileSectors(int file_id);
+int Host_PakFileBaseLba(int file_id);
+int Host_PakFileSector(int file_id, int rel_sector, unsigned char *body);
+void Host_PakBindXaTable(unsigned short (*xa_table)[18]);
+void Host_PakSyncXaDurations(void);
+
 #endif /* HOST_DISC_FS_H */

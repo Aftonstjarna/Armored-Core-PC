@@ -1,5 +1,8 @@
 #include "common.h"
 #include "main.h"
+#ifdef AC_NATIVE
+#include "host/disc_fs.h"
+#endif
 #include "host/sio_lan.h"
 #include "psyq_gte_types.h"
 #include "gte.h"
@@ -2439,6 +2442,12 @@ void func_80016ACC(void) {
     func_800162E8(&D_80031784[18].loc, "\\GG\\BGM\\CPU21.XA;1");
     func_800162E8(&D_80031784[19].loc, "\\GG\\BGM\\CPU22.XA;1");
     func_800162E8(&D_80031784[20].loc, "\\GG\\BGM\\CPU23.XA;1");
+#ifdef AC_NATIVE
+    {
+        extern u16 D_80031764[][18];
+        Host_PakBindXaTable(D_80031764);
+    }
+#endif
     SsInit();
     SsSetMVol(0, 0);
     SsSetTableSize(D_80041720, 1, 1);
