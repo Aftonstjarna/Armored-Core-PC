@@ -598,6 +598,83 @@ static void test_fdat_overlay_mount(void) {
     printf("disc_fs fdat overlay tests: done\n");
 }
 
+static void test_jp_sub_pack(void) {
+    char dir[512];
+    char p[768];
+    const char *base = getenv("TEMP");
+    unsigned char buf[256];
+    unsigned char tim[64];
+    FILE *fp;
+    int len;
+
+    if (!base || !base[0]) base = getenv("TMP");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof(dir), "%s/ac_disc_fs_jpsub_%d", base, test_pid());
+    test_mkdir(dir);
+    snprintf(p, sizeof(p), "%s/GG", dir); test_mkdir(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", dir); test_mkdir(p);
+
+    /* Write valid 3-block JP subtitle table (len 4, 6, 8). */
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write JP sub table");
+    if (fp) {
+        const unsigned char hdr0[4] = { 4, 0, 0, 0 };
+        const unsigned char hdr1[4] = { 6, 0, 0, 0 };
+        const unsigned char hdr2[4] = { 8, 0, 0, 0 };
+        const unsigned char b0[4] = { 0xA0, 0xA1, 0xA2, 0xA3 };
+        const unsigned char b1[6] = { 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5 };
+        const unsigned char b2[8] = { 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7 };
+        fwrite(hdr0, 1, 4, fp); fwrite(b0, 1, 4, fp);
+        fwrite(hdr1, 1, 4, fp); fwrite(b1, 1, 6, fp);
+        fwrite(hdr2, 1, 4, fp); fwrite(b2, 1, 8, fp);
+        fclose(fp);
+    }
+
+    /* Missing font TIM => pack must report unavailable. */
+    Host_PakSetOverlayDir(dir);
+    CHECK(Host_PakHasJpSubPack() == 0, "JP sub pack unavailable without font TIM");
+
+    /* Write valid TIM (magic 0x10). */
+    memset(tim, 0x55, sizeof(tim));
+    tim[0] = 0x10; tim[1] = 0; tim[2] = 0; tim[3] = 0;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir);
+    fp = fopen(p, "wb");
+    CHECK(fp != NULL, "write JP font TIM");
+    if (fp) {
+        fwrite(tim, 1, sizeof(tim), fp);
+        fclose(fp);
+    }
+
+    Host_PakSetOverlayDir(dir);
+    CHECK(Host_PakHasJpSubPack() == 1, "JP sub pack detected with both files");
+    len = Host_PakLoadJpSubFont(buf, sizeof(buf));
+    CHECK(len == (int)sizeof(tim) && buf[0] == 0x10 && buf[10] == 0x55, "load valid JP font TIM");
+    CHECK(Host_PakLoadJpSubFont(buf, 16) == 0, "reject too-small font buffer");
+
+    CHECK(Host_PakLoadJpSubTable(0, buf, sizeof(buf)) == 4 && buf[0] == 0xA0 && buf[3] == 0xA3, "load JP sub table 0");
+    CHECK(Host_PakLoadJpSubTable(1, buf, sizeof(buf)) == 6 && buf[0] == 0xB0 && buf[5] == 0xB5, "load JP sub table 1");
+    CHECK(Host_PakLoadJpSubTable(2, buf, sizeof(buf)) == 8 && buf[0] == 0xC0 && buf[7] == 0xC7, "load JP sub table 2");
+    CHECK(Host_PakLoadJpSubTable(-1, buf, sizeof(buf)) == 0, "reject negative diff_idx");
+    CHECK(Host_PakLoadJpSubTable(3, buf, sizeof(buf)) == 0, "reject out-of-range diff_idx");
+
+    /* Bad TIM magic rejected by loader. */
+    tim[0] = 0x99;
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir);
+    fp = fopen(p, "wb");
+    if (fp) { fwrite(tim, 1, sizeof(tim), fp); fclose(fp); }
+    CHECK(Host_PakLoadJpSubFont(buf, sizeof(buf)) == 0, "reject invalid TIM magic");
+
+    Host_PakSetOverlayDir(NULL);
+    snprintf(p, sizeof(p), "%s/GG/COM/FDAT_200_JP_SUB.BIN", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM/RTIM_100_JP_FONT.TIM", dir); remove(p);
+    snprintf(p, sizeof(p), "%s/GG/COM", dir); test_rmdir(p);
+    snprintf(p, sizeof(p), "%s/GG", dir); test_rmdir(p);
+    test_rmdir(dir);
+
+    printf("disc_fs JP sub pack tests: done\n");
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = NULL;
     int i;
@@ -611,6 +688,7 @@ int main(int argc, char **argv) {
     test_direct_image_ops();
     test_voice_overlay_and_xa_durations();
     test_fdat_overlay_mount();
+    test_jp_sub_pack();
     if (assets_dir) {
         test_assets(assets_dir);
     }

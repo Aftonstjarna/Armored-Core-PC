@@ -36331,6 +36331,11 @@ static const char *ac1_opt_row_desc(int row) {
         if (row == AC1_AUDIO_VOICE_LANG && !Host_PakHasVoicePack()) {
             return "English only (install undub pack).>";
         }
+        if (row == AC1_AUDIO_SUB_LANG) {
+            return Host_PakHasJpSubPack()
+                ? "Subtitle language (Off / EN / JP).>"
+                : "Off or English (JP needs JP disc).>";
+        }
         if (row == AC1_AUDIO_NEXT_TRACK) {
             char np[48];
             np[0] = '\0';
@@ -36383,7 +36388,13 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             }
             return;
         case AC1_AUDIO_SUB_LANG:
-            ac1_opt_copy_str(out, out_sz, c->sub_lang ? "ENGLISH" : "OFF");
+            if (c->sub_lang == 2) {
+                ac1_opt_copy_str(out, out_sz, Host_PakHasJpSubPack() ? "JAPANESE" : "NO PACK");
+            } else if (c->sub_lang == 1) {
+                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            } else {
+                ac1_opt_copy_str(out, out_sz, "OFF");
+            }
             return;
         case AC1_AUDIO_CUSTOM_MUSIC:
             ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
@@ -36691,8 +36702,15 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->voice_lang = !c->voice_lang;
             break;
         case AC1_AUDIO_SUB_LANG:
-            c->sub_lang = !c->sub_lang;
-            D_80048660 = (u8)(c->sub_lang ? 1 : 0);
+            if (Host_PakHasJpSubPack()) {
+                int step = (delta < 0) ? -1 : 1;
+                c->sub_lang = (c->sub_lang + step + 3) % 3;
+            } else if (c->sub_lang == 2) {
+                c->sub_lang = 0;
+            } else {
+                c->sub_lang = !c->sub_lang;
+            }
+            D_80048660 = (u8)(c->sub_lang != 0 ? 1 : 0);
             D_80039D10 = D_80048660;
             break;
         case AC1_AUDIO_CUSTOM_MUSIC:
@@ -36870,7 +36888,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!ac1_opt_can_edit_text_msg()) return 0;
         D_80048660 = !D_80048660;
         D_80039D10 = D_80048660;
-        c->sub_lang = D_80048660 ? 1 : 0;
+        c->sub_lang = D_80048660 ? ((c->sub_lang == 2) ? 2 : 1) : 0;
         s_opt_dirty = 1;
         return 1;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;

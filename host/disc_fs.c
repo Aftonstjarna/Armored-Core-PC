@@ -32,6 +32,7 @@ static char g_disc_root[1024];
 static char g_overlay_root[1024];
 static int g_voice_lang;
 static int g_has_voice_pack;
+static int g_has_jp_sub_pack;
 static unsigned short (*g_xa_table)[18];
 static unsigned short g_xa_orig[18][16];
 static int g_xa_orig_valid;
@@ -69,6 +70,8 @@ static const char *const k_ending_str_paths[5] = {
 };
 
 static const char k_voice_fdat_path[] = "GG/COM/FDAT.T";
+static const char k_jp_sub_fdat_path[] = "GG/COM/FDAT_200_JP_SUB.BIN";
+static const char k_jp_sub_font_path[] = "GG/COM/RTIM_100_JP_FONT.TIM";
 
 static int eq_normalized_rel(const char *rel, const char *norm_target);
 
@@ -111,6 +114,7 @@ static void scan_overlay_entries(void) {
     char full[1600];
 
     g_has_voice_pack = 0;
+    g_has_jp_sub_pack = 0;
     g_fdat_file_id = -1;
     g_fdat_jp_scanned = 0;
     g_fdat_jp_count = 0;
@@ -119,7 +123,7 @@ static void scan_overlay_entries(void) {
         g_entries[i].jp_dur_scanned = 0;
         memset(g_entries[i].jp_dur, 0, sizeof(g_entries[i].jp_dur));
     }
-    if (!g_overlay_root[0] || g_count == 0) {
+    if (!g_overlay_root[0]) {
         return;
     }
     for (i = 0; i < g_count; i++) {
@@ -157,6 +161,26 @@ static void scan_overlay_entries(void) {
         fclose(fp);
     }
     g_has_voice_pack = (xa_found > 0 || g_fdat_file_id >= 0) ? 1 : 0;
+    {
+        FILE *fs_sub = NULL;
+        FILE *fs_fnt = NULL;
+        long sub_sz = 0, fnt_sz = 0;
+        if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_fdat_path) < (int)sizeof(full)) {
+            fs_sub = fopen(full, "rb");
+            if (fs_sub) {
+                if (fseek(fs_sub, 0, SEEK_END) == 0) sub_sz = ftell(fs_sub);
+                fclose(fs_sub);
+            }
+        }
+        if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_font_path) < (int)sizeof(full)) {
+            fs_fnt = fopen(full, "rb");
+            if (fs_fnt) {
+                if (fseek(fs_fnt, 0, SEEK_END) == 0) fnt_sz = ftell(fs_fnt);
+                fclose(fs_fnt);
+            }
+        }
+        g_has_jp_sub_pack = (sub_sz > 12 && fnt_sz > 20) ? 1 : 0;
+    }
 }
 
 void Host_PakRegisterImageOps(const HostPakImageOps *ops) {
@@ -805,6 +829,98 @@ void Host_PakSetVoiceLang(int lang) {
 
 int Host_PakHasVoicePack(void) {
     return g_has_voice_pack;
+}
+
+int Host_PakHasJpSubPack(void) {
+    return g_has_jp_sub_pack;
+}
+
+int Host_PakLoadJpSubFont(void *dst, int max_bytes) {
+    char full[1600];
+    FILE *fp;
+    long sz;
+    size_t nread;
+    unsigned char *out = (unsigned char *)dst;
+
+    if (!g_overlay_root[0] || !dst || max_bytes < 20) {
+        return 0;
+    }
+    if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_font_path) >= (int)sizeof(full)) {
+        return 0;
+    }
+    fp = fopen(full, "rb");
+    if (!fp) {
+        return 0;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return 0;
+    }
+    sz = ftell(fp);
+    if (sz < 20 || sz > max_bytes || fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        return 0;
+    }
+    nread = fread(out, 1, (size_t)sz, fp);
+    fclose(fp);
+    if (nread != (size_t)sz) {
+        return 0;
+    }
+    /* Validate PS1 TIM magic (little-endian 0x00000010). */
+    if (out[0] != 0x10 || out[1] != 0x00 || out[2] != 0x00 || out[3] != 0x00) {
+        return 0;
+    }
+    return (int)sz;
+}
+
+int Host_PakLoadJpSubTable(int diff_idx, void *dst, int max_bytes) {
+    char full[1600];
+    FILE *fp;
+    int i;
+    unsigned char hdr[4];
+
+    if (diff_idx < 0 || diff_idx > 2 || !g_overlay_root[0] || !dst || max_bytes <= 0) {
+        return 0;
+    }
+    if (snprintf(full, sizeof(full), "%s/%s", g_overlay_root, k_jp_sub_fdat_path) >= (int)sizeof(full)) {
+        return 0;
+    }
+    fp = fopen(full, "rb");
+    if (!fp) {
+        return 0;
+    }
+    for (i = 0; i <= diff_idx; i++) {
+        unsigned int len;
+        if (fread(hdr, 1, 4, fp) != 4) {
+            fclose(fp);
+            return 0;
+        }
+        len = (unsigned int)hdr[0]
+            | ((unsigned int)hdr[1] << 8)
+            | ((unsigned int)hdr[2] << 16)
+            | ((unsigned int)hdr[3] << 24);
+        if (len == 0) {
+            fclose(fp);
+            return 0;
+        }
+        if (i < diff_idx) {
+            if (fseek(fp, (long)len, SEEK_CUR) != 0) {
+                fclose(fp);
+                return 0;
+            }
+        } else {
+            size_t nread;
+            if (len > (unsigned int)max_bytes) {
+                fclose(fp);
+                return 0;
+            }
+            nread = fread(dst, 1, len, fp);
+            fclose(fp);
+            return (nread == len) ? (int)len : 0;
+        }
+    }
+    fclose(fp);
+    return 0;
 }
 
 void Host_PakBindXaTable(unsigned short (*xa_table)[18]) {

@@ -1,6 +1,20 @@
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define test_mkdir(p) _mkdir(p)
+#define test_rmdir(p) _rmdir(p)
+#define test_pid() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define test_mkdir(p) mkdir((p), 0755)
+#define test_rmdir(p) rmdir(p)
+#define test_pid() ((int)getpid())
+#endif
 
 #include "host/config.h"
 
@@ -33,7 +47,8 @@ void Host_MusicRefresh(void) {}
 void Psyq_CdSetLoadSpeed(int speed) { (void)speed; }
 void Host_ApplyWindowConfig(void) {}
 void Host_LogSyncConfig(void) {}
-const char *Host_DataDir(void) { return ""; }
+static char g_test_data_dir[256];
+const char *Host_DataDir(void) { return g_test_data_dir; }
 const char *Host_ExeDir(void) { return ""; }
 int Host_IsPortable(void) { return 0; }
 int Host_ResolveAutoScale(void) { return 2; }
@@ -317,6 +332,48 @@ int main(void) {
             const char *name = Ac1_VsStageName(list[i]);
             check(name && name[0] != '\0' && strlen(name) <= 15, "vs name: non-empty <= 15 chars");
         }
+    }
+
+    /* sub_lang=2 / sub_lang=jp roundtrip and clamping in isolated temp dir. */
+    {
+        char dir[192], ini[256];
+        FILE *fp;
+        snprintf(dir, sizeof(dir), "/tmp/ac_cfg_test_%d", test_pid());
+        test_mkdir(dir);
+        snprintf(g_test_data_dir, sizeof(g_test_data_dir), "%s/", dir);
+        snprintf(ini, sizeof(ini), "%ssettings.ini", g_test_data_dir);
+
+        fp = fopen(ini, "w");
+        if (fp) {
+            fprintf(fp, "sub_lang=jp\n");
+            fclose(fp);
+        }
+        Host_ConfigLoad();
+        check(Host_Config()->sub_lang == 2, "config: sub_lang=jp loads 2");
+        Host_ConfigSave();
+        Host_Config()->sub_lang = 0;
+        Host_ConfigLoad();
+        check(Host_Config()->sub_lang == 2, "config: sub_lang=2 roundtrips through save/load");
+
+        fp = fopen(ini, "w");
+        if (fp) {
+            fprintf(fp, "sub_lang=99\n");
+            fclose(fp);
+        }
+        Host_ConfigLoad();
+        check(Host_Config()->sub_lang == 2, "config: sub_lang=99 clamps to 2");
+
+        fp = fopen(ini, "w");
+        if (fp) {
+            fprintf(fp, "sub_lang=-3\n");
+            fclose(fp);
+        }
+        Host_ConfigLoad();
+        check(Host_Config()->sub_lang == 0, "config: sub_lang=-3 clamps to 0");
+
+        remove(ini);
+        test_rmdir(dir);
+        g_test_data_dir[0] = '\0';
     }
 
     if (g_fails != 0) {

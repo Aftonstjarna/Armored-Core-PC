@@ -614,8 +614,10 @@ int Host_ConfigLoad(void) {
                 c->sub_lang = 0;
             } else if (SDL_strcasecmp(val, "en") == 0 || SDL_strcasecmp(val, "english") == 0) {
                 c->sub_lang = 1;
+            } else if (SDL_strcasecmp(val, "jp") == 0 || SDL_strcasecmp(val, "japanese") == 0) {
+                c->sub_lang = 2;
             } else {
-                c->sub_lang = clamp_int(atoi(val), 0, 1);
+                c->sub_lang = clamp_int(atoi(val), 0, 2);
             }
             seen[CFG_KEY_SUB_LANG] = 1;
         } else if (strcmp(key, "custom_music") == 0) {
@@ -880,8 +882,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "hq_spu_audio=%d\n", c->hq_spu_audio ? 1 : 0);
     fprintf(fp, "# Voice dub language: 0 = English, 1 = Japanese (requires assets/ac1/undub/)\n");
     fprintf(fp, "voice_lang=%d\n", c->voice_lang ? 1 : 0);
-    fprintf(fp, "# In-mission subtitle language: 0 = Off, 1 = English\n");
-    fprintf(fp, "sub_lang=%d\n", c->sub_lang ? 1 : 0);
+    fprintf(fp, "# In-mission subtitle language: 0 = Off, 1 = English, 2 = Japanese (requires JP disc pack)\n");
+    fprintf(fp, "sub_lang=%d\n", clamp_int(c->sub_lang, 0, 2));
     fprintf(fp, "# Load replacement music from music_dir or companion music/ (0/1)\n");
     fprintf(fp, "custom_music=%d\n", c->custom_music ? 1 : 0);
     fprintf(fp, "# Custom music volume (0..100)\n");
