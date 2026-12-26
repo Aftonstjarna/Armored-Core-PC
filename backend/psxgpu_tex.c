@@ -162,6 +162,12 @@ static int parse_pack_filename(const char *name, uint64_t *tex_h, uint64_t *clut
         *has_clut = 0;
         return 1;
     }
+    if (len == 24 && SDL_strcasecmp(name + 16, "-pal.png") == 0) {
+        if (!parse_hex16(name, tex_h)) return 0;
+        *clut_h = 0;
+        *has_clut = 2;
+        return 1;
+    }
     if (len == 37 && name[16] == '-' && SDL_strcasecmp(name + 33, ".png") == 0) {
         if (!parse_hex16(name, tex_h) || !parse_hex16(name + 17, clut_h)) return 0;
         *has_clut = 1;
@@ -267,12 +273,16 @@ static int pack_find_exact(uint64_t tex_hash, uint64_t clut_hash, int has_clut) 
     return -1;
 }
 
-int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
-                      char *out_path, int out_sz) {
+int PsxTex_LookupPackEx(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
+                        char *out_path, int out_sz, int *out_is_pal) {
     int idx = -1;
+    if (out_is_pal) *out_is_pal = 0;
     if (g_pack_count == 0) return 0;
     if (has_clut) {
         idx = pack_find_exact(tex_hash, clut_hash, 1);
+        if (idx < 0) {
+            idx = pack_find_exact(tex_hash, 0, 2);
+        }
         if (idx < 0) {
             idx = pack_find_exact(tex_hash, 0, 0);
         }
@@ -280,10 +290,16 @@ int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
         idx = pack_find_exact(tex_hash, 0, 0);
     }
     if (idx < 0) return 0;
+    if (out_is_pal) *out_is_pal = (g_pack[idx].has_clut == 2) ? 1 : 0;
     if (out_path && out_sz > 0) {
         snprintf(out_path, (size_t)out_sz, "%s", g_pack[idx].path);
     }
     return 1;
+}
+
+int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
+                      char *out_path, int out_sz) {
+    return PsxTex_LookupPackEx(tex_hash, clut_hash, has_clut, out_path, out_sz, NULL);
 }
 
 void PsxTex_SetDir(const char *dir) {
@@ -497,15 +513,10 @@ void PsxTex_Invalidate(int x, int y, int w, int h) {
     if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
 }
 
-void PsxTex_TrackUpload(int x, int y, int w, int h) {
+static void track_upload_rect_locked(int x, int y, int w, int h) {
     int i, slot = -1;
     uint32_t oldest = UINT32_MAX;
-    if (w <= 0 || h <= 0) return;
-    ensure_tex_mtx();
-    if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
-    invalidate_locked(x, y, w, h);
     if (w < 2 || h < 8) {
-        if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
         return; /* Skip 1-row CLUT loads and tiny patches from the upload table. */
     }
     x &= (PSXGPU_VRAM_W - 1);
@@ -514,7 +525,6 @@ void PsxTex_TrackUpload(int x, int y, int w, int h) {
         if (g_uploads[i].x == x && g_uploads[i].y == y &&
             g_uploads[i].w == w && g_uploads[i].h == h) {
             g_uploads[i].seq = ++g_upload_seq;
-            if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
             return;
         }
     }
@@ -536,13 +546,64 @@ void PsxTex_TrackUpload(int x, int y, int w, int h) {
         g_uploads[slot].seq = ++g_upload_seq;
         g_upload_gen++;
     }
+}
+
+void PsxTex_TrackUpload(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    ensure_tex_mtx();
+    if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
+    invalidate_locked(x, y, w, h);
+    track_upload_rect_locked(x, y, w, h);
     if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
 }
 
 void PsxTex_TrackMove(int sx, int sy, int dx, int dy, int w, int h) {
-    (void)sx;
-    (void)sy;
-    PsxTex_TrackUpload(dx, dy, w, h);
+    UploadRect saved[MAX_UPLOADS];
+    int saved_count = 0;
+    int i, write_idx;
+    if (w <= 0 || h <= 0) return;
+    sx &= (PSXGPU_VRAM_W - 1);
+    sy &= (PSXGPU_VRAM_H - 1);
+    dx &= (PSXGPU_VRAM_W - 1);
+    dy &= (PSXGPU_VRAM_H - 1);
+
+    ensure_tex_mtx();
+    if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
+
+    /* Preserve contained sub-rects when copying composite VRAM regions (e.g., AC part atlases). */
+    for (i = 0; i < g_upload_count; i++) {
+        const UploadRect *u = &g_uploads[i];
+        if (u->x >= sx && u->x + u->w <= sx + w &&
+            u->y >= sy && u->y + u->h <= sy + h) {
+            saved[saved_count++] = *u;
+        }
+    }
+
+    invalidate_locked(dx, dy, w, h);
+
+    if (saved_count > 0) {
+        write_idx = 0;
+        for (i = 0; i < g_upload_count; i++) {
+            const UploadRect *u = &g_uploads[i];
+            if (u->x >= dx && u->x + u->w <= dx + w &&
+                u->y >= dy && u->y + u->h <= dy + h) {
+                continue;
+            }
+            g_uploads[write_idx++] = *u;
+        }
+        if (write_idx != g_upload_count) {
+            g_upload_count = write_idx;
+            g_upload_gen++;
+        }
+        for (i = 0; i < saved_count; i++) {
+            track_upload_rect_locked(saved[i].x - sx + dx, saved[i].y - sy + dy,
+                                     saved[i].w, saved[i].h);
+        }
+    } else {
+        track_upload_rect_locked(dx, dy, w, h);
+    }
+
+    if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
 }
 
 /* ---- dump seen set ---- */
@@ -968,11 +1029,49 @@ int PsxTex_DumpPngOnce(int mode, uint64_t tex_hash, uint64_t clut_hash,
     return ok;
 }
 
+void PsxTex_ColorizePalRgba(uint8_t *rgba, int w, int h, const uint16_t clut[256]) {
+    size_t count, i;
+    if (!rgba || !clut || w <= 0 || h <= 0) return;
+    count = (size_t)w * (size_t)h;
+    for (i = 0; i < count; i++) {
+        uint8_t *p = rgba + i * 4u;
+        int a_in = p[3];
+        int zone, pos256, lo, hi, frac, inv;
+        uint16_t c0, c1;
+        int r0, g0, b0, r1, g1, b1;
+        if (a_in == 0) {
+            p[0] = p[1] = p[2] = 0;
+            continue;
+        }
+        zone = (p[1] >> 6) & 3;
+        pos256 = (p[0] * 63 * 256 + 127) / 255;
+        lo = pos256 >> 8;
+        if (lo > 63) lo = 63;
+        hi = (lo < 63) ? (lo + 1) : 63;
+        frac = pos256 & 255;
+        inv = 256 - frac;
+        c0 = clut[zone * 64 + lo];
+        c1 = clut[zone * 64 + hi];
+        r0 = ((c0 & 31) << 3) | ((c0 & 31) >> 2);
+        g0 = (((c0 >> 5) & 31) << 3) | (((c0 >> 5) & 31) >> 2);
+        b0 = (((c0 >> 10) & 31) << 3) | (((c0 >> 10) & 31) >> 2);
+        r1 = ((c1 & 31) << 3) | ((c1 & 31) >> 2);
+        g1 = (((c1 >> 5) & 31) << 3) | (((c1 >> 5) & 31) >> 2);
+        b1 = (((c1 >> 10) & 31) << 3) | (((c1 >> 10) & 31) >> 2);
+        p[0] = (uint8_t)((r0 * inv + r1 * frac + 128) >> 8);
+        p[1] = (uint8_t)((g0 * inv + g1 * frac + 128) >> 8);
+        p[2] = (uint8_t)((b0 * inv + b1 * frac + 128) >> 8);
+        p[3] = (uint8_t)a_in;
+    }
+}
+
 /* ---- async HD PNG worker ---- */
 
 typedef struct {
     int slot;
     uint64_t gen;
+    int is_pal;
+    uint16_t clut[256];
     char path[MAX_PACK_PATH];
 } AsyncReq;
 
@@ -1018,6 +1117,9 @@ static int SDLCALL worker_main(void *arg) {
             done.slot = req.slot;
             done.gen = req.gen;
             done.ok = PsxTex_LoadPngRgba(req.path, &done.rgba, &done.w, &done.h);
+            if (done.ok && done.rgba && req.is_pal) {
+                PsxTex_ColorizePalRgba(done.rgba, done.w, done.h, req.clut);
+            }
 
             SDL_LockMutex(g_lock);
             if (((g_done_tail + 1) & (MAX_ASYNC_Q - 1)) != g_done_head) {
@@ -1042,7 +1144,8 @@ static int ensure_worker(void) {
     return g_worker != NULL;
 }
 
-static void queue_hd_load(int slot, uint64_t gen, const char *path) {
+static void queue_hd_load(int slot, uint64_t gen, const char *path,
+                          int is_pal, const uint16_t *clut256) {
     int next;
     if (!ensure_worker()) return;
     SDL_LockMutex(g_lock);
@@ -1050,6 +1153,10 @@ static void queue_hd_load(int slot, uint64_t gen, const char *path) {
     if (next != g_req_head) {
         g_req_q[g_req_tail].slot = slot;
         g_req_q[g_req_tail].gen = gen;
+        g_req_q[g_req_tail].is_pal = is_pal ? 1 : 0;
+        if (is_pal && clut256) {
+            memcpy(g_req_q[g_req_tail].clut, clut256, sizeof(g_req_q[g_req_tail].clut));
+        }
         snprintf(g_req_q[g_req_tail].path, MAX_PACK_PATH, "%s", path);
         g_req_tail = next;
         SDL_SignalCondition(g_cond);
@@ -1254,15 +1361,27 @@ int PsxTex_ResolveForDraw(int mode, int tx, int ty, int cx, int cy,
 
     if (g_hd_on && g_pack_count > 0 && !e->hd_checked) {
         char p[MAX_PACK_PATH];
+        int is_pal = 0;
         e->hd_checked = 1;
-        if (PsxTex_LookupPack(e->tex_hash, e->clut_hash, mode != 2, p, sizeof(p))) {
+        if (PsxTex_LookupPackEx(e->tex_hash, e->clut_hash, mode != 2, p, sizeof(p), &is_pal)) {
+            uint16_t clut_snap[256];
+            int use_pal = (is_pal && mode == 1);
             if (!e->has_semi_class) {
                 e->semi_class = compute_semi_class(mode, tx, ty, rx, ry, rw, rh, cx, cy);
                 e->has_semi_class = 1;
             }
-            e->hd_gen = g_next_gen++;
-            e->hd_pending = 1;
-            queue_hd_load(slot, e->hd_gen, p);
+            if (use_pal) {
+                int ci;
+                const uint16_t *crow = PsxGpu_Vram[cy & (PSXGPU_VRAM_H - 1)];
+                for (ci = 0; ci < 256; ci++) {
+                    clut_snap[ci] = crow[(cx + ci) & (PSXGPU_VRAM_W - 1)];
+                }
+            }
+            if (!is_pal || use_pal) {
+                e->hd_gen = g_next_gen++;
+                e->hd_pending = 1;
+                queue_hd_load(slot, e->hd_gen, p, use_pal, use_pal ? clut_snap : NULL);
+            }
         }
     }
 

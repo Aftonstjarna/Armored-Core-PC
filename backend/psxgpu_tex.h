@@ -59,6 +59,9 @@ int PsxTex_DecodeRgba(int mode, int tx, int ty, int rx, int ry, int rw, int rh,
 int PsxTex_ScanPackDir(const char *dir);
 int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
                       char *out_path, int out_sz);
+int PsxTex_LookupPackEx(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
+                        char *out_path, int out_sz, int *out_is_pal);
+void PsxTex_ColorizePalRgba(uint8_t *rgba, int w, int h, const uint16_t clut[256]);
 int PsxTex_LoadPngRgba(const char *path, uint8_t **out_rgba, int *out_w, int *out_h);
 int PsxTex_DumpPngOnce(int mode, uint64_t tex_hash, uint64_t clut_hash,
                        int w, int h, const uint8_t *rgba_clean);
