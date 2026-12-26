@@ -66,6 +66,9 @@ void PsxTex_MapAtlasUv(const PsxTexResolved *res,
                        float u_lo, float v_lo, float u_hi, float v_hi,
                        float raw_u, float raw_v,
                        float *out_u, float *out_v);
+void PsxTex_MapPolyUv(const PsxTexResolved *res,
+                      float raw_u, float raw_v,
+                      float *out_u, float *out_v);
 
 /* GPU cache lifecycle (called from backend/psxgpu_hw.c). */
 void PsxTex_BeginFrame(void);

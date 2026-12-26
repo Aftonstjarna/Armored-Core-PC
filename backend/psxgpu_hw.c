@@ -708,8 +708,7 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
                         PsxTex_MapAtlasUv(&res, (float)umin, (float)vmin, (float)umax, (float)vmax,
                                           v[i].u, v[i].v, &v[i].u, &v[i].v);
                     } else {
-                        v[i].u = (v[i].u - (float)res.rx) / (float)res.rw;
-                        v[i].v = (v[i].v - (float)res.ry) / (float)res.rh;
+                        PsxTex_MapPolyUv(&res, v[i].u, v[i].v, &v[i].u, &v[i].v);
                     }
                 }
                 hw_tex = (SDL_GPUTexture *)res.gpu_tex;

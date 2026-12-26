@@ -1355,6 +1355,13 @@ void PsxTex_MapAtlasUv(const PsxTexResolved *res,
     *out_v = v;
 }
 
+void PsxTex_MapPolyUv(const PsxTexResolved *res,
+                      float raw_u, float raw_v,
+                      float *out_u, float *out_v) {
+    *out_u = (raw_u - (float)res->rx + 0.5f) / (float)res->rw;
+    *out_v = (raw_v - (float)res->ry + 0.5f) / (float)res->rh;
+}
+
 void PsxTex_UploadPending(void *device, void *copy_pass) {
     SDL_GPUDevice *dev = (SDL_GPUDevice *)device;
     SDL_GPUCopyPass *copy = (SDL_GPUCopyPass *)copy_pass;

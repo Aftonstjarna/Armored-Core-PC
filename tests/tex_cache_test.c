@@ -315,6 +315,42 @@ static void test_map_atlas_uv(void) {
           "zero gpu dimensions leave UV unchanged without NaN");
 }
 
+static void test_map_poly_uv(void) {
+    PsxTexResolved res;
+    float u = 0.0f, v = 0.0f;
+
+    memset(&res, 0, sizeof(res));
+    res.rx = 0;
+    res.ry = 0;
+    res.rw = 128;
+    res.rh = 256;
+
+    PsxTex_MapPolyUv(&res, 0.0f, 0.0f, &u, &v);
+    check(near_f(u, 0.5f / 128.0f) && near_f(v, 0.5f / 256.0f),
+          "poly UV (0,0) maps to first texel center");
+
+    PsxTex_MapPolyUv(&res, 127.0f, 255.0f, &u, &v);
+    check(near_f(u, 127.5f / 128.0f) && near_f(v, 255.5f / 256.0f),
+          "poly UV (127,255) maps symmetrically to last texel center");
+
+    PsxTex_MapPolyUv(&res, 0.0f, 127.0f, &u, &v);
+    check(near_f(v, 127.5f / 256.0f),
+          "shared subdivision boundary v=127 maps to 127.5/256");
+
+    res.rx = 64;
+    res.ry = 128;
+    res.rw = 64;
+    res.rh = 64;
+
+    PsxTex_MapPolyUv(&res, 64.0f, 128.0f, &u, &v);
+    check(near_f(u, 0.5f / 64.0f) && near_f(v, 0.5f / 64.0f),
+          "sub-region min UV maps to 0.5/64");
+
+    PsxTex_MapPolyUv(&res, 127.0f, 191.0f, &u, &v);
+    check(near_f(u, 63.5f / 64.0f) && near_f(v, 63.5f / 64.0f),
+          "sub-region max UV maps to 63.5/64");
+}
+
 int main(void) {
     test_decode_modes_and_bleed();
     test_upload_resolve_rect();
@@ -322,6 +358,7 @@ int main(void) {
     test_pack_index_dump_and_roundtrip();
     test_resolve_cache_no_rehash_and_perf();
     test_map_atlas_uv();
+    test_map_poly_uv();
     if (g_fails != 0) {
         fprintf(stderr, "tex_cache_test: %d failure(s)\n", g_fails);
         return 1;
