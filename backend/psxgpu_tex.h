@@ -22,6 +22,7 @@ typedef struct {
     void *gpu_tex;   /* SDL_GPUTexture * (opaque to avoid SDL header requirement) */
     int rx, ry;      /* sub-rect origin inside the 256x256 texture page (texels) */
     int rw, rh;      /* sub-rect size inside the texture page (texels) */
+    int gpu_w, gpu_h; /* backing GPU texture dimensions (pixels, 0 if unknown) */
     int wrap;        /* PSXTEX_WRAP_CLAMP or PSXTEX_WRAP_REPEAT */
     int semi_class;  /* PSXTEX_SEMI_NONE / ALL / MIXED */
     int is_hd;       /* 1 if backed by an HD replacement PNG */
@@ -61,6 +62,10 @@ int PsxTex_LookupPack(uint64_t tex_hash, uint64_t clut_hash, int has_clut,
 int PsxTex_LoadPngRgba(const char *path, uint8_t **out_rgba, int *out_w, int *out_h);
 int PsxTex_DumpPngOnce(int mode, uint64_t tex_hash, uint64_t clut_hash,
                        int w, int h, const uint8_t *rgba_clean);
+void PsxTex_MapAtlasUv(const PsxTexResolved *res,
+                       float u_lo, float v_lo, float u_hi, float v_hi,
+                       float raw_u, float raw_v,
+                       float *out_u, float *out_v);
 
 /* GPU cache lifecycle (called from backend/psxgpu_hw.c). */
 void PsxTex_BeginFrame(void);

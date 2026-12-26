@@ -699,12 +699,18 @@ static void tri(Ctx *x, const PsxHdCmd *c, int scale) {
                                              !want_filter, &res);
             }
             if (rc > 0 && res.gpu_tex != NULL && !(c->semi && res.semi_class == PSXTEX_SEMI_MIXED)) {
+                if (res.is_hd) fl &= ~F_BLOCK;
                 fl |= F_HWTEX;
                 if (res.semi_class == PSXTEX_SEMI_ALL) fl |= F_HWTEX_SEMI;
                 if (res.is_hd || want_filter) fl |= F_HWTEX_HD;
                 for (i = 0; i < 3; i++) {
-                    v[i].u = (v[i].u - (float)res.rx) / (float)res.rw;
-                    v[i].v = (v[i].v - (float)res.ry) / (float)res.rh;
+                    if (block && res.is_hd) {
+                        PsxTex_MapAtlasUv(&res, (float)umin, (float)vmin, (float)umax, (float)vmax,
+                                          v[i].u, v[i].v, &v[i].u, &v[i].v);
+                    } else {
+                        v[i].u = (v[i].u - (float)res.rx) / (float)res.rw;
+                        v[i].v = (v[i].v - (float)res.ry) / (float)res.rh;
+                    }
                 }
                 hw_tex = (SDL_GPUTexture *)res.gpu_tex;
                 hw_smp = res.is_hd ? (res.wrap ? smp_hd_repeat : smp_hd_clamp)
@@ -798,8 +804,8 @@ static void rect(Ctx *x, const PsxHdCmd *c, int scale) {
                     rfl = (rfl & ~F_BLOCK) | F_HWTEX | F_HWTEX_HD;
                     if (res.semi_class == PSXTEX_SEMI_ALL) rfl |= F_HWTEX_SEMI;
                     for (int j = 0; j < 6; j++) {
-                        v[j].u = (v[j].u - (float)res.rx) / (float)res.rw;
-                        v[j].v = (v[j].v - (float)res.ry) / (float)res.rh;
+                        PsxTex_MapAtlasUv(&res, (float)u0, (float)v0, (float)u1, (float)v1,
+                                          v[j].u, v[j].v, &v[j].u, &v[j].v);
                     }
                     hw_tex = (SDL_GPUTexture *)res.gpu_tex;
                     hw_smp = res.wrap ? smp_hd_repeat : smp_hd_clamp;

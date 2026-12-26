@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -257,12 +258,70 @@ static void test_resolve_cache_no_rehash_and_perf(void) {
     PsxTex_ShutdownGpu(NULL);
 }
 
+static int near_f(float a, float b) {
+    return fabsf(a - b) < 1e-6f;
+}
+
+static void test_map_atlas_uv(void) {
+    PsxTexResolved res;
+    float u = 0.0f, v = 0.0f;
+
+    memset(&res, 0, sizeof(res));
+    res.rx = 0;
+    res.ry = 0;
+    res.rw = 128;
+    res.rh = 128;
+    res.gpu_w = 512;
+    res.gpu_h = 512;
+    res.wrap = PSXTEX_WRAP_CLAMP;
+    res.is_hd = 1;
+
+    /* Interior vertical strip (vmin=64, vmax=96) inside 128x128 at 512x512 HD. */
+    PsxTex_MapAtlasUv(&res, 0.0f, 64.0f, 128.0f, 96.0f, 0.0f, 64.0f, &u, &v);
+    check(near_f(u, 0.0f), "outer left U edge not inset");
+    check(near_f(v, 256.5f / 512.0f), "interior top V seam inset by +0.5/512");
+
+    PsxTex_MapAtlasUv(&res, 0.0f, 64.0f, 128.0f, 96.0f, 128.0f, 96.0f, &u, &v);
+    check(near_f(u, 1.0f), "outer right U edge not inset");
+    check(near_f(v, 383.5f / 512.0f), "interior bottom V seam inset by -0.5/512");
+
+    /* Strip 0: outer top edge (0) not inset, interior bottom seam (32) inset. */
+    PsxTex_MapAtlasUv(&res, 0.0f, 0.0f, 128.0f, 32.0f, 0.0f, 0.0f, &u, &v);
+    check(near_f(v, 0.0f), "strip 0 outer top V edge not inset");
+    PsxTex_MapAtlasUv(&res, 0.0f, 0.0f, 128.0f, 32.0f, 128.0f, 32.0f, &u, &v);
+    check(near_f(v, 127.5f / 512.0f), "strip 0 interior bottom V seam inset");
+
+    /* Strip 3: interior top seam (96) inset, outer bottom edge (128) not inset. */
+    PsxTex_MapAtlasUv(&res, 0.0f, 96.0f, 128.0f, 128.0f, 0.0f, 96.0f, &u, &v);
+    check(near_f(v, 384.5f / 512.0f), "strip 3 interior top V seam inset");
+    PsxTex_MapAtlasUv(&res, 0.0f, 96.0f, 128.0f, 128.0f, 128.0f, 128.0f, &u, &v);
+    check(near_f(v, 1.0f), "strip 3 outer bottom V edge not inset");
+
+    /* Wrap repeat applies no inset. */
+    res.wrap = PSXTEX_WRAP_REPEAT;
+    PsxTex_MapAtlasUv(&res, 0.0f, 64.0f, 128.0f, 96.0f, 0.0f, 64.0f, &u, &v);
+    check(near_f(u, 0.0f) && near_f(v, 0.5f), "repeat wrap applies no seam inset");
+
+    /* Degenerate ranges and zero gpu dimensions must not produce NaN or invert. */
+    res.wrap = PSXTEX_WRAP_CLAMP;
+    PsxTex_MapAtlasUv(&res, 32.0f, 64.0f, 32.0f, 64.0f, 32.0f, 64.0f, &u, &v);
+    check(!isnan(u) && !isnan(v) && near_f(u, 0.25f) && near_f(v, 0.5f),
+          "degenerate range leaves UV unchanged without NaN");
+
+    res.gpu_w = 0;
+    res.gpu_h = 0;
+    PsxTex_MapAtlasUv(&res, 16.0f, 64.0f, 96.0f, 96.0f, 16.0f, 64.0f, &u, &v);
+    check(!isnan(u) && !isnan(v) && near_f(u, 16.0f / 128.0f) && near_f(v, 0.5f),
+          "zero gpu dimensions leave UV unchanged without NaN");
+}
+
 int main(void) {
     test_decode_modes_and_bleed();
     test_upload_resolve_rect();
     test_hashing_position_independent();
     test_pack_index_dump_and_roundtrip();
     test_resolve_cache_no_rehash_and_perf();
+    test_map_atlas_uv();
     if (g_fails != 0) {
         fprintf(stderr, "tex_cache_test: %d failure(s)\n", g_fails);
         return 1;

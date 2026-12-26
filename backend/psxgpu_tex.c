@@ -1276,6 +1276,8 @@ int PsxTex_ResolveForDraw(int mode, int tx, int ty, int cx, int cy,
         out->ry = e->ry;
         out->rw = e->rw;
         out->rh = e->rh;
+        out->gpu_w = e->gpu_w;
+        out->gpu_h = e->gpu_h;
         out->wrap = wrap;
         out->semi_class = e->semi_class;
         out->is_hd = e->gpu_is_hd;
@@ -1308,10 +1310,49 @@ int PsxTex_ResolveForReplay(int mode, int tx, int ty, int cx, int cy,
     out->ry = e->ry;
     out->rw = e->rw;
     out->rh = e->rh;
+    out->gpu_w = e->gpu_w;
+    out->gpu_h = e->gpu_h;
     out->wrap = wrap;
     out->semi_class = e->semi_class;
     out->is_hd = e->gpu_is_hd;
     return 1;
+}
+
+void PsxTex_MapAtlasUv(const PsxTexResolved *res,
+                       float u_lo, float v_lo, float u_hi, float v_hi,
+                       float raw_u, float raw_v,
+                       float *out_u, float *out_v) {
+    float u = (raw_u - (float)res->rx) / (float)res->rw;
+    float v = (raw_v - (float)res->ry) / (float)res->rh;
+
+    if (res->wrap == PSXTEX_WRAP_CLAMP) {
+        if (res->gpu_w > 0 && u_lo < u_hi) {
+            float hu = 0.5f / (float)res->gpu_w;
+            float max_hu = 0.25f * ((u_hi - u_lo) / (float)res->rw);
+            if (hu > max_hu) {
+                hu = max_hu;
+            }
+            if (u_lo > (float)res->rx && raw_u <= u_lo) {
+                u += hu;
+            } else if (u_hi < (float)(res->rx + res->rw) && raw_u >= u_hi) {
+                u -= hu;
+            }
+        }
+        if (res->gpu_h > 0 && v_lo < v_hi) {
+            float hv = 0.5f / (float)res->gpu_h;
+            float max_hv = 0.25f * ((v_hi - v_lo) / (float)res->rh);
+            if (hv > max_hv) {
+                hv = max_hv;
+            }
+            if (v_lo > (float)res->ry && raw_v <= v_lo) {
+                v += hv;
+            } else if (v_hi < (float)(res->ry + res->rh) && raw_v >= v_hi) {
+                v -= hv;
+            }
+        }
+    }
+    *out_u = u;
+    *out_v = v;
 }
 
 void PsxTex_UploadPending(void *device, void *copy_pass) {
