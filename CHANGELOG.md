@@ -2,6 +2,15 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.4.0] - 2026-12-26
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Multi-locale & Japanese localization:** Added independent **UI LANGUAGE**, **FMV LANGUAGE**, **VOICE (DUB)**, and **SUBTITLES** options (`--ui-lang`, `--fmv-lang`, `--voice-lang`, `--subtitles`) backed by `locale/<code>/` overlays (`locale.ini` and `strings.ini`). Added Shift-JIS font/label rendering and JP overlay support across menus, missions/briefings, mail, Shop part descriptions, Ranking bios, dialogs, FMVs, and in-mission COM/voice subtitles. Added built-in **Locale Pack** installer support (`--install-locale` / `--install-undub`) to extract Japanese voices, subtitles, menus, FMVs, and dialogs directly from a user-supplied Japan PlayStation disc image (`.chd` / `.cue` / `.bin`) or apply an `.xdelta3` undub patch, with automatic XA EOF voice-duration repair and `.T` archive checksum verification.
+- **Graphics & HD textures:** Added **COLOR DEPTH** (`PS1 15-BIT` / `24-BIT` true color; `--true-color` / `--no-true-color`) to disable PS1 5-bit dithering, added dynamic-paint (`-pal.png`) HD texture support with `TrackMove` sub-rect preservation for player-painted AC parts, and fixed HD texture flickering caused by stale overwritten VRAM upload rectangles.
+- **Gameplay & Shop fixes:** Added player coordinates and yaw heading to the in-mission Map screen, and fixed Shop part descriptions disappearing when cycling through parts with Triangle open (#18).
+
 ## [0.3.1] - 2026-12-26
 
 Early release; playtesting ongoing.
