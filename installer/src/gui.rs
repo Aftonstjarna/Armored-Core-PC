@@ -9,10 +9,12 @@ use crate::extract::{
     default_out_dir, find_disc_in_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions,
     ExtractResult,
 };
+use crate::undub::{run_install_undub, UndubOptions, UndubResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     InstallAssets,
+    InstallUndub,
     ExtractChd,
 }
 
@@ -25,6 +27,7 @@ enum ProbeResult {
 #[derive(Debug, Clone)]
 enum JobOutcome {
     Assets(ExtractResult),
+    Undub(UndubResult),
     Chd(ChdExtractResult),
 }
 
@@ -109,6 +112,7 @@ struct InstallerApp {
     exit_state: Arc<Mutex<GuiExit>>,
     mode: Mode,
     image_path: String,
+    patch_path: String,
     out_dir: String,
     out_dir_edited: bool,
     preset: SettingsPreset,
@@ -137,6 +141,7 @@ impl InstallerApp {
             exit_state,
             mode: Mode::InstallAssets,
             image_path: String::new(),
+            patch_path: String::new(),
             out_dir: initial_out.display().to_string(),
             out_dir_edited: false,
             preset,
@@ -203,6 +208,11 @@ impl InstallerApp {
         if !self.out_dir_edited {
             self.out_dir = match mode {
                 Mode::InstallAssets => self.default_assets_dir_for("ac1").display().to_string(),
+                Mode::InstallUndub => self
+                    .default_assets_dir_for("ac1")
+                    .join("undub")
+                    .display()
+                    .to_string(),
                 Mode::ExtractChd => String::new(),
             };
         }
@@ -230,6 +240,7 @@ impl InstallerApp {
                 }
                 res
             }
+            Mode::InstallUndub => inspect_disc(&path).map(ProbeResult::Assets),
             Mode::ExtractChd => {
                 let is_chd = path
                     .extension()
@@ -272,6 +283,15 @@ impl InstallerApp {
             Some(PathBuf::from(self.out_dir.trim()))
         };
         let mode = self.mode;
+        let patch_opt = {
+            let trimmed = self.patch_path.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(trimmed))
+            }
+        };
+        let default_undub_dir = self.default_assets_dir_for("ac1").join("undub");
         {
             let mut st = self.worker.lock().unwrap();
             if st.running {
@@ -281,6 +301,7 @@ impl InstallerApp {
             st.fraction = 0.0;
             st.message = match (mode, verify_only) {
                 (Mode::ExtractChd, _) => "Starting CHD extraction...".to_string(),
+                (Mode::InstallUndub, _) => "Starting voice pack install...".to_string(),
                 (Mode::InstallAssets, true) => "Starting verification...".to_string(),
                 (Mode::InstallAssets, false) => "Starting extraction...".to_string(),
             };
@@ -309,6 +330,21 @@ impl InstallerApp {
                         repaint_ctx.request_repaint();
                     })
                     .map(JobOutcome::Assets)
+                }
+                Mode::InstallUndub => {
+                    let opts = UndubOptions {
+                        disc_path: input,
+                        patch_path: patch_opt,
+                        out_dir: out_dir.unwrap_or(default_undub_dir),
+                    };
+                    run_install_undub(&opts, &mut |ev| {
+                        if let Ok(mut st) = worker.lock() {
+                            st.fraction = ev.fraction;
+                            st.message = ev.message;
+                        }
+                        repaint_ctx.request_repaint();
+                    })
+                    .map(JobOutcome::Undub)
                 }
                 Mode::ExtractChd => {
                     extract_chd_to_cue_bin(&input, out_dir.as_deref(), &mut |fraction, message| {
@@ -469,6 +505,22 @@ impl eframe::App for InstallerApp {
                             egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
                         },
                     ));
+                    let undub_btn = egui::Button::new(
+                        egui::RichText::new("Voice Pack").color(text_col),
+                    )
+                    .fill(if self.mode == Mode::InstallUndub {
+                        accent
+                    } else {
+                        egui::Color32::from_rgb(0x17, 0x1A, 0x1F)
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if self.mode == Mode::InstallUndub {
+                            accent_hover
+                        } else {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                        },
+                    ));
                     let chd_btn = egui::Button::new(
                         egui::RichText::new("Extract CHD to CUE/BIN").color(text_col),
                     )
@@ -488,6 +540,9 @@ impl eframe::App for InstallerApp {
                     if ui.add_enabled(!running, assets_btn).clicked() {
                         self.set_mode(Mode::InstallAssets);
                     }
+                    if ui.add_enabled(!running, undub_btn).clicked() {
+                        self.set_mode(Mode::InstallUndub);
+                    }
                     if ui.add_enabled(!running, chd_btn).clicked() {
                         self.set_mode(Mode::ExtractChd);
                     }
@@ -500,6 +555,9 @@ impl eframe::App for InstallerApp {
                     Mode::InstallAssets => {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
+                    Mode::InstallUndub => {
+                        "Install Japanese voice XA and ending STR files from an .xdelta patch or pre-patched disc image."
+                    }
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
                     }
@@ -510,10 +568,11 @@ impl eframe::App for InstallerApp {
                 // Disc image input row
                 let input_label = match self.mode {
                     Mode::InstallAssets => "Disc image",
+                    Mode::InstallUndub => "Base disc image (clean USA, or pre-patched disc)",
                     Mode::ExtractChd => "CHD image",
                 };
                 let hint = match self.mode {
-                    Mode::InstallAssets => "Select or drop a .chd, .cue, or .bin file",
+                    Mode::InstallAssets | Mode::InstallUndub => "Select or drop a .chd, .cue, or .bin file",
                     Mode::ExtractChd => "Select or drop a .chd file",
                 };
                 ui.label(egui::RichText::new(input_label).color(text_col));
@@ -538,7 +597,7 @@ impl eframe::App for InstallerApp {
                         .clicked()
                     {
                         let dialog = match self.mode {
-                            Mode::InstallAssets => rfd::FileDialog::new()
+                            Mode::InstallAssets | Mode::InstallUndub => rfd::FileDialog::new()
                                 .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"]),
                             Mode::ExtractChd => rfd::FileDialog::new()
                                 .add_filter("CHD Disc Image", &["chd"]),
@@ -591,6 +650,33 @@ impl eframe::App for InstallerApp {
                             );
                         }
                     }
+                }
+
+                if self.mode == Mode::InstallUndub {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new("Patch file (.xdelta)").color(text_col));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let browse_w = 88.0;
+                        let edit_w = (ui.available_width() - browse_w - 8.0).max(120.0);
+                        ui.add_enabled(
+                            !running,
+                            egui::TextEdit::singleline(&mut self.patch_path)
+                                .desired_width(edit_w)
+                                .hint_text("Optional .xdelta patch (leave blank for pre-patched disc)"),
+                        );
+                        if ui
+                            .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
+                            .clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("VCDIFF / xdelta Patch", &["xdelta", "vcdiff"])
+                                .pick_file()
+                            {
+                                self.patch_path = path.display().to_string();
+                            }
+                        }
+                    });
                 }
 
                 ui.add_space(12.0);
@@ -719,6 +805,15 @@ impl eframe::App for InstallerApp {
                             };
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
+                        Ok(JobOutcome::Undub(ok)) => {
+                            let msg = format!(
+                                "Installed {} voice XA and {} ending STR files to {}.",
+                                ok.xa_count,
+                                ok.str_count,
+                                ok.out_dir.display()
+                            );
+                            ui.label(egui::RichText::new(msg).color(ok_col));
+                        }
                         Ok(JobOutcome::Chd(ok)) => {
                             let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
                             let msg = format!(
@@ -786,6 +881,7 @@ impl eframe::App for InstallerApp {
 
                         let primary_label = match self.mode {
                             Mode::InstallAssets => "Extract",
+                            Mode::InstallUndub => "Install Voice Pack",
                             Mode::ExtractChd => "Extract CUE/BIN",
                         };
                         let extract_btn = egui::Button::new(

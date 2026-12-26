@@ -8,6 +8,7 @@ use crate::disc::{extract_chd_to_cue_bin, DirectDisc, MODE2_XA_SIZE};
 use crate::extract::{run_extract, ExtractOptions};
 use crate::gui::{run_gui_with_config, GuiConfig, GuiLaunchMode, SettingsPreset};
 use crate::manifest::SectorMode;
+use crate::undub::{run_install_undub, UndubOptions};
 
 pub const AC_INSTALLER_CANCELLED: c_int = 0;
 pub const AC_INSTALLER_LAUNCH_DIR: c_int = 1;
@@ -245,6 +246,62 @@ pub extern "C" fn ac_installer_extract_chd_cli(
         }
         Err(_) => {
             eprintln!("error: unexpected panic during CHD extraction");
+            1
+        }
+    }
+}
+
+/// Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc)
+/// or from a pre-patched UNDUB/JP disc image. Returns 0 on success, 1 on error.
+#[no_mangle]
+pub extern "C" fn ac_installer_install_undub_cli(
+    disc_path: *const c_char,
+    patch_path: *const c_char,
+    out_dir: *const c_char,
+) -> c_int {
+    let Some(disc) = (unsafe { cstr_to_path(disc_path) }) else {
+        eprintln!("[installer] missing disc image path");
+        return 1;
+    };
+    let patch = unsafe { cstr_to_path(patch_path) };
+    let Some(out) = (unsafe { cstr_to_path(out_dir) }) else {
+        eprintln!("[installer] missing output directory path");
+        return 1;
+    };
+
+    let res = catch_unwind(|| {
+        let opts = UndubOptions {
+            disc_path: disc,
+            patch_path: patch,
+            out_dir: out,
+        };
+        let mut last_bucket: i32 = -1;
+        run_install_undub(&opts, &mut |ev| {
+            let bucket = (ev.fraction * 10.0) as i32;
+            if ev.fraction == 0.0 || ev.fraction >= 1.0 || bucket > last_bucket {
+                last_bucket = bucket;
+                println!("[{:3}%] {}", (ev.fraction * 100.0).round() as i32, ev.message);
+            }
+        })
+    });
+    match res {
+        Ok(Ok(ok)) => {
+            let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
+            println!(
+                "Installed {} voice XA and {} ending STR files ({:.1} MB) -> {}",
+                ok.xa_count,
+                ok.str_count,
+                size_mb,
+                ok.out_dir.display()
+            );
+            0
+        }
+        Ok(Err(err)) => {
+            eprintln!("error: {err}");
+            1
+        }
+        Err(_) => {
+            eprintln!("error: unexpected panic during voice pack install");
             1
         }
     }

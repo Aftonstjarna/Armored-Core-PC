@@ -3,3 +3,4 @@ pub mod extract;
 pub mod ffi;
 pub mod gui;
 pub mod manifest;
+pub mod undub;
