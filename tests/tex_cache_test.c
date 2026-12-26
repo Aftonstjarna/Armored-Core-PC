@@ -127,12 +127,52 @@ static void test_hashing_position_independent(void) {
     check(th4 == th2 && ch4 != ch2, "CLUT change alters clut_hash only");
 }
 
+static void rm_tree(const char *path);
+
+static SDL_EnumerationResult SDLCALL rm_tree_cb(void *userdata, const char *dirname, const char *fname) {
+    char child[1024];
+    (void)userdata;
+    if (!fname || strcmp(fname, ".") == 0 || strcmp(fname, "..") == 0) {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(child, sizeof(child), "%s%s", dirname, fname);
+    rm_tree(child);
+    return SDL_ENUM_CONTINUE;
+}
+
+static void rm_tree(const char *path) {
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info)) {
+        return;
+    }
+    if (info.type == SDL_PATHTYPE_DIRECTORY) {
+        (void)SDL_EnumerateDirectory(path, rm_tree_cb, NULL);
+    }
+    SDL_RemovePath(path);
+}
+
+static int path_eq(const char *a, const char *b) {
+    while (*a && *b) {
+        char ca = (*a == '\\') ? '/' : *a;
+        char cb = (*b == '\\') ? '/' : *b;
+        if (ca != cb) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
 static void test_pack_index_dump_and_roundtrip(void) {
-    char root[256];
-    char sub[320];
-    char p_base[400];
-    char p_clut[400];
+    char base_dir[256];
+    char root[320];
+    char sub[384];
+    char p_base[460];
+    char p_clut[460];
     char found[512];
+    const char *env_tmp;
+    size_t blen;
     uint8_t px[4 * 4 * 4];
     uint8_t *loaded = NULL;
     int lw = 0, lh = 0;
@@ -141,9 +181,21 @@ static void test_pack_index_dump_and_roundtrip(void) {
     SDL_Surface *surf;
     int i;
 
-    snprintf(root, sizeof(root), "/tmp/ac1_tex_test_%d", (int)(SDL_GetTicksNS() & 0xFFFFFF));
+    env_tmp = getenv("TEMP");
+    if (!env_tmp || !env_tmp[0]) {
+        env_tmp = getenv("TMP");
+    }
+    if (!env_tmp || !env_tmp[0]) {
+        env_tmp = "/tmp";
+    }
+    snprintf(base_dir, sizeof(base_dir), "%s", env_tmp);
+    blen = strlen(base_dir);
+    while (blen > 1 && (base_dir[blen - 1] == '/' || base_dir[blen - 1] == '\\')) {
+        base_dir[--blen] = '\0';
+    }
+    snprintf(root, sizeof(root), "%s/ac1_tex_test_%llu", base_dir, (unsigned long long)SDL_GetTicksNS());
     snprintf(sub, sizeof(sub), "%s/pack", root);
-    SDL_RemovePath(root);
+    rm_tree(root);
     SDL_CreateDirectory(root);
     SDL_CreateDirectory(sub);
 
@@ -170,9 +222,9 @@ static void test_pack_index_dump_and_roundtrip(void) {
     if (surf) SDL_DestroySurface(surf);
 
     check(PsxTex_ScanPackDir(root) == 2, "pack scanner indexes root + subfolder PNGs");
-    check(PsxTex_LookupPack(th, ch, 1, found, sizeof(found)) && strcmp(found, p_clut) == 0,
+    check(PsxTex_LookupPack(th, ch, 1, found, sizeof(found)) && path_eq(found, p_clut),
           "CLUT-specific PNG overrides base PNG");
-    check(PsxTex_LookupPack(th, 0x1111111111111111ULL, 1, found, sizeof(found)) && strcmp(found, p_base) == 0,
+    check(PsxTex_LookupPack(th, 0x1111111111111111ULL, 1, found, sizeof(found)) && path_eq(found, p_base),
           "unknown CLUT falls back to base PNG");
 
     check(PsxTex_LoadPngRgba(p_clut, &loaded, &lw, &lh), "load dumped PNG back as RGBA");
@@ -180,7 +232,7 @@ static void test_pack_index_dump_and_roundtrip(void) {
           "PNG save/load RGBA roundtrip matches exact bytes");
     free(loaded);
 
-    SDL_RemovePath(root);
+    rm_tree(root);
 }
 
 static void test_resolve_cache_no_rehash_and_perf(void) {

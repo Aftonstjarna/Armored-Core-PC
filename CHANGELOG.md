@@ -2,6 +2,16 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.3.0] - 2026-12-26
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Graphics, aspect ratio & HD textures:** Added Vulkan mipmap generation, up to 16× anisotropic filtering, HD texture pack loading (`textures/` with hash-matched PNGs, 3D UV texel-center alignment, and 2D atlas seam fixes), a standalone TIM-to-PNG texture exporter (`tools/export_textures.py` and `--dump-textures`), `21:9` ultrawide support, configurable UI aspect ratio with HUD edge anchoring (`Auto`, `4:3`, `16:10`, `16:9`, `21:9`), widescreen split-screen VS (fixing pillarbox windowboxing), and an **Unlock Draw Distance** toggle.
+- **VS Mode & LAN netplay:** Merged all 10 Splitscreen and Link VS arenas across both modes with a **VS MAPS** toggle (`ALL 10` / `ORIGINAL`) and **LINK MAP** selector, and added deterministic **Auto P2 (Fewer Parts)** slot assignment for Link VS and Splitscreen. Fixed Link VS host-authoritative lobby map/settings sync, symmetric `ROLLBACK` / `RB-FAST` mode negotiation, non-blocking background DNS resolution on hostname join, UDP host role/final-frame hash/connect pumping, rematch round counter and continue-prompt input recovery, and the Stage `0x51` (Sewerage) door-interaction crash (`__ptr32` pointer load). Verified cross-machine between Linux host and Windows client across 5 arenas including Sewerage and Steel Frame with 0 desyncs and 0 in-match stalls.
+- **Garage, Shop & Gameplay QoL:** Added Shop stat diffs against the currently equipped part in both list and detail views (including `±N` diffs for radar, map, computer, bio sensor, noise canceler, and jump capabilities), Garage Square-sell with a safety confirmation dialog, a **PS1 Accurate Slowdown** toggle for Original framerate mode, configurable **CD / Menu Load Speed** to preserve the original Nest loading animation, **Modern / Original** settings presets and **Portable Install** toggle in the first-run setup window, and two new playthrough achievements (`Organic` and `Veteran Raven`).
+- **Audio, FMV & stability:** Added HQ cubic SPU interpolation, a background worker thread for custom music disk I/O and decoding (fixing in-game hitches), custom music playback modes, adaptive audio buffering and SPU key-status fixes (resolving AC Test audio dropouts), 4K/60fps custom cutscene support and raw/MP4 FMV dumper, Mission 24 & Mission 36 organism-mission crash fixes, and tab-out hang / unpause input recovery.
+
 ## [0.2.0] - 2026-12-24
 
 Early release; playtesting ongoing.
