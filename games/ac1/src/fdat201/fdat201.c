@@ -23442,6 +23442,24 @@ void func_8008C120(void) {
     b->unk74 = func_8009544C;
 }
 
+#ifdef AC_NATIVE
+static void ac1_shop_list_arrows_init(Obj8008E70C *obj) {
+    Obj8004DEB0 *spr;
+
+    if (!obj || (Obj8004DEB0 *)obj == &D_801BC4F8) {
+        return;
+    }
+    spr = (Obj8004DEB0 *)func_8005CAE0(D_800B91AC, 0x72, 0x1A, 2);
+    obj->unk8C = spr;
+    spr->unk16 = 0xB;
+    obj->unk8C->unk2 = 0;
+    spr = (Obj8004DEB0 *)func_8005CAE0(D_800B91B8, 0x72, D_8019C094 * 0x18 + 8, 2);
+    obj->unk90 = spr;
+    spr->unk16 = 0xB;
+    obj->unk90->unk2 = 0;
+}
+#endif
+
 void func_8008C1F8(void) {
     Obj8004DEB0 *a;
     Obj8004DEB0 *b;
@@ -23464,6 +23482,9 @@ void func_8008C1F8(void) {
     D_8019C198[0]->unk16 = 0x14;
     D_8019C19C[0]->unk16 = 0x14;
     b->unk74 = func_8008FA94;
+#ifdef AC_NATIVE
+    ac1_shop_list_arrows_init((Obj8008E70C *)b);
+#endif
     a->unk74 = func_80095824;
     a->unk16 = 0x15;
     if (c != &D_801BC4F8) {
@@ -24085,12 +24106,21 @@ void func_8008DF6C(ObjDF6C *arg0) {
         D_801BD1A8.ofs[1] = D_801BD1A8.clip.y + (D_801BD1A8.clip.h - 0xF0) / 2;
         D_801D6600.ofs[0] = D_801D6600.clip.x + (D_801D6600.clip.w - 0x140) / 2;
         D_801D6600.ofs[1] = D_801D6600.clip.y + (D_801D6600.clip.h - 0xF0) / 2;
+#ifdef AC_NATIVE
+        arg0->unk7C = (Obj8004DEB0 *)func_8005CAE0(D_800B91AC, 0x98, 0x60, 2);
+        arg0->unk7C->unk16 = 0xB;
+        arg0->unk7C->unk2 = 0;
+        arg0->unk80 = (Obj8004DEB0 *)func_8005CAE0(D_800B91B8, 0x98, 0xA8, 2);
+        arg0->unk80->unk16 = 0xB;
+        arg0->unk80->unk2 = 0;
+#else
         arg0->unk7C = (Obj8004DEB0 *)func_8005CAE0(D_800B91AC, 0x98, 0x60, 0x12);
         arg0->unk7C->unk16 = 0xB;
         arg0->unk7C->unk2 = 0;
         arg0->unk80 = (Obj8004DEB0 *)func_8005CAE0(D_800B91B8, 0x98, 0xA8, 0x12);
         arg0->unk80->unk16 = 0xB;
         arg0->unk80->unk2 = 0;
+#endif
     }
 }
 
@@ -24190,7 +24220,9 @@ void func_8008E6C4(Obj8004DEB0 *arg0) {
 
 Obj8008E70C *func_8008E70C(void) {
     Obj8008E70C *obj;
+#ifndef AC_NATIVE
     Obj8004DEB0 *spr;
+#endif
 
     obj = func_800501BC(0xA);
     obj->unk70 = func_8008E70C;
@@ -24200,6 +24232,9 @@ Obj8008E70C *func_8008E70C(void) {
     obj->unk3 = 0;
     obj->unk6C = 0;
     obj->unk5 = 0;
+#ifdef AC_NATIVE
+    ac1_shop_list_arrows_init(obj);
+#else
     spr = (Obj8004DEB0 *)func_8005CAE0(D_800B91AC, 0x72, 0x1A, 0x12);
     obj->unk8C = spr;
     spr->unk16 = 0xB;
@@ -24208,6 +24243,7 @@ Obj8008E70C *func_8008E70C(void) {
     obj->unk90 = spr;
     spr->unk16 = 0xB;
     obj->unk90->unk2 = 0;
+#endif
     return obj;
 }
 
@@ -24533,7 +24569,11 @@ void func_8008FA94(Obj8008E70C *arg0) {
     if (func_80050078(func_8005C2D0) != &D_801BC4F8) {
         return;
     }
+#ifdef AC_NATIVE
+    if (D_8019C0E8 < 4 || info != &D_801BC4F8 || spec != &D_801BC4F8) {
+#else
     if (D_8019C0E8 < 4) {
+#endif
         arg0->unk8C->unk2 = 0;
         arg0->unk90->unk2 = 0;
     } else {
@@ -26592,6 +26632,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                 D_8019C198[0]->unk16 = 0x14;
                 D_8019C19C[0]->unk16 = 0x14;
                 ctl->unk74 = func_8008FA94;
+#ifdef AC_NATIVE
+                ac1_shop_list_arrows_init((Obj8008E70C *)ctl);
+#endif
                 list->unk16 = 0x15;
                 list->unk74 = func_80095824;
                 if (info != &D_801BC4F8) {
@@ -26702,6 +26745,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             D_8019C198[0]->unk16 = 0x14;
             D_8019C19C[0]->unk16 = 0x14;
             ctl->unk74 = func_8008FA94;
+#ifdef AC_NATIVE
+            ac1_shop_list_arrows_init((Obj8008E70C *)ctl);
+#endif
             list->unk16 = 0x15;
             list->unk74 = func_80095824;
             if (info != &D_801BC4F8) {
@@ -26717,6 +26763,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
         }
     } else if ((D_801A2568 & 0x20) && !(D_801A256C & 0x20)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+#ifdef AC_NATIVE
+        ac1_shop_list_arrows_init((Obj8008E70C *)ctl);
+#else
         ((Obj8008E70C *)func_80050078((void (*)())func_8008E70C))->unk8C =
             (Obj8004DEB0 *)func_8005CAE0(D_800B91AC, 0x72, 0x1A, 0x12);
         ((Obj8008E70C *)func_80050078((void (*)())func_8008E70C))->unk8C->unk16 = 0xB;
@@ -26725,6 +26774,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             (Obj8004DEB0 *)func_8005CAE0(D_800B91B8, 0x72, D_8019C094 * 0x18 + 8, 0x12);
         ((Obj8008E70C *)func_80050078((void (*)())func_8008E70C))->unk90->unk16 = 0xB;
         ((Obj8008E70C *)func_80050078((void (*)())func_8008E70C))->unk90->unk2 = 0;
+#endif
         box->unk74 = func_800960B4;
         func_800506EC(0xE);
         func_8005015C(0xD)->unk1 = 1;
