@@ -3771,7 +3771,7 @@ INCLUDE_RODATA("asm/USA/main/nonmatchings/1664", D_80011E14);
    shadow's address in a register to a store at the join: the code-less boundary `(u8)v & 0x100` resets both the
    pointer and b's copy, so CSE forgets them at the join; the copy then outranks b and the pointer in global alloc. */
 #ifdef AC_NATIVE
-s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2) {
+intptr_t func_800309A8(u32 arg0, u32 arg1, uptr arg2) {
     return Host_SioControl(arg0, arg1, arg2);
 }
 #else

@@ -467,9 +467,38 @@ static void test_sio_spin_clock(void) {
     printf("[PASS] sio_spin_clock\n");
 }
 
+static void test_negotiate_mode(void) {
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_ROLLBACK) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ORIGINAL, AC_NETCODE_RB_FAST) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_ORIGINAL) == AC_NETCODE_ORIGINAL);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_ROLLBACK) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_ROLLBACK, AC_NETCODE_RB_FAST) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_ROLLBACK) == AC_NETCODE_ROLLBACK);
+    CHECK(AcRollback_NegotiateMode(AC_NETCODE_RB_FAST, AC_NETCODE_RB_FAST) == AC_NETCODE_RB_FAST);
+    printf("[PASS] negotiate_mode\n");
+}
+
+static void test_link_lobby_adopt(void) {
+    /* Active LAN session: TCP host is always authoritative, regardless of who entered first. */
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 1, 0) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 1, 1) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 0, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(1, 0, 1) == 1);
+    /* Non-LAN fallback preserves retail waited_first == 0 behavior. */
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 0, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 0, 1) == 0);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 1, 0) == 1);
+    CHECK(Host_SioShouldAdoptPeerLobbySettings(0, 1, 1) == 0);
+    printf("[PASS] link_lobby_adopt\n");
+}
+
 int main(void) {
     test_helpers();
     test_sio_spin_clock();
+    test_negotiate_mode();
+    test_link_lobby_adopt();
     run_sim_scenario("zero_latency",       120, 0, 6, 0, 0,  0, -1);
     run_sim_scenario("zero_lat_delay1",    120, 1, 6, 0, 0,  0, -1);
     run_sim_scenario("latency_2t",         120, 0, 6, 2, 0,  0, -1);

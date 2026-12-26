@@ -830,7 +830,7 @@ typedef struct Sub8005218C {
 /* @externs */
 extern volatile u8 D_800895C8; /* fork: volatile */
 #ifdef AC_NATIVE
-s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2);
+intptr_t func_800309A8(u32 arg0, u32 arg1, uptr arg2);
 #else
 void func_800309A8(s32 arg0, s32 arg1, void (*arg2)(void));
 #endif

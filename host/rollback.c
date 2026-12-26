@@ -145,6 +145,16 @@ int AcRollback_AutoDelayFromRtt(int rtt_ms) {
     return 2;
 }
 
+int AcRollback_NegotiateMode(uint8_t local_mode, uint8_t peer_mode) {
+    if (local_mode == AC_NETCODE_ORIGINAL || peer_mode == AC_NETCODE_ORIGINAL) {
+        return AC_NETCODE_ORIGINAL;
+    }
+    if (local_mode >= AC_NETCODE_RB_FAST && peer_mode >= AC_NETCODE_RB_FAST) {
+        return AC_NETCODE_RB_FAST;
+    }
+    return AC_NETCODE_ROLLBACK;
+}
+
 void AcLossTracker_Reset(AcLossTracker *t) {
     if (t) {
         memset(t, 0, sizeof(*t));
@@ -1034,11 +1044,15 @@ int Host_RollbackBeginMatch(int is_master, size_t state_size) {
         Host_Log("[rollback] fallback to TCP lockstep (setup timeout)\n");
         return 0;
     }
-    if (setup_rx[0] != RB_PROTO_VERSION || local_mode == 0 || setup_rx[1] == 0) {
-        rb_close_socket();
-        Host_Log("[rollback] fallback to TCP lockstep (local=%u peer=%u ver=%u)\n",
-                 (unsigned)local_mode, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
-        return 0;
+    {
+        int agreed_mode = AcRollback_NegotiateMode(local_mode, setup_rx[1]);
+        if (setup_rx[0] != RB_PROTO_VERSION || agreed_mode == AC_NETCODE_ORIGINAL) {
+            rb_close_socket();
+            Host_Log("[rollback] fallback to TCP lockstep (local=%u peer=%u ver=%u)\n",
+                     (unsigned)local_mode, (unsigned)setup_rx[1], (unsigned)setup_rx[0]);
+            return 0;
+        }
+        fast_mode = (agreed_mode == AC_NETCODE_RB_FAST);
     }
     if (setup_rx[2] > 0 && setup_rx[2] < max_rb) {
         max_rb = setup_rx[2];

@@ -33456,17 +33456,31 @@ void func_800A75A0(Obj8004DEB0 *arg0) {
         func_8005015C(0xB)->unk1 = 1;
         func_8005C2D0(0x1C, 0xAA, 0x108, 0x20, 0xB);
     } else {
+#ifdef AC_NATIVE
+        int adopt_peer = Host_SioShouldAdoptPeerLobbySettings(
+            Host_SioIsEnabled(), Host_SioIsHost(), arg0->unk89 != 0);
+        if (adopt_peer) {
+            u8 peer_stage = (u8)D_8017F458[0];
+            if (Ac1_IsValidVsStage(peer_stage)) {
+                *col = peer_stage;
+                D_80039CAE = peer_stage;
+                func_80050804(4, (s16)Ac1_VsStagePreviewTim(peer_stage));
+            }
+            D_80048663_s.a = D_8017F45C;
+            D_80048663_s.b = D_8017F460;
+        }
+        Host_Log("[vs] link lobby settings: role=%s adopt=%d stage=0x%02X mode=%u time=%u\n",
+                 Host_SioIsHost() ? "host" : "client", adopt_peer,
+                 (unsigned)D_80039CAE, (unsigned)D_80048663_s.a, (unsigned)D_80048663_s.b);
+#else
         if (arg0->unk89 == 0) {
             *col = D_8017F458[0];
             D_80039CAE = D_8017F458[0];
             D_80048663_s.a = D_8017F45C;
             D_80048663_s.b = D_8017F460;
-#ifdef AC_NATIVE
-            func_80050804(4, (s16)Ac1_VsStagePreviewTim((u8)D_8017F458[0]));
-#else
             func_80050804(4, D_8017F458[0] - 0x26);
-#endif
         }
+#endif
         arg0->unk74 = func_800A771C;
     }
 }

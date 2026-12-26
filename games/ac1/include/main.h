@@ -200,7 +200,7 @@ s32 GetRCnt(s32 arg0);
 u32 *func_80016190(s32 arg0);
 void func_80016328(Obj8001654C *arg0, u32 *arg1, s32 arg2);
 #ifdef AC_NATIVE
-s32 func_800309A8(u32 arg0, u32 arg1, uptr arg2);
+intptr_t func_800309A8(u32 arg0, u32 arg1, uptr arg2);
 #else
 s32 func_800309A8(u32 arg0, u32 arg1, u32 arg2); /* fork: returns the queried value; unsigned arguments */
 #endif

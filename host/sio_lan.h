@@ -22,6 +22,10 @@ int Host_SioPopRbFrame(uint8_t msg_type, uint8_t *out, uint8_t max_len);
 void Host_SioGetStatus(char *out, size_t out_sz);
 void Host_SioGetLocalIp(char *out, size_t out_sz);
 
+static inline int Host_SioShouldAdoptPeerLobbySettings(int sio_enabled, int is_host, int waited_first) {
+    return sio_enabled ? !is_host : (waited_first == 0);
+}
+
 static inline int Host_SioSpinClockAdvance(uint64_t *last_ms, uint64_t now_ms) {
     uint64_t diff;
     uint64_t steps;
@@ -57,6 +61,6 @@ int Host_SioRead(int fd, void *buf, int len);
 int Host_SioWrite(int fd, const void *buf, int len);
 void Host_SioClose(int fd);
 
-int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg);
+intptr_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg);
 
 #endif /* HOST_SIO_LAN_H */

@@ -116,6 +116,7 @@ typedef struct {
 } AcRollbackCore;
 
 int AcRollback_AutoDelayFromRtt(int rtt_ms);
+int AcRollback_NegotiateMode(uint8_t local_mode, uint8_t peer_mode);
 void AcLossTracker_Reset(AcLossTracker *t);
 void AcLossTracker_OnSeq(AcLossTracker *t, uint16_t seq);
 
