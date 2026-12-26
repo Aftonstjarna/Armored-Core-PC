@@ -377,16 +377,65 @@ static void set_local_rts(uint8_t rts, uint8_t manual) {
     }
 }
 
+static int try_connect_sockaddr(int family, int socktype, int protocol,
+                                const struct sockaddr *sa, int sa_len) {
+    sio_sock_t fd = socket(family, socktype, protocol);
+    int rc;
+
+    if (fd == SIO_INVALID_SOCK) {
+        return 0;
+    }
+    set_nonblock(fd);
+    set_nodelay(fd);
+    rc = connect(fd, sa, sa_len);
+    if (rc == 0) {
+        g_peer_fd = fd;
+        g_connecting = 0;
+        g_connected = 1;
+        g_peer_rts = 0;
+        g_peer_rts_latched = 0;
+        g_peer_rx_credits = 0;
+        ring_reset();
+        frame_decoder_reset();
+        printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
+        fflush(stdout);
+        if (g_local_rts) {
+            send_ctrl_rts(g_local_rts, 0);
+        }
+        if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
+            send_rx_grant((uint16_t)g_rx_pending_len);
+        }
+        return 1;
+    }
+    if (sio_in_progress()) {
+        g_peer_fd = fd;
+        g_connecting = 1;
+        g_connected = 0;
+        return 1;
+    }
+    sio_close(fd);
+    return 0;
+}
+
 static void start_join_connect(void) {
+    struct sockaddr_in sa4;
     struct addrinfo hints, *res = NULL, *it;
     char port_str[16];
-    sio_sock_t fd = SIO_INVALID_SOCK;
-    int rc;
 
     if (g_peer_fd != SIO_INVALID_SOCK) {
         return;
     }
     g_last_connect_try_ms = now_ms();
+
+    memset(&sa4, 0, sizeof(sa4));
+    sa4.sin_family = AF_INET;
+    sa4.sin_port = htons((uint16_t)g_port);
+    if (inet_pton(AF_INET, g_join_host, &sa4.sin_addr) == 1) {
+        (void)try_connect_sockaddr(AF_INET, SOCK_STREAM, 0,
+                                   (const struct sockaddr *)&sa4, (int)sizeof(sa4));
+        return;
+    }
+
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
@@ -396,42 +445,10 @@ static void start_join_connect(void) {
         return;
     }
     for (it = res; it != NULL; it = it->ai_next) {
-        fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-        if (fd == SIO_INVALID_SOCK) {
-            continue;
+        if (try_connect_sockaddr(it->ai_family, it->ai_socktype, it->ai_protocol,
+                                 it->ai_addr, (int)it->ai_addrlen)) {
+            break;
         }
-        set_nonblock(fd);
-        set_nodelay(fd);
-        rc = connect(fd, it->ai_addr, (int)it->ai_addrlen);
-        if (rc == 0) {
-            g_peer_fd = fd;
-            g_connecting = 0;
-            g_connected = 1;
-            g_peer_rts = 0;
-            g_peer_rts_latched = 0;
-            g_peer_rx_credits = 0;
-            ring_reset();
-            frame_decoder_reset();
-            printf("[sio-lan] connected to %s:%d\n", g_join_host, g_port);
-            fflush(stdout);
-            if (g_local_rts) {
-                send_ctrl_rts(g_local_rts, 0);
-            }
-            if (g_rx_pending_buf != NULL && g_rx_pending_len > 0) {
-                send_rx_grant((uint16_t)g_rx_pending_len);
-            }
-            freeaddrinfo(res);
-            return;
-        }
-        if (sio_in_progress()) {
-            g_peer_fd = fd;
-            g_connecting = 1;
-            g_connected = 0;
-            freeaddrinfo(res);
-            return;
-        }
-        sio_close(fd);
-        fd = SIO_INVALID_SOCK;
     }
     freeaddrinfo(res);
 }
@@ -1093,7 +1110,7 @@ int32_t Host_SioControl(uint32_t cmd, uint32_t sub, uintptr_t arg) {
             set_local_rts(arg != 0, 1);
             return 0;
         case 1:
-            if (g_connected && !g_peer_rts && !g_peer_rts_latched) {
+            if (!g_connected || (!g_peer_rts && !g_peer_rts_latched)) {
                 Host_SioPoll(1);
                 sio_maybe_pump_host();
             }

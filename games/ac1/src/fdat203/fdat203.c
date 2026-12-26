@@ -281,7 +281,7 @@ static u32 fnv1a_mix(u32 h, const void *data, size_t len) {
     return h;
 }
 
-static u32 fdat203_compute_sync_hash(s32 loop_t) {
+static u32 fdat203_compute_sync_hash(s32 loop_t, int round_exiting) {
     u32 h = 2166136261u;
     u32 seed = psyq_rand_get_seed();
     int i;
@@ -313,7 +313,7 @@ static u32 fdat203_compute_sync_hash(s32 loop_t) {
             h = fnv1a_mix(h, &ac->hp, sizeof(ac->hp));
             h = fnv1a_mix(h, &ac->unk40, sizeof(ac->unk40));
         }
-        if (D_8019B490 == 0 && gMission.fade == 0) {
+        if (D_8019B490 == 0 && gMission.fade == 0 && !round_exiting) {
             s16 pitch = ((Obj800781F0 *)&D_80040FA0[i])->unk220;
             h = fnv1a_mix(h, &pitch, sizeof(pitch));
         }
@@ -663,7 +663,7 @@ s32 func_8004BF94(void) {
         SsSetMVol(D_80041BBB, D_80041BBB);
         func_80012298();
 #ifdef AC_NATIVE
-        g_fdat203_rb_active = Host_RollbackBeginMatch(D_8019B481 != 0, sizeof(Fdat203Snapshot));
+        g_fdat203_rb_active = Host_RollbackBeginMatch(Host_SioIsHost(), sizeof(Fdat203Snapshot));
         g_fdat203_resim = 0;
         if (g_fdat203_rb_active) {
             func_8002A4B0(1);
@@ -695,7 +695,7 @@ s32 func_8004BF94(void) {
                             }
                             Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_in, &g_fdat203_rb_remote_in);
                             resim_exit = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
-                            Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                            Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t, resim_exit != 0));
                             if (resim_exit != 0) {
                                 break;
                             }
@@ -742,7 +742,7 @@ s32 func_8004BF94(void) {
                 Host_RollbackSendInputs();
                 Host_PacerSetNudgeNs(Host_RollbackSuggestedNudgeNs());
                 exit_code = fdat203_sim_step(cam, &t, &ret, 0);
-                Host_RollbackRecordHash(sim_frame, fdat203_compute_sync_hash(t));
+                Host_RollbackRecordHash(sim_frame, fdat203_compute_sync_hash(t, exit_code != 0));
                 if (exit_code != 0) {
                     int confirm_ok = (Host_RollbackConfirmFrame(sim_frame) == 0);
                     if (!confirm_ok) {
@@ -765,7 +765,7 @@ s32 func_8004BF94(void) {
                                 }
                                 Host_RollbackPrepareResimFrame(rf, &g_fdat203_rb_local_in, &g_fdat203_rb_remote_in);
                                 exit_code = fdat203_sim_step(cam, &t, &ret, (rf == cur_f - 1) ? 2 : 1);
-                                Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t));
+                                Host_RollbackRecordHash(rf, fdat203_compute_sync_hash(t, exit_code != 0));
                                 if (exit_code != 0) {
                                     break;
                                 }
