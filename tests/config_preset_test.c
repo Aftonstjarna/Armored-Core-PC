@@ -26,6 +26,7 @@ void PsxSpu_SetHqAudio(int on) { (void)on; }
 void Host_InputSetDeadzonePct(int pct) { (void)pct; }
 void Host_InputSetAnalogCurve(int blended) { (void)blended; }
 void Host_AudioSetMasterVolume(int vol) { (void)vol; }
+void Host_PakSetVoiceLang(int lang) { (void)lang; }
 void Host_MusicSetDir(const char *dir) { (void)dir; }
 void Host_MusicRefresh(void) {}
 void Psyq_CdSetLoadSpeed(int speed) { (void)speed; }
@@ -127,13 +128,19 @@ int main(void) {
 
     Host_ConfigApplyPreset(NULL, AC_PRESET_MODERN);
 
-    /* Auto P2 (Fewer Parts) defaults and preset persistence. */
+    /* Auto P2 (Fewer Parts) and voice/subtitle defaults and preset persistence. */
     Host_ConfigDefaults(&c);
     check(c.vs_auto_p2 == 1, "defaults: vs_auto_p2 == 1");
+    check(c.voice_lang == 0, "defaults: voice_lang == 0 (English)");
+    check(c.sub_lang == 1, "defaults: sub_lang == 1 (English)");
+    c.voice_lang = 1;
+    c.sub_lang = 0;
     Host_ConfigApplyPreset(&c, AC_PRESET_MODERN);
     check(c.vs_auto_p2 == 1, "modern: vs_auto_p2 stays 1");
+    check(c.voice_lang == 1 && c.sub_lang == 0, "modern: voice_lang/sub_lang preserved");
     Host_ConfigApplyPreset(&c, AC_PRESET_ORIGINAL);
     check(c.vs_auto_p2 == 1, "original: vs_auto_p2 stays 1");
+    check(c.voice_lang == 1 && c.sub_lang == 0, "original: voice_lang/sub_lang preserved");
 
     /* Ac1_CountEquippedParts matches fdat201.c CD part loads (range 4..9).
      * Note: ac_spec[0x84] counts R arm, weapon arms, and non-radar back weapons (NOT L arm blade). */

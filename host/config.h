@@ -99,6 +99,8 @@ typedef struct {
     /* Audio & Music */
     int master_volume;       /* 0..100 (default 100) */
     int hq_spu_audio;        /* 0 = Retail PS1 Gaussian, 1 = HQ Cubic (default 0) */
+    int voice_lang;          /* 0 = English, 1 = Japanese (requires undub voice pack) (default 0) */
+    int sub_lang;            /* 0 = Off, 1 = English (default 1) */
     int custom_music;        /* 0/1 (default 0) */
     int music_volume;        /* 0..100 (default 100) */
     int music_shuffle;       /* 0/1 (default 0) */

@@ -137,6 +137,8 @@ static u_char d_last;       /* last command (CdLastCom) */
 static int xs_on;           /* a timed stream runs (XA ReadS or a movie) */
 static int xs_is_bgm;       /* the active XA stream is BGM00.XA or BGM01.XA */
 static int xs_lba0;         /* its first sector */
+static int xs_file_id = -1; /* owning disc file id for overlay-safe reads */
+static int xs_file_lba0;    /* base LBA of xs_file_id */
 static int xs_next;         /* next sector to look at for audio */
 static int xs_audio;        /* audio sectors sent to the decoder */
 static int xs_movie;        /* the stream is a movie (CdRead2) */
@@ -224,7 +226,14 @@ static void xa_advance(void) {
         return;
     }
     while (xs_next < end) {
-        Host_PakSector(xs_next++, body);
+        int cur = xs_next++;
+        if (xs_file_id >= 0) {
+            if (Host_PakFileSector(xs_file_id, cur - xs_file_lba0, body) < 0) {
+                continue;
+            }
+        } else {
+            Host_PakSector(cur, body);
+        }
         if ((body[2] & 0x44) != 0x44) {
             continue;
         }
@@ -245,6 +254,8 @@ static void xs_start(int lba, int movie) {
     xs_on = 1;
     xs_movie = movie;
     xs_lba0 = lba;
+    xs_file_id = id;
+    xs_file_lba0 = (id >= 0) ? Host_PakFileBaseLba(id) : 0;
     xs_next = lba;
     xs_audio = 0;
     xs_t0 = Host_VBlankCount();
@@ -623,6 +634,7 @@ static u_long *st_ring;
 static int st_ring_bytes;
 static int st_on;               /* a stream is running */
 static int st_file, st_secs;    /* its file and size in sectors */
+static int st_file_lba0;        /* base LBA of st_file */
 static int st_pos;              /* next sector to read, from the stream start */
 static int st_frames;           /* frames delivered */
 static unsigned long long st_t0; /* VBlank count at CdRead2 */
@@ -635,6 +647,7 @@ int CdRead2(int mode) {
         const char *pak_path;
         stem[0] = '\0';
         st_file = Host_PakFileAt(st_lba, &st_secs);
+        st_file_lba0 = (st_file >= 0) ? Host_PakFileBaseLba(st_file) : st_lba;
         pak_path = Host_PakFilePath(st_file);
         if (pak_path && pak_path[0]) {
             const char *base = strrchr(pak_path, '/');
@@ -722,7 +735,11 @@ static int stream_frame(void) {
         const u_char *d = body + 8;
         int cn, cc;
 
-        Host_PakSector(st_lba + st_pos++, body);
+        if (st_file >= 0) {
+            Host_PakFileSector(st_file, (st_lba - st_file_lba0) + st_pos++, body);
+        } else {
+            Host_PakSector(st_lba + st_pos++, body);
+        }
         if (body[2] & 0x04) {
             continue; /* XA audio sector (PR.5) */
         }
@@ -830,6 +847,9 @@ void Psyq_CdReset(void) {
     xs_on = 0;
     xs_is_bgm = 0;
     xs_lba0 = 0;
+    xs_file_id = -1;
+    xs_file_lba0 = 0;
+    st_file_lba0 = 0;
     xs_next = 0;
     xs_audio = 0;
     xs_movie = 0;

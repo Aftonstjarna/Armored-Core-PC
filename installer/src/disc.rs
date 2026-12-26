@@ -654,6 +654,49 @@ impl SectorSource for ChdSectorSource {
     }
 }
 
+pub fn open_raw_sector_source(input_path: &Path) -> Result<(Box<dyn SectorSource>, u64), String> {
+    let ext = input_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match ext.as_str() {
+        "chd" => {
+            let summary = inspect_chd(input_path)?;
+            let src = ChdSectorSource::open(input_path)?;
+            let t1_frames = summary
+                .tracks
+                .iter()
+                .find(|t| t.track == 1)
+                .or_else(|| summary.tracks.first())
+                .map(|t| t.frames.saturating_sub(src.start_frame))
+                .unwrap_or(0);
+            let total_bytes = (t1_frames as u64) * (SECTOR_RAW as u64);
+            Ok((Box::new(src), total_bytes))
+        }
+        "cue" => {
+            let bin_path = resolve_bin_from_cue(input_path)?;
+            let len = fs::metadata(&bin_path)
+                .map_err(|e| format!("Failed to stat {}: {e}", bin_path.display()))?
+                .len();
+            Ok((Box::new(BinSectorSource::open(&bin_path)?), len))
+        }
+        "bin" | "img" | "iso" => {
+            if !input_path.is_file() {
+                return Err(format!("Image not found: {}", input_path.display()));
+            }
+            let len = fs::metadata(input_path)
+                .map_err(|e| format!("Failed to stat {}: {e}", input_path.display()))?
+                .len();
+            Ok((Box::new(BinSectorSource::open(input_path)?), len))
+        }
+        other => Err(format!(
+            "Unsupported image extension '.{other}'. Pass a .chd, .cue, or .bin file."
+        )),
+    }
+}
+
 pub struct DirectDisc {
     iso: IsoDisc,
     files: Vec<DiscFile>,

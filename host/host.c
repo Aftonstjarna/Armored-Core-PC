@@ -597,10 +597,11 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     Host_Log("[host] disc: mode=%s source=%s files=%d\n",
              direct_disc_mode ? "direct" : "extracted",
              disc_source ? disc_source : "(none)", nfiles);
-    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d vs_stage=%d vs_time=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
+    Host_Log("[host] cfg: fps=%d ps1_slowdown=%d cd_load_speed=%d vsync=%d scale=%d filter=%d wide=%d ui_aspect=%d pgxp=%d pgxp_tex=%d pgxp_zbuf=%d mipmaps=%d aniso=%d hd_tex=%d dump_tex=%d draw_dist=%d voice_lang=%d sub_lang=%d voice_pack=%d vs_auto_p2=%d vs_all_maps=%d vs_autoload=%d vs_stage=%d vs_time=%d deadzone=%d analog_curve=%d analog_360=%d diag_log=%d diag_input=%d diag_collision=%d\n",
              c->framerate, c->ps1_slowdown, c->cd_load_speed, c->vsync, c->scale, c->scale_filter, c->wide, c->ui_aspect,
              c->pgxp, c->pgxp_tex, c->pgxp_zbuf, c->mipmaps, c->anisotropy, c->hd_textures, c->dump_textures,
-             c->unlock_draw_distance, c->vs_auto_p2, c->vs_all_maps, c->vs_autoload_save, c->vs_stage_mode, c->vs_time_limit,
+             c->unlock_draw_distance, c->voice_lang, c->sub_lang, Host_PakHasVoicePack(),
+             c->vs_auto_p2, c->vs_all_maps, c->vs_autoload_save, c->vs_stage_mode, c->vs_time_limit,
              c->deadzone_pct, c->analog_curve,
              c->analog_360, c->diag_log, c->diag_input, c->diag_collision);
     host_log_env_if_set("SteamAppId");
@@ -1532,6 +1533,7 @@ int main(int argc, char **argv) {
     const char *disc_image_cli = NULL;
     int open_installer = 0;
     const char *install_image = NULL;
+    const char *install_undub = NULL;
     const char *verify_image = NULL;
     const char *extract_chd_image = NULL;
     const char *installer_out = NULL;
@@ -1626,6 +1628,22 @@ int main(int argc, char **argv) {
             open_installer = 1;
         } else if (strcmp(argv[i], "--install") == 0 && i + 1 < argc) {
             install_image = argv[++i];
+        } else if (strcmp(argv[i], "--install-undub") == 0 && i + 1 < argc) {
+            install_undub = argv[++i];
+        } else if (strcmp(argv[i], "--voice-lang") == 0 && i + 1 < argc) {
+            const char *vl = argv[++i];
+            if (SDL_strcasecmp(vl, "jp") == 0 || SDL_strcasecmp(vl, "japanese") == 0 || strcmp(vl, "1") == 0) {
+                cfg->voice_lang = 1;
+            } else {
+                cfg->voice_lang = 0;
+            }
+        } else if (strcmp(argv[i], "--subtitles") == 0 && i + 1 < argc) {
+            const char *sl = argv[++i];
+            if (SDL_strcasecmp(sl, "off") == 0 || SDL_strcasecmp(sl, "none") == 0 || strcmp(sl, "0") == 0) {
+                cfg->sub_lang = 0;
+            } else {
+                cfg->sub_lang = 1;
+            }
         } else if (strcmp(argv[i], "--verify-disc") == 0 && i + 1 < argc) {
             verify_image = argv[++i];
         } else if (strcmp(argv[i], "--extract-cd") == 0 && i + 1 < argc) {
@@ -1905,7 +1923,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--voice-lang en|jp] [--subtitles off|en] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -1924,10 +1942,29 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (install_image || verify_image || extract_chd_image) {
+    if (install_image || install_undub || verify_image || extract_chd_image) {
 #ifdef AC_HAVE_INSTALLER
         if (install_image) {
             return ac_installer_extract_cli(install_image, installer_out ? installer_out : assets_dir, 0);
+        }
+        if (install_undub) {
+            char undub_out[1200];
+            const char *out_p = installer_out;
+            const char *ext = strrchr(install_undub, '.');
+            int is_patch = (ext && (SDL_strcasecmp(ext, ".xdelta") == 0 || SDL_strcasecmp(ext, ".vcdiff") == 0));
+            if (!out_p) {
+                snprintf(undub_out, sizeof(undub_out), "%s/undub", assets_dir);
+                out_p = undub_out;
+            }
+            if (is_patch) {
+                const char *base_disc = disc_image_cli ? disc_image_cli : (cfg->disc_image[0] ? cfg->disc_image : NULL);
+                if (!base_disc) {
+                    fprintf(stderr, "[host] --install-undub with a patch requires --disc <USA_DISC>\n");
+                    return 1;
+                }
+                return ac_installer_install_undub_cli(base_disc, install_undub, out_p);
+            }
+            return ac_installer_install_undub_cli(install_undub, NULL, out_p);
         }
         if (verify_image) {
             return ac_installer_extract_cli(verify_image, NULL, 1);
@@ -2043,13 +2080,36 @@ int main(int argc, char **argv) {
         host_log_close();
         return 1;
     }
+    {
+        char undub_cand[1280];
+        const char *resolved_undub = NULL;
+        snprintf(undub_cand, sizeof(undub_cand), "%s/undub", assets_dir);
+        if (dir_exists_host(undub_cand)) {
+            resolved_undub = undub_cand;
+        } else if (direct_disc_mode) {
+            static char cands[3][1280];
+            int ci;
+            snprintf(cands[0], sizeof(cands[0]), "%sassets/ac1/undub", exe_dir);
+            snprintf(cands[1], sizeof(cands[1]), "%sassets/ac1/undub", Host_DataDir());
+            snprintf(cands[2], sizeof(cands[2]), "%sundub", Host_DataDir());
+            for (ci = 0; ci < 3; ci++) {
+                if (dir_exists_host(cands[ci])) {
+                    resolved_undub = cands[ci];
+                    break;
+                }
+            }
+        }
+        Host_PakSetOverlayDir(resolved_undub ? resolved_undub : undub_cand);
+        Host_PakSetVoiceLang(cfg->voice_lang);
+    }
     if (!g_no_window && Host_ConfigNeedsWrite()) {
         Host_ConfigSave();
     }
-    Host_Log("[host] opened %s%s (%d files)\n",
+    Host_Log("[host] opened %s%s (%d files%s)\n",
              direct_disc_mode ? "disc image " : "",
              disc_source ? disc_source : assets_dir,
-             nfiles);
+             nfiles,
+             Host_PakHasVoicePack() ? ", voice pack ready" : "");
 
     if (dump_fmvs) {
         int dumped = 0, skipped = 0;

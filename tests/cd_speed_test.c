@@ -27,6 +27,16 @@ int Host_PakSector(int lba, unsigned char *body2336) {
     return 0;
 }
 
+int Host_PakFileSector(int file_id, int rel_sector, unsigned char *body2336) {
+    (void)file_id;
+    return Host_PakSector(rel_sector, body2336);
+}
+
+int Host_PakFileBaseLba(int file_id) {
+    (void)file_id;
+    return 0;
+}
+
 int Host_PakFind(const char *name, int *lba, int *size) {
     (void)name;
     (void)lba;

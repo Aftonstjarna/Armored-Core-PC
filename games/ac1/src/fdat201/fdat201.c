@@ -12,6 +12,7 @@
 #include "host/cheats.h"
 #include "host/config.h"
 #include "host/cutscene.h"
+#include "host/disc_fs.h"
 #include "host/host.h"
 #include "host/music.h"
 #include "host/overlay.h"
@@ -93,6 +94,8 @@ static void ac1_sync_audio_from_config(void) {
     D_80048662 = ac1_pct_to_vol63(c->music_volume);
     D_80041BB8 = D_80048661 * 2;
     D_80041BBA = D_80048662 * 2;
+    D_80048660 = (u8)(c->sub_lang != 0 ? 1 : 0);
+    D_80039D10 = D_80048660;
 }
 
 static void ac1_sync_vs_from_config(void) {
@@ -35998,7 +36001,7 @@ enum {
     AC1_OPT_PAGE_GAMEPLAY = 3,
 };
 
-#define AC1_OPT_AUDIO_COUNT 13
+#define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 20
 #define AC1_OPT_GAME_COUNT 15
@@ -36007,16 +36010,18 @@ enum {
     AC1_AUDIO_MASTER = 0,
     AC1_AUDIO_BGM = 1,
     AC1_AUDIO_HQ_SPU = 2,
-    AC1_AUDIO_CUSTOM_MUSIC = 3,
-    AC1_AUDIO_MUSIC_SHUFFLE = 4,
-    AC1_AUDIO_MUSIC_LOOP = 5,
-    AC1_AUDIO_SEAMLESS_LOOP = 6,
-    AC1_AUDIO_CROSSFADE = 7,
-    AC1_AUDIO_FINISH_TRACK = 8,
-    AC1_AUDIO_ORIG_IN_MIX = 9,
-    AC1_AUDIO_NORMALIZE = 10,
-    AC1_AUDIO_LIVE_RELOAD = 11,
-    AC1_AUDIO_NEXT_TRACK = 12,
+    AC1_AUDIO_VOICE_LANG = 3,
+    AC1_AUDIO_SUB_LANG = 4,
+    AC1_AUDIO_CUSTOM_MUSIC = 5,
+    AC1_AUDIO_MUSIC_SHUFFLE = 6,
+    AC1_AUDIO_MUSIC_LOOP = 7,
+    AC1_AUDIO_SEAMLESS_LOOP = 8,
+    AC1_AUDIO_CROSSFADE = 9,
+    AC1_AUDIO_FINISH_TRACK = 10,
+    AC1_AUDIO_ORIG_IN_MIX = 11,
+    AC1_AUDIO_NORMALIZE = 12,
+    AC1_AUDIO_LIVE_RELOAD = 13,
+    AC1_AUDIO_NEXT_TRACK = 14,
 };
 
 enum {
@@ -36128,6 +36133,8 @@ static const char *ac1_opt_row_label(int row) {
         "MASTER VOLUME",
         "BGM VOLUME",
         "HQ SPU AUDIO",
+        "VOICE (DUB)",
+        "SUBTITLES",
         "CUSTOM MUSIC",
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
@@ -36205,6 +36212,8 @@ static const char *ac1_opt_row_desc(int row) {
         "Adjust overall sound volume.>",
         "Adjust background music volume.>",
         "PS1 Gaussian or HQ cubic SPU.>",
+        "Voice dub: English or Japanese.>",
+        "In-mission subtitle language.>",
         "Play custom soundtrack.>",
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
@@ -36267,6 +36276,9 @@ static const char *ac1_opt_row_desc(int row) {
     };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
+        if (row == AC1_AUDIO_VOICE_LANG && !Host_PakHasVoicePack()) {
+            return "English only (install undub pack).>";
+        }
         if (row == AC1_AUDIO_NEXT_TRACK) {
             char np[48];
             np[0] = '\0';
@@ -36310,6 +36322,16 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_AUDIO_HQ_SPU:
             ac1_opt_copy_str(out, out_sz, c->hq_spu_audio ? "CUBIC" : "GAUSSIAN");
+            return;
+        case AC1_AUDIO_VOICE_LANG:
+            if (c->voice_lang == 1) {
+                ac1_opt_copy_str(out, out_sz, Host_PakHasVoicePack() ? "JAPANESE" : "NO PACK");
+            } else {
+                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            }
+            return;
+        case AC1_AUDIO_SUB_LANG:
+            ac1_opt_copy_str(out, out_sz, c->sub_lang ? "ENGLISH" : "OFF");
             return;
         case AC1_AUDIO_CUSTOM_MUSIC:
             ac1_opt_copy_str(out, out_sz, c->custom_music ? "ON" : "OFF");
@@ -36603,6 +36625,21 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case AC1_AUDIO_HQ_SPU:
             c->hq_spu_audio = !c->hq_spu_audio;
             break;
+        case AC1_AUDIO_VOICE_LANG:
+            if (!Host_PakHasVoicePack()) {
+                if (c->voice_lang != 0) {
+                    c->voice_lang = 0;
+                    break;
+                }
+                return 0;
+            }
+            c->voice_lang = !c->voice_lang;
+            break;
+        case AC1_AUDIO_SUB_LANG:
+            c->sub_lang = !c->sub_lang;
+            D_80048660 = (u8)(c->sub_lang ? 1 : 0);
+            D_80039D10 = D_80048660;
+            break;
         case AC1_AUDIO_CUSTOM_MUSIC:
             c->custom_music = !c->custom_music;
             break;
@@ -36777,6 +36814,8 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!ac1_opt_can_edit_text_msg()) return 0;
         D_80048660 = !D_80048660;
         D_80039D10 = D_80048660;
+        c->sub_lang = D_80048660 ? 1 : 0;
+        s_opt_dirty = 1;
         return 1;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
     case AC1_GAME_DEADZONE:

@@ -10,6 +10,7 @@
 #include "host/audio.h"
 #include "host/card.h"
 #include "host/config.h"
+#include "host/disc_fs.h"
 #include "host/host.h"
 #include "host/input.h"
 #include "host/music.h"
@@ -58,6 +59,8 @@ enum {
     CFG_KEY_ANALOG_360,
     CFG_KEY_MASTER_VOLUME,
     CFG_KEY_HQ_SPU_AUDIO,
+    CFG_KEY_VOICE_LANG,
+    CFG_KEY_SUB_LANG,
     CFG_KEY_CUSTOM_MUSIC,
     CFG_KEY_MUSIC_VOLUME,
     CFG_KEY_MUSIC_SHUFFLE,
@@ -293,6 +296,8 @@ void Host_ConfigDefaults(AcConfig *c) {
 
     c->master_volume = 100;
     c->hq_spu_audio = 0;
+    c->voice_lang = 0;
+    c->sub_lang = 1;
     c->custom_music = 0;
     c->music_volume = 50;
     c->music_shuffle = 0;
@@ -588,6 +593,24 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "hq_spu_audio") == 0) {
             c->hq_spu_audio = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_HQ_SPU_AUDIO] = 1;
+        } else if (strcmp(key, "voice_lang") == 0) {
+            if (SDL_strcasecmp(val, "jp") == 0 || SDL_strcasecmp(val, "japanese") == 0) {
+                c->voice_lang = 1;
+            } else if (SDL_strcasecmp(val, "en") == 0 || SDL_strcasecmp(val, "english") == 0) {
+                c->voice_lang = 0;
+            } else {
+                c->voice_lang = clamp_int(atoi(val), 0, 1);
+            }
+            seen[CFG_KEY_VOICE_LANG] = 1;
+        } else if (strcmp(key, "sub_lang") == 0) {
+            if (SDL_strcasecmp(val, "off") == 0 || SDL_strcasecmp(val, "none") == 0) {
+                c->sub_lang = 0;
+            } else if (SDL_strcasecmp(val, "en") == 0 || SDL_strcasecmp(val, "english") == 0) {
+                c->sub_lang = 1;
+            } else {
+                c->sub_lang = clamp_int(atoi(val), 0, 1);
+            }
+            seen[CFG_KEY_SUB_LANG] = 1;
         } else if (strcmp(key, "custom_music") == 0) {
             c->custom_music = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_CUSTOM_MUSIC] = 1;
@@ -846,6 +869,10 @@ int Host_ConfigSave(void) {
     fprintf(fp, "master_volume=%d\n", clamp_int(c->master_volume, 0, 100));
     fprintf(fp, "# High-quality cubic SPU interpolation: 0 = Retail PS1 Gaussian, 1 = HQ Cubic\n");
     fprintf(fp, "hq_spu_audio=%d\n", c->hq_spu_audio ? 1 : 0);
+    fprintf(fp, "# Voice dub language: 0 = English, 1 = Japanese (requires assets/ac1/undub/)\n");
+    fprintf(fp, "voice_lang=%d\n", c->voice_lang ? 1 : 0);
+    fprintf(fp, "# In-mission subtitle language: 0 = Off, 1 = English\n");
+    fprintf(fp, "sub_lang=%d\n", c->sub_lang ? 1 : 0);
     fprintf(fp, "# Load replacement music from music_dir or companion music/ (0/1)\n");
     fprintf(fp, "custom_music=%d\n", c->custom_music ? 1 : 0);
     fprintf(fp, "# Custom music volume (0..100)\n");
@@ -976,6 +1003,7 @@ void Host_ConfigApply(void) {
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
     Host_AudioSetMasterVolume(c->master_volume);
+    Host_PakSetVoiceLang(c->voice_lang);
     Host_MusicSetDir(c->music_dir);
     Host_MusicRefresh();
     Psyq_CdSetLoadSpeed(c->cd_load_speed);

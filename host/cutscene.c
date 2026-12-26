@@ -236,6 +236,10 @@ int Host_CutsceneDumpAll(int raw_str, int *out_dumped, int *out_skipped, char *o
         if (Host_PakGetEntry(i, &lba, &sectors, &is_xa, rel, sizeof(rel)) != 0 || sectors <= 0 || !is_str_path(rel)) {
             continue;
         }
+        sectors = Host_PakFileSectors(i);
+        if (sectors <= 0) {
+            continue;
+        }
         extract_stem(rel, stem, sizeof(stem));
         if (!stem[0]) {
             continue;
@@ -256,7 +260,7 @@ int Host_CutsceneDumpAll(int raw_str, int *out_dumped, int *out_skipped, char *o
             continue;
         }
         for (s = 0; s < sectors; s++) {
-            if (Host_PakSector(lba + s, body) < 0) {
+            if (Host_PakFileSector(i, s, body) < 0) {
                 break;
             }
             if (fwrite(body, 1, sizeof(body), fp) != sizeof(body)) {
