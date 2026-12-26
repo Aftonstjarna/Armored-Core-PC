@@ -22185,6 +22185,12 @@ void func_80088A18(s32 arg0) {
     ((Win88A18 *)D_801F5094[0])->item[arg0].unk5C = 0;
 }
 
+#ifdef AC_NATIVE
+static inline int ac1_is_sjis_lead(u8 c) {
+    return (c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC);
+}
+#endif
+
 /* func_80097A08 for the list window D_801F5094[0]: copies the text at arg1 into item arg0 up to its next code, with
  * '%n' moving the window's page on (its picture through func_80088940, a page's first visit starting its task). */
 void func_80088AC4(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
@@ -22257,7 +22263,11 @@ void func_80088AC4(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^') {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -27788,7 +27798,11 @@ void func_80097A08(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^' || c == 0x7B) {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -28033,7 +28047,11 @@ void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk50 = 0xFFFF;
             arg0->unk5C = 1;
         } else {
+#ifdef AC_NATIVE
+            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+#else
             if (c == '@' || c == '^' || c == 0x7B) {
+#endif
                 arg0->unk50 = pos + 1;
                 *dst++ = *src++;
             }
@@ -36055,7 +36073,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 21
-#define AC1_OPT_GAME_COUNT 15
+#define AC1_OPT_GAME_COUNT 17
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -36088,20 +36106,22 @@ enum {
 
 enum {
     AC1_GAME_TEXT_MSG = 0,
-    AC1_GAME_CAMERA = 1,
-    AC1_GAME_DEADZONE = 2,
-    AC1_GAME_CURVE = 3,
-    AC1_GAME_MOVEMENT = 4,
-    AC1_GAME_SKIP_INTRO = 5,
-    AC1_GAME_SKIP_STARTUP = 6,
-    AC1_GAME_SKIP_ALL = 7,
-    AC1_GAME_CUSTOM_MOVIES = 8,
-    AC1_GAME_DUMP_FMVS = 9,
-    AC1_GAME_PORTABLE = 10,
-    AC1_GAME_AUTOSAVE = 11,
-    AC1_GAME_HPLUS = 12,
-    AC1_GAME_CD_SPEED = 13,
-    AC1_GAME_DIAG_LOG = 14,
+    AC1_GAME_UI_LANG = 1,
+    AC1_GAME_FMV_LANG = 2,
+    AC1_GAME_CAMERA = 3,
+    AC1_GAME_DEADZONE = 4,
+    AC1_GAME_CURVE = 5,
+    AC1_GAME_MOVEMENT = 6,
+    AC1_GAME_SKIP_INTRO = 7,
+    AC1_GAME_SKIP_STARTUP = 8,
+    AC1_GAME_SKIP_ALL = 9,
+    AC1_GAME_CUSTOM_MOVIES = 10,
+    AC1_GAME_DUMP_FMVS = 11,
+    AC1_GAME_PORTABLE = 12,
+    AC1_GAME_AUTOSAVE = 13,
+    AC1_GAME_HPLUS = 14,
+    AC1_GAME_CD_SPEED = 15,
+    AC1_GAME_DIAG_LOG = 16,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -36232,6 +36252,8 @@ static const char *ac1_opt_row_label(int row) {
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "TEXT MESSAGE",
+        "UI LANGUAGE",
+        "FMV LANGUAGE",
         "CHASE CAMERA",
         "STICK DEADZONE",
         "ANALOG CURVE",
@@ -36255,6 +36277,12 @@ static const char *ac1_opt_row_label(int row) {
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? k_gfx_lbl[row] : "";
     default:
+        if (row == AC1_GAME_UI_LANG) {
+            return Host_LocaleStr("opt_ui_lang", "UI LANGUAGE");
+        }
+        if (row == AC1_GAME_FMV_LANG) {
+            return Host_LocaleStr("opt_fmv_lang", "FMV LANGUAGE");
+        }
         return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? k_game_lbl[row] : "";
     }
 }
@@ -36312,6 +36340,8 @@ static const char *ac1_opt_row_desc(int row) {
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Mission message display.>",
+        "Menu, briefing, and mail language.>",
+        "FMV movie language (or match dub).>",
         "Camera follow distance.>",
         "Analog stick inner deadzone.>",
         "Analog stick response curve.>",
@@ -36357,6 +36387,16 @@ static const char *ac1_opt_row_desc(int row) {
     default:
         if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
             return "Available in single-player.>";
+        }
+        if (row == AC1_GAME_UI_LANG) {
+            return (Host_LocaleCountWithAnyCap(AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) <= 1)
+                ? "English only (install locale pack).>"
+                : "Menu, briefing, and mail language.>";
+        }
+        if (row == AC1_GAME_FMV_LANG) {
+            return (Host_LocaleCountWithCap(AC_LOC_HAS_FMV) <= 1)
+                ? "English only (install locale pack).>"
+                : "FMV movie language (or match dub).>";
         }
         if (row == AC1_GAME_HPLUS && !Host_AchHasActiveSave()) {
             return "Load or start a save first.>";
@@ -36566,6 +36606,26 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                 ac1_opt_copy_str(out, out_sz, "N/A");
             } else {
                 ac1_opt_copy_str(out, out_sz, D_80048660 ? "ON" : "OFF");
+            }
+            return;
+        case AC1_GAME_UI_LANG:
+            if (strcmp(c->ui_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            } else if (Host_LocaleHasAnyCap(c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS)) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleDisplayName(c->ui_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, "NO PACK");
+            }
+            return;
+        case AC1_GAME_FMV_LANG:
+            if (strcmp(c->fmv_locale, "auto") == 0) {
+                ac1_opt_copy_str(out, out_sz, "MATCH DUB");
+            } else if (strcmp(c->fmv_locale, "en") == 0) {
+                ac1_opt_copy_str(out, out_sz, "ENGLISH");
+            } else if (Host_LocaleHasCap(c->fmv_locale, AC_LOC_HAS_FMV)) {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleDisplayName(c->fmv_locale));
+            } else {
+                ac1_opt_copy_str(out, out_sz, "NO PACK");
             }
             return;
         case AC1_GAME_CAMERA:
@@ -36897,6 +36957,36 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         s_opt_dirty = 1;
         Host_ConfigApply();
         return 1;
+    case AC1_GAME_UI_LANG:
+        if (Host_LocaleCountWithAnyCap(AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS) <= 1) {
+            if (strcmp(c->ui_locale, "en") != 0) {
+                Host_ConfigSetUiLocale(c, "en");
+                s_opt_dirty = 1;
+                Host_ConfigApply();
+                func_80051450(4, 1);
+                func_80051450(4, 4);
+                return 1;
+            }
+            return 0;
+        }
+        Host_ConfigSetUiLocale(c, Host_LocaleNextWithAnyCap(
+            c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS, delta, NULL));
+        s_opt_dirty = 1;
+        Host_ConfigApply();
+        func_80051450(4, 1);
+        func_80051450(4, 4);
+        return 1;
+    case AC1_GAME_FMV_LANG:
+        if (Host_LocaleCountWithCap(AC_LOC_HAS_FMV) <= 1) {
+            if (strcmp(c->fmv_locale, "auto") != 0 && strcmp(c->fmv_locale, "en") != 0) {
+                Host_ConfigSetFmvLocale(c, "auto");
+                break;
+            }
+            return 0;
+        }
+        Host_ConfigSetFmvLocale(c, Host_LocaleNextWithAnyCap(
+            c->fmv_locale, AC_LOC_HAS_FMV, delta, "auto"));
+        break;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
     case AC1_GAME_DEADZONE:
         c->deadzone_pct += delta * 5;

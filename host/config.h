@@ -62,6 +62,7 @@ typedef struct {
     int cd_load_speed; /* AC_CD_SPEED_*: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x) (default 0) */
     char disc_image[1024]; /* optional direct .chd/.cue/.bin disc image path */
     char ui_locale[16];    /* menu/UI locale code: "en" (default) or installed locale code */
+    char fmv_locale[16];   /* FMV movie locale code: "auto" (match dub/UI), "en", or installed locale code */
 
     /* Display */
     int gpu_renderer;  /* 0 = Software CPU, 1 = Vulkan GPU when available (default 1) */
@@ -157,6 +158,8 @@ AcConfig *Host_Config(void);
 void Host_ConfigDefaults(AcConfig *c);
 void Host_ConfigApplyPreset(AcConfig *c, int preset);
 void Host_ConfigSetUiLocale(AcConfig *c, const char *code);
+void Host_ConfigSetFmvLocale(AcConfig *c, const char *code);
+const char *Host_ConfigResolveFmvLocale(const AcConfig *c);
 void Host_ConfigSetVoiceLocale(AcConfig *c, const char *code);
 void Host_ConfigSetSubLocale(AcConfig *c, const char *code);
 int Host_ConfigLoad(void);

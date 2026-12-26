@@ -29,6 +29,7 @@ enum {
     CFG_KEY_CD_LOAD_SPEED,
     CFG_KEY_DISC_IMAGE,
     CFG_KEY_UI_LANG,
+    CFG_KEY_FMV_LANG,
     CFG_KEY_GPU_RENDERER,
     CFG_KEY_SCALE,
     CFG_KEY_SCALE_FILTER,
@@ -305,6 +306,33 @@ void Host_ConfigSetUiLocale(AcConfig *c, const char *code) {
     normalize_locale_code(c->ui_locale, sizeof(c->ui_locale), code, 0, "en");
 }
 
+void Host_ConfigSetFmvLocale(AcConfig *c, const char *code) {
+    if (!c) {
+        return;
+    }
+    if (!code || !code[0] || SDL_strcasecmp(code, "auto") == 0 || SDL_strcasecmp(code, "match") == 0) {
+        snprintf(c->fmv_locale, sizeof(c->fmv_locale), "auto");
+        return;
+    }
+    normalize_locale_code(c->fmv_locale, sizeof(c->fmv_locale), code, 0, "auto");
+}
+
+const char *Host_ConfigResolveFmvLocale(const AcConfig *c) {
+    if (!c) {
+        return "en";
+    }
+    if (c->fmv_locale[0] && SDL_strcasecmp(c->fmv_locale, "auto") != 0) {
+        return c->fmv_locale;
+    }
+    if (c->voice_locale[0] && SDL_strcasecmp(c->voice_locale, "en") != 0) {
+        return c->voice_locale;
+    }
+    if (c->ui_locale[0] && SDL_strcasecmp(c->ui_locale, "en") != 0) {
+        return c->ui_locale;
+    }
+    return "en";
+}
+
 void Host_ConfigSetVoiceLocale(AcConfig *c, const char *code) {
     if (!c) {
         return;
@@ -335,6 +363,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->autosave = 0;
     c->cd_load_speed = AC_CD_SPEED_INSTANT;
     snprintf(c->ui_locale, sizeof(c->ui_locale), "en");
+    snprintf(c->fmv_locale, sizeof(c->fmv_locale), "auto");
     c->gpu_renderer = 1;
     c->scale = 1;
     c->scale_filter = 0;
@@ -551,6 +580,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "ui_lang") == 0) {
             Host_ConfigSetUiLocale(c, val);
             seen[CFG_KEY_UI_LANG] = 1;
+        } else if (strcmp(key, "fmv_lang") == 0) {
+            Host_ConfigSetFmvLocale(c, val);
+            seen[CFG_KEY_FMV_LANG] = 1;
         } else if (strcmp(key, "gpu_renderer") == 0) {
             c->gpu_renderer = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_GPU_RENDERER] = 1;
@@ -881,6 +913,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "disc_image=%s\n", c->disc_image);
     fprintf(fp, "# Menu/UI language code (en, jp, or installed assets/ac1/locale/<code>/)\n");
     fprintf(fp, "ui_lang=%s\n", c->ui_locale[0] ? c->ui_locale : "en");
+    fprintf(fp, "# FMV movie language code (auto = match dub/UI, en, jp, or installed assets/ac1/locale/<code>/)\n");
+    fprintf(fp, "fmv_lang=%s\n", c->fmv_locale[0] ? c->fmv_locale : "auto");
 
     fprintf(fp, "\n[Display]\n");
     fprintf(fp, "# GPU-accelerated Vulkan HD renderer for 2x+ or 16:9 (1 = Vulkan GPU, 0 = Software CPU)\n");
@@ -1089,17 +1123,28 @@ void Host_ConfigApply(void) {
     Host_InputSetAnalogCurve(c->analog_curve);
     Host_AudioSetMasterVolume(c->master_volume);
     {
-        const char *vdir = Host_LocaleDir(c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en"));
+        const char *vloc = c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en");
         const char *sloc = c->sub_locale[0] ? c->sub_locale : (c->sub_lang == 0 ? "off" : (c->sub_lang == 2 ? "jp" : "en"));
-        const char *sdir = (strcmp(sloc, "off") == 0) ? "" : Host_LocaleDir(sloc);
+        const char *uloc = c->ui_locale[0] ? c->ui_locale : "en";
+        const char *floc = Host_ConfigResolveFmvLocale(c);
+        const char *vdir = (strcmp(vloc, "en") == 0) ? "" : Host_LocaleDir(vloc);
+        const char *sdir = (strcmp(sloc, "off") == 0 || strcmp(sloc, "en") == 0) ? "" : Host_LocaleDir(sloc);
+        const char *udir = (strcmp(uloc, "en") == 0) ? "" : Host_LocaleDir(uloc);
+        const char *fdir = (strcmp(floc, "en") == 0) ? "" : Host_LocaleDir(floc);
         if (strcmp(Host_PakGetVoiceOverlayDir(), vdir) != 0) {
             Host_PakSetVoiceOverlayDir(vdir);
         }
         if (strcmp(Host_PakGetSubOverlayDir(), sdir) != 0) {
             Host_PakSetSubOverlayDir(sdir);
         }
-        Host_PakSetVoiceLang(strcmp(c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en"), "en") != 0 ? 1 : 0);
-        Host_LocaleSetUi(c->ui_locale[0] ? c->ui_locale : "en");
+        if (strcmp(Host_PakGetUiOverlayDir(), udir) != 0) {
+            Host_PakSetUiOverlayDir(udir);
+        }
+        if (strcmp(Host_PakGetFmvOverlayDir(), fdir) != 0) {
+            Host_PakSetFmvOverlayDir(fdir);
+        }
+        Host_PakSetVoiceLang(strcmp(vloc, "en") != 0 ? 1 : 0);
+        Host_LocaleSetUi(uloc);
     }
     Host_MusicSetDir(c->music_dir);
     Host_MusicRefresh();

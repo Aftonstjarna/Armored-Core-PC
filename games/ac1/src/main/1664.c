@@ -2328,6 +2328,12 @@ void func_80016678(u16 id, char *name) {
 #ifdef AC_NATIVE
     if (id == 2) {
         Host_PakBindFdatMount((unsigned char *)&e->loc, &e->size, e->tbl, (int)(*(u16 *)buf));
+    } else if (id == 4) {
+        Host_PakBindUiArchiveMount(1, "GG/MS/MENU_TIM.T", (unsigned char *)&e->loc, &e->size, e->tbl, (int)(*(u16 *)buf));
+    } else if (id == 0x13) {
+        Host_PakBindUiArchiveMount(2, "GG/MS/MIS.T", (unsigned char *)&e->loc, &e->size, e->tbl, (int)(*(u16 *)buf));
+    } else if (id == 5) {
+        Host_PakBindUiArchiveMount(3, "GG/MS/MENU_TMD.T", (unsigned char *)&e->loc, &e->size, e->tbl, (int)(*(u16 *)buf));
     }
 #endif
 }
