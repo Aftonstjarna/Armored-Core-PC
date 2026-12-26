@@ -2836,9 +2836,15 @@ void func_80052244(s32 *a) {
     s32 x;
     s32 y;
 
+#ifdef AC_NATIVE
+    if (a == NULL || *a == 0) {
+        return;
+    }
+#else
     if (*a == 0) {
         return;
     }
+#endif
     if (PLAYER->aim.pad == 0) {
         return;
     }
@@ -18600,12 +18606,21 @@ void func_8007A7FC(Actor *a, WeaponSpec *w, WeaponRow *t) {
             return;
         }
         PLAYER->unk22 = w->unk22 - total;
+#ifdef AC_NATIVE
+        key[0] = PLAYER->unk80 != NULL ? (s32)PLAYER->unk80->target : 0;
+        key[1] = (s32)PLAYER->unk24;
+        p = func_80015440(PLAYER->marks, 8, 0x30, func_80073004, key);
+        if (PLAYER->unk80 == NULL || PLAYER->unk80->target != p->target) {
+            PLAYER->unk24 = NULL;
+        }
+#else
         key[0] = (s32)PLAYER->unk80->target;
         key[1] = (s32)PLAYER->unk24;
         p = func_80015440(PLAYER->marks, 8, 0x30, func_80073004, key);
         if (PLAYER->unk80->target != p->target) {
             PLAYER->unk24 = NULL;
         }
+#endif
         PLAYER->unk80 = p;
         if (p->target != NULL && (p->pos.pad & 2) && p->unk26 < 6) {
             turn = (w->unk20 * 3) >> 4;
