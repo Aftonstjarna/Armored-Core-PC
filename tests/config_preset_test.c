@@ -57,7 +57,7 @@ void Host_MusicRefresh(void) {}
 void Psyq_CdSetLoadSpeed(int speed) { (void)speed; }
 void Host_ApplyWindowConfig(void) {}
 void Host_LogSyncConfig(void) {}
-static char g_test_data_dir[256];
+static char g_test_data_dir[384];
 const char *Host_DataDir(void) { return g_test_data_dir; }
 const char *Host_ExeDir(void) { return ""; }
 int Host_IsPortable(void) { return 0; }
@@ -346,9 +346,23 @@ int main(void) {
 
     /* sub_lang=2 / sub_lang=jp roundtrip and clamping in isolated temp dir. */
     {
-        char dir[192], ini[256];
+        char base_dir[256], dir[320], ini[384];
+        const char *env_tmp;
+        size_t blen;
         FILE *fp;
-        snprintf(dir, sizeof(dir), "/tmp/ac_cfg_test_%d", test_pid());
+        env_tmp = getenv("TEMP");
+        if (!env_tmp || !env_tmp[0]) {
+            env_tmp = getenv("TMP");
+        }
+        if (!env_tmp || !env_tmp[0]) {
+            env_tmp = "/tmp";
+        }
+        snprintf(base_dir, sizeof(base_dir), "%s", env_tmp);
+        blen = strlen(base_dir);
+        while (blen > 1 && (base_dir[blen - 1] == '/' || base_dir[blen - 1] == '\\')) {
+            base_dir[--blen] = '\0';
+        }
+        snprintf(dir, sizeof(dir), "%s/ac_cfg_test_%d", base_dir, test_pid());
         test_mkdir(dir);
         snprintf(g_test_data_dir, sizeof(g_test_data_dir), "%s/", dir);
         snprintf(ini, sizeof(ini), "%ssettings.ini", g_test_data_dir);

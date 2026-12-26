@@ -35,13 +35,28 @@ static void write_file(const char *path, const char *data, size_t len) {
 }
 
 int main(void) {
-    char root[256], assets[320], loc_dir[384], jp_dir[448], es_dir[448], undub_dir[384];
-    char p[512];
+    char base_dir[256];
+    char root[320], assets[384], loc_dir[448], jp_dir[512], es_dir[512], undub_dir[448];
+    char p[640];
     char dummy[64];
+    const char *env_tmp;
+    size_t blen;
     const AcLocaleInfo *info;
 
     memset(dummy, 0x42, sizeof(dummy));
-    snprintf(root, sizeof(root), "/tmp/ac_locale_test_%d", test_pid());
+    env_tmp = getenv("TEMP");
+    if (!env_tmp || !env_tmp[0]) {
+        env_tmp = getenv("TMP");
+    }
+    if (!env_tmp || !env_tmp[0]) {
+        env_tmp = "/tmp";
+    }
+    snprintf(base_dir, sizeof(base_dir), "%s", env_tmp);
+    blen = strlen(base_dir);
+    while (blen > 1 && (base_dir[blen - 1] == '/' || base_dir[blen - 1] == '\\')) {
+        base_dir[--blen] = '\0';
+    }
+    snprintf(root, sizeof(root), "%s/ac_locale_test_%d", base_dir, test_pid());
     snprintf(assets, sizeof(assets), "%s/assets/ac1", root);
     snprintf(loc_dir, sizeof(loc_dir), "%s/locale", assets);
     snprintf(jp_dir, sizeof(jp_dir), "%s/jp", loc_dir);
@@ -108,9 +123,9 @@ int main(void) {
     }
 
     check(Host_LocaleScan(assets, "", "") == 3, "scan finds en, es, jp");
-    check(strcmp(Host_LocaleGet(1)->code, "es") == 0, "sorted order: index 1 is es");
-    check(strcmp(Host_LocaleGet(2)->code, "jp") == 0, "sorted order: index 2 is jp");
-    check(strcmp(Host_LocaleFind("jp")->dir, jp_dir) == 0, "locale/jp overrides legacy undub");
+    check(Host_LocaleGet(1) && strcmp(Host_LocaleGet(1)->code, "es") == 0, "sorted order: index 1 is es");
+    check(Host_LocaleGet(2) && strcmp(Host_LocaleGet(2)->code, "jp") == 0, "sorted order: index 2 is jp");
+    check(Host_LocaleFind("jp") && strcmp(Host_LocaleFind("jp")->dir, jp_dir) == 0, "locale/jp overrides legacy undub");
     check(strcmp(Host_LocaleDisplayName("es"), "ESPANOL") == 0, "es display name uppercased from locale.ini");
     check(Host_LocaleHasCap("es", AC_LOC_HAS_SUB) == 1, "ascii es has sub without font TIM");
     check(Host_LocaleHasCap("es", AC_LOC_HAS_VOICE) == 0, "es has no voice cap");
@@ -149,7 +164,7 @@ int main(void) {
     /* Phase 2: multi-cap helpers, menus, FMV cap, and "auto" ("MATCH DUB") display name. */
     snprintf(p, sizeof(p), "%s/STR", jp_dir);
     {
-        char ggs[512];
+        char ggs[640];
         snprintf(ggs, sizeof(ggs), "%s/GG/STR", jp_dir); test_mkdir(ggs);
         snprintf(ggs, sizeof(ggs), "%s/GG/STR/ACOPA.STR", jp_dir); write_file(ggs, dummy, sizeof(dummy));
         snprintf(ggs, sizeof(ggs), "%s/GG/MS", jp_dir); test_mkdir(ggs);
@@ -166,7 +181,7 @@ int main(void) {
     check(strcmp(Host_LocaleNextWithAnyCap("jp", AC_LOC_HAS_FMV, 1, "auto"), "auto") == 0, "fmv fwd: jp -> auto");
     check(strcmp(Host_LocaleNextWithAnyCap("auto", AC_LOC_HAS_FMV, -1, "auto"), "jp") == 0, "fmv rev: auto -> jp");
     {
-        char ggs[512];
+        char ggs[640];
         snprintf(ggs, sizeof(ggs), "%s/GG/STR/ACOPA.STR", jp_dir); remove(ggs);
         snprintf(ggs, sizeof(ggs), "%s/GG/STR", jp_dir); test_rmdir(ggs);
         snprintf(ggs, sizeof(ggs), "%s/GG/MS/MIS.T", jp_dir); remove(ggs);
