@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.3.0`** (early release — playtesting ongoing).
+Current version: **`v0.3.1`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.3.0`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.3.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.3.0-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.3.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.3.1-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -42,7 +42,8 @@ Current version: **`v0.3.0`** (early release — playtesting ongoing).
   multiplayer (replacing the PlayStation Link Cable, configurable directly under Title Screen
   **VS Mode → LAN VS**) with rollback netcode (`ROLLBACK`, `RB-FAST`, `ORIGINAL` lockstep),
   `AUTO` / `0–4` input delay, an `F3` netgraph telemetry overlay, a merged 10-map pool across
-  Splitscreen and Link VS (**VS MAPS** / **LINK MAP**), and deterministic **Auto P2 (Fewer Parts)**
+  Splitscreen and Link VS (**VS MAPS** / **LINK MAP**), persistent **VS STAGE** / **VS TIME LIMIT**
+  rules, opt-in **AUTOLOAD SAVE** for the first save slot, and deterministic **Auto P2 (Fewer Parts)**
   slot assignment.
 - **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
   `Auto` / `1x–12x` internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`,
@@ -178,7 +179,7 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 - **LAN VS:** `--lan-host [PORT]`, `--lan-join <HOST[:PORT]>`, `--lan-rollback`,
   `--lan-rollback-fast`, `--lan-lockstep`, `--lan-delay <auto|0..4>`,
   `--lan-netgraph <off|compact|graph|0..2>`, `--vs-auto-p2` / `--no-vs-auto-p2`,
-  `--vs-all-maps` / `--no-vs-all-maps`
+  `--vs-all-maps` / `--no-vs-all-maps`, `--vs-autoload-save` / `--no-vs-autoload-save`
 
 ## Credits & Contributors
 
