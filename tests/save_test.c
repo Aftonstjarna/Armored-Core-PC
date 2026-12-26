@@ -277,15 +277,17 @@ static void test_organic_and_veteran_achievements(void) {
     uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE];
     const char *title = NULL;
     int unlocked = 0;
-    int run_org, run_vet_ok, run_vet_taint, run_analog;
+    int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 29, "achievement count is 29");
+    check(Host_AchCount() == 30, "achievement count is 30");
     check(Host_AchInfo(26, &title, NULL, &unlocked) && strcmp(title, "Organic") == 0,
           "index 26 is Organic");
     check(Host_AchInfo(27, &title, NULL, &unlocked) && strcmp(title, "Veteran Raven") == 0,
           "index 27 is Veteran Raven");
-    check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 28 is Core Pride");
+    check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Kill a Pair") == 0,
+          "index 28 is Kill a Pair");
+    check(Host_AchInfo(29, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 29 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
@@ -348,6 +350,24 @@ static void test_organic_and_veteran_achievements(void) {
     check(unlocked == 0, "Veteran stays locked after control change across reload");
     Host_AchInfo(26, NULL, NULL, &unlocked);
     check(unlocked == 1, "Organic still unlocks even when Veteran is tainted");
+
+    /* Kill a Pair: unlocked when all Nine-Balls in the final mission are destroyed, persisted per run */
+    run_pair = Host_SaveAllocRun();
+    build_test_save(wbuf, "PAIR", 10, 10000, 0xC5);
+    check(Host_SaveWriteSlot(run_pair, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_pair slot 1");
+    Host_AchBindRun(run_pair);
+    Host_AchInfo(28, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Kill a Pair starts locked");
+    Host_AchOnAllNineBallsKilled();
+    Host_AchInfo(28, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Kill a Pair unlocks on Host_AchOnAllNineBallsKilled");
+    Host_AchClearSlot();
+    Host_AchBindRun(run_pair);
+    Host_AchInfo(28, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Kill a Pair persists across save/reload");
+    Host_AchBindRun(run_org);
+    Host_AchInfo(28, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Kill a Pair stays locked on unrelated run");
 
     Host_SaveRefresh();
 }

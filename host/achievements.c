@@ -45,6 +45,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
     { "organic",          "Organic",            "Finish the playthrough without H+" },
     { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
+    { "kill_a_pair",      "Kill a Pair",        "Kill all Nine-Balls in the finale" },
     { "core_pride",       "Core Pride",         "Unlock all other achievements" },
 };
 
@@ -52,7 +53,8 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
 #define AC_ACH_STRUGGLER_IDX 25
 #define AC_ACH_ORGANIC_IDX 26
 #define AC_ACH_VETERAN_IDX 27
-#define AC_ACH_ALL_IDX 28
+#define AC_ACH_KILL_A_PAIR_IDX 28
+#define AC_ACH_ALL_IDX 29
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -648,4 +650,8 @@ void Host_AchOnVsStart(void) {
     }
     Host_OverlayToast(k_ach[toast_idx].title, k_ach[toast_idx].desc);
     Host_AudioPlayChime();
+}
+
+void Host_AchOnAllNineBallsKilled(void) {
+    Host_AchUnlock(AC_ACH_KILL_A_PAIR_IDX);
 }
