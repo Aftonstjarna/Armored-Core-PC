@@ -61,7 +61,7 @@ void func_8001380C(void *arg0, u8 *arg1, s32 arg2, s32 arg3);
 void func_80071340(MsnArea *arg0);
 
 s32 func_801C86E8(MsnLift *arg0); /* a lift: is either player in its box */
-s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc **arg2, ...); /* FDAT_002's func_801C5EF8: the lift's handler */
+s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc * __ptr32 *arg2, ...); /* FDAT_002's func_801C5EF8: the lift's handler */
 
 #endif /* FDAT162_H */
 s32 func_80012794(s16 *arg0, s32 arg1, s32 arg2, s32 arg3, void *arg4, s32 arg5, s32 arg6);

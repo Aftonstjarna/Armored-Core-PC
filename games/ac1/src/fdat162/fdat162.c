@@ -21,7 +21,7 @@ void func_801C8580(Elem801C8580 *arg0, s32 arg1) {
 /* A lift's handler (FDAT_002's func_801C5EF8 without the area's message): 0x8100, a hit by kind 2 while it is not
    waiting, calls the lift unless the area has a message; 0x8200 calls it, 0x8201 sends it down: a lift that has not
    gone its whole way leaves rest and starts (func_801C8580). */
-s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc **arg2, ...) {
+s32 func_801C85D0(MsnArea *arg0, s32 arg1, MsnMsgSrc * __ptr32 *arg2, ...) {
     MsnArea *a;
     s32 n;
 
