@@ -403,11 +403,96 @@ static void test_map_poly_uv(void) {
           "sub-region max UV maps to 63.5/64");
 }
 
+static void test_pal_lookup_colorize_and_track_move(void) {
+    char base_dir[256];
+    char root[320];
+    char p_base[400];
+    char p_pal[400];
+    char p_clut[400];
+    char found[512];
+    const char *env_tmp;
+    size_t blen;
+    uint64_t th = 0x79933d4ee312369dULL;
+    uint64_t ch = 0x1122334455667788ULL;
+    int is_pal = 0;
+    uint8_t px[4 * 4];
+    uint16_t clut[256];
+    SDL_Surface *surf;
+    int rx, ry, rw, rh, wrap, i;
+
+    env_tmp = getenv("TEMP");
+    if (!env_tmp || !env_tmp[0]) env_tmp = getenv("TMP");
+    if (!env_tmp || !env_tmp[0]) env_tmp = "/tmp";
+    snprintf(base_dir, sizeof(base_dir), "%s", env_tmp);
+    blen = strlen(base_dir);
+    while (blen > 1 && (base_dir[blen - 1] == '/' || base_dir[blen - 1] == '\\')) {
+        base_dir[--blen] = '\0';
+    }
+    snprintf(root, sizeof(root), "%s/ac1_pal_test_%llu", base_dir, (unsigned long long)SDL_GetTicksNS());
+    rm_tree(root);
+    SDL_CreateDirectory(root);
+
+    memset(px, 255, sizeof(px));
+    surf = SDL_CreateSurfaceFrom(2, 2, SDL_PIXELFORMAT_RGBA32, px, 8);
+    snprintf(p_base, sizeof(p_base), "%s/%016llx.png", root, (unsigned long long)th);
+    snprintf(p_pal, sizeof(p_pal), "%s/%016llx-pal.png", root, (unsigned long long)th);
+    snprintf(p_clut, sizeof(p_clut), "%s/%016llx-%016llx.png", root, (unsigned long long)th, (unsigned long long)ch);
+    check(surf != NULL && SDL_SavePNG(surf, p_base), "pal test: save base");
+    check(surf != NULL && SDL_SavePNG(surf, p_pal), "pal test: save -pal");
+    check(surf != NULL && SDL_SavePNG(surf, p_clut), "pal test: save exact clut");
+    if (surf) SDL_DestroySurface(surf);
+
+    check(PsxTex_ScanPackDir(root) == 3, "pal test: indexed base + -pal + exact");
+    check(PsxTex_LookupPackEx(th, ch, 1, found, sizeof(found), &is_pal) &&
+          path_eq(found, p_clut) && is_pal == 0,
+          "pal test: exact clut overrides -pal");
+    check(PsxTex_LookupPackEx(th, 0x9999999999999999ULL, 1, found, sizeof(found), &is_pal) &&
+          path_eq(found, p_pal) && is_pal == 1,
+          "pal test: -pal overrides base for dynamic CLUT");
+    check(PsxTex_LookupPackEx(th, 0, 0, found, sizeof(found), &is_pal) &&
+          path_eq(found, p_base) && is_pal == 0,
+          "pal test: 15-bit lookup still resolves base");
+    rm_tree(root);
+
+    /* Colorize test: 4 paint zones (G=0,85,170,255), endpoints R=0/255, and alpha=0 cutout. */
+    memset(clut, 0, sizeof(clut));
+    for (i = 0; i < 64; i++) {
+        int v = (63 - i) >> 1; /* k=0 bright (31), k=63 dark (0) */
+        clut[0 * 64 + i] = rgb5(v, 0, 0, 0);   /* Zone 0: red */
+        clut[1 * 64 + i] = rgb5(0, v, 0, 0);   /* Zone 1: green */
+        clut[2 * 64 + i] = rgb5(0, 0, v, 0);   /* Zone 2: blue */
+        clut[3 * 64 + i] = rgb5(v, v, 0, 0);   /* Zone 3: yellow */
+    }
+    /* Pixel 0: zone 0 brightest, Pixel 1: zone 1 mid, Pixel 2: zone 2 darkest, Pixel 3: alpha=0 */
+    px[0] = 0;   px[1] = 0;   px[2] = 0; px[3] = 255;
+    px[4] = 128; px[5] = 85;  px[6] = 0; px[7] = 255;
+    px[8] = 255; px[9] = 170; px[10] = 0; px[11] = 255;
+    px[12] = 0;  px[13] = 255; px[14] = 0; px[15] = 0;
+    PsxTex_ColorizePalRgba(px, 2, 2, clut);
+    check(px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255, "pal colorize: zone 0 brightest red");
+    check(px[4] == 0 && px[5] > 100 && px[5] < 160 && px[6] == 0, "pal colorize: zone 1 mid green");
+    check(px[8] == 0 && px[9] == 0 && px[10] == 0 && px[11] == 255, "pal colorize: zone 2 darkest");
+    check(px[12] == 0 && px[13] == 0 && px[14] == 0 && px[15] == 0, "pal colorize: alpha 0 preserved");
+
+    /* PsxTex_TrackMove preserves contained sub-rects (AC MoveImage composite copy). */
+    PsxTex_ResetVram();
+    PsxTex_TrackUpload(704, 256, 64, 128); /* CORE 128x128 (8-bit) */
+    PsxTex_TrackUpload(768, 352, 64, 32);  /* HEAD 128x32  (8-bit) */
+    PsxTex_TrackMove(704, 256, 704, 0, 128, 256);
+    check(PsxTex_ResolveRect(1, 704, 0, 0, 0, 0, 0, 0, 0, 127, 127, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 128 && wrap == PSXTEX_WRAP_CLAMP,
+          "track move: CORE sub-rect preserved after composite copy");
+    check(PsxTex_ResolveRect(1, 768, 0, 0, 0, 0, 0, 0, 96, 127, 127, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 96 && rw == 128 && rh == 32 && wrap == PSXTEX_WRAP_CLAMP,
+          "track move: HEAD sub-rect preserved after composite copy");
+}
+
 int main(void) {
     test_decode_modes_and_bleed();
     test_upload_resolve_rect();
     test_hashing_position_independent();
     test_pack_index_dump_and_roundtrip();
+    test_pal_lookup_colorize_and_track_move();
     test_resolve_cache_no_rehash_and_perf();
     test_map_atlas_uv();
     test_map_poly_uv();
