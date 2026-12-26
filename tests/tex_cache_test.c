@@ -487,9 +487,86 @@ static void test_pal_lookup_colorize_and_track_move(void) {
           "track move: HEAD sub-rect preserved after composite copy");
 }
 
+static void test_upload_overwrite_pruning(void) {
+    int rx, ry, rw, rh, wrap;
+    int i;
+
+    /* 1. Capture Space Station: stale MENU_TIM and MIS uploads must be pruned by stage RTIM. */
+    PsxTex_ResetVram();
+    PsxTex_TrackUpload(320, 0, 48, 48);   /* MENU_TIM 5 */
+    PsxTex_TrackUpload(320, 48, 48, 48);  /* MENU_TIM 4 */
+    PsxTex_TrackUpload(368, 96, 48, 96);  /* MENU_TIM 0 (partially overlaps both 320 and 384 pages) */
+    PsxTex_TrackUpload(320, 0, 50, 100);  /* MIS briefing */
+    PsxTex_TrackUpload(320, 0, 64, 256);  /* RTIM 229 floor 128x256 (8-bit) */
+    PsxTex_TrackUpload(384, 0, 64, 256);  /* RTIM 230 vents 128x256 (8-bit) */
+
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 63, 63, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: 2x2 TL sub-quad resolves to RTIM 229");
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 31, 31, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: 4x4 (0,0) sub-quad resolves to RTIM 229");
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 64, 31, 95, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: 4x4 (0,2) sub-quad resolves to RTIM 229");
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 96, 96, 127, 127, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: 4x4 (3,3) sub-quad resolves to RTIM 229");
+
+    /* 2. Intentional nested upload after a larger upload stays intact. */
+    PsxTex_TrackUpload(320, 0, 32, 64); /* nested 64x64 (8-bit) */
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 60, 60, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 64 && rh == 64 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: nested upload resolves to 64x64");
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 120, 200, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: enclosing upload still resolves outside nested rect");
+
+    /* 3. CapSlot-style scrolling animated uploads do not evict static stage RTIM. */
+    PsxTex_ResetVram();
+    PsxTex_TrackUpload(320, 0, 64, 256);
+    for (i = 0; i < 128; i++) {
+        int split = (i % 64);
+        PsxTex_TrackUpload(576, split, 32, 64 - split);
+        if (split > 0) {
+            PsxTex_TrackUpload(576, 0, 32, split);
+        }
+    }
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 127, 255, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: scrolling uploads do not evict static RTIM");
+
+    /* 4. Invalidate covering rect prunes it; 1x1 invalidate does not. */
+    PsxTex_Invalidate(330, 10, 1, 1);
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 127, 255, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 256 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: 1x1 invalidate preserves enclosing upload");
+    PsxTex_Invalidate(320, 0, 64, 256);
+    check(PsxTex_ResolveRect(1, 320, 0, 0, 0, 0, 0, 0, 0, 127, 255, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 256 && rh == 256 && wrap == PSXTEX_WRAP_REPEAT,
+          "overwrite prune: full invalidate prunes upload rect");
+
+    /* 5. TrackMove preserves enclosing + nested sub-rects in order and prunes partial dst overlap. */
+    PsxTex_ResetVram();
+    PsxTex_TrackUpload(704, 256, 64, 128); /* enclosing 128x128 (8-bit) */
+    PsxTex_TrackUpload(704, 256, 32, 64);  /* newer nested 64x64 (8-bit) */
+    PsxTex_TrackUpload(752, 64, 48, 96);   /* stale partially-overlapping rect at destination */
+    PsxTex_TrackMove(704, 256, 704, 0, 64, 128);
+    check(PsxTex_ResolveRect(1, 704, 0, 0, 0, 0, 0, 0, 0, 60, 60, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 64 && rh == 64 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: TrackMove preserves nested sub-rect");
+    check(PsxTex_ResolveRect(1, 704, 0, 0, 0, 0, 0, 0, 0, 120, 120, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 128 && rh == 128 && wrap == PSXTEX_WRAP_CLAMP,
+          "overwrite prune: TrackMove preserves enclosing rect");
+    check(PsxTex_ResolveRect(1, 768, 0, 0, 0, 0, 0, 0, 64, 63, 159, &rx, &ry, &rw, &rh, &wrap) &&
+          rx == 0 && ry == 0 && rw == 256 && rh == 256 && wrap == PSXTEX_WRAP_REPEAT,
+          "overwrite prune: TrackMove prunes partially overlapping stale dst rect");
+}
+
 int main(void) {
     test_decode_modes_and_bleed();
     test_upload_resolve_rect();
+    test_upload_overwrite_pruning();
     test_hashing_position_independent();
     test_pack_index_dump_and_roundtrip();
     test_pal_lookup_colorize_and_track_move();
