@@ -2,6 +2,15 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.5.0] - 2026-12-26
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Keyboard & Mouse remapping and decoupled Mouse Aim:** Added **Options → KB & MOUSE** with full in-game remapping for all 14 actions (keyboard keys, mouse buttons, mouse wheel, or `NONE`) driving both combat and menus, **WASD + Mouse** and **Classic** presets, and balance-preserving decoupled **Mouse Aim** (`MOUSE AIM`, `MOUSE SENS` `10%–300%`, `INVERT MOUSE Y`) for single-player and split-screen VS with exact discrete braking so the AC tracks the camera within its legal turn and pitch rates without overshooting.
+- **Cutscenes & packaging:** Fixed custom MP4 cutscene stutter and frame drops using poll/blocking pipe I/O, a reader thread, and wall-clock A/V sync, and included `recomplauncher.json` in release archives.
+- **Campaign stability & achievements:** Fixed a Mission 45 (`Mop Up Chrome Remnants`) divide-by-zero crash in shot-lead calculation and added the **Kill a Pair** achievement for defeating all Nine-Balls in the final mission.
+
 ## [0.4.0] - 2026-12-26
 
 Early release; playtesting ongoing.

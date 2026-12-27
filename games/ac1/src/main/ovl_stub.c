@@ -503,6 +503,20 @@ u16 Ac1_TranslatePad(int player, u16 raw_btns) {
     if (s_keymap_alt_strafe[player][1] && (raw_phys & s_keymap_alt_strafe[player][1])) {
         out |= s_keymap_carrier[player][5];
     }
+    if (player == 0) {
+        u32 kbm = Host_InputKbmActionMask();
+        for (i = 0; i < 12; i++) {
+            if (kbm & (1u << i)) {
+                out |= s_keymap_carrier[0][i];
+            }
+        }
+        if (kbm & (1u << AC_KBM_PAUSE)) {
+            out |= 0x0100u;
+        }
+        if (kbm & (1u << AC_KBM_CAMERA)) {
+            out |= 0x0800u;
+        }
+    }
     return out;
 }
 
@@ -516,6 +530,9 @@ s32 Ac1_ActionStrength(int player, int slot, u16 active_btns) {
     }
     if (!(active_btns & s_keymap_carrier[player][slot])) {
         return 0;
+    }
+    if (player == 0 && (Host_InputKbmActionMask() & (1u << slot))) {
+        return 4096;
     }
     if (slot == 4 && s_keymap_alt_strafe[player][0] &&
         (ac1_phys_buttons(player) & s_keymap_alt_strafe[player][0])) {
@@ -614,6 +631,9 @@ int Ac1_HasAnalogTurn(int player) {
     if ((player != 0 && player != 1) || !s_keymap_init[player]) {
         return 0;
     }
+    if (player == 0 && Host_MouseAimIsActive()) {
+        return 1;
+    }
     for (s = 2; s <= 3; s++) {
         u32 bind = s_keymap_src[player][s];
         if (bind & AC_KEY_ANALOG_MASK) {
@@ -675,27 +695,39 @@ void Ac1_ApplyControlPreset(int analog) {
 s32 Ac1_RunModeOverlay(s32 mode) {
     u8 mission_id = D_800411F8;
     if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
+        s32 r;
         Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_202 (mission 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat202();
-        return func_8004C340();
+        r = func_8004C340();
+        Host_InputSetCombatMode(0);
+        Host_MouseAimReset();
+        return r;
     }
     if (mode == 1 && Ac1_IsValidVsStage(mission_id)) {
+        s32 r;
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_203 (link VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat203();
-        return f203_func_8004BF94();
+        r = f203_func_8004BF94();
+        Host_InputSetCombatMode(0);
+        Host_MouseAimReset();
+        return r;
     }
     if (mode == 2 && Ac1_IsValidVsStage(mission_id)) {
+        s32 r;
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
         Host_Log("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat204();
-        return func_8004BF3C();
+        r = func_8004BF3C();
+        Host_InputSetCombatMode(0);
+        Host_MouseAimReset();
+        return r;
     }
     Host_Log("[ac1] mode overlay %d (mission 0x%02X) not yet compiled; returning to menu\n",
              mode, (unsigned)mission_id);

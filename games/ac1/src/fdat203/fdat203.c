@@ -668,6 +668,7 @@ s32 func_8004BF94(void) {
         if (g_fdat203_rb_active) {
             func_8002A4B0(1);
             fdat203_reset_interp();
+            Host_InputSetCombatMode(2);
             while (1) {
                 int32_t rb_from;
                 int exit_code;
@@ -729,10 +730,12 @@ s32 func_8004BF94(void) {
                 sim_frame = Host_RollbackCurrentFrame();
                 fdat203_save_snapshot(Host_RollbackAllocSnapshot(sim_frame), t, ret, cam);
                 if (fdat203_in_continue_prompt()) {
+                    Host_InputSetCombatMode(0);
                     raw_pad = (u16)(func_80016A84(1) & 0x0060u);
                     memset(&raw_in, 0, sizeof(raw_in));
                     raw_in.buttons = raw_pad;
                 } else {
+                    Host_InputSetCombatMode(2);
                     raw_pad = (u16)(Ac1_TranslatePad(0, (u16)func_80016A84(1)) & ~RB_START_BTN_MASK);
                     raw_in = fdat203_capture_local_input(raw_pad);
                 }
@@ -782,14 +785,19 @@ s32 func_8004BF94(void) {
                     }
                 }
             }
+            Host_InputSetCombatMode(0);
             Host_RollbackEndMatch(Host_RollbackCurrentFrame() - 1);
             Host_PacerSetNudgeNs(0);
             g_fdat203_rb_active = 0;
             g_fdat203_resim = 0;
         } else {
             Host_NetBeginLockstep(Host_Config()->lan_rollback != 0);
+            Host_InputSetCombatMode(2);
 #endif
         while (1) {
+#ifdef AC_NATIVE
+            Host_InputSetCombatMode((gMission.fade == 0x1E && D_800895C8 == 0) ? 0 : 2);
+#endif
             PL_FLAGS(0) &= 0xFFF8;
             PL_FLAGS(1) &= 0xFFF8;
             func_80089558();
@@ -957,12 +965,14 @@ s32 func_8004BF94(void) {
 #endif
         }
 #ifdef AC_NATIVE
+            Host_InputSetCombatMode(0);
             Host_NetEndLockstep();
         }
 #endif
     }
 out:
 #ifdef AC_NATIVE
+    Host_InputSetCombatMode(0);
     Host_NetEndLockstep();
 #endif
     if (gCdSyncCb != 0) {

@@ -64,6 +64,21 @@ void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
 void Host_InputRescaleStick2D(int raw_x, int raw_y, int deadzone_pct, int analog_curve,
                               int *out_x, int *out_y);
 void Host_InputResetLogBudget(void);
+void Host_InputSetCombatMode(int mode);
+unsigned int Host_InputKbmActionMask(void);
+void Host_InputBeginRebind(void);
+int Host_InputIsRebinding(void);
+int Host_InputPollRebind(int *out_code);
+void Host_InputCancelRebind(void);
+void Host_MouseAimReset(void);
+void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch);
+void Host_MouseAimGetCameraOffset(int *out_yaw_off, int *out_pitch_off);
+int Host_MouseAimIsActive(void);
+int Host_MouseAimStepAxis(float *offset, int max_accel, int max_vel, int cur_vel, int manual_axis);
+int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_yaw);
+void Host_MouseAimOnAcTurned(int actual_delta_yaw);
+int Host_MouseAimSteerPitch(int max_accel, int max_vel, int cur_vel, int manual_pitch);
+void Host_MouseAimOnAcPitched(int actual_delta_pitch);
 
 #define AC1_OCT_NONE       (-1)
 #define AC1_OCT_FWD        0

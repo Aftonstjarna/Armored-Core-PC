@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "host/config.h"
 #include "host/emblem/emblem_host.h"
 #include "host/host.h"
 #include "host/input.h"
@@ -65,6 +66,28 @@ static unsigned int g_pad_lstick[2];
 static unsigned int g_pad_rstick[2];
 static int g_deadzone_pct = 10;
 static int g_analog_curve = 1;
+static int g_combat_mode;          /* 0 = menus/paused, 1 = combat + mouse aim, 2 = combat kbm binds only */
+static int g_mouse_aim_enabled;
+static int g_mouse_sens = 10;
+static int g_mouse_invert_y;
+static int g_mouse_captured;
+static unsigned int g_mouse_buttons;
+static int g_wheel_up_ticks;
+static int g_wheel_dn_ticks;
+static float g_mouse_dx;
+static float g_mouse_dy;
+static int g_kbm_binds[AC_KBM_ACT_COUNT];
+static int g_kbm_binds_init;
+static unsigned int g_kbm_action_mask;
+static int g_rebinding;
+static int g_rebind_ready;
+static int g_rebind_result;        /* 0 = waiting, 1 = captured, 2 = cleared, -1 = cancelled */
+static int g_rebind_code;
+static int g_rebind_suppress_ticks;
+static int g_ma_active;
+static int g_ma_cockpit;
+static float g_ma_yaw_off;
+static float g_ma_pitch_off;
 static int g_log_state_changes;
 static unsigned short g_prev_log_raw;
 static unsigned int g_prev_log_ls_mask;
@@ -89,6 +112,238 @@ void Host_InputSetDeadzonePct(int pct) {
 
 void Host_InputSetAnalogCurve(int blended) {
     g_analog_curve = blended ? 1 : 0;
+}
+
+void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
+    if (sens < 1) sens = 1;
+    if (sens > 30) sens = 30;
+    g_mouse_aim_enabled = enabled ? 1 : 0;
+    g_mouse_sens = sens;
+    g_mouse_invert_y = invert_y ? 1 : 0;
+    if (!g_mouse_aim_enabled) {
+        Host_MouseAimReset();
+    }
+}
+
+void Host_InputSetKbmBinds(const int *binds, int count) {
+    int i;
+    if (!binds || count <= 0) {
+        return;
+    }
+    if (count > AC_KBM_ACT_COUNT) {
+        count = AC_KBM_ACT_COUNT;
+    }
+    for (i = 0; i < count; i++) {
+        g_kbm_binds[i] = binds[i];
+    }
+    for (i = count; i < AC_KBM_ACT_COUNT; i++) {
+        g_kbm_binds[i] = AC_BIND_NONE;
+    }
+    g_kbm_binds_init = 1;
+}
+
+void Host_InputSetCombatMode(int mode) {
+    if (mode != g_combat_mode) {
+        g_combat_mode = mode;
+        g_mouse_dx = 0.0f;
+        g_mouse_dy = 0.0f;
+        g_kbm_action_mask = 0;
+        if (mode != 1) {
+            Host_MouseAimReset();
+        }
+    }
+}
+
+void Host_InputSetMouseCaptured(int captured) {
+    int next = captured ? 1 : 0;
+    if (next != g_mouse_captured) {
+        g_mouse_captured = next;
+        g_mouse_dx = 0.0f;
+        g_mouse_dy = 0.0f;
+    }
+}
+
+int Host_InputShouldCaptureMouse(void) {
+    return (g_combat_mode == 1 && g_mouse_aim_enabled) ? 1 : 0;
+}
+
+unsigned int Host_InputKbmActionMask(void) {
+    return g_kbm_action_mask;
+}
+
+void Host_InputBeginRebind(void) {
+    g_rebinding = 1;
+    g_rebind_ready = 0;
+    g_rebind_result = 0;
+    g_rebind_code = AC_BIND_NONE;
+    g_rebind_suppress_ticks = 0;
+}
+
+int Host_InputIsRebinding(void) {
+    return g_rebinding;
+}
+
+int Host_InputPollRebind(int *out_code) {
+    int r = g_rebind_result;
+    if (out_code) {
+        *out_code = g_rebind_code;
+    }
+    if (r != 0) {
+        g_rebind_result = 0;
+        g_rebind_code = AC_BIND_NONE;
+    }
+    return r;
+}
+
+void Host_InputCancelRebind(void) {
+    g_rebinding = 0;
+    g_rebind_ready = 0;
+    g_rebind_result = 0;
+    g_rebind_code = AC_BIND_NONE;
+}
+
+void Host_MouseAimReset(void) {
+    g_ma_active = 0;
+    g_ma_cockpit = 0;
+    g_ma_yaw_off = 0.0f;
+    g_ma_pitch_off = 0.0f;
+    g_mouse_dx = 0.0f;
+    g_mouse_dy = 0.0f;
+}
+
+void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch) {
+    float yaw_lim, pitch_lim, scale;
+    float dx = g_mouse_dx;
+    float dy = g_mouse_dy;
+
+    g_mouse_dx = 0.0f;
+    g_mouse_dy = 0.0f;
+
+    if (!active || g_combat_mode != 1 || !g_mouse_aim_enabled) {
+        g_ma_active = 0;
+        g_ma_cockpit = 0;
+        g_ma_yaw_off = 0.0f;
+        g_ma_pitch_off = 0.0f;
+        return;
+    }
+
+    g_ma_active = 1;
+    g_ma_cockpit = cockpit ? 1 : 0;
+    yaw_lim = g_ma_cockpit ? 512.0f : 1365.0f;
+    pitch_lim = g_ma_cockpit ? 400.0f : 768.0f;
+    scale = (float)g_mouse_sens * 0.20f;
+
+    g_ma_yaw_off -= dx * scale;
+    if (g_ma_yaw_off > yaw_lim) g_ma_yaw_off = yaw_lim;
+    if (g_ma_yaw_off < -yaw_lim) g_ma_yaw_off = -yaw_lim;
+
+    g_ma_pitch_off += (g_mouse_invert_y ? -dy : dy) * scale;
+    if ((float)current_ac_pitch + g_ma_pitch_off > pitch_lim) {
+        g_ma_pitch_off = pitch_lim - (float)current_ac_pitch;
+    }
+    if ((float)current_ac_pitch + g_ma_pitch_off < -pitch_lim) {
+        g_ma_pitch_off = -pitch_lim - (float)current_ac_pitch;
+    }
+}
+
+void Host_MouseAimGetCameraOffset(int *out_yaw_off, int *out_pitch_off) {
+    if (out_yaw_off) {
+        *out_yaw_off = g_ma_active ? (int)lroundf(g_ma_yaw_off) : 0;
+    }
+    if (out_pitch_off) {
+        *out_pitch_off = g_ma_active ? (int)lroundf(g_ma_pitch_off) : 0;
+    }
+}
+
+int Host_MouseAimIsActive(void) {
+    return g_ma_active;
+}
+
+static int discrete_stop_dist(int v, int a) {
+    int q;
+    if (v <= 0) {
+        return 0;
+    }
+    q = v / a;
+    return (q + 1) * v - a * q * (q + 1) / 2;
+}
+
+int Host_MouseAimStepAxis(float *offset, int max_accel, int max_vel, int cur_vel, int manual_axis) {
+    int a, vmax, ie, sign, v_brake;
+    float e;
+
+    if (manual_axis != 0) {
+        int target;
+        if (offset) {
+            *offset *= 0.75f;
+            if (fabsf(*offset) < 1.0f) {
+                *offset = 0.0f;
+            }
+        }
+        target = (int)(((long long)manual_axis * (long long)max_vel) / 4096LL);
+        if (manual_axis > 0 && target == 0) target = 1;
+        else if (manual_axis < 0 && target == 0) target = -1;
+        return target;
+    }
+    if (!offset) {
+        return 0;
+    }
+    e = fabsf(*offset);
+    if (e < 0.5f) {
+        *offset = 0.0f;
+        return 0;
+    }
+    a = (max_accel > 0) ? max_accel : 1;
+    vmax = (max_vel > 0) ? max_vel : 1;
+    ie = (int)lroundf(e);
+    sign = (*offset > 0.0f) ? 1 : -1;
+    if (ie <= a && abs(cur_vel) <= a) {
+        return sign * (ie > vmax ? vmax : ie);
+    }
+    v_brake = (int)floor((sqrt((double)a * (double)a + 8.0 * (double)a * (double)ie) - (double)a) * 0.5);
+    if (v_brake < 1) v_brake = 1;
+    if (v_brake > vmax) v_brake = vmax;
+    while (v_brake > 1 && discrete_stop_dist(v_brake, a) > ie) {
+        v_brake--;
+    }
+    while (v_brake < vmax && discrete_stop_dist(v_brake + 1, a) <= ie) {
+        v_brake++;
+    }
+    return sign * v_brake;
+}
+
+int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_yaw) {
+    if (!g_ma_active) {
+        return Host_MouseAimStepAxis(NULL, max_accel, max_vel, cur_vel, manual_yaw);
+    }
+    return Host_MouseAimStepAxis(&g_ma_yaw_off, max_accel, max_vel, cur_vel, manual_yaw);
+}
+
+void Host_MouseAimOnAcTurned(int actual_delta_yaw) {
+    if (!g_ma_active) {
+        return;
+    }
+    g_ma_yaw_off -= (float)actual_delta_yaw;
+    if (fabsf(g_ma_yaw_off) < 0.5f) {
+        g_ma_yaw_off = 0.0f;
+    }
+}
+
+int Host_MouseAimSteerPitch(int max_accel, int max_vel, int cur_vel, int manual_pitch) {
+    if (!g_ma_active) {
+        return Host_MouseAimStepAxis(NULL, max_accel, max_vel, cur_vel, manual_pitch);
+    }
+    return Host_MouseAimStepAxis(&g_ma_pitch_off, max_accel, max_vel, cur_vel, manual_pitch);
+}
+
+void Host_MouseAimOnAcPitched(int actual_delta_pitch) {
+    if (!g_ma_active) {
+        return;
+    }
+    g_ma_pitch_off -= (float)actual_delta_pitch;
+    if (fabsf(g_ma_pitch_off) < 0.5f) {
+        g_ma_pitch_off = 0.0f;
+    }
 }
 
 static int current_deadzone(void) {
@@ -508,6 +763,12 @@ static void rescan_devices(void) {
 
 void Host_InputOnFocusLost(void) {
     g_window_focused = 0;
+    g_mouse_buttons = 0;
+    g_wheel_up_ticks = 0;
+    g_wheel_dn_ticks = 0;
+    g_mouse_dx = 0.0f;
+    g_mouse_dy = 0.0f;
+    g_kbm_action_mask = 0;
     SDL_ResetKeyboard();
     Host_Log("[input] window focus lost\n");
 }
@@ -571,13 +832,144 @@ void Host_InputShutdown(void) {
     g_pad_lstick[1] = 0;
     g_pad_rstick[0] = 0;
     g_pad_rstick[1] = 0;
+    g_mouse_buttons = 0;
+    g_wheel_up_ticks = 0;
+    g_wheel_dn_ticks = 0;
+    g_mouse_dx = 0.0f;
+    g_mouse_dy = 0.0f;
+    g_kbm_action_mask = 0;
+    g_rebinding = 0;
+    g_rebind_ready = 0;
+    g_rebind_result = 0;
+    g_rebind_suppress_ticks = 0;
+    Host_MouseAimReset();
+}
+
+static int mouse_button_to_bind(Uint8 button) {
+    switch (button) {
+    case SDL_BUTTON_LEFT:   return AC_BIND_MOUSE_LEFT;
+    case SDL_BUTTON_MIDDLE: return AC_BIND_MOUSE_MID;
+    case SDL_BUTTON_RIGHT:  return AC_BIND_MOUSE_RIGHT;
+    case SDL_BUTTON_X1:     return AC_BIND_MOUSE_X1;
+    case SDL_BUTTON_X2:     return AC_BIND_MOUSE_X2;
+    default:                return AC_BIND_NONE;
+    }
 }
 
 void Host_InputHandleEvent(const SDL_Event *ev) {
     if (!ev) {
         return;
     }
+    if (g_rebinding) {
+        if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+            SDL_Scancode sc = ev->key.scancode;
+            int is_confirm_key = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                                  sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z);
+            if (g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] > 0 &&
+                g_kbm_binds[AC_KBM_BOOST] < SDL_SCANCODE_COUNT &&
+                (int)sc == g_kbm_binds[AC_KBM_BOOST]) {
+                is_confirm_key = 1;
+            }
+            if (!g_rebind_ready && is_confirm_key) {
+                g_rebind_ready = 1;
+                return;
+            }
+            if (sc == SDL_SCANCODE_ESCAPE) {
+                g_rebind_result = -1;
+                g_rebind_code = AC_BIND_NONE;
+            } else if (sc == SDL_SCANCODE_DELETE) {
+                g_rebind_result = 2;
+                g_rebind_code = AC_BIND_NONE;
+            } else if (sc != SDL_SCANCODE_UNKNOWN) {
+                g_rebind_result = 1;
+                g_rebind_code = (int)sc;
+            } else {
+                return;
+            }
+            g_rebinding = 0;
+            g_rebind_ready = 0;
+            g_rebind_suppress_ticks = 6;
+            return;
+        }
+        if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            int code = mouse_button_to_bind(ev->button.button);
+            if (!g_rebind_ready && g_kbm_binds_init && code != AC_BIND_NONE &&
+                code == g_kbm_binds[AC_KBM_BOOST]) {
+                g_rebind_ready = 1;
+                return;
+            }
+            if (code != AC_BIND_NONE) {
+                g_rebind_result = 1;
+                g_rebind_code = code;
+                g_rebinding = 0;
+                g_rebind_ready = 0;
+                g_rebind_suppress_ticks = 6;
+                return;
+            }
+        }
+        if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            int code = mouse_button_to_bind(ev->button.button);
+            if (g_kbm_binds_init && code != AC_BIND_NONE &&
+                code == g_kbm_binds[AC_KBM_BOOST]) {
+                g_rebind_ready = 1;
+                return;
+            }
+        }
+        if (ev->type == SDL_EVENT_MOUSE_WHEEL) {
+            if (ev->wheel.y > 0.0f) {
+                g_rebind_result = 1;
+                g_rebind_code = AC_BIND_WHEEL_UP;
+            } else if (ev->wheel.y < 0.0f) {
+                g_rebind_result = 1;
+                g_rebind_code = AC_BIND_WHEEL_DOWN;
+            } else {
+                return;
+            }
+            g_rebinding = 0;
+            g_rebind_ready = 0;
+            g_rebind_suppress_ticks = 6;
+            return;
+        }
+        if (ev->type == SDL_EVENT_KEY_UP) {
+            g_rebind_ready = 1;
+            return;
+        }
+        if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            if (ev->gbutton.button == SDL_GAMEPAD_BUTTON_EAST ||
+                ev->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
+                g_rebind_result = -1;
+                g_rebind_code = AC_BIND_NONE;
+                g_rebinding = 0;
+                g_rebind_ready = 0;
+                g_rebind_suppress_ticks = 6;
+                return;
+            }
+        }
+    }
     switch (ev->type) {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (ev->button.button >= 1 && ev->button.button <= 5) {
+            g_mouse_buttons |= (1u << ev->button.button);
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (ev->button.button >= 1 && ev->button.button <= 5) {
+            g_mouse_buttons &= ~(1u << ev->button.button);
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (ev->wheel.y > 0.0f) {
+            g_wheel_up_ticks = 3;
+        } else if (ev->wheel.y < 0.0f) {
+            g_wheel_dn_ticks = 3;
+        }
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (g_mouse_captured && g_combat_mode == 1 && g_mouse_aim_enabled && g_window_focused) {
+            g_mouse_dx += ev->motion.xrel;
+            g_mouse_dy += ev->motion.yrel;
+        }
+        break;
     case SDL_EVENT_GAMEPAD_ADDED:
         open_device_by_id(ev->gdevice.which);
         break;
@@ -617,11 +1009,102 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
     }
 }
 
+static int is_kbm_bind_active(const bool *keys, int code, unsigned int mouse_buttons,
+                              int wheel_up, int wheel_dn) {
+    if (code == AC_BIND_NONE) {
+        return 0;
+    }
+    if (code >= AC_BIND_MOUSE_LEFT && code <= AC_BIND_MOUSE_X2) {
+        int btn = code - AC_BIND_MOUSE_LEFT + 1;
+        return (mouse_buttons & (1u << btn)) != 0;
+    }
+    if (code == AC_BIND_WHEEL_UP) {
+        return wheel_up > 0;
+    }
+    if (code == AC_BIND_WHEEL_DOWN) {
+        return wheel_dn > 0;
+    }
+    if (keys && code > 0 && code < SDL_SCANCODE_COUNT) {
+        return keys[code] ? 1 : 0;
+    }
+    return 0;
+}
+
+static int kbm_code_is_bound(const int *binds, int code) {
+    int i;
+    if (!binds || code == AC_BIND_NONE) {
+        return 0;
+    }
+    for (i = 0; i < AC_KBM_ACT_COUNT; i++) {
+        if (binds[i] == code) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool *keys,
+                                    unsigned int mouse_buttons, int wheel_up, int wheel_dn) {
+    unsigned short btns = 0;
+    int strafe_is_lr;
+    int left_act, right_act, l1_act, r1_act;
+
+    if (!binds) {
+        return 0;
+    }
+    strafe_is_lr = mouse_aim ||
+        (binds[AC_KBM_TURN_L] != SDL_SCANCODE_LEFT &&
+         binds[AC_KBM_TURN_R] != SDL_SCANCODE_RIGHT &&
+         binds[AC_KBM_STRAFE_L] != SDL_SCANCODE_Q &&
+         binds[AC_KBM_STRAFE_R] != SDL_SCANCODE_E);
+    left_act  = strafe_is_lr ? AC_KBM_STRAFE_L : AC_KBM_TURN_L;
+    right_act = strafe_is_lr ? AC_KBM_STRAFE_R : AC_KBM_TURN_R;
+    l1_act    = strafe_is_lr ? AC_KBM_TURN_L   : AC_KBM_STRAFE_L;
+    r1_act    = strafe_is_lr ? AC_KBM_TURN_R   : AC_KBM_STRAFE_R;
+
+    if (is_kbm_bind_active(keys, binds[AC_KBM_FORWARD], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_UP;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_BACK],    mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_DOWN;
+    if (is_kbm_bind_active(keys, binds[left_act],       mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_LEFT;
+    if (is_kbm_bind_active(keys, binds[right_act],      mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_RIGHT;
+    if (is_kbm_bind_active(keys, binds[l1_act],         mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_L1;
+    if (is_kbm_bind_active(keys, binds[r1_act],         mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_R1;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_LOOK_UP], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_L2;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_LOOK_DN], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_R2;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_BOOST],   mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_CROSS;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_ACTION],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_CIRCLE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_CHANGE],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_TRIANGLE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_FIRE],    mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_SQUARE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_PAUSE],   mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_START;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_CAMERA],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_SELECT;
+
+    /* Lockout-safety fallbacks for unbound keys only. */
+    if (keys) {
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_UP)    && keys[SDL_SCANCODE_UP])    btns |= PS1_BTN_UP;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_DOWN)  && keys[SDL_SCANCODE_DOWN])  btns |= PS1_BTN_DOWN;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_LEFT)  && keys[SDL_SCANCODE_LEFT])  btns |= PS1_BTN_LEFT;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_RIGHT) && keys[SDL_SCANCODE_RIGHT]) btns |= PS1_BTN_RIGHT;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN)    && keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_BACKSPACE) && keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
+        if (binds[AC_KBM_BOOST] == AC_BIND_NONE) {
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_Z) && keys[SDL_SCANCODE_Z]) btns |= PS1_BTN_CROSS;
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN) && keys[SDL_SCANCODE_RETURN]) btns |= PS1_BTN_CROSS;
+        }
+        if (binds[AC_KBM_ACTION] == AC_BIND_NONE) {
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_X) && keys[SDL_SCANCODE_X]) btns |= PS1_BTN_CIRCLE;
+        }
+    }
+    return btns;
+}
+
 static unsigned short poll_keyboard(void) {
     unsigned short btns = 0;
     const bool *keys = SDL_GetKeyboardState(NULL);
-    if (!keys || Host_EmblemHoldsKeyboard(keys)) {
+    if (!keys || Host_EmblemHoldsKeyboard(keys) || g_rebinding || g_rebind_suppress_ticks > 0 || g_combat_mode != 0) {
         return 0;
+    }
+    if (g_kbm_binds_init) {
+        return Host_InputMapKbmMenu(g_kbm_binds, g_mouse_aim_enabled, keys,
+                                    g_mouse_buttons, g_wheel_up_ticks, g_wheel_dn_ticks);
     }
     if (keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
     if (keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
@@ -640,12 +1123,30 @@ static unsigned short poll_keyboard(void) {
     return btns;
 }
 
+static unsigned int poll_kbm_actions(void) {
+    const bool *keys = SDL_GetKeyboardState(NULL);
+    unsigned int mask = 0;
+    int i;
+
+    if (!g_kbm_binds_init || g_combat_mode == 0 || !g_window_focused ||
+        g_rebinding || g_rebind_suppress_ticks > 0 || (keys && Host_EmblemHoldsKeyboard(keys))) {
+        return 0;
+    }
+    for (i = 0; i < AC_KBM_ACT_COUNT; i++) {
+        if (is_kbm_bind_active(keys, g_kbm_binds[i], g_mouse_buttons,
+                               g_wheel_up_ticks, g_wheel_dn_ticks)) {
+            mask |= (1u << i);
+        }
+    }
+    return mask;
+}
+
 static void poll_keyboard_rstick(int *out_x, int *out_y, unsigned int *out_bind) {
     const bool *keys = SDL_GetKeyboardState(NULL);
     int kx = 0, ky = 0;
     unsigned int bind = 0;
 
-    if (!keys) {
+    if (!keys || g_kbm_binds_init || g_combat_mode != 0 || g_rebinding || g_rebind_suppress_ticks > 0) {
         return;
     }
     if (keys[SDL_SCANCODE_I]) { ky = -4096; bind |= AC_KEY_RS_UP; }
@@ -739,10 +1240,27 @@ void Host_InputPoll(int no_window) {
     int i, p, s;
 
     if (no_window) {
+        g_kbm_action_mask = 0;
         raw[0] = poll_scripted(vb);
         poll_scripted_stick(vb, 0, &sx[0][0], &sy[0][0], &bind[0][0]);
         poll_scripted_stick(vb, 1, &sx[0][1], &sy[0][1], &bind[0][1]);
     } else {
+        if (g_rebinding && !g_rebind_ready) {
+            const bool *keys = SDL_GetKeyboardState(NULL);
+            int confirm_held = (!keys) ? 0 :
+                (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER] ||
+                 keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z]);
+            if (g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] != AC_BIND_NONE) {
+                confirm_held = confirm_held || is_kbm_bind_active(keys, g_kbm_binds[AC_KBM_BOOST],
+                                                                  g_mouse_buttons, 0, 0);
+            }
+            if (!confirm_held) {
+                g_rebind_ready = 1;
+            }
+        }
+        if (g_rebind_suppress_ticks > 0) {
+            g_rebind_suppress_ticks--;
+        }
         /* Prune any detached controllers defensively in addition to hotplug events. */
         for (i = g_gamepad_count - 1; i >= 0; i--) {
             if (!SDL_GamepadConnected(g_gamepads[i].pad)) {
@@ -823,6 +1341,15 @@ void Host_InputPoll(int no_window) {
 
         if (g_window_focused) {
             poll_keyboard_rstick(&sx[0][1], &sy[0][1], &bind[0][1]);
+            g_kbm_action_mask = poll_kbm_actions();
+        } else {
+            g_kbm_action_mask = 0;
+        }
+        if (g_wheel_up_ticks > 0) {
+            g_wheel_up_ticks--;
+        }
+        if (g_wheel_dn_ticks > 0) {
+            g_wheel_dn_ticks--;
         }
     }
 

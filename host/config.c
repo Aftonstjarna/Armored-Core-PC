@@ -61,6 +61,23 @@ enum {
     CFG_KEY_DEADZONE_PCT,
     CFG_KEY_ANALOG_CURVE,
     CFG_KEY_ANALOG_360,
+    CFG_KEY_MOUSE_AIM,
+    CFG_KEY_MOUSE_SENS,
+    CFG_KEY_MOUSE_INVERT_Y,
+    CFG_KEY_KB_FORWARD,
+    CFG_KEY_KB_BACK,
+    CFG_KEY_KB_TURN_L,
+    CFG_KEY_KB_TURN_R,
+    CFG_KEY_KB_STRAFE_L,
+    CFG_KEY_KB_STRAFE_R,
+    CFG_KEY_KB_LOOK_UP,
+    CFG_KEY_KB_LOOK_DN,
+    CFG_KEY_KB_ACTION,
+    CFG_KEY_KB_BOOST,
+    CFG_KEY_KB_CHANGE,
+    CFG_KEY_KB_FIRE,
+    CFG_KEY_KB_PAUSE,
+    CFG_KEY_KB_CAMERA,
     CFG_KEY_MASTER_VOLUME,
     CFG_KEY_HQ_SPU_AUDIO,
     CFG_KEY_VOICE_LANG,
@@ -355,6 +372,144 @@ void Host_ConfigSetSubLocale(AcConfig *c, const char *code) {
     }
 }
 
+static const char *const k_kbm_ini_keys[AC_KBM_ACT_COUNT] = {
+    "kb_forward",
+    "kb_back",
+    "kb_turn_left",
+    "kb_turn_right",
+    "kb_strafe_left",
+    "kb_strafe_right",
+    "kb_look_up",
+    "kb_look_down",
+    "kb_action",
+    "kb_boost",
+    "kb_change_weapon",
+    "kb_fire",
+    "kb_pause",
+    "kb_camera",
+};
+
+void Host_KbmBindName(int code, char *out, size_t out_sz) {
+    const char *s = NULL;
+    size_t i = 0;
+
+    if (!out || out_sz == 0) {
+        return;
+    }
+    switch (code) {
+    case AC_BIND_NONE:        snprintf(out, out_sz, "NONE"); return;
+    case AC_BIND_MOUSE_LEFT:  snprintf(out, out_sz, "LMB"); return;
+    case AC_BIND_MOUSE_MID:   snprintf(out, out_sz, "MMB"); return;
+    case AC_BIND_MOUSE_RIGHT: snprintf(out, out_sz, "RMB"); return;
+    case AC_BIND_MOUSE_X1:    snprintf(out, out_sz, "MB4"); return;
+    case AC_BIND_MOUSE_X2:    snprintf(out, out_sz, "MB5"); return;
+    case AC_BIND_WHEEL_UP:    snprintf(out, out_sz, "WHL UP"); return;
+    case AC_BIND_WHEEL_DOWN:  snprintf(out, out_sz, "WHL DN"); return;
+    case SDL_SCANCODE_RETURN:    snprintf(out, out_sz, "ENTER"); return;
+    case SDL_SCANCODE_SPACE:     snprintf(out, out_sz, "SPACE"); return;
+    case SDL_SCANCODE_TAB:       snprintf(out, out_sz, "TAB"); return;
+    case SDL_SCANCODE_LSHIFT:    snprintf(out, out_sz, "LSHIFT"); return;
+    case SDL_SCANCODE_RSHIFT:    snprintf(out, out_sz, "RSHIFT"); return;
+    case SDL_SCANCODE_LCTRL:     snprintf(out, out_sz, "LCTRL"); return;
+    case SDL_SCANCODE_RCTRL:     snprintf(out, out_sz, "RCTRL"); return;
+    case SDL_SCANCODE_LALT:      snprintf(out, out_sz, "LALT"); return;
+    case SDL_SCANCODE_RALT:      snprintf(out, out_sz, "RALT"); return;
+    case SDL_SCANCODE_BACKSPACE: snprintf(out, out_sz, "BKSP"); return;
+    case SDL_SCANCODE_UP:        snprintf(out, out_sz, "UP"); return;
+    case SDL_SCANCODE_DOWN:      snprintf(out, out_sz, "DOWN"); return;
+    case SDL_SCANCODE_LEFT:      snprintf(out, out_sz, "LEFT"); return;
+    case SDL_SCANCODE_RIGHT:     snprintf(out, out_sz, "RIGHT"); return;
+    default: break;
+    }
+    if (code > 0 && code < SDL_SCANCODE_COUNT) {
+        s = SDL_GetScancodeName((SDL_Scancode)code);
+    }
+    if (!s || !s[0]) {
+        snprintf(out, out_sz, "NONE");
+        return;
+    }
+    while (s[i] && i + 1 < out_sz) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch >= 'a' && ch <= 'z') {
+            ch = (unsigned char)(ch - 'a' + 'A');
+        }
+        out[i++] = (char)ch;
+    }
+    out[i] = '\0';
+}
+
+int Host_KbmParseBind(const char *s) {
+    SDL_Scancode sc;
+    if (!s || !s[0] || SDL_strcasecmp(s, "none") == 0) {
+        return AC_BIND_NONE;
+    }
+    if (SDL_strcasecmp(s, "lmb") == 0 || SDL_strcasecmp(s, "mouse1") == 0) return AC_BIND_MOUSE_LEFT;
+    if (SDL_strcasecmp(s, "mmb") == 0 || SDL_strcasecmp(s, "mouse2") == 0) return AC_BIND_MOUSE_MID;
+    if (SDL_strcasecmp(s, "rmb") == 0 || SDL_strcasecmp(s, "mouse3") == 0) return AC_BIND_MOUSE_RIGHT;
+    if (SDL_strcasecmp(s, "mb4") == 0 || SDL_strcasecmp(s, "mouse4") == 0) return AC_BIND_MOUSE_X1;
+    if (SDL_strcasecmp(s, "mb5") == 0 || SDL_strcasecmp(s, "mouse5") == 0) return AC_BIND_MOUSE_X2;
+    if (SDL_strcasecmp(s, "whl up") == 0 || SDL_strcasecmp(s, "wheelup") == 0 || SDL_strcasecmp(s, "mwheelup") == 0) return AC_BIND_WHEEL_UP;
+    if (SDL_strcasecmp(s, "whl dn") == 0 || SDL_strcasecmp(s, "wheeldn") == 0 || SDL_strcasecmp(s, "wheeldown") == 0 || SDL_strcasecmp(s, "mwheeldown") == 0) return AC_BIND_WHEEL_DOWN;
+    if (SDL_strcasecmp(s, "enter") == 0 || SDL_strcasecmp(s, "return") == 0) return SDL_SCANCODE_RETURN;
+    if (SDL_strcasecmp(s, "space") == 0) return SDL_SCANCODE_SPACE;
+    if (SDL_strcasecmp(s, "tab") == 0) return SDL_SCANCODE_TAB;
+    if (SDL_strcasecmp(s, "lshift") == 0 || SDL_strcasecmp(s, "left shift") == 0) return SDL_SCANCODE_LSHIFT;
+    if (SDL_strcasecmp(s, "rshift") == 0 || SDL_strcasecmp(s, "right shift") == 0) return SDL_SCANCODE_RSHIFT;
+    if (SDL_strcasecmp(s, "lctrl") == 0 || SDL_strcasecmp(s, "left ctrl") == 0) return SDL_SCANCODE_LCTRL;
+    if (SDL_strcasecmp(s, "rctrl") == 0 || SDL_strcasecmp(s, "right ctrl") == 0) return SDL_SCANCODE_RCTRL;
+    if (SDL_strcasecmp(s, "lalt") == 0 || SDL_strcasecmp(s, "left alt") == 0) return SDL_SCANCODE_LALT;
+    if (SDL_strcasecmp(s, "ralt") == 0 || SDL_strcasecmp(s, "right alt") == 0) return SDL_SCANCODE_RALT;
+    if (SDL_strcasecmp(s, "bksp") == 0 || SDL_strcasecmp(s, "backspace") == 0) return SDL_SCANCODE_BACKSPACE;
+    if (SDL_strcasecmp(s, "up") == 0) return SDL_SCANCODE_UP;
+    if (SDL_strcasecmp(s, "down") == 0) return SDL_SCANCODE_DOWN;
+    if (SDL_strcasecmp(s, "left") == 0) return SDL_SCANCODE_LEFT;
+    if (SDL_strcasecmp(s, "right") == 0) return SDL_SCANCODE_RIGHT;
+    sc = SDL_GetScancodeFromName(s);
+    if (sc != SDL_SCANCODE_UNKNOWN && (int)sc > 0 && (int)sc < SDL_SCANCODE_COUNT) {
+        return (int)sc;
+    }
+    return AC_BIND_NONE;
+}
+
+void Host_ConfigApplyKbmPreset(AcConfig *c, int preset) {
+    if (!c) {
+        return;
+    }
+    if (preset == AC_KBM_PRESET_WASD_MOUSE) {
+        c->mouse_aim = 1;
+        c->kbm_binds[AC_KBM_FORWARD]  = SDL_SCANCODE_W;
+        c->kbm_binds[AC_KBM_BACK]     = SDL_SCANCODE_S;
+        c->kbm_binds[AC_KBM_TURN_L]   = SDL_SCANCODE_J;
+        c->kbm_binds[AC_KBM_TURN_R]   = SDL_SCANCODE_L;
+        c->kbm_binds[AC_KBM_STRAFE_L] = SDL_SCANCODE_A;
+        c->kbm_binds[AC_KBM_STRAFE_R] = SDL_SCANCODE_D;
+        c->kbm_binds[AC_KBM_LOOK_UP]  = SDL_SCANCODE_I;
+        c->kbm_binds[AC_KBM_LOOK_DN]  = SDL_SCANCODE_K;
+        c->kbm_binds[AC_KBM_ACTION]   = AC_BIND_MOUSE_RIGHT;
+        c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_SPACE;
+        c->kbm_binds[AC_KBM_CHANGE]   = SDL_SCANCODE_E;
+        c->kbm_binds[AC_KBM_FIRE]     = AC_BIND_MOUSE_LEFT;
+        c->kbm_binds[AC_KBM_PAUSE]    = SDL_SCANCODE_RETURN;
+        c->kbm_binds[AC_KBM_CAMERA]   = SDL_SCANCODE_TAB;
+    } else {
+        c->mouse_aim = 0;
+        c->kbm_binds[AC_KBM_FORWARD]  = SDL_SCANCODE_UP;
+        c->kbm_binds[AC_KBM_BACK]     = SDL_SCANCODE_DOWN;
+        c->kbm_binds[AC_KBM_TURN_L]   = SDL_SCANCODE_LEFT;
+        c->kbm_binds[AC_KBM_TURN_R]   = SDL_SCANCODE_RIGHT;
+        c->kbm_binds[AC_KBM_STRAFE_L] = SDL_SCANCODE_Q;
+        c->kbm_binds[AC_KBM_STRAFE_R] = SDL_SCANCODE_E;
+        c->kbm_binds[AC_KBM_LOOK_UP]  = SDL_SCANCODE_TAB;
+        c->kbm_binds[AC_KBM_LOOK_DN]  = SDL_SCANCODE_LSHIFT;
+        c->kbm_binds[AC_KBM_ACTION]   = SDL_SCANCODE_X;
+        c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_Z;
+        c->kbm_binds[AC_KBM_CHANGE]   = SDL_SCANCODE_S;
+        c->kbm_binds[AC_KBM_FIRE]     = SDL_SCANCODE_A;
+        c->kbm_binds[AC_KBM_PAUSE]    = SDL_SCANCODE_RETURN;
+        c->kbm_binds[AC_KBM_CAMERA]   = SDL_SCANCODE_SPACE;
+    }
+}
+
 void Host_ConfigDefaults(AcConfig *c) {
     if (!c) {
         return;
@@ -394,6 +549,10 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->deadzone_pct = 10;
     c->analog_curve = 1;
     c->analog_360 = 1;
+    c->mouse_aim = 0;
+    c->mouse_sens = 10;
+    c->mouse_invert_y = 0;
+    Host_ConfigApplyKbmPreset(c, AC_KBM_PRESET_CLASSIC);
 
     c->master_volume = 100;
     c->hq_spu_audio = 0;
@@ -701,6 +860,24 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "analog_360") == 0) {
             c->analog_360 = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_ANALOG_360] = 1;
+        } else if (strcmp(key, "mouse_aim") == 0) {
+            c->mouse_aim = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MOUSE_AIM] = 1;
+        } else if (strcmp(key, "mouse_sens") == 0) {
+            c->mouse_sens = clamp_int(atoi(val), 1, 30);
+            seen[CFG_KEY_MOUSE_SENS] = 1;
+        } else if (strcmp(key, "mouse_invert_y") == 0) {
+            c->mouse_invert_y = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_MOUSE_INVERT_Y] = 1;
+        } else if (strncmp(key, "kb_", 3) == 0) {
+            int bi;
+            for (bi = 0; bi < AC_KBM_ACT_COUNT; bi++) {
+                if (strcmp(key, k_kbm_ini_keys[bi]) == 0) {
+                    c->kbm_binds[bi] = Host_KbmParseBind(val);
+                    seen[CFG_KEY_KB_FORWARD + bi] = 1;
+                    break;
+                }
+            }
         } else if (strcmp(key, "master_volume") == 0) {
             c->master_volume = clamp_int(atoi(val), 0, 100);
             seen[CFG_KEY_MASTER_VOLUME] = 1;
@@ -981,6 +1158,21 @@ int Host_ConfigSave(void) {
     fprintf(fp, "analog_curve=%d\n", c->analog_curve ? 1 : 0);
     fprintf(fp, "# Analog movement mode: 0 = Original 8-way, 1 = 360-degree analog\n");
     fprintf(fp, "analog_360=%d\n", c->analog_360 ? 1 : 0);
+    fprintf(fp, "# Decoupled mouse aim (0 = Off, 1 = On)\n");
+    fprintf(fp, "mouse_aim=%d\n", c->mouse_aim ? 1 : 0);
+    fprintf(fp, "# Mouse look sensitivity step (1..30 -> 10%%..300%%)\n");
+    fprintf(fp, "mouse_sens=%d\n", clamp_int(c->mouse_sens, 1, 30));
+    fprintf(fp, "# Invert mouse vertical look (0/1)\n");
+    fprintf(fp, "mouse_invert_y=%d\n", c->mouse_invert_y ? 1 : 0);
+    fprintf(fp, "# Remappable keyboard/mouse combat binds\n");
+    {
+        int bi;
+        char bname[32];
+        for (bi = 0; bi < AC_KBM_ACT_COUNT; bi++) {
+            Host_KbmBindName(c->kbm_binds[bi], bname, sizeof(bname));
+            fprintf(fp, "%s=%s\n", k_kbm_ini_keys[bi], bname);
+        }
+    }
 
     fprintf(fp, "\n[Audio]\n");
     fprintf(fp, "# Master volume (0..100)\n");
@@ -1121,6 +1313,8 @@ void Host_ConfigApply(void) {
     PsxSpu_SetHqAudio(c->hq_spu_audio);
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
+    Host_InputSetMouseAim(c->mouse_aim, c->mouse_sens, c->mouse_invert_y);
+    Host_InputSetKbmBinds(c->kbm_binds, AC_KBM_ACT_COUNT);
     Host_AudioSetMasterVolume(c->master_volume);
     {
         const char *vloc = c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en");

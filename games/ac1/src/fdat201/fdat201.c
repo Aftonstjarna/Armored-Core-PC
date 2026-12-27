@@ -36133,7 +36133,7 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_MENU_COUNT 5
+#define AC1_OPT_MENU_COUNT 6
 #define AC1_OPT_MENU_X 0x18
 #define AC1_OPT_MENU_Y 0x28
 #define AC1_OPT_MENU_W 0x88
@@ -36148,12 +36148,23 @@ enum {
     AC1_OPT_PAGE_VS = 1,
     AC1_OPT_PAGE_GRAPHICS = 2,
     AC1_OPT_PAGE_GAMEPLAY = 3,
+    AC1_OPT_PAGE_KBM = 4,
 };
 
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 21
 #define AC1_OPT_GAME_COUNT 17
+#define AC1_OPT_KBM_COUNT 19
+
+enum {
+    AC1_KBM_ROW_MOUSE_AIM = 0,
+    AC1_KBM_ROW_MOUSE_SENS = 1,
+    AC1_KBM_ROW_MOUSE_INV_Y = 2,
+    AC1_KBM_ROW_PRESET_WASD = 3,
+    AC1_KBM_ROW_PRESET_CLASSIC = 4,
+    AC1_KBM_ROW_BIND_FIRST = 5,
+};
 
 enum {
     AC1_AUDIO_MASTER = 0,
@@ -36208,6 +36219,8 @@ static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
 static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
+static u8 s_opt_rebinding;
+static u8 s_opt_rebind_row;
 static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
 static char s_np_desc_buf[64];
@@ -36293,6 +36306,7 @@ static int ac1_opt_page_count(void) {
     case AC1_OPT_PAGE_AUDIO:    return AC1_OPT_AUDIO_COUNT;
     case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
+    case AC1_OPT_PAGE_KBM:      return AC1_OPT_KBM_COUNT;
     default:                    return AC1_OPT_GAME_COUNT;
     }
 }
@@ -36397,6 +36411,27 @@ static const char *ac1_opt_row_label(int row) {
         "CD LOAD SPEED",
         "DIAGNOSTIC LOG",
     };
+    static const char *const k_kbm_lbl[AC1_OPT_KBM_COUNT] = {
+        "MOUSE AIM",
+        "MOUSE SENS",
+        "INVERT MOUSE Y",
+        "PRESET WASD+M",
+        "PRESET CLASSIC",
+        "FORWARD",
+        "BACKWARD",
+        "TURN LEFT",
+        "TURN RIGHT",
+        "STRAFE LEFT",
+        "STRAFE RIGHT",
+        "LOOK UP",
+        "LOOK DOWN",
+        "USE / BLADE",
+        "BOOST / JUMP",
+        "CHANGE WEAPON",
+        "FIRE WEAPON",
+        "PAUSE",
+        "CAMERA",
+    };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? Host_LocaleStr(k_audio_key[row], k_audio_lbl[row]) : "";
@@ -36404,6 +36439,8 @@ static const char *ac1_opt_row_label(int row) {
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? Host_LocaleStr(k_vs_key[row], k_vs_lbl[row]) : "";
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_key[row], k_gfx_lbl[row]) : "";
+    case AC1_OPT_PAGE_KBM:
+        return (row >= 0 && row < AC1_OPT_KBM_COUNT) ? k_kbm_lbl[row] : "";
     default:
         return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? Host_LocaleStr(k_game_key[row], k_game_lbl[row]) : "";
     }
@@ -36528,6 +36565,15 @@ static const char *ac1_opt_row_desc(int row) {
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? Host_LocaleStr(k_vs_dkey[row], k_vs_desc[row]) : ">";
     case AC1_OPT_PAGE_GRAPHICS:
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_dkey[row], k_gfx_desc[row]) : ">";
+    case AC1_OPT_PAGE_KBM:
+        switch (row) {
+        case AC1_KBM_ROW_MOUSE_AIM:      return "Decoupled mouse look (SP/Split).>";
+        case AC1_KBM_ROW_MOUSE_SENS:     return "Mouse look sensitivity (10-300%).>";
+        case AC1_KBM_ROW_MOUSE_INV_Y:    return "Invert vertical mouse look.>";
+        case AC1_KBM_ROW_PRESET_WASD:    return "Apply WASD + Mouse preset (X).>";
+        case AC1_KBM_ROW_PRESET_CLASSIC: return "Apply Classic keyboard preset (X).>";
+        default:                         return "Press X to bind (Del=clear).>";
+        }
     default:
         if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
             return Host_LocaleStr("opt_desc_sp_only", "Available in single-player.>");
@@ -36768,6 +36814,31 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, c->true_color
                 ? Host_LocaleStr("val_24bit", "24-BIT")
                 : Host_LocaleStr("val_ps1_15bit", "PS1 15-BIT"));
+            return;
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_KBM) {
+        if (row == AC1_KBM_ROW_MOUSE_AIM) {
+            ac1_opt_copy_str(out, out_sz, c->mouse_aim ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        }
+        if (row == AC1_KBM_ROW_MOUSE_SENS) {
+            ac1_opt_fmt_uint(out, out_sz, c->mouse_sens * 10, "%");
+            return;
+        }
+        if (row == AC1_KBM_ROW_MOUSE_INV_Y) {
+            ac1_opt_copy_str(out, out_sz, c->mouse_invert_y ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        }
+        if (row == AC1_KBM_ROW_PRESET_WASD || row == AC1_KBM_ROW_PRESET_CLASSIC) {
+            ac1_opt_copy_str(out, out_sz, "APPLY");
+            return;
+        }
+        if (row >= AC1_KBM_ROW_BIND_FIRST && row < AC1_OPT_KBM_COUNT) {
+            if (s_opt_rebinding && row == s_opt_rebind_row) {
+                ac1_opt_copy_str(out, out_sz, "PRESS KEY...");
+            } else {
+                Host_KbmBindName(c->kbm_binds[row - AC1_KBM_ROW_BIND_FIRST], out, (size_t)out_sz);
+            }
             return;
         }
     } else {
@@ -37117,6 +37188,61 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         Host_ConfigApply();
         return 1;
     }
+    if (s_opt_page_kind == AC1_OPT_PAGE_KBM) {
+        if (row == AC1_KBM_ROW_MOUSE_AIM) {
+            c->mouse_aim = !c->mouse_aim;
+            if (c->mouse_aim && !*(u8 *)&D_801A2570) {
+                Host_AchOnControlsChanged();
+            }
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            return 1;
+        }
+        if (row == AC1_KBM_ROW_MOUSE_SENS) {
+            int nv = c->mouse_sens + delta;
+            if (nv < 1) nv = 1;
+            if (nv > 30) nv = 30;
+            if (nv == c->mouse_sens) return 0;
+            c->mouse_sens = nv;
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            return 1;
+        }
+        if (row == AC1_KBM_ROW_MOUSE_INV_Y) {
+            c->mouse_invert_y = !c->mouse_invert_y;
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            return 1;
+        }
+        if (row == AC1_KBM_ROW_PRESET_WASD) {
+            if (!is_confirm) return 0;
+            Host_ConfigApplyKbmPreset(c, AC_KBM_PRESET_WASD_MOUSE);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            if (!*(u8 *)&D_801A2570) {
+                Host_AchOnControlsChanged();
+            }
+            ac1_opt_set_desc("Applied WASD + Mouse preset.>");
+            return 2;
+        }
+        if (row == AC1_KBM_ROW_PRESET_CLASSIC) {
+            if (!is_confirm) return 0;
+            Host_ConfigApplyKbmPreset(c, AC_KBM_PRESET_CLASSIC);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied Classic keyboard preset.>");
+            return 2;
+        }
+        if (row >= AC1_KBM_ROW_BIND_FIRST && row < AC1_OPT_KBM_COUNT) {
+            if (!is_confirm) return 0;
+            s_opt_rebinding = 1;
+            s_opt_rebind_row = (u8)row;
+            Host_InputBeginRebind();
+            ac1_opt_set_desc("Press key/mouse (Del=clear, Esc=cancel).>");
+            return 2;
+        }
+        return 0;
+    }
     switch (row) {
     case AC1_GAME_TEXT_MSG:
         if (!ac1_opt_can_edit_text_msg()) return 0;
@@ -37249,6 +37375,8 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
+        s_opt_rebinding = 0;
+        s_opt_rebind_row = 0;
         s_prev_music_active = -1;
         ac1_opt_page_rect(&box_y, &box_h);
         func_8005BA2C(0x20, box_y, 0x100, box_h, 7, 0, 0);
@@ -37296,6 +37424,40 @@ static void ac1_opt_page_draw(Obj8004DEB0 *arg0) {
 static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
     int total = ac1_opt_page_count();
     AcConfig *c = Host_Config();
+    if (s_opt_rebinding) {
+        int code = AC_BIND_NONE;
+        int r = Host_InputPollRebind(&code);
+        if (r != 0) {
+            s_opt_rebinding = 0;
+            if (r > 0) {
+                int act = (int)s_opt_rebind_row - AC1_KBM_ROW_BIND_FIRST;
+                if (r == 2) {
+                    code = AC_BIND_NONE;
+                }
+                if (act >= 0 && act < AC_KBM_ACT_COUNT) {
+                    if (code != AC_BIND_NONE) {
+                        int j;
+                        for (j = 0; j < AC_KBM_ACT_COUNT; j++) {
+                            if (j != act && c->kbm_binds[j] == code) {
+                                c->kbm_binds[j] = c->kbm_binds[act];
+                            }
+                        }
+                    }
+                    c->kbm_binds[act] = code;
+                    s_opt_dirty = 1;
+                    Host_ConfigApply();
+                    if (!*(u8 *)&D_801A2570) {
+                        Host_AchOnControlsChanged();
+                    }
+                }
+                SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            } else {
+                SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+            }
+            ac1_opt_page_refresh(1);
+        }
+        return;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         static char s_prev_now_playing[64];
         char cur_np[64];
@@ -37402,6 +37564,10 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     s16 box_y, box_h;
+    if (s_opt_rebinding) {
+        s_opt_rebinding = 0;
+        Host_InputCancelRebind();
+    }
     if (s_opt_dirty) {
         Host_ConfigSave();
         s_opt_dirty = 0;
@@ -37426,10 +37592,10 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[4] = { 0, 1, 3, 4 };
+    static const u8 k_page_to_row[5] = { 0, 1, 4, 5, 3 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
-        arg0->unk88 = k_page_to_row[s_opt_page_kind & 3];
+        arg0->unk88 = (s_opt_page_kind < 5) ? k_page_to_row[s_opt_page_kind] : 0;
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -37497,11 +37663,13 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x30, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x34, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 0x4C, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x64, 4);
+        func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x4C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 0x64, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x7C, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -37540,9 +37708,12 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         func_8005CB94(D_800BDEA8[4], 8, 4, 6);
         break;
     case 3:
-        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_gfx", "Display and renderer settings.>"), 8, 4, 6);
+        func_8005CB94((u8 *)"Keyboard, mouse aim, and binds.>", 8, 4, 6);
         break;
     case 4:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_gfx", "Display and renderer settings.>"), 8, 4, 6);
+        break;
+    case 5:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_game", "Gameplay, messages, and FMVs.>"), 8, 4, 6);
         break;
     default:
@@ -37628,10 +37799,15 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             break;
         case 3:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_GRAPHICS;
+            s_opt_page_kind = AC1_OPT_PAGE_KBM;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 4:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_GRAPHICS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_GAMEPLAY;
             arg0->unk74 = ac1_opt_close_to_page;

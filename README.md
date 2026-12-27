@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.4.0`** (early release — playtesting ongoing).
+Current version: **`v0.5.0`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.4.0`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.4.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.4.0-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.5.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.5.0-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -58,16 +58,18 @@ Current version: **`v0.4.0`** (early release — playtesting ongoing).
 - **Controls:** Simultaneous gamepad and keyboard input, proportional twin-stick analog controls
   with 360° analog movement (`360 DEG` / `OG 8-WAY`), radial deadzone, and smooth aiming across
   single-player, split-screen VS, and LAN VS; separate `ANALOG STRAFE` and `DIGITAL STRAFE` binds,
-  configurable deadzone and response curve, New Game presets (`Analog`, `Original`, `Custom`), and
-  `PRESET ANALOG` / `PRESET ORIGINAL` in **Control Config**.
+  configurable deadzone and response curve, New Game presets (`Analog`, `Original`, `Custom`),
+  `PRESET ANALOG` / `PRESET ORIGINAL` in **Control Config**, and **Options → KB & MOUSE** with full
+  in-game remapping across combat and menus, **WASD + Mouse** / **Classic** presets, and
+  balance-preserving decoupled **Mouse Aim** (with sensitivity and Y-invert).
 - **Native menus & quality of life:** Title Screen `Options` and `Exit Game`, Nest `System` menu
-  with `Audio`, `VS`, `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native
+  with `Audio`, `VS`, `KB & MOUSE`, `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native
   `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, independent `UI LANGUAGE`,
   `FMV LANGUAGE`, `VOICE (DUB)`, and `SUBTITLES` options with multi-locale pack support (`locale/`),
   in-mission map coordinates and yaw heading, Shop stat diffs against the
   currently equipped part (including `±N` feature diffs), Garage Square-sell with confirmation,
   configurable CD/menu loading speed for the Nest loading animation, per-playthrough Achievements
-  viewer tied to `Overall %` (including `Organic` and `Veteran Raven`, with native-styled unlock
+  viewer tied to `Overall %` (including `Organic`, `Veteran Raven`, and `Kill a Pair`, with native-styled unlock
   toasts), per-save Human+ toggle, autosave toggle, startup FMV skip options, and a native-styled
   `Esc` exit confirmation dialog. Cheats are configured in `settings.ini`.
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
@@ -79,6 +81,26 @@ Current version: **`v0.4.0`** (early release — playtesting ongoing).
   soundtrack replacement (FLAC/OGG/WAV via `ffmpeg` if installed), custom cutscenes (up to 4K/60fps
   with raw/MP4 dumper), HD texture packs (`textures/`), and portable mode (`portable.txt`, `saves/`,
   `settings.ini`, `music/`, and `cutscenes/` beside `ac1`).
+
+### Campaign playtesting status
+
+- **Cleared route:** Full **Chrome route** cleared end-to-end (opening Raven Test plus 33 of 46
+  campaign missions, ending with *Destroy Base Computer*, *Mop Up Chrome Remnants* [Ravens' Nest],
+  and *Destroy Floating Mines*).
+- **Pending playtesting (13 missions — primarily the Murakumo route and alternate/optional contracts):**
+  - *Stop Terrorist Threat* (`0x01`, Isaac City Guard)
+  - *Secret Factory Recon* (`0x06`, Murakumo Millennium)
+  - *Repulse Enemy Attack* (`0x0E`, Murakumo Millennium)
+  - *Guard Wharf Warehouse* (`0x11`, Murakumo Millennium)
+  - *Mop Up Chrome Remnants* (`0x15`, Murakumo Millennium — Avalon Valley Military Base)
+  - *Chrome Uprising* (`0x17`, Murakumo Millennium)
+  - *Destroy Intruders* (`0x19`, Earth Environment Reclamation Committee)
+  - *Eliminate Squatters* (`0x1E`, Zam City Guard — alternate variant)
+  - *Destroy Unknown MTs* (`0x20`, Isaac City Guard)
+  - *Recover Capsules* (`0x26`, Chrome)
+  - *Release Organisms* (`0x2A`, Murakumo Millennium)
+  - *Retake Air Cleaner* (`0x2B`, Murakumo Millennium)
+  - *AC Battle* (`0x32`, Ravens' Nest — second AC Battle)
 
 ## Saves, Settings, and Controls
 
@@ -100,7 +122,8 @@ are stored in the per-user SDL preferences directory (`~/.local/share/armored-co
 ### Default keyboard controls
 
 Connected gamepads work simultaneously with the keyboard for Player 1. Pass `--split-pads` to
-assign the second controller to Player 2.
+assign the second controller to Player 2. Keyboard/mouse bindings, **WASD + Mouse** / **Classic**
+presets, and decoupled **Mouse Aim** can be configured in-game under **Options → KB & MOUSE**.
 
 | Action | Keyboard default |
 | --- | --- |
