@@ -14,8 +14,9 @@ layout(set = 1, binding = 0) uniform Target {
 } target;
 
 layout(location = 0) out vec2 v_uv;
-layout(location = 1) noperspective out vec3 v_col;
+layout(location = 1) noperspective centroid out vec3 v_col;
 layout(location = 2) flat out uvec4 v_par;
+layout(location = 3) centroid out vec2 v_uv_c;
 
 void main() {
     float w = a_pos.w;
@@ -23,6 +24,7 @@ void main() {
 
     gl_Position = vec4(ndc * w, a_pos.z * w, w);
     v_uv = a_uv;
+    v_uv_c = a_uv;
     v_col = a_col.rgb * 255.0;
     v_par = a_par;
 }

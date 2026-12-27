@@ -41,6 +41,7 @@ enum {
     CFG_KEY_PGXP_ZBUF,
     CFG_KEY_MIPMAPS,
     CFG_KEY_ANISOTROPY,
+    CFG_KEY_MSAA,
     CFG_KEY_HD_TEXTURES,
     CFG_KEY_DUMP_TEXTURES,
     CFG_KEY_TRUE_COLOR,
@@ -530,6 +531,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->pgxp_zbuf = 1;
     c->mipmaps = 0;
     c->anisotropy = 1;
+    c->msaa = 1;
     c->hd_textures = 0;
     c->dump_textures = 0;
     c->true_color = 0;
@@ -618,6 +620,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp_zbuf = 1;
         c->mipmaps = 1;
         c->anisotropy = 16;
+        c->msaa = 4;
         c->true_color = 1;
         c->unlock_draw_distance = 1;
         c->framerate = AC_FPS_60;
@@ -641,6 +644,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->pgxp_zbuf = 0;
         c->mipmaps = 0;
         c->anisotropy = 1;
+        c->msaa = 1;
         c->true_color = 0;
         c->unlock_draw_distance = 0;
         c->framerate = AC_FPS_ORIGINAL;
@@ -796,6 +800,13 @@ int Host_ConfigLoad(void) {
             else if (av >= 2) c->anisotropy = 2;
             else c->anisotropy = 1;
             seen[CFG_KEY_ANISOTROPY] = 1;
+        } else if (strcmp(key, "msaa") == 0) {
+            int mv = atoi(val);
+            if (mv >= 8) c->msaa = 8;
+            else if (mv >= 4) c->msaa = 4;
+            else if (mv >= 2) c->msaa = 2;
+            else c->msaa = 1;
+            seen[CFG_KEY_MSAA] = 1;
         } else if (strcmp(key, "hd_textures") == 0) {
             c->hd_textures = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_HD_TEXTURES] = 1;
@@ -1116,6 +1127,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "mipmaps=%d\n", c->mipmaps ? 1 : 0);
     fprintf(fp, "# Hardware anisotropic filtering level: 1 (Off), 2, 4, 8, or 16\n");
     fprintf(fp, "anisotropy=%d\n", c->anisotropy >= 16 ? 16 : (c->anisotropy >= 8 ? 8 : (c->anisotropy >= 4 ? 4 : (c->anisotropy >= 2 ? 2 : 1))));
+    fprintf(fp, "# Hardware MSAA (Vulkan GPU renderer): 1 (Off), 2, 4, or 8\n");
+    fprintf(fp, "msaa=%d\n", c->msaa >= 8 ? 8 : (c->msaa >= 4 ? 4 : (c->msaa >= 2 ? 2 : 1)));
     fprintf(fp, "# Load hash-based HD replacement PNG packs from textures_dir or textures/ (0/1)\n");
     fprintf(fp, "hd_textures=%d\n", c->hd_textures ? 1 : 0);
     fprintf(fp, "# Dump seen VRAM textures as PNGs into <textures_dir>/dumps/ (0/1)\n");
@@ -1289,6 +1302,7 @@ void Host_ConfigApply(void) {
     PsxHd_SetPgxpZbuf(c->pgxp_zbuf);
     PsxHd_SetMipmaps(c->mipmaps);
     PsxHd_SetAnisotropy(c->anisotropy);
+    PsxHd_SetMsaa(c->msaa);
     PsxHd_SetHdTextures(c->hd_textures);
     PsxHd_SetDumpTextures(c->dump_textures);
     PsxHd_SetTrueColor(c->true_color);

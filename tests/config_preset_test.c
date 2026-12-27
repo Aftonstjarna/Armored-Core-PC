@@ -29,6 +29,7 @@ void PsxHd_SetPgxpTex(int on) { (void)on; }
 void PsxHd_SetPgxpZbuf(int on) { (void)on; }
 void PsxHd_SetMipmaps(int on) { (void)on; }
 void PsxHd_SetAnisotropy(int level) { (void)level; }
+void PsxHd_SetMsaa(int samples) { (void)samples; }
 void PsxHd_SetHdTextures(int on) { (void)on; }
 void PsxHd_SetDumpTextures(int on) { (void)on; }
 void PsxHd_SetTrueColor(int on) { (void)on; }
@@ -119,7 +120,7 @@ int main(void) {
     check(c.wide == 1, "modern: wide == 1 (16:9)");
     check(c.ui_aspect == AC_UI_ASPECT_AUTO, "modern: ui_aspect == AUTO");
     check(c.pgxp == 1 && c.pgxp_tex == 1 && c.pgxp_zbuf == 1, "modern: pgxp flags all on");
-    check(c.mipmaps == 1 && c.anisotropy == 16, "modern: mipmaps + 16x AF");
+    check(c.mipmaps == 1 && c.anisotropy == 16 && c.msaa == 4, "modern: mipmaps + 16x AF + 4x MSAA");
     check(c.true_color == 1, "modern: true_color == 1");
     check(c.unlock_draw_distance == 1, "modern: unlock_draw_distance == 1");
     check(c.framerate == AC_FPS_60, "modern: framerate == 60");
@@ -140,7 +141,7 @@ int main(void) {
     check(c.wide == 0, "original: wide == 0 (4:3)");
     check(c.ui_aspect == AC_UI_ASPECT_4_3, "original: ui_aspect == 4:3");
     check(c.pgxp == 0 && c.pgxp_tex == 0 && c.pgxp_zbuf == 0, "original: pgxp flags all off");
-    check(c.mipmaps == 0 && c.anisotropy == 1, "original: mipmaps off + 1x AF");
+    check(c.mipmaps == 0 && c.anisotropy == 1 && c.msaa == 1, "original: mipmaps off + 1x AF + MSAA off");
     check(c.true_color == 0, "original: true_color == 0");
     check(c.unlock_draw_distance == 0, "original: unlock_draw_distance == 0");
     check(c.framerate == AC_FPS_ORIGINAL, "original: framerate == ORIGINAL");
@@ -532,6 +533,29 @@ int main(void) {
             }
             Host_ConfigLoad();
             check(Host_Config()->mouse_sens == 30, "kbm ini clamp: mouse_sens=99 -> 30");
+
+            /* MSAA default, save/load round-trip, and normalization. */
+            Host_ConfigDefaults(Host_Config());
+            check(Host_Config()->msaa == 1, "msaa default == 1");
+            Host_Config()->msaa = 8;
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->msaa == 8, "msaa ini roundtrip: 8");
+            {
+                static const int k_in[5]  = { 0, 3, 4, 8, 16 };
+                static const int k_exp[5] = { 1, 2, 4, 8, 8 };
+                size_t mi;
+                for (mi = 0; mi < 5; mi++) {
+                    fp = fopen(ini, "w");
+                    if (fp) {
+                        fprintf(fp, "msaa=%d\n", k_in[mi]);
+                        fclose(fp);
+                    }
+                    Host_ConfigLoad();
+                    check(Host_Config()->msaa == k_exp[mi], "msaa ini clamp");
+                }
+            }
         }
 
         remove(ini);
