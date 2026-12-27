@@ -17270,6 +17270,11 @@ void func_80077AA0(void) {
             PLAYER->unk222 = 0;
             PLAYER->unk220 = 0;
             PLAYER->unk224 = 10;
+#ifdef AC_NATIVE
+            if (D_80039D18 == &D_80040FA0[0]) {
+                Host_MouseAimClearPitch();
+            }
+#endif
         } else {
 #ifdef AC_NATIVE
             int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;

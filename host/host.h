@@ -79,6 +79,7 @@ int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_ya
 void Host_MouseAimOnAcTurned(int actual_delta_yaw);
 int Host_MouseAimSteerPitch(int max_accel, int max_vel, int cur_vel, int manual_pitch);
 void Host_MouseAimOnAcPitched(int actual_delta_pitch);
+void Host_MouseAimClearPitch(void);
 
 #define AC1_OCT_NONE       (-1)
 #define AC1_OCT_FWD        0

@@ -18700,6 +18700,9 @@ void func_80079370(void) {
             gPlayer.unk222 = 0;
             gPlayer.unk220 = 0;
             gPlayer.unk224 = 10;
+#ifdef AC_NATIVE
+            Host_MouseAimClearPitch();
+#endif
         } else {
 #ifdef AC_NATIVE
             s32 pitch = Ac1_ActionAxis(0, 7, 6, (u16)gPlayer.unk8);

@@ -88,6 +88,8 @@ static int g_ma_active;
 static int g_ma_cockpit;
 static float g_ma_yaw_off;
 static float g_ma_pitch_off;
+static int g_ma_yaw_owner;   /* 0 = manual/idle, 1 = mouse */
+static int g_ma_pitch_owner; /* 0 = manual/idle, 1 = mouse */
 static int g_log_state_changes;
 static unsigned short g_prev_log_raw;
 static unsigned int g_prev_log_ls_mask;
@@ -207,8 +209,15 @@ void Host_MouseAimReset(void) {
     g_ma_cockpit = 0;
     g_ma_yaw_off = 0.0f;
     g_ma_pitch_off = 0.0f;
+    g_ma_yaw_owner = 0;
+    g_ma_pitch_owner = 0;
     g_mouse_dx = 0.0f;
     g_mouse_dy = 0.0f;
+}
+
+void Host_MouseAimClearPitch(void) {
+    g_ma_pitch_off = 0.0f;
+    g_ma_pitch_owner = 0;
 }
 
 void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch) {
@@ -224,6 +233,8 @@ void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch) {
         g_ma_cockpit = 0;
         g_ma_yaw_off = 0.0f;
         g_ma_pitch_off = 0.0f;
+        g_ma_yaw_owner = 0;
+        g_ma_pitch_owner = 0;
         return;
     }
 
@@ -233,16 +244,24 @@ void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch) {
     pitch_lim = g_ma_cockpit ? 400.0f : 768.0f;
     scale = (float)g_mouse_sens * 0.20f;
 
-    g_ma_yaw_off -= dx * scale;
+    if (dx != 0.0f) {
+        g_ma_yaw_owner = 1;
+        g_ma_yaw_off -= dx * scale;
+    }
     if (g_ma_yaw_off > yaw_lim) g_ma_yaw_off = yaw_lim;
     if (g_ma_yaw_off < -yaw_lim) g_ma_yaw_off = -yaw_lim;
 
-    g_ma_pitch_off += (g_mouse_invert_y ? -dy : dy) * scale;
-    if ((float)current_ac_pitch + g_ma_pitch_off > pitch_lim) {
-        g_ma_pitch_off = pitch_lim - (float)current_ac_pitch;
+    if (dy != 0.0f) {
+        g_ma_pitch_owner = 1;
+        g_ma_pitch_off += (g_mouse_invert_y ? -dy : dy) * scale;
     }
-    if ((float)current_ac_pitch + g_ma_pitch_off < -pitch_lim) {
-        g_ma_pitch_off = -pitch_lim - (float)current_ac_pitch;
+    if (g_ma_pitch_owner) {
+        if ((float)current_ac_pitch + g_ma_pitch_off > pitch_lim) {
+            g_ma_pitch_off = pitch_lim - (float)current_ac_pitch;
+        }
+        if ((float)current_ac_pitch + g_ma_pitch_off < -pitch_lim) {
+            g_ma_pitch_off = -pitch_lim - (float)current_ac_pitch;
+        }
     }
 }
 
@@ -316,11 +335,22 @@ int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_ya
     if (!g_ma_active) {
         return Host_MouseAimStepAxis(NULL, max_accel, max_vel, cur_vel, manual_yaw);
     }
-    return Host_MouseAimStepAxis(&g_ma_yaw_off, max_accel, max_vel, cur_vel, manual_yaw);
+    if (manual_yaw != 0) {
+        g_ma_yaw_owner = 0;
+        return Host_MouseAimStepAxis(&g_ma_yaw_off, max_accel, max_vel, cur_vel, manual_yaw);
+    }
+    if (!g_ma_yaw_owner) {
+        g_ma_yaw_off *= 0.75f;
+        if (fabsf(g_ma_yaw_off) < 1.0f) {
+            g_ma_yaw_off = 0.0f;
+        }
+        return 0;
+    }
+    return Host_MouseAimStepAxis(&g_ma_yaw_off, max_accel, max_vel, cur_vel, 0);
 }
 
 void Host_MouseAimOnAcTurned(int actual_delta_yaw) {
-    if (!g_ma_active) {
+    if (!g_ma_active || !g_ma_yaw_owner) {
         return;
     }
     g_ma_yaw_off -= (float)actual_delta_yaw;
@@ -333,11 +363,22 @@ int Host_MouseAimSteerPitch(int max_accel, int max_vel, int cur_vel, int manual_
     if (!g_ma_active) {
         return Host_MouseAimStepAxis(NULL, max_accel, max_vel, cur_vel, manual_pitch);
     }
-    return Host_MouseAimStepAxis(&g_ma_pitch_off, max_accel, max_vel, cur_vel, manual_pitch);
+    if (manual_pitch != 0) {
+        g_ma_pitch_owner = 0;
+        return Host_MouseAimStepAxis(&g_ma_pitch_off, max_accel, max_vel, cur_vel, manual_pitch);
+    }
+    if (!g_ma_pitch_owner) {
+        g_ma_pitch_off *= 0.75f;
+        if (fabsf(g_ma_pitch_off) < 1.0f) {
+            g_ma_pitch_off = 0.0f;
+        }
+        return 0;
+    }
+    return Host_MouseAimStepAxis(&g_ma_pitch_off, max_accel, max_vel, cur_vel, 0);
 }
 
 void Host_MouseAimOnAcPitched(int actual_delta_pitch) {
-    if (!g_ma_active) {
+    if (!g_ma_active || !g_ma_pitch_owner) {
         return;
     }
     g_ma_pitch_off -= (float)actual_delta_pitch;
