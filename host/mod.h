@@ -124,10 +124,11 @@ int Host_ModStateLoad(const char *path);
 
 /* Game-agnostic unlimited custom mail registry (persisted in save sidecar). */
 typedef enum {
-    AC_MOD_MAIL_TRIG_ALWAYS         = 0,
-    AC_MOD_MAIL_TRIG_FINAL_COMPLETE = 1,
-    AC_MOD_MAIL_TRIG_MISSION_CLEAR  = 2,
-    AC_MOD_MAIL_TRIG_SORTIES        = 3
+    AC_MOD_MAIL_TRIG_ALWAYS               = 0,
+    AC_MOD_MAIL_TRIG_FINAL_COMPLETE       = 1,
+    AC_MOD_MAIL_TRIG_MISSION_CLEAR        = 2,
+    AC_MOD_MAIL_TRIG_SORTIES              = 3,
+    AC_MOD_MAIL_TRIG_CUSTOM_MISSION_CLEAR = 4
 } AcModMailTrigger;
 
 typedef struct {
@@ -138,6 +139,7 @@ typedef struct {
     char header[128];
     char body[1024];
     char reward_part_key[128]; /* optional "<mod_id>:<part_id>" */
+    char trigger_key[128];     /* optional custom mission full_key */
     int trigger_type;          /* AcModMailTrigger */
     int32_t trigger_param;
     int delivered;
@@ -150,11 +152,35 @@ int Host_ModMailsRegister(const char *mod_id, const char *mail_id,
                           const char *subject, const char *header,
                           const char *body, int trigger_type,
                           int32_t trigger_param, const char *reward_part_key);
+int Host_ModMailsSetTriggerKey(int idx, const char *trigger_key);
 int Host_ModMailsCount(void);
 const AcModMailEntry *Host_ModMailsGet(int idx);
 int Host_ModMailsFindByKey(const char *full_key);
 int Host_ModMailsSetState(int idx, int delivered, int read, int claimed);
 void Host_ModMailsResetState(void);
 int Host_ModMailsClaimReward(int idx);
+
+/* Game-agnostic unlimited custom mission registry (persisted in save sidecar). */
+typedef struct {
+    char full_key[128]; /* "<mod_id>:<mission_id>" */
+    char mod_id[64];
+    char mission_id[64];
+    int32_t local_id;   /* game-assigned 32-bit index */
+    int accepted;
+    int cleared;
+    int failed;
+    int32_t plays;
+} AcModMissionEntry;
+
+void Host_ModMissionsClear(void);
+int Host_ModMissionsRegister(const char *mod_id, const char *mission_id, int32_t local_id);
+int Host_ModMissionsCount(void);
+const AcModMissionEntry *Host_ModMissionsGet(int idx);
+int Host_ModMissionsFindByKey(const char *full_key);
+int Host_ModMissionsFindByLocal(int32_t local_id);
+int Host_ModMissionsSetAccepted(int idx, int accepted);
+int Host_ModMissionsRecordResult(int idx, int won);
+int Host_ModMissionsSetState(int idx, int accepted, int cleared, int failed, int32_t plays);
+void Host_ModMissionsResetState(void);
 
 #endif /* HOST_MOD_H */

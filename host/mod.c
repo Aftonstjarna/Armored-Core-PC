@@ -47,6 +47,10 @@ static AcModMailEntry *g_mails = NULL;
 static int g_mail_count = 0;
 static int g_mail_cap = 0;
 
+static AcModMissionEntry *g_missions = NULL;
+static int g_mission_count = 0;
+static int g_mission_cap = 0;
+
 static int ensure_mod_cap(int need) {
     int ncap;
     AcModInfo *np;
@@ -1000,6 +1004,10 @@ void Host_ModShutdown(void) {
     g_mails = NULL;
     g_mail_count = 0;
     g_mail_cap = 0;
+    free(g_missions);
+    g_missions = NULL;
+    g_mission_count = 0;
+    g_mission_cap = 0;
     g_gameplay_hash = 0ULL;
     g_apply_cb = NULL;
     g_game_apply_cb = NULL;
@@ -1323,7 +1331,7 @@ int Host_ModStateSave(const char *path) {
     if (!path || !path[0]) {
         return -1;
     }
-    if (g_part_count == 0 && g_equipped_count == 0 && g_mail_count == 0) {
+    if (g_part_count == 0 && g_equipped_count == 0 && g_mail_count == 0 && g_mission_count == 0) {
         remove(path);
         return 0;
     }
@@ -1364,6 +1372,24 @@ int Host_ModStateSave(const char *path) {
             cJSON_AddBoolToObject(mo, "claimed", g_mails[i].claimed ? 1 : 0);
         }
     }
+    if (g_mission_count > 0) {
+        cJSON *missions = cJSON_AddObjectToObject(root, "missions");
+        if (!missions) {
+            cJSON_Delete(root);
+            return -1;
+        }
+        for (i = 0; i < g_mission_count; i++) {
+            cJSON *mo = cJSON_AddObjectToObject(missions, g_missions[i].full_key);
+            if (!mo) {
+                cJSON_Delete(root);
+                return -1;
+            }
+            cJSON_AddBoolToObject(mo, "accepted", g_missions[i].accepted ? 1 : 0);
+            cJSON_AddBoolToObject(mo, "cleared", g_missions[i].cleared ? 1 : 0);
+            cJSON_AddBoolToObject(mo, "failed", g_missions[i].failed ? 1 : 0);
+            cJSON_AddNumberToObject(mo, "plays", (double)g_missions[i].plays);
+        }
+    }
 
     json = cJSON_Print(root);
     cJSON_Delete(root);
@@ -1400,6 +1426,7 @@ int Host_ModStateLoad(const char *path) {
 
     Host_ModPartsResetInventory();
     Host_ModMailsResetState();
+    Host_ModMissionsResetState();
     if (!path || !path[0] || !is_file(path)) {
         return 0;
     }
@@ -1465,6 +1492,26 @@ int Host_ModStateLoad(const char *path) {
                         g_mails[idx].delivered = cJSON_IsBool(del) ? (cJSON_IsTrue(del) ? 1 : 0) : 0;
                         g_mails[idx].read      = cJSON_IsBool(rd)  ? (cJSON_IsTrue(rd)  ? 1 : 0) : 0;
                         g_mails[idx].claimed   = cJSON_IsBool(clm) ? (cJSON_IsTrue(clm) ? 1 : 0) : 0;
+                    }
+                }
+            }
+        }
+    }
+    {
+        cJSON *missions = cJSON_GetObjectItemCaseSensitive(root, "missions");
+        if (cJSON_IsObject(missions)) {
+            cJSON_ArrayForEach(it, missions) {
+                if (it->string && cJSON_IsObject(it)) {
+                    int idx = Host_ModMissionsFindByKey(it->string);
+                    if (idx >= 0) {
+                        const cJSON *acc = cJSON_GetObjectItemCaseSensitive(it, "accepted");
+                        const cJSON *clr = cJSON_GetObjectItemCaseSensitive(it, "cleared");
+                        const cJSON *fld = cJSON_GetObjectItemCaseSensitive(it, "failed");
+                        const cJSON *ply = cJSON_GetObjectItemCaseSensitive(it, "plays");
+                        g_missions[idx].accepted = cJSON_IsBool(acc) ? (cJSON_IsTrue(acc) ? 1 : 0) : 0;
+                        g_missions[idx].cleared  = cJSON_IsBool(clr) ? (cJSON_IsTrue(clr) ? 1 : 0) : 0;
+                        g_missions[idx].failed   = cJSON_IsBool(fld) ? (cJSON_IsTrue(fld) ? 1 : 0) : 0;
+                        g_missions[idx].plays    = (cJSON_IsNumber(ply) && ply->valueint > 0) ? (int32_t)ply->valueint : 0;
                     }
                 }
             }
@@ -1594,4 +1641,140 @@ int Host_ModMailsClaimReward(int idx) {
     g_parts[pidx].owned_count += 1;
     m->claimed = 1;
     return 1;
+}
+
+int Host_ModMailsSetTriggerKey(int idx, const char *trigger_key) {
+    if (idx < 0 || idx >= g_mail_count) {
+        return -1;
+    }
+    copy_str(g_mails[idx].trigger_key, sizeof(g_mails[idx].trigger_key),
+             trigger_key ? trigger_key : "");
+    return 0;
+}
+
+/* ---- game-agnostic unlimited custom mission registry ---- */
+
+static int ensure_mission_cap(int need) {
+    int ncap;
+    AcModMissionEntry *np;
+    if (need <= g_mission_cap) {
+        return 1;
+    }
+    ncap = g_mission_cap > 0 ? g_mission_cap * 2 : 16;
+    while (ncap < need) {
+        ncap *= 2;
+    }
+    np = (AcModMissionEntry *)realloc(g_missions, (size_t)ncap * sizeof(AcModMissionEntry));
+    if (!np) {
+        return 0;
+    }
+    g_missions = np;
+    g_mission_cap = ncap;
+    return 1;
+}
+
+void Host_ModMissionsClear(void) {
+    g_mission_count = 0;
+}
+
+int Host_ModMissionsFindByKey(const char *full_key) {
+    int i;
+    if (!full_key || !full_key[0]) {
+        return -1;
+    }
+    for (i = 0; i < g_mission_count; i++) {
+        if (strcmp(g_missions[i].full_key, full_key) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Host_ModMissionsFindByLocal(int32_t local_id) {
+    int i;
+    for (i = 0; i < g_mission_count; i++) {
+        if (g_missions[i].local_id == local_id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Host_ModMissionsRegister(const char *mod_id, const char *mission_id, int32_t local_id) {
+    char full_key[128];
+    int idx;
+    AcModMissionEntry *m;
+    if (!mod_id || !mod_id[0] || !mission_id || !mission_id[0]) {
+        return -1;
+    }
+    snprintf(full_key, sizeof(full_key), "%s:%s", mod_id, mission_id);
+    idx = Host_ModMissionsFindByKey(full_key);
+    if (idx < 0) {
+        if (!ensure_mission_cap(g_mission_count + 1)) {
+            return -1;
+        }
+        idx = g_mission_count++;
+        m = &g_missions[idx];
+        memset(m, 0, sizeof(*m));
+        copy_str(m->full_key, sizeof(m->full_key), full_key);
+        copy_str(m->mod_id, sizeof(m->mod_id), mod_id);
+        copy_str(m->mission_id, sizeof(m->mission_id), mission_id);
+    } else {
+        m = &g_missions[idx];
+    }
+    m->local_id = local_id;
+    return idx;
+}
+
+int Host_ModMissionsCount(void) {
+    return g_mission_count;
+}
+
+const AcModMissionEntry *Host_ModMissionsGet(int idx) {
+    if (idx < 0 || idx >= g_mission_count) {
+        return NULL;
+    }
+    return &g_missions[idx];
+}
+
+int Host_ModMissionsSetAccepted(int idx, int accepted) {
+    if (idx < 0 || idx >= g_mission_count) {
+        return -1;
+    }
+    g_missions[idx].accepted = accepted ? 1 : 0;
+    return 0;
+}
+
+int Host_ModMissionsRecordResult(int idx, int won) {
+    if (idx < 0 || idx >= g_mission_count) {
+        return -1;
+    }
+    g_missions[idx].plays += 1;
+    if (won) {
+        g_missions[idx].cleared = 1;
+    } else {
+        g_missions[idx].failed = 1;
+    }
+    return 0;
+}
+
+int Host_ModMissionsSetState(int idx, int accepted, int cleared, int failed, int32_t plays) {
+    if (idx < 0 || idx >= g_mission_count) {
+        return -1;
+    }
+    g_missions[idx].accepted = accepted ? 1 : 0;
+    g_missions[idx].cleared = cleared ? 1 : 0;
+    g_missions[idx].failed = failed ? 1 : 0;
+    g_missions[idx].plays = plays > 0 ? plays : 0;
+    return 0;
+}
+
+void Host_ModMissionsResetState(void) {
+    int i;
+    for (i = 0; i < g_mission_count; i++) {
+        g_missions[i].accepted = 0;
+        g_missions[i].cleared = 0;
+        g_missions[i].failed = 0;
+        g_missions[i].plays = 0;
+    }
 }
