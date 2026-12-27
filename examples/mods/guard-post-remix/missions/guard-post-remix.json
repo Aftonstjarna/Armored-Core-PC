@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "id": "guard_post_remix",
+  "title": "Guard Post Sweep",
+  "client": "Independent",
+  "base_mission": 2,
+  "advance": 5000,
+  "reward": 40000,
+  "rank_points": 100,
+  "repeatable": true,
+  "clear_vanilla_spawns": true,
+  "skip_intro_carrier": true,
+  "unlock": {
+    "type": "always"
+  },
+  "briefing": [
+    "Rogue defense units have seized\nthe old guard post.\nNeutralize all marked targets\nto clear the compound.",
+    "Two heavy turrets guard the\nperimeter deck alongside a pair\nof mobile MTs.\n\nGood luck, Raven."
+  ],
+  "player_spawn": {
+    "x": 0,
+    "y": -240,
+    "z": 9600,
+    "yaw": 2048
+  },
+  "objective": {
+    "type": "eliminate_targets"
+  },
+  "spawns": [
+    {
+      "x": 0,
+      "y": -552,
+      "z": 0,
+      "yaw": 0,
+      "target": true,
+      "always_active": true,
+      "template_slot": 5,
+      "def": 1,
+      "hp": 1600,
+      "bounty": 2000
+    },
+    {
+      "x": -740,
+      "y": -552,
+      "z": -800,
+      "yaw": 0,
+      "target": true,
+      "always_active": true,
+      "template_slot": 5,
+      "def": 1,
+      "hp": 1600,
+      "bounty": 2000
+    },
+    {
+      "x": -1512,
+      "y": -652,
+      "z": 1508,
+      "yaw": 2048,
+      "target": true,
+      "always_active": true,
+      "template_slot": 7,
+      "def": 2,
+      "hp": 4500,
+      "bounty": 4000
+    },
+    {
+      "x": 1500,
+      "y": -652,
+      "z": 1508,
+      "yaw": 2048,
+      "target": true,
+      "always_active": true,
+      "template_slot": 7,
+      "def": 2,
+      "hp": 4500,
+      "bounty": 4000
+    }
+  ]
+}

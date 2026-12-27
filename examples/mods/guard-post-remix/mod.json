@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "guard-post-remix",
+  "name": "Guard Post Remix",
+  "version": "1.0.0",
+  "author": "armored-core-pc",
+  "description": "Sample TrenchBroom-authored custom mission remixing Guard Post (Mission 2).",
+  "games": ["ac1"],
+  "scope": "gameplay",
+  "missions": [
+    "missions/guard-post-remix.json"
+  ]
+}

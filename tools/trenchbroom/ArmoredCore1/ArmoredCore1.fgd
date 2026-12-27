@@ -1,0 +1,170 @@
+// TrenchBroom Forge Game Data (FGD) for Armored Core 1 (armored-core-pc)
+// Coordinate convention:
+//   AC1 X =  TB X * coord_scale
+//   AC1 Y = -TB Z * coord_scale   (TB +Z is up; AC1 -Y is up)
+//   AC1 Z =  TB Y * coord_scale
+//   Default coord_scale = 4.0 AC1 units per 1 TrenchBroom unit.
+//   TB angle (deg, 0=+X, 90=+Y) -> AC1 yaw = round((angle - 90) * 4096 / 360) & 4095
+
+@SolidClass = worldspawn : "Mission metadata and world geometry"
+[
+    mission_id(string) : "Mission ID" : "custom_mission" : "Unique ID within the mod (lowercase, no spaces)."
+    title(string) : "Mission Title" : "Custom Mission" : "Displayed in the Nest mission list (max 27 ASCII chars)."
+    client(string) : "Client" : "Independent" : "Shown in default briefing if briefing lines are empty."
+    base_mission(choices) : "Base AC1 Stage" : 2 =
+    [
+        0 : "0 - Raven Test"
+        1 : "1 - Guard Warehouse"
+        2 : "2 - Guard Post (MTs & Turrets)"
+        3 : "3 - Destroy Base"
+        4 : "4 - Exterminate Organisms"
+        5 : "5 - Destroy Gun Emplacements"
+        6 : "6 - Escort Freight Train"
+        7 : "7 - Stop the Bomber"
+        8 : "8 - Guard Freight Train"
+        9 : "9 - Destroy Generator"
+        10 : "10 - Guard Factory Entrance"
+        11 : "11 - Attack Urban Base"
+        12 : "12 - Eliminate Strikers"
+        13 : "13 - Retake Air Cleaner"
+        14 : "14 - Secret Factory Recon"
+        15 : "15 - Stop Gas Exposure"
+        17 : "17 - Destroy Security System"
+        18 : "18 - Protect Transport Craft"
+        19 : "19 - Clear Out Underground"
+        20 : "20 - Attack Missile Silo"
+        21 : "21 - Destroy Fuel Depot"
+        22 : "22 - Guard Research Facility"
+        23 : "23 - Destroy Weapon Factory"
+        24 : "24 - Destroy Chemical Truck"
+        25 : "25 - Eliminate Intruders"
+        26 : "26 - Defend Dam"
+        27 : "27 - Remove Gun Emplacements"
+        28 : "28 - Destroy Unknowns"
+        30 : "30 - Guard Factory (2)"
+        31 : "31 - Destroy Prototype"
+        32 : "32 - Attack Power Plant"
+        33 : "33 - Guard Power Plant"
+        34 : "34 - Eliminate Intruders (2)"
+        35 : "35 - Destroy Air Cleaner"
+        36 : "36 - Eliminate Strikers (2)"
+        37 : "37 - Rescue Stranded Craft"
+        38 : "38 - Destroy Floating Mines"
+        40 : "40 - Secret Factory Recon (2)"
+        41 : "41 - Attack Cargo Ship"
+        42 : "42 - Destroy Chemical Plant"
+        43 : "43 - Defend Factory"
+        44 : "44 - Destroy Satellite"
+        45 : "45 - Eliminate Nine-Ball"
+        46 : "46 - Destroy Floating Mines (2)"
+        47 : "47 - Final Mission (Chrome)"
+        48 : "48 - Destroy Floating Mines (Final)"
+        49 : "49 - Final Mission (Murakumo)"
+        60 : "60 - Arena / Special 0x3C"
+        70 : "70 - Opening Mission (0x46)"
+    ]
+    music(integer) : "Music Track Override" : -1 : "-1 keeps the base stage music track."
+    advance(integer) : "Advance Fee (C)" : 0 : "Credits paid immediately when accepting the mission."
+    reward(integer) : "Completion Reward (C)" : 20000 : "Credits paid when clearing the mission."
+    rank_points(integer) : "Rank Points" : 0 : "Optional rank points metadata."
+    repeatable(choices) : "Repeatable" : 1 =
+    [
+        1 : "Yes"
+        0 : "No"
+    ]
+    unlock_type(choices) : "Unlock Condition" : "always" =
+    [
+        "always" : "Always available"
+        "after_mission" : "After vanilla mission ID"
+        "after_custom_mission" : "After custom mission key"
+        "final_complete" : "After final mission cleared"
+        "sorties" : "After N sorties"
+    ]
+    unlock_param(string) : "Unlock Parameter" : "" : "Vanilla mission ID, custom full_key, or sortie count."
+    clear_vanilla_spawns(choices) : "Clear Vanilla Spawns" : 0 =
+    [
+        0 : "Keep vanilla enemies"
+        1 : "Disable vanilla enemies (slots 4..255)"
+    ]
+    skip_intro_carrier(choices) : "Skip Intro Carrier" : 1 =
+    [
+        1 : "Yes (spawn player directly)"
+        0 : "No (run base mission intro)"
+    ]
+    objective_type(choices) : "Objective Type" : "eliminate_targets" =
+    [
+        "vanilla" : "Base mission script"
+        "eliminate_targets" : "Eliminate marked target spawns"
+        "eliminate_all" : "Eliminate all active spawns"
+        "survive" : "Survive for time_limit_sec"
+        "reach_goal" : "Reach trigger_goal brush volume"
+    ]
+    time_limit_sec(integer) : "Time Limit (seconds)" : 0 : "0 = no limit (required > 0 for survive)."
+    require_targets_cleared(choices) : "Goal Requires Targets Cleared" : 0 =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    briefing_1(string) : "Briefing Page 1" : "" : "Use \\n for line breaks."
+    briefing_2(string) : "Briefing Page 2" : "" : "Optional second briefing page."
+    briefing_3(string) : "Briefing Page 3" : "" : "Optional third briefing page."
+    reward_part(string) : "Reward Part Key" : "" : "Optional custom part ID or mod:part_id."
+    reward_mail_id(string) : "Reward Mail ID" : "" : "Optional mail ID delivered on clear."
+    reward_mail_subject(string) : "Reward Mail Subject" : "" : "Subject line for reward mail."
+    reward_mail_body(string) : "Reward Mail Body" : "" : "Body text for reward mail."
+    coord_scale(float) : "Coordinate Scale" : 4.0 : "AC1 world units per 1 TrenchBroom unit."
+]
+
+@PointClass size(-32 -32 0, 32 32 96) color(0 255 128) = info_player_start : "Player AC Spawn"
+[
+    angle(integer) : "Facing Angle (deg)" : 90 : "0=+X, 90=+Y (AC1 +Z), 180=-X, 270=-Y."
+]
+
+@PointClass size(-32 -32 0, 32 32 96) color(255 64 64) = ac1_enemy_spawn : "Custom Enemy Spawn"
+[
+    template_slot(integer) : "Template Slot" : -1 : "Base-stage spawn slot (4..255) to clone AI/model/flags from."
+    def(integer) : "Actor Def Override" : -1 : "-1 keeps template_slot def."
+    hp(integer) : "HP Override" : -1 : "-1 keeps template_slot HP."
+    bounty(integer) : "Bounty Override" : -1 : "-1 keeps template_slot bounty base (/200 credits)."
+    angle(integer) : "Facing Angle (deg)" : 90 : "0=+X, 90=+Y (AC1 +Z)."
+    target(choices) : "Objective Target" : 1 =
+    [
+        1 : "Yes"
+        0 : "No"
+    ]
+    always_active(choices) : "Always Active" : 1 =
+    [
+        1 : "Yes (stay spawned across areas)"
+        0 : "No (area-visibility culled)"
+    ]
+    slot(integer) : "Forced Spawn Slot" : -1 : "-1 picks next free slot 4..255."
+]
+
+@PointClass size(-24 -24 0, 24 24 72) color(255 192 64) = ac1_enemy_override : "Override Vanilla Spawn Slot"
+[
+    slot(integer) : "Vanilla Slot" : 4 : "Slot index in base stage (4..255)."
+    hp(integer) : "HP Override" : -1 : "-1 leaves HP unchanged."
+    hp_scale(float) : "HP Scale" : 1.0 : "Used if hp is -1."
+    bounty(integer) : "Bounty Override" : -1 : "-1 leaves bounty unchanged."
+    angle(integer) : "Facing Angle Override" : -1 : "-1 leaves angle unchanged."
+    disabled(choices) : "Disable Slot" : 0 =
+    [
+        0 : "Keep enabled"
+        1 : "Disable spawn"
+    ]
+    target(choices) : "Objective Target" : -1 =
+    [
+        -1 : "Leave default"
+        1 : "Mark as target"
+        0 : "Unmark as target"
+    ]
+]
+
+@SolidClass color(64 192 255) = trigger_goal : "Goal Zone Brush (for reach_goal objective)"
+[
+]
+
+@PointClass size(-16 -16 0, 16 16 32) color(180 180 255) = ac1_waypoint : "Editor Waypoint Marker"
+[
+    label(string) : "Label" : "" : "Descriptive label for map authors."
+]

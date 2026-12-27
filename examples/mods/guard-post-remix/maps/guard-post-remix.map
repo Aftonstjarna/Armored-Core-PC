@@ -1,0 +1,69 @@
+// Game: Armored Core 1
+// Format: Valve
+{
+"classname" "worldspawn"
+"mission_id" "guard_post_remix"
+"title" "Guard Post Sweep"
+"client" "Independent"
+"base_mission" "2"
+"advance" "5000"
+"reward" "40000"
+"rank_points" "100"
+"repeatable" "1"
+"unlock_type" "always"
+"clear_vanilla_spawns" "1"
+"skip_intro_carrier" "1"
+"objective_type" "eliminate_targets"
+"briefing_1" "Rogue defense units have seized\nthe old guard post.\nNeutralize all marked targets\nto clear the compound."
+"briefing_2" "Two heavy turrets guard the\nperimeter deck alongside a pair\nof mobile MTs.\n\nGood luck, Raven."
+"coord_scale" "4.0"
+}
+{
+"classname" "info_player_start"
+"origin" "0 2400 60"
+"angle" "270"
+}
+{
+"classname" "ac1_enemy_spawn"
+"origin" "0 0 138"
+"angle" "90"
+"template_slot" "5"
+"def" "1"
+"hp" "1600"
+"bounty" "2000"
+"target" "1"
+"always_active" "1"
+}
+{
+"classname" "ac1_enemy_spawn"
+"origin" "-185 -200 138"
+"angle" "90"
+"template_slot" "5"
+"def" "1"
+"hp" "1600"
+"bounty" "2000"
+"target" "1"
+"always_active" "1"
+}
+{
+"classname" "ac1_enemy_spawn"
+"origin" "-378 377 163"
+"angle" "270"
+"template_slot" "7"
+"def" "2"
+"hp" "4500"
+"bounty" "4000"
+"target" "1"
+"always_active" "1"
+}
+{
+"classname" "ac1_enemy_spawn"
+"origin" "375 377 163"
+"angle" "270"
+"template_slot" "7"
+"def" "2"
+"hp" "4500"
+"bounty" "4000"
+"target" "1"
+"always_active" "1"
+}
