@@ -36173,21 +36173,21 @@ enum {
     AC1_AUDIO_VOICE_LANG = 3,
     AC1_AUDIO_SUB_LANG = 4,
     AC1_AUDIO_CUSTOM_MUSIC = 5,
-    AC1_AUDIO_MUSIC_SHUFFLE = 6,
-    AC1_AUDIO_MUSIC_LOOP = 7,
-    AC1_AUDIO_SEAMLESS_LOOP = 8,
-    AC1_AUDIO_CROSSFADE = 9,
-    AC1_AUDIO_FINISH_TRACK = 10,
-    AC1_AUDIO_ORIG_IN_MIX = 11,
-    AC1_AUDIO_NORMALIZE = 12,
-    AC1_AUDIO_LIVE_RELOAD = 13,
-    AC1_AUDIO_NEXT_TRACK = 14,
+    AC1_AUDIO_NEXT_TRACK = 6,
+    AC1_AUDIO_MUSIC_SHUFFLE = 7,
+    AC1_AUDIO_MUSIC_LOOP = 8,
+    AC1_AUDIO_SEAMLESS_LOOP = 9,
+    AC1_AUDIO_CROSSFADE = 10,
+    AC1_AUDIO_FINISH_TRACK = 11,
+    AC1_AUDIO_ORIG_IN_MIX = 12,
+    AC1_AUDIO_NORMALIZE = 13,
+    AC1_AUDIO_LIVE_RELOAD = 14,
 };
 
 enum {
     AC1_VS_STAGE = 0,
-    AC1_VS_MAP_POOL = 1,
-    AC1_VS_LINK_MAP = 2,
+    AC1_VS_LINK_MAP = 1,
+    AC1_VS_MAP_POOL = 2,
     AC1_VS_TIME = 3,
     AC1_VS_AUTO_P2 = 4,
     AC1_VS_AUTOLOAD_SAVE = 5,
@@ -36196,22 +36196,47 @@ enum {
 };
 
 enum {
-    AC1_GAME_TEXT_MSG = 0,
-    AC1_GAME_UI_LANG = 1,
-    AC1_GAME_FMV_LANG = 2,
-    AC1_GAME_CAMERA = 3,
-    AC1_GAME_DEADZONE = 4,
-    AC1_GAME_CURVE = 5,
-    AC1_GAME_MOVEMENT = 6,
-    AC1_GAME_SKIP_INTRO = 7,
-    AC1_GAME_SKIP_STARTUP = 8,
-    AC1_GAME_SKIP_ALL = 9,
-    AC1_GAME_CUSTOM_MOVIES = 10,
-    AC1_GAME_DUMP_FMVS = 11,
-    AC1_GAME_PORTABLE = 12,
-    AC1_GAME_AUTOSAVE = 13,
-    AC1_GAME_HPLUS = 14,
-    AC1_GAME_CD_SPEED = 15,
+    AC1_GFX_FULLSCREEN = 0,
+    AC1_GFX_ASPECT = 1,
+    AC1_GFX_UI_ASPECT = 2,
+    AC1_GFX_FPS = 3,
+    AC1_GFX_SLOWDOWN = 4,
+    AC1_GFX_VSYNC = 5,
+    AC1_GFX_RENDERER = 6,
+    AC1_GFX_RES = 7,
+    AC1_GFX_MSAA = 8,
+    AC1_GFX_DRAW_DIST = 9,
+    AC1_GFX_PGXP = 10,
+    AC1_GFX_PGXP_TEX = 11,
+    AC1_GFX_PGXP_ZBUF = 12,
+    AC1_GFX_HD_TEX = 13,
+    AC1_GFX_MIPMAPS = 14,
+    AC1_GFX_ANISO = 15,
+    AC1_GFX_FILTER = 16,
+    AC1_GFX_MOVIE_FLT = 17,
+    AC1_GFX_COLOR_DEPTH = 18,
+    AC1_GFX_SHARPEN = 19,
+    AC1_GFX_SCANLINES = 20,
+    AC1_GFX_DUMP_TEX = 21,
+};
+
+enum {
+    AC1_GAME_CAMERA = 0,
+    AC1_GAME_TEXT_MSG = 1,
+    AC1_GAME_HPLUS = 2,
+    AC1_GAME_AUTOSAVE = 3,
+    AC1_GAME_CD_SPEED = 4,
+    AC1_GAME_MOVEMENT = 5,
+    AC1_GAME_CURVE = 6,
+    AC1_GAME_DEADZONE = 7,
+    AC1_GAME_UI_LANG = 8,
+    AC1_GAME_FMV_LANG = 9,
+    AC1_GAME_SKIP_STARTUP = 10,
+    AC1_GAME_SKIP_INTRO = 11,
+    AC1_GAME_SKIP_ALL = 12,
+    AC1_GAME_CUSTOM_MOVIES = 13,
+    AC1_GAME_PORTABLE = 14,
+    AC1_GAME_DUMP_FMVS = 15,
     AC1_GAME_DIAG_LOG = 16,
 };
 
@@ -36322,8 +36347,8 @@ static void ac1_opt_page_rect(s16 *out_y, s16 *out_h) {
 static const char *ac1_opt_row_label(int row) {
     static const char *const k_audio_key[AC1_OPT_AUDIO_COUNT] = {
         "opt_master_vol", "opt_bgm_vol", "opt_hq_spu", "opt_voice_lang", "opt_sub_lang",
-        "opt_custom_music", "opt_music_shuffle", "opt_music_loop", "opt_seamless_loop", "opt_crossfade",
-        "opt_finish_track", "opt_orig_in_mix", "opt_normalize_vol", "opt_live_reload", "opt_next_track",
+        "opt_custom_music", "opt_next_track", "opt_music_shuffle", "opt_music_loop", "opt_seamless_loop",
+        "opt_crossfade", "opt_finish_track", "opt_orig_in_mix", "opt_normalize_vol", "opt_live_reload",
     };
     static const char *const k_audio_lbl[AC1_OPT_AUDIO_COUNT] = {
         "MASTER VOLUME",
@@ -36332,6 +36357,7 @@ static const char *ac1_opt_row_label(int row) {
         "VOICE (DUB)",
         "SUBTITLES",
         "CUSTOM MUSIC",
+        "NEXT TRACK",
         "MUSIC SHUFFLE",
         "MUSIC LOOP",
         "SEAMLESS LOOP",
@@ -36340,16 +36366,15 @@ static const char *ac1_opt_row_label(int row) {
         "ORIG IN MIX",
         "NORMALIZE VOL",
         "LIVE RELOAD",
-        "NEXT TRACK",
     };
     static const char *const k_vs_key[AC1_OPT_VS_COUNT] = {
-        "opt_vs_stage", "opt_vs_maps", "opt_vs_link_map", "opt_vs_time",
+        "opt_vs_stage", "opt_vs_link_map", "opt_vs_maps", "opt_vs_time",
         "opt_vs_auto_p2", "opt_vs_autoload", "opt_vs_delay", "opt_vs_netgraph",
     };
     static const char *const k_vs_lbl[AC1_OPT_VS_COUNT] = {
         "VS STAGE",
-        "VS MAPS",
         "LINK MAP",
+        "VS MAPS",
         "VS TIME LIMIT",
         "AUTO P2",
         "AUTOLOAD SAVE",
@@ -36357,59 +36382,59 @@ static const char *ac1_opt_row_label(int row) {
         "NETGRAPH",
     };
     static const char *const k_gfx_key[AC1_OPT_GFX_COUNT] = {
-        "opt_gfx_renderer", "opt_gfx_res", "opt_gfx_filter", "opt_gfx_aspect", "opt_gfx_ui_aspect",
-        "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_sharpen", "opt_gfx_scanlines",
-        "opt_gfx_fps", "opt_gfx_fullscreen", "opt_gfx_vsync", "opt_gfx_movie_flt", "opt_gfx_draw_dist",
-        "opt_gfx_slowdown", "opt_gfx_mipmaps", "opt_gfx_aniso", "opt_gfx_hd_tex", "opt_gfx_dump_tex",
-        "opt_gfx_color_depth", "opt_gfx_msaa",
+        "opt_gfx_fullscreen", "opt_gfx_aspect", "opt_gfx_ui_aspect", "opt_gfx_fps", "opt_gfx_slowdown",
+        "opt_gfx_vsync", "opt_gfx_renderer", "opt_gfx_res", "opt_gfx_msaa", "opt_gfx_draw_dist",
+        "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_hd_tex", "opt_gfx_mipmaps",
+        "opt_gfx_aniso", "opt_gfx_filter", "opt_gfx_movie_flt", "opt_gfx_color_depth", "opt_gfx_sharpen",
+        "opt_gfx_scanlines", "opt_gfx_dump_tex",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
-        "RENDERER",
-        "RESOLUTION",
-        "FILTERING",
+        "FULLSCREEN",
         "ASPECT RATIO",
         "UI ASPECT",
+        "FRAMERATE",
+        "PS1 SLOWDOWN",
+        "VSYNC",
+        "RENDERER",
+        "RESOLUTION",
+        "MSAA",
+        "DRAW DISTANCE",
         "PGXP GEOMETRY",
         "PGXP TEXTURES",
         "PGXP Z-BUFFER",
-        "SHARPENING",
-        "SCANLINES",
-        "FRAMERATE",
-        "FULLSCREEN",
-        "VSYNC",
-        "MOVIE FILTER",
-        "DRAW DISTANCE",
-        "PS1 SLOWDOWN",
+        "HD TEXTURES",
         "MIPMAPS",
         "ANISOTROPIC",
-        "HD TEXTURES",
-        "DUMP TEXTURES",
+        "FILTERING",
+        "MOVIE FILTER",
         "COLOR DEPTH",
-        "MSAA",
+        "SHARPENING",
+        "SCANLINES",
+        "DUMP TEXTURES",
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
-        "opt_text_msg", "opt_ui_lang", "opt_fmv_lang", "opt_camera", "opt_deadzone",
-        "opt_curve", "opt_move", "opt_skip_intro", "opt_skip_startup", "opt_skip_all",
-        "opt_custom_movies", "opt_dump_fmvs", "opt_portable", "opt_autosave", "opt_hplus",
-        "opt_cd_speed", "opt_diag_log",
+        "opt_camera", "opt_text_msg", "opt_hplus", "opt_autosave", "opt_cd_speed",
+        "opt_move", "opt_curve", "opt_deadzone", "opt_ui_lang", "opt_fmv_lang",
+        "opt_skip_startup", "opt_skip_intro", "opt_skip_all", "opt_custom_movies", "opt_portable",
+        "opt_dump_fmvs", "opt_diag_log",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
+        "CHASE CAMERA",
         "TEXT MESSAGE",
+        "HUMAN PLUS FX",
+        "AUTOSAVE",
+        "CD LOAD SPEED",
+        "ANALOG MOVE",
+        "ANALOG CURVE",
+        "STICK DEADZONE",
         "UI LANGUAGE",
         "FMV LANGUAGE",
-        "CHASE CAMERA",
-        "STICK DEADZONE",
-        "ANALOG CURVE",
-        "ANALOG MOVE",
-        "SKIP INTRO FMV",
         "SKIP STARTUP",
+        "SKIP INTRO FMV",
         "SKIP ALL FMVS",
         "CUSTOM MOVIES",
-        "DUMP FMVS",
         "PORTABLE MODE",
-        "AUTOSAVE",
-        "HUMAN PLUS FX",
-        "CD LOAD SPEED",
+        "DUMP FMVS",
         "DIAGNOSTIC LOG",
     };
     static const char *const k_kbm_lbl[AC1_OPT_KBM_COUNT] = {
@@ -36450,8 +36475,8 @@ static const char *ac1_opt_row_label(int row) {
 static const char *ac1_opt_row_desc(int row) {
     static const char *const k_audio_dkey[AC1_OPT_AUDIO_COUNT] = {
         "opt_desc_master_vol", "opt_desc_bgm_vol", "opt_desc_hq_spu", "opt_desc_voice_lang", "opt_desc_sub_lang",
-        "opt_desc_custom_music", "opt_desc_music_shuffle", "opt_desc_music_loop", "opt_desc_seamless_loop", "opt_desc_crossfade",
-        "opt_desc_finish_track", "opt_desc_orig_in_mix", "opt_desc_normalize_vol", "opt_desc_live_reload", "opt_desc_next_track",
+        "opt_desc_custom_music", "opt_desc_next_track", "opt_desc_music_shuffle", "opt_desc_music_loop", "opt_desc_seamless_loop",
+        "opt_desc_crossfade", "opt_desc_finish_track", "opt_desc_orig_in_mix", "opt_desc_normalize_vol", "opt_desc_live_reload",
     };
     static const char *const k_audio_desc[AC1_OPT_AUDIO_COUNT] = {
         "Adjust overall sound volume.>",
@@ -36460,6 +36485,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Voice dub: English or Japanese.>",
         "In-mission subtitle language.>",
         "Play custom soundtrack.>",
+        "Skip to next custom music track.>",
         "Shuffle custom music tracks.>",
         "Loop custom music tracks.>",
         "Blend single-track loop seam.>",
@@ -36468,16 +36494,15 @@ static const char *ac1_opt_row_desc(int row) {
         "Include retail BGM in rotation.>",
         "RMS loudness balance for tracks.>",
         "Reload changed music files live.>",
-        "Skip to next custom music track.>",
     };
     static const char *const k_vs_dkey[AC1_OPT_VS_COUNT] = {
-        "opt_desc_vs_stage", "opt_desc_vs_maps", "opt_desc_vs_link_map", "opt_desc_vs_time",
+        "opt_desc_vs_stage", "opt_desc_vs_link_map", "opt_desc_vs_maps", "opt_desc_vs_time",
         "opt_desc_vs_auto_p2", "opt_desc_vs_autoload", "opt_desc_vs_delay", "opt_desc_vs_netgraph",
     };
     static const char *const k_vs_desc[AC1_OPT_VS_COUNT] = {
         "Change map selection method.>",
-        "All 10 VS maps or retail 5.>",
         "Link VS stage (when SELECT).>",
+        "All 10 VS maps or retail 5.>",
         "Change VS battle time limit.>",
         "Assign AC with fewer parts to P2.>",
         "Load first save slot in VS.>",
@@ -36485,59 +36510,59 @@ static const char *ac1_opt_row_desc(int row) {
         "VS net telemetry HUD (F3 key).>",
     };
     static const char *const k_gfx_dkey[AC1_OPT_GFX_COUNT] = {
-        "opt_desc_gfx_renderer", "opt_desc_gfx_res", "opt_desc_gfx_filter", "opt_desc_gfx_aspect", "opt_desc_gfx_ui_aspect",
-        "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_sharpen", "opt_desc_gfx_scanlines",
-        "opt_desc_gfx_fps", "opt_desc_gfx_fullscreen", "opt_desc_gfx_vsync", "opt_desc_gfx_movie_flt", "opt_desc_gfx_draw_dist",
-        "opt_desc_gfx_slowdown", "opt_desc_gfx_mipmaps", "opt_desc_gfx_aniso", "opt_desc_gfx_hd_tex", "opt_desc_gfx_dump_tex",
-        "opt_desc_gfx_color_depth", "opt_desc_gfx_msaa",
+        "opt_desc_gfx_fullscreen", "opt_desc_gfx_aspect", "opt_desc_gfx_ui_aspect", "opt_desc_gfx_fps", "opt_desc_gfx_slowdown",
+        "opt_desc_gfx_vsync", "opt_desc_gfx_renderer", "opt_desc_gfx_res", "opt_desc_gfx_msaa", "opt_desc_gfx_draw_dist",
+        "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_hd_tex", "opt_desc_gfx_mipmaps",
+        "opt_desc_gfx_aniso", "opt_desc_gfx_filter", "opt_desc_gfx_movie_flt", "opt_desc_gfx_color_depth", "opt_desc_gfx_sharpen",
+        "opt_desc_gfx_scanlines", "opt_desc_gfx_dump_tex",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
-        "Vulkan GPU or CPU renderer.>",
-        "Internal 3D resolution scale.>",
-        "Output scaling filter mode.>",
+        "Toggle fullscreen window.>",
         "Aspect ratio: 4:3, 16:10, 16:9, 21:9.>",
         "HUD aspect: Auto or fixed ratio.>",
+        "Target frame rate for 3D play.>",
+        "PS1 frame lag (Original FPS).>",
+        "Sync frames with display.>",
+        "Vulkan GPU or CPU renderer.>",
+        "Internal 3D resolution scale.>",
+        "Vulkan MSAA (Off/2x/4x/8x).>",
+        "Unlock terrain and actor range.>",
         "Reduce 3D wobble and jitter.>",
         "Fix 3D texture warping.>",
         "Fix 3D polygon overlap order.>",
-        "3D unsharp mask strength.>",
-        "CRT scanline darkening filter.>",
-        "Target frame rate for 3D play.>",
-        "Toggle fullscreen window.>",
-        "Sync frames with display.>",
-        "Scaling filter for FMV movies.>",
-        "Unlock terrain and actor range.>",
-        "PS1 frame lag (Original FPS).>",
+        "Load PNG packs from textures/.>",
         "Vulkan mipmaps for 3D textures.>",
         "Anisotropic filter (up to 16x).>",
-        "Load PNG packs from textures/.>",
-        "Save seen textures to dumps/.>",
+        "Output scaling filter mode.>",
+        "Scaling filter for FMV movies.>",
         "PS1 15-bit dither or 24-bit.>",
-        "Vulkan MSAA (Off/2x/4x/8x).>",
+        "3D unsharp mask strength.>",
+        "CRT scanline darkening filter.>",
+        "Save seen textures to dumps/.>",
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
-        "opt_desc_text_msg", "opt_desc_ui_lang", "opt_desc_fmv_lang", "opt_desc_camera", "opt_desc_deadzone",
-        "opt_desc_curve", "opt_desc_move", "opt_desc_skip_intro", "opt_desc_skip_startup", "opt_desc_skip_all",
-        "opt_desc_custom_movies", "opt_desc_dump_fmvs", "opt_desc_portable", "opt_desc_autosave", "opt_desc_hplus",
-        "opt_desc_cd_speed", "opt_desc_diag_log",
+        "opt_desc_camera", "opt_desc_text_msg", "opt_desc_hplus", "opt_desc_autosave", "opt_desc_cd_speed",
+        "opt_desc_move", "opt_desc_curve", "opt_desc_deadzone", "opt_desc_ui_lang", "opt_desc_fmv_lang",
+        "opt_desc_skip_startup", "opt_desc_skip_intro", "opt_desc_skip_all", "opt_desc_custom_movies", "opt_desc_portable",
+        "opt_desc_dump_fmvs", "opt_desc_diag_log",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
+        "Camera follow distance.>",
         "Mission message display.>",
+        "Human Plus perks for this save.>",
+        "Autosave slot on hub return.>",
+        "CD load speed (Nest animation).>",
+        "360 analog or original 8-way.>",
+        "Analog stick response curve.>",
+        "Analog stick inner deadzone.>",
         "Menu, briefing, and mail language.>",
         "FMV movie language (or match dub).>",
-        "Camera follow distance.>",
-        "Analog stick inner deadzone.>",
-        "Analog stick response curve.>",
-        "360 analog or original 8-way.>",
-        "Skip boot intro movies only.>",
         "Skip splash and intro to menu.>",
+        "Skip boot intro movies only.>",
         "Skip all FMV cutscenes.>",
         "Play custom MP4 cutscenes.>",
-        "Dump disc FMVs (X to run).>",
         "Store data next to binary.>",
-        "Autosave slot on hub return.>",
-        "Human Plus perks for this save.>",
-        "CD load speed (Nest animation).>",
+        "Dump disc FMVs (X to run).>",
         "Write ac1.log diagnostics.>",
     };
     switch (s_opt_page_kind) {
@@ -36727,77 +36752,72 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
         switch (row) {
-        case 0:
-            ac1_opt_copy_str(out, out_sz, PsxHd_Gpu()
-                ? Host_LocaleStr("val_vulkan", "VULKAN")
-                : (c->gpu_renderer ? "SOFT N/A" : Host_LocaleStr("val_software", "SOFTWARE")));
+        case AC1_GFX_FULLSCREEN:
+            ac1_opt_copy_str(out, out_sz, c->fullscreen ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
-        case 1:
-            if (c->scale == 0) {
-                snprintf(out, (size_t)out_sz, "%s (%dX)", Host_LocaleStr("val_auto", "AUTO"), Host_ResolveAutoScale());
-            } else {
-                ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
-            }
-            return;
-        case 2: {
-            int fi = (c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0;
-            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_filter_key[fi], k_filter[fi]));
-            return;
-        }
-        case 3:
+        case AC1_GFX_ASPECT:
             ac1_opt_copy_str(out, out_sz, c->wide == 3 ? "21:9" : (c->wide == 2 ? "16:10" : (c->wide == 1 ? "16:9" : "4:3")));
             return;
-        case 4: {
+        case AC1_GFX_UI_ASPECT: {
             static const char *const k_ui_aspect[AC_UI_ASPECT_COUNT] = { "AUTO", "4:3", "16:10", "16:9", "21:9" };
             int ua = (c->ui_aspect >= 0 && c->ui_aspect < AC_UI_ASPECT_COUNT) ? c->ui_aspect : 0;
             ac1_opt_copy_str(out, out_sz, ua == 0 ? Host_LocaleStr("val_auto", "AUTO") : k_ui_aspect[ua]);
             return;
         }
-        case 5:
-            ac1_opt_copy_str(out, out_sz, c->pgxp ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
-            return;
-        case 6:
-            ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
-            return;
-        case 7:
-            ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
-            return;
-        case 8:
-            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
-            return;
-        case 9:
-            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_scan_key[c->scanlines & 3], k_scan[c->scanlines & 3]));
-            return;
-        case 10: {
+        case AC1_GFX_FPS: {
             int fpi = (c->framerate >= 0 && c->framerate < 5) ? c->framerate : 2;
             ac1_opt_copy_str(out, out_sz,
                              fpi == 0 ? Host_LocaleStr("val_original", "ORIGINAL") :
                              (fpi == 4 ? Host_LocaleStr("val_unlocked", "UNLOCKED") : k_fps[fpi]));
             return;
         }
-        case 11:
-            ac1_opt_copy_str(out, out_sz, c->fullscreen ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+        case AC1_GFX_SLOWDOWN:
+            ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
-        case 12:
+        case AC1_GFX_VSYNC:
             ac1_opt_copy_str(out, out_sz, c->vsync ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
-        case 13:
-            ac1_opt_copy_str(out, out_sz, c->movie_filter
-                ? Host_LocaleStr("val_linear", "LINEAR")
-                : Host_LocaleStr("val_nearest", "NEAREST"));
+        case AC1_GFX_RENDERER:
+            ac1_opt_copy_str(out, out_sz, PsxHd_Gpu()
+                ? Host_LocaleStr("val_vulkan", "VULKAN")
+                : (c->gpu_renderer ? "SOFT N/A" : Host_LocaleStr("val_software", "SOFTWARE")));
             return;
-        case 14:
+        case AC1_GFX_RES:
+            if (c->scale == 0) {
+                snprintf(out, (size_t)out_sz, "%s (%dX)", Host_LocaleStr("val_auto", "AUTO"), Host_ResolveAutoScale());
+            } else {
+                ac1_opt_fmt_uint(out, out_sz, c->scale, "X");
+            }
+            return;
+        case AC1_GFX_MSAA:
+            switch (c->msaa) {
+            case 2:  ac1_opt_copy_str(out, out_sz, "2X"); break;
+            case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
+            case 8:  ac1_opt_copy_str(out, out_sz, "8X"); break;
+            default: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF")); break;
+            }
+            return;
+        case AC1_GFX_DRAW_DIST:
             ac1_opt_copy_str(out, out_sz, c->unlock_draw_distance
                 ? Host_LocaleStr("val_unlocked", "UNLOCKED")
                 : Host_LocaleStr("val_default", "DEFAULT"));
             return;
-        case 15:
-            ac1_opt_copy_str(out, out_sz, c->ps1_slowdown ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+        case AC1_GFX_PGXP:
+            ac1_opt_copy_str(out, out_sz, c->pgxp ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
-        case 16:
+        case AC1_GFX_PGXP_TEX:
+            ac1_opt_copy_str(out, out_sz, c->pgxp_tex ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_GFX_PGXP_ZBUF:
+            ac1_opt_copy_str(out, out_sz, c->pgxp_zbuf ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_GFX_HD_TEX:
+            ac1_opt_copy_str(out, out_sz, c->hd_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_GFX_MIPMAPS:
             ac1_opt_copy_str(out, out_sz, c->mipmaps ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
-        case 17:
+        case AC1_GFX_ANISO:
             switch (c->anisotropy) {
             case 2:  ac1_opt_copy_str(out, out_sz, "2X"); break;
             case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
@@ -36806,24 +36826,29 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             default: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF")); break;
             }
             return;
-        case 18:
-            ac1_opt_copy_str(out, out_sz, c->hd_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+        case AC1_GFX_FILTER: {
+            int fi = (c->scale_filter >= 0 && c->scale_filter < 3) ? c->scale_filter : 0;
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_filter_key[fi], k_filter[fi]));
             return;
-        case 19:
-            ac1_opt_copy_str(out, out_sz, c->dump_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+        }
+        case AC1_GFX_MOVIE_FLT:
+            ac1_opt_copy_str(out, out_sz, c->movie_filter
+                ? Host_LocaleStr("val_linear", "LINEAR")
+                : Host_LocaleStr("val_nearest", "NEAREST"));
             return;
-        case 20:
+        case AC1_GFX_COLOR_DEPTH:
             ac1_opt_copy_str(out, out_sz, c->true_color
                 ? Host_LocaleStr("val_24bit", "24-BIT")
                 : Host_LocaleStr("val_ps1_15bit", "PS1 15-BIT"));
             return;
-        case 21:
-            switch (c->msaa) {
-            case 2:  ac1_opt_copy_str(out, out_sz, "2X"); break;
-            case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
-            case 8:  ac1_opt_copy_str(out, out_sz, "8X"); break;
-            default: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF")); break;
-            }
+        case AC1_GFX_SHARPEN:
+            ac1_opt_fmt_uint(out, out_sz, c->sharpen, "%");
+            return;
+        case AC1_GFX_SCANLINES:
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_scan_key[c->scanlines & 3], k_scan[c->scanlines & 3]));
+            return;
+        case AC1_GFX_DUMP_TEX:
+            ac1_opt_copy_str(out, out_sz, c->dump_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_KBM) {
@@ -37130,23 +37155,8 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     }
     if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
         switch (row) {
-        case 0:
-            c->gpu_renderer = !c->gpu_renderer;
-            break;
-        case 1: {
-            int i, idx = 0;
-            for (i = 0; i < 9; i++) {
-                if (k_scales[i] == c->scale) {
-                    idx = i;
-                    break;
-                }
-            }
-            idx = (idx + delta + 9) % 9;
-            c->scale = k_scales[idx];
-            break;
-        }
-        case 2: c->scale_filter = (c->scale_filter + delta + 3) % 3; break;
-        case 3: {
+        case AC1_GFX_FULLSCREEN: c->fullscreen = !c->fullscreen; break;
+        case AC1_GFX_ASPECT: {
             static const int k_aspect[4] = { 0, 2, 1, 3 };
             int i, idx = 0;
             for (i = 0; i < 4; i++) {
@@ -37159,24 +37169,41 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->wide = k_aspect[idx];
             break;
         }
-        case 4: c->ui_aspect = (c->ui_aspect + delta + AC_UI_ASPECT_COUNT) % AC_UI_ASPECT_COUNT; break;
-        case 5: c->pgxp = !c->pgxp; break;
-        case 6: c->pgxp_tex = !c->pgxp_tex; break;
-        case 7: c->pgxp_zbuf = !c->pgxp_zbuf; break;
-        case 8:
-            c->sharpen += delta * 10;
-            if (c->sharpen < 0) c->sharpen = 0;
-            if (c->sharpen > 100) c->sharpen = 100;
+        case AC1_GFX_UI_ASPECT: c->ui_aspect = (c->ui_aspect + delta + AC_UI_ASPECT_COUNT) % AC_UI_ASPECT_COUNT; break;
+        case AC1_GFX_FPS: c->framerate = (c->framerate + delta + 5) % 5; break;
+        case AC1_GFX_SLOWDOWN: c->ps1_slowdown = !c->ps1_slowdown; break;
+        case AC1_GFX_VSYNC: c->vsync = !c->vsync; break;
+        case AC1_GFX_RENDERER:
+            c->gpu_renderer = !c->gpu_renderer;
             break;
-        case 9: c->scanlines = (c->scanlines + delta + 4) % 4; break;
-        case 10: c->framerate = (c->framerate + delta + 5) % 5; break;
-        case 11: c->fullscreen = !c->fullscreen; break;
-        case 12: c->vsync = !c->vsync; break;
-        case 13: c->movie_filter = !c->movie_filter; break;
-        case 14: c->unlock_draw_distance = !c->unlock_draw_distance; break;
-        case 15: c->ps1_slowdown = !c->ps1_slowdown; break;
-        case 16: c->mipmaps = !c->mipmaps; break;
-        case 17: {
+        case AC1_GFX_RES: {
+            int i, idx = 0;
+            for (i = 0; i < 9; i++) {
+                if (k_scales[i] == c->scale) {
+                    idx = i;
+                    break;
+                }
+            }
+            idx = (idx + delta + 9) % 9;
+            c->scale = k_scales[idx];
+            break;
+        }
+        case AC1_GFX_MSAA: {
+            static const int k_msaa[4] = { 1, 2, 4, 8 };
+            int i, idx = 0;
+            for (i = 0; i < 4; i++) {
+                if (c->msaa >= k_msaa[i]) idx = i;
+            }
+            c->msaa = k_msaa[(idx + delta + 4) % 4];
+            break;
+        }
+        case AC1_GFX_DRAW_DIST: c->unlock_draw_distance = !c->unlock_draw_distance; break;
+        case AC1_GFX_PGXP: c->pgxp = !c->pgxp; break;
+        case AC1_GFX_PGXP_TEX: c->pgxp_tex = !c->pgxp_tex; break;
+        case AC1_GFX_PGXP_ZBUF: c->pgxp_zbuf = !c->pgxp_zbuf; break;
+        case AC1_GFX_HD_TEX: c->hd_textures = !c->hd_textures; break;
+        case AC1_GFX_MIPMAPS: c->mipmaps = !c->mipmaps; break;
+        case AC1_GFX_ANISO: {
             static const int k_aniso[5] = { 1, 2, 4, 8, 16 };
             int i, idx = 0;
             for (i = 0; i < 5; i++) {
@@ -37189,18 +37216,16 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->anisotropy = k_aniso[idx];
             break;
         }
-        case 18: c->hd_textures = !c->hd_textures; break;
-        case 19: c->dump_textures = !c->dump_textures; break;
-        case 20: c->true_color = !c->true_color; break;
-        case 21: {
-            static const int k_msaa[4] = { 1, 2, 4, 8 };
-            int i, idx = 0;
-            for (i = 0; i < 4; i++) {
-                if (c->msaa >= k_msaa[i]) idx = i;
-            }
-            c->msaa = k_msaa[(idx + delta + 4) % 4];
+        case AC1_GFX_FILTER: c->scale_filter = (c->scale_filter + delta + 3) % 3; break;
+        case AC1_GFX_MOVIE_FLT: c->movie_filter = !c->movie_filter; break;
+        case AC1_GFX_COLOR_DEPTH: c->true_color = !c->true_color; break;
+        case AC1_GFX_SHARPEN:
+            c->sharpen += delta * 10;
+            if (c->sharpen < 0) c->sharpen = 0;
+            if (c->sharpen > 100) c->sharpen = 100;
             break;
-        }
+        case AC1_GFX_SCANLINES: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case AC1_GFX_DUMP_TEX: c->dump_textures = !c->dump_textures; break;
         default: return 0;
         }
         s_opt_dirty = 1;
@@ -37611,7 +37636,7 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[5] = { 0, 1, 4, 5, 3 };
+    static const u8 k_page_to_row[5] = { 1, 5, 0, 2, 4 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
         arg0->unk88 = (s_opt_page_kind < 5) ? k_page_to_row[s_opt_page_kind] : 0;
@@ -37683,12 +37708,12 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 4, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x1C, 4);
-        func_8005D80C(2, D_8004D87C, 0x10, 8, 0x34, 4);
-        func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x4C, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 0x64, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x7C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 4, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 0x1C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x34, 4);
+        func_8005D80C(2, D_8004D87C, 0x10, 8, 0x4C, 4);
+        func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x64, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x7C, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -37718,22 +37743,22 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
     switch (arg0->unk88) {
     case 0:
-        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_audio", "Volume and music settings.>"), 8, 4, 6);
-        break;
-    case 1:
-        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
-        break;
-    case 2:
-        func_8005CB94(D_800BDEA8[4], 8, 4, 6);
-        break;
-    case 3:
-        func_8005CB94((u8 *)"Keyboard, mouse aim, and binds.>", 8, 4, 6);
-        break;
-    case 4:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_gfx", "Display and renderer settings.>"), 8, 4, 6);
         break;
-    case 5:
+    case 1:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_audio", "Volume and music settings.>"), 8, 4, 6);
+        break;
+    case 2:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_game", "Gameplay, messages, and FMVs.>"), 8, 4, 6);
+        break;
+    case 3:
+        func_8005CB94(D_800BDEA8[4], 8, 4, 6);
+        break;
+    case 4:
+        func_8005CB94((u8 *)"Keyboard, mouse aim, and binds.>", 8, 4, 6);
+        break;
+    case 5:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
         break;
     default:
         func_8005CB94((u8 *)">", 8, 4, 6);
@@ -37804,31 +37829,31 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
         switch (m->unkC) {
         case 0:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_AUDIO;
+            s_opt_page_kind = AC1_OPT_PAGE_GRAPHICS;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 1:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_VS;
+            s_opt_page_kind = AC1_OPT_PAGE_AUDIO;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 2:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            arg0->unk74 = func_800AF374;
+            s_opt_page_kind = AC1_OPT_PAGE_GAMEPLAY;
+            arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 3:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            arg0->unk74 = func_800AF374;
+            break;
+        case 4:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_KBM;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
-        case 4:
-            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_GRAPHICS;
-            arg0->unk74 = ac1_opt_close_to_page;
-            break;
         case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_GAMEPLAY;
+            s_opt_page_kind = AC1_OPT_PAGE_VS;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         }
@@ -37899,7 +37924,7 @@ void func_800AF410(Obj8004DEB0 *arg0) {
 void func_800AF470(Obj8004DEB0 *arg0) {
     func_800AEBF4(arg0);
 #ifdef AC_NATIVE
-    arg0->unk88 = 2;
+    arg0->unk88 = 3;
 #else
     arg0->unk88 = 4;
 #endif
