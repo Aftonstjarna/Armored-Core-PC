@@ -20,11 +20,27 @@ pub const AC_INSTALLER_PRESET_MODERN: c_int = 1;
 pub const AC_INSTALLER_PRESET_ORIGINAL: c_int = 2;
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct AcInstallerOptions {
     pub preset: c_int,
     pub portable: c_int,
     pub apply_options: c_int,
+    pub game_id: *const c_char,
+    pub exe_dir: *const c_char,
+    pub data_dir: *const c_char,
+}
+
+impl Default for AcInstallerOptions {
+    fn default() -> Self {
+        Self {
+            preset: AC_INSTALLER_PRESET_KEEP,
+            portable: 0,
+            apply_options: 0,
+            game_id: ptr::null(),
+            exe_dir: ptr::null(),
+            data_dir: ptr::null(),
+        }
+    }
 }
 
 fn preset_from_c(v: c_int) -> SettingsPreset {
@@ -80,10 +96,27 @@ pub extern "C" fn ac_installer_run_gui(
     opts: *mut AcInstallerOptions,
 ) -> c_int {
     let default_out = unsafe { cstr_to_path(default_out_dir) };
-    let (initial_preset, initial_portable) = if !opts.is_null() {
-        unsafe { (preset_from_c((*opts).preset), (*opts).portable != 0) }
+    let (initial_preset, initial_portable, game_id, exe_dir, data_dir) = if !opts.is_null() {
+        unsafe {
+            let gid = if !(*opts).game_id.is_null() {
+                CStr::from_ptr((*opts).game_id)
+                    .to_str()
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+            } else {
+                None
+            };
+            (
+                preset_from_c((*opts).preset),
+                (*opts).portable != 0,
+                gid,
+                cstr_to_path((*opts).exe_dir),
+                cstr_to_path((*opts).data_dir),
+            )
+        }
     } else {
-        (SettingsPreset::Keep, false)
+        (SettingsPreset::Keep, false, None, None, None)
     };
     let res = catch_unwind(|| {
         let cfg = GuiConfig {
@@ -92,6 +125,9 @@ pub extern "C" fn ac_installer_run_gui(
             embedded: true,
             initial_preset,
             initial_portable,
+            game_id,
+            exe_dir,
+            data_dir,
         };
         run_gui_with_config(cfg)
     });
