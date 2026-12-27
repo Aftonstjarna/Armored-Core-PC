@@ -1608,7 +1608,14 @@ s32 func_80015258(SVECTOR *arg0, SVECTOR *arg1, s32 arg2, SVECTOR *arg3, SVECTOR
         dx = arg5->vx - arg0->vx;
         dy = arg5->vy - arg0->vy;
         dz = arg5->vz - arg0->vz;
+#ifdef AC_NATIVE
+        {
+            s32 dist = SquareRoot0(dx * dx + dy * dy + dz * dz);
+            t = (arg2 == 0) ? ((dist >= 0) ? -1 : 1) : (dist / arg2);
+        }
+#else
         t = SquareRoot0(dx * dx + dy * dy + dz * dz) / arg2;
+#endif
         if (--n == -1) {
             break;
         }
