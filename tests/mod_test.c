@@ -15,6 +15,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "ac1_mods.h"
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_tex.h"
 #include "host/disc_fs.h"
@@ -44,6 +45,29 @@ static void write_text(const char *path, const char *s) {
     write_file(path, s, strlen(s));
 }
 
+static SDL_EnumerationResult SDLCALL remove_tree_cb(void *userdata, const char *dirname, const char *fname) {
+    char child[1408];
+    SDL_PathInfo info;
+    (void)userdata;
+    if (!fname || !fname[0] || strcmp(fname, ".") == 0 || strcmp(fname, "..") == 0) {
+        return SDL_ENUM_CONTINUE;
+    }
+    snprintf(child, sizeof(child), "%s/%s", dirname, fname);
+    if (SDL_GetPathInfo(child, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
+        SDL_EnumerateDirectory(child, remove_tree_cb, NULL);
+    }
+    SDL_RemovePath(child);
+    return SDL_ENUM_CONTINUE;
+}
+
+static void remove_tree(const char *path) {
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
+        SDL_EnumerateDirectory(path, remove_tree_cb, NULL);
+    }
+    SDL_RemovePath(path);
+}
+
 static void make_temp_root(char *out, size_t out_sz, const char *tag) {
     const char *base = getenv("TMPDIR");
 #ifdef _WIN32
@@ -52,7 +76,7 @@ static void make_temp_root(char *out, size_t out_sz, const char *tag) {
 #endif
     if (!base || !base[0]) base = "/tmp";
     snprintf(out, out_sz, "%s/ac_mod_test_%s_%d", base, tag, (int)getpid_compat());
-    SDL_RemovePath(out);
+    remove_tree(out);
     CHECK(SDL_CreateDirectory(out));
 }
 
@@ -146,7 +170,7 @@ static void test_discovery_filtering_and_validation(void) {
     CHECK(Host_ModGameplayHash() == 0ULL);
 
     Host_ModShutdown();
-    SDL_RemovePath(root);
+    remove_tree(root);
     printf("[PASS] discovery_filtering_and_validation\n");
 }
 
@@ -245,7 +269,7 @@ static void test_deps_conflicts_order_and_hash(void) {
     CHECK(Host_ModGameplayHash() == h2);
 
     Host_ModShutdown();
-    SDL_RemovePath(root);
+    remove_tree(root);
     printf("[PASS] deps_conflicts_order_and_hash\n");
 }
 
@@ -338,8 +362,231 @@ static void test_layered_vfs_tex_and_locale(void) {
 
     Host_ModShutdown();
     Host_PakClose();
-    SDL_RemovePath(root);
+    remove_tree(root);
     printf("[PASS] layered_vfs_tex_and_locale\n");
+}
+
+static void test_unlimited_mods_and_parts(void) {
+    char root[512], d[768], sub[1024], p[1152], sidecar[1024];
+    int m, k;
+    int total_parts = 0;
+    int total_mails = 0;
+    uint8_t vanilla_byte = 0xFF;
+    int32_t stepped;
+
+    make_temp_root(root, sizeof(root), "unlimited");
+
+    /* 70 mods (> 64), 300 custom left_arm parts (> 127, > 160, > 255), 80 custom mails (> 64). */
+    for (m = 0; m < 70; m++) {
+        char manifest[512], parts_json[4096], mod_id[32];
+        size_t pos = 0;
+        int nparts = (m < 20) ? 5 : 4; /* 20*5 + 50*4 = 300 */
+        int nmail = (m < 10) ? 2 : 1;  /* 10*2 + 60*1 = 80 */
+
+        snprintf(mod_id, sizeof(mod_id), "u-%03d", m);
+        snprintf(manifest, sizeof(manifest),
+                 "{\"schema\":1,\"id\":\"%s\",\"name\":\"Mod %03d\",\"version\":\"1.0.0\","
+                 "\"games\":[\"ac1\"],\"scope\":\"gameplay\",\"parts\":[\"parts/p.json\"]}",
+                 mod_id, m);
+        make_mod(root, mod_id, manifest, d, sizeof(d));
+        snprintf(sub, sizeof(sub), "%s/parts", d);
+        CHECK(SDL_CreateDirectory(sub));
+
+        pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos, "{\"parts\":[");
+        for (k = 0; k < nparts; k++) {
+            if (k > 0) pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos, ",");
+            pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos,
+                "{\"category\":\"left_arm\",\"id\":\"BLADE-%03d-%d\","
+                "\"name\":\"BLD-%03d-%d\",\"clone_from\":\"LS-99-MOONLIGHT\","
+                "\"price\":%d,\"availability\":\"shop\"}",
+                m, k, m, k, 10000 + total_parts * 10);
+            total_parts++;
+        }
+        pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos, "],\"mails\":[");
+        for (k = 0; k < nmail; k++) {
+            if (k > 0) pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos, ",");
+            pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos,
+                "{\"id\":\"mail-%03d-%d\",\"trigger\":\"always\","
+                "\"subject\":\"SUBJ %03d-%d\",\"header\":\"H1\\nH2\",\"body\":\"Body %03d-%d\"}",
+                m, k, m, k, m, k);
+            total_mails++;
+        }
+        pos += (size_t)snprintf(parts_json + pos, sizeof(parts_json) - pos, "]}");
+        CHECK(pos < sizeof(parts_json));
+
+        snprintf(p, sizeof(p), "%s/p.json", sub);
+        write_text(p, parts_json);
+    }
+
+    CHECK(total_parts == 300);
+    CHECK(total_mails == 80);
+
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, root, NULL, 0) == 70);
+    Ac1_ModsInit();
+    for (m = 0; m < Host_ModCount(); m++) {
+        Host_ModSetEnabled(m, 1);
+    }
+    Host_ModRevalidate();
+    Host_ModApply();
+
+    CHECK(Host_ModCount() == 70);
+    CHECK(Ac1_ModsExtraLeftArmCount() == 300);
+    CHECK(Ac1_ModsLeftArmCount() == 304);
+    CHECK(Host_ModMailsCount() == 80);
+
+    /* Buy/sell and step past index 255. */
+    CHECK(Ac1_ModsLeftArmShopCount(260) == 1);
+    CHECK(Ac1_ModsBuyLeftArm(260) == 1);
+    CHECK(Ac1_ModsLeftArmOwnedCount(260) == 1);
+    CHECK(Ac1_ModsLeftArmShopCount(260) == 0);
+
+    CHECK(Ac1_ModsBuyLeftArm(259) == 1);
+    stepped = Ac1_ModsStepOwnedLeftArm(0x01, 0, 'N');
+    CHECK(stepped == 259);
+    stepped = Ac1_ModsStepOwnedLeftArm(0x01, 259, 'N');
+    CHECK(stepped == 260);
+    stepped = Ac1_ModsStepOwnedLeftArm(0x01, 260, 'N');
+    CHECK(stepped == 0);
+    stepped = Ac1_ModsStepOwnedLeftArm(0x01, 0, 'P');
+    CHECK(stepped == 260);
+
+    /* Sell 259 back to shop, equip 260 (0xFE sentinel). */
+    CHECK(Ac1_ModsSellLeftArm(259) == 1);
+    CHECK(Ac1_ModsLeftArmOwnedCount(259) == 0);
+    CHECK(Ac1_ModsLeftArmShopCount(259) == 1);
+    Ac1_ModsSetEquippedLeftArm(260, &vanilla_byte);
+    CHECK(vanilla_byte == AC1_EQUIP_CUSTOM_SENTINEL);
+    CHECK(Ac1_ModsGetEquippedLeftArm(vanilla_byte) == 260);
+    CHECK(strcmp((const char *)Ac1_ModsGetLeftArmRec(260, NULL), "BLD-059-0") == 0);
+
+    /* Mark mail 75 delivered+read, save sidecar, reverse load order, reload sidecar. */
+    Host_ModMailsSetState(75, 1, 1, 0);
+    snprintf(sidecar, sizeof(sidecar), "%s/slot_00.mods.json", root);
+    CHECK(Ac1_ModsSaveToPath(sidecar, vanilla_byte) == 0);
+
+    /* Verify ownership, equipped part (by full_key!), and mail state survive reordered load. */
+    {
+        int32_t new_id = -1;
+        const char *target_name = "BLD-059-0";
+        CHECK(Host_ModMove(0, 69) == 69);
+        Host_ModRevalidate();
+        Host_ModApply();
+        vanilla_byte = 0xFF;
+        CHECK(Ac1_ModsLoadFromPath(sidecar, &vanilla_byte) == 0);
+        CHECK(vanilla_byte == AC1_EQUIP_CUSTOM_SENTINEL);
+        new_id = Ac1_ModsGetEquippedLeftArm(vanilla_byte);
+        CHECK(new_id >= AC1_VANILLA_LEFT_ARM_COUNT && new_id != 260);
+        CHECK(strcmp((const char *)Ac1_ModsGetLeftArmRec(new_id, NULL), target_name) == 0);
+        CHECK(Ac1_ModsLeftArmOwnedCount(new_id) == 1);
+        CHECK(Ac1_ModsMailIsRead(Host_ModMailsFindByKey("u-065:mail-065-0")) == 1);
+        CHECK(Ac1_ModsExtraLeftArmCount() == 300);
+        CHECK(Host_ModMailsCount() == 80);
+    }
+
+    Host_ModShutdown();
+    remove_tree(root);
+    printf("[PASS] unlimited_mods_and_parts\n");
+}
+
+static void test_sample_moonlight_v2_mod(void) {
+    char temp_data[512], sidecar[768];
+    const AcModInfo *m;
+    uint8_t mission_flags[0x40];
+    uint8_t vanilla_byte = 0xFF;
+    Ac1BladeWaveSpec bw;
+    char hdr[0x4C], body[0x400];
+    const char *nl1, *nl2;
+
+    make_temp_root(temp_data, sizeof(temp_data), "moonlight_v2");
+
+    /* Load real examples/mods directory without writing load_order.json inside repo. */
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, "examples/mods", 0) >= 1);
+    Ac1_ModsInit();
+    m = Host_ModFind("moonlight-v2");
+    CHECK(m != NULL);
+    CHECK(m->enabled == 0);
+    CHECK(m->scope == AC_MOD_SCOPE_GAMEPLAY);
+
+    /* Enable in memory and apply. */
+    for (int i = 0; i < Host_ModCount(); i++) {
+        if (strcmp(Host_ModGet(i)->id, "moonlight-v2") == 0) {
+            Host_ModSetEnabled(i, 1);
+        }
+    }
+    Host_ModRevalidate();
+    Host_ModApply();
+
+    CHECK(Ac1_ModsLeftArmCount() == 5);
+    CHECK(strcmp((const char *)Ac1_ModsGetLeftArmRec(4, NULL), "LS-99-MOONLIGHTV2") == 0);
+    CHECK(Ac1_ModsLeftArmOwnedCount(4) == 0);
+    CHECK(Ac1_ModsLeftArmShopCount(4) == 0);
+
+    /* Mail trigger checks: off when incomplete, on for Murakumo (0x30) and Chrome (0x31) finals. */
+    memset(mission_flags, 0, sizeof(mission_flags));
+    CHECK(Ac1_ModsHasDueMail(mission_flags, 10) == 0);
+    mission_flags[0x30] = 2;
+    CHECK(Ac1_ModsHasDueMail(mission_flags, 10) == 1);
+    mission_flags[0x30] = 0;
+    mission_flags[0x31] = 2;
+    CHECK(Ac1_ModsHasDueMail(mission_flags, 10) == 1);
+
+    /* Deliver and open mail once -> awards blade 4; reopening does not duplicate. */
+    CHECK(Ac1_ModsDeliverDueMails(mission_flags, 10) == 1);
+    CHECK(Ac1_ModsHasDueMail(mission_flags, 10) == 0);
+    CHECK(Ac1_ModsDeliveredMailCount() == 1);
+    CHECK(Ac1_ModsOpenMail(0) == 1);
+    CHECK(Ac1_ModsMailIsRead(0) == 1);
+    CHECK(Ac1_ModsLeftArmOwnedCount(4) == 1);
+    CHECK(Ac1_ModsOpenMail(0) == 0);
+    CHECK(Ac1_ModsLeftArmOwnedCount(4) == 1);
+
+    /* Verify viewer formatting: header has two \r\n lines with no '/' or '>'; body ends with '/'. */
+    Ac1_ModsFormatMailViewer(0, hdr, sizeof(hdr), body, sizeof(body));
+    CHECK(strchr(hdr, '/') == NULL);
+    CHECK(strchr(hdr, '>') == NULL);
+    nl1 = strstr(hdr, "\r\n");
+    CHECK(nl1 != NULL);
+    nl2 = strstr(nl1 + 2, "\r\n");
+    CHECK(nl2 != NULL && nl2[2] == '\0');
+    CHECK(strlen(body) > 0 && body[strlen(body) - 1] == '/');
+
+    /* Equip blade 4 (0xFE sentinel) and verify no-H+ blade wave matches Moonlight stats. */
+    Ac1_ModsSetEquippedLeftArm(4, &vanilla_byte);
+    CHECK(vanilla_byte == AC1_EQUIP_CUSTOM_SENTINEL);
+    CHECK(Ac1_ModsGetEquippedLeftArm(vanilla_byte) == 4);
+    CHECK(Ac1_ModsGetBladeWave(4, 0, 1, 1, &bw) == 1);
+    CHECK(bw.damage == 0x1400 && bw.radius == 0x20 && bw.range == 0x2710 && bw.kind == 6 && bw.count == 1);
+    CHECK(Ac1_ModsGetBladeWave(3, 0, 1, 1, &bw) == 0); /* Vanilla Moonlight still requires H+. */
+
+    /* Save sidecar, reset, reload sidecar -> mail stays claimed & blade stays owned and equipped. */
+    snprintf(sidecar, sizeof(sidecar), "%s/auto.mods.json", temp_data);
+    CHECK(Ac1_ModsSaveToPath(sidecar, vanilla_byte) == 0);
+    Host_ModPartsResetInventory();
+    Host_ModMailsResetState();
+    vanilla_byte = 0xFF;
+    CHECK(Ac1_ModsLoadFromPath(sidecar, &vanilla_byte) == 0);
+    CHECK(Ac1_ModsLeftArmOwnedCount(4) == 1);
+    CHECK(vanilla_byte == AC1_EQUIP_CUSTOM_SENTINEL);
+    CHECK(Ac1_ModsGetEquippedLeftArm(vanilla_byte) == 4);
+    CHECK(Ac1_ModsMailIsRead(0) == 1);
+    CHECK(Ac1_ModsHasDueMail(mission_flags, 10) == 0);
+
+    /* Disabling mod cleanly unequips custom blade back to 0xFF / -1. */
+    for (int i = 0; i < Host_ModCount(); i++) {
+        if (strcmp(Host_ModGet(i)->id, "moonlight-v2") == 0) {
+            Host_ModSetEnabled(i, 0);
+        }
+    }
+    Host_ModRevalidate();
+    Host_ModApply();
+    CHECK(Ac1_ModsLeftArmCount() == 4);
+    CHECK(Ac1_ModsGetEquippedLeftArm(vanilla_byte) == -1);
+    Ac1_ModsSetEquippedLeftArm(Ac1_ModsGetEquippedLeftArm(vanilla_byte), &vanilla_byte);
+    CHECK(vanilla_byte == 0xFF);
+
+    Host_ModShutdown();
+    remove_tree(temp_data);
+    printf("[PASS] sample_moonlight_v2_mod\n");
 }
 
 int main(void) {
@@ -347,6 +594,8 @@ int main(void) {
     test_discovery_filtering_and_validation();
     test_deps_conflicts_order_and_hash();
     test_layered_vfs_tex_and_locale();
+    test_unlimited_mods_and_parts();
+    test_sample_moonlight_v2_mod();
     printf("All mod loader unit tests passed.\n");
     return 0;
 }

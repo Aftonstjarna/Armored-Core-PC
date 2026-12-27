@@ -283,6 +283,7 @@ add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_OUT})
 add_executable(ac1
     ${AC1_RAM_SYMS_SRC}
     games/ac1/src/main/1664.c
+    games/ac1/src/main/ac1_mods.c
     games/ac1/src/main/ovl_stub.c
     games/ac1/src/fdat201/fdat201.c
     games/ac1/src/fdat201/fdat201_relocs.c
@@ -547,8 +548,8 @@ target_link_libraries(tex_cache_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(tex_cache_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless game-agnostic JSON mod loader test suite.
-add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c)
+add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c games/ac1/src/main/ac1_mods.c)
 target_compile_options(mod_test PRIVATE ${AC_ARCH_FLAGS})
-target_include_directories(mod_test PRIVATE ${AC_INCLUDES})
+target_include_directories(mod_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
 target_link_libraries(mod_test PRIVATE ac_disc_fs ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(mod_test PRIVATE ${AC_LOW_LINK_FLAGS})

@@ -1,6 +1,7 @@
 #include "common.h"
 #include "main.h"
 #ifdef AC_NATIVE
+#include "ac1_mods.h"
 #include "host/disc_fs.h"
 #endif
 #include "host/sio_lan.h"
@@ -30,6 +31,9 @@ void func_80011F28(void) {
     StartPAD();
     ChangeClearPAD(0);
     ExitCriticalSection();
+#ifdef AC_NATIVE
+    Ac1_ModsInit();
+#endif
     func_800122A8();
 }
 

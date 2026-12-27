@@ -65,6 +65,10 @@ void Host_ModShutdown(void);
  * (music, cutscenes, achievements) without linking them into standalone tests. */
 void Host_ModSetApplyCallback(void (*cb)(void));
 
+/* Optional game-side hook fired right after the host callback in Host_ModApply()
+ * so game code (e.g. AC1 part/mission overrides) can rebuild its tables. */
+void Host_ModSetGameApplyCallback(void (*cb)(void));
+
 /* Inspection and UI controls. Order is low-to-high priority. */
 int Host_ModCount(void);
 const AcModInfo *Host_ModGet(int idx);
@@ -83,5 +87,74 @@ int Host_ModCompareSemver(const char *a, const char *b);
 /* Extension iterators for game-specific part and mission loaders. */
 int Host_ModForEachPartFile(AcModJsonFileFn cb, void *user);
 int Host_ModForEachMissionFile(AcModJsonFileFn cb, void *user);
+
+/* Game-agnostic unlimited custom part registry & JSON save sidecar. */
+typedef enum {
+    AC_MOD_AVAIL_SHOP   = 0,
+    AC_MOD_AVAIL_OWNED  = 1,
+    AC_MOD_AVAIL_HIDDEN = 2
+} AcModPartAvail;
+
+typedef struct {
+    char full_key[128];   /* "<mod_id>:<part_id>" */
+    char mod_id[64];
+    char part_id[64];
+    int32_t category;     /* game-defined category */
+    int32_t sub_category; /* game-defined subcategory */
+    int32_t local_id;     /* game-defined 32-bit ID (no u8/s8 limit) */
+    int default_avail;    /* AcModPartAvail */
+    int32_t owned_count;
+    int32_t shop_count;
+} AcModPartEntry;
+
+void Host_ModPartsClear(void);
+int Host_ModPartsRegister(const char *mod_id, const char *part_id,
+                          int32_t category, int32_t sub_category,
+                          int32_t local_id, int default_avail);
+int Host_ModPartsCount(void);
+const AcModPartEntry *Host_ModPartsGet(int idx);
+int Host_ModPartsFindByKey(const char *full_key);
+int Host_ModPartsFindByLocal(int32_t category, int32_t sub_category, int32_t local_id);
+int Host_ModPartsSetCounts(int idx, int32_t owned_count, int32_t shop_count);
+void Host_ModPartsResetInventory(void);
+void Host_ModPartsSetEquipped(const char *slot_name, const char *full_key);
+const char *Host_ModPartsGetEquipped(const char *slot_name);
+int Host_ModStateSave(const char *path);
+int Host_ModStateLoad(const char *path);
+
+/* Game-agnostic unlimited custom mail registry (persisted in save sidecar). */
+typedef enum {
+    AC_MOD_MAIL_TRIG_ALWAYS         = 0,
+    AC_MOD_MAIL_TRIG_FINAL_COMPLETE = 1,
+    AC_MOD_MAIL_TRIG_MISSION_CLEAR  = 2,
+    AC_MOD_MAIL_TRIG_SORTIES        = 3
+} AcModMailTrigger;
+
+typedef struct {
+    char full_key[128];        /* "<mod_id>:<mail_id>" */
+    char mod_id[64];
+    char mail_id[64];
+    char subject[64];
+    char header[128];
+    char body[1024];
+    char reward_part_key[128]; /* optional "<mod_id>:<part_id>" */
+    int trigger_type;          /* AcModMailTrigger */
+    int32_t trigger_param;
+    int delivered;
+    int read;
+    int claimed;
+} AcModMailEntry;
+
+void Host_ModMailsClear(void);
+int Host_ModMailsRegister(const char *mod_id, const char *mail_id,
+                          const char *subject, const char *header,
+                          const char *body, int trigger_type,
+                          int32_t trigger_param, const char *reward_part_key);
+int Host_ModMailsCount(void);
+const AcModMailEntry *Host_ModMailsGet(int idx);
+int Host_ModMailsFindByKey(const char *full_key);
+int Host_ModMailsSetState(int idx, int delivered, int read, int claimed);
+void Host_ModMailsResetState(void);
+int Host_ModMailsClaimReward(int idx);
 
 #endif /* HOST_MOD_H */

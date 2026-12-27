@@ -11,6 +11,7 @@
 #include "psyq/libapi.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+#include "ac1_mods.h"
 static inline int fdat204_unlock_draw_dist(void) {
     return Host_Config()->unlock_draw_distance != 0;
 }
@@ -17953,6 +17954,28 @@ void func_80078DF4(Actor *a) {
     }
     if (a->motion.frame >= 7 && a->motion.frame < 0xC) {
         func_80078C94(a, (s16 *)&PLAYER->blade);
+#ifdef AC_NATIVE
+        {
+            Ac1BladeWaveSpec bw;
+            int32_t la = Ac1_ModsGetCombatLeftArm(0, (int)PLAYER->unk285);
+            if (Ac1_ModsGetBladeWave(la, PLAYER->unk257, PLAYER->unk48,
+                                     (PLAYER->unk8 & PLAYER->unk29A) != 0, &bw)) {
+                Vec3s c = {7, bw.damage, bw.radius};
+                ang = a->unk10.vy;
+                func_80014728(ang - bw.spread, &dir[0]);
+                func_80014728(ang, &dir[1]);
+                func_80014728(ang + bw.spread, &dir[2]);
+                if (bw.count == 3) {
+                    for (i = 2; i != -1; i--) {
+                        func_80087BB8(a, PLAYER->seg, &dir[i], &c, bw.range, bw.kind, 0x31, &a->unk10);
+                    }
+                } else {
+                    func_80087BB8(a, PLAYER->seg, &dir[1], &c, bw.range, bw.kind, 0x31, &a->unk10);
+                }
+                PLAYER->unk48 = 0;
+            }
+        }
+#else
         if (PLAYER->unk257 != 0 && PLAYER->unk48 == 1 && (PLAYER->unk8 & PLAYER->unk29A)) {
             ang = a->unk10.vy;
             func_80014728(ang - 0x80, &dir[0]);
@@ -17983,6 +18006,7 @@ void func_80078DF4(Actor *a) {
             }
             }
         }
+#endif
     } else if (a->motion.frame == 6) {
         func_80073138(a, PLAYER->seg, PLAYER->unk2AA, PLAYER->unk2AB, 2, 0, 1);
     } else if (a->motion.frame >= 0xC && a->mode != 0) {

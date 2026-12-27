@@ -31,6 +31,7 @@ int Host_SaveAllocRun(void);
 int Host_SaveEnsureActiveRun(void);
 
 void Host_SaveAchPath(int run_id, char *out, size_t out_sz);
+int Host_SaveModStatePath(int run_id, int slot_idx, char *out, size_t out_sz);
 
 int Host_SaveGetSlotMeta(int run_id, int slot_idx, AcSaveSlotMeta *out);
 int Host_SaveBestLoadRow(int run_id);

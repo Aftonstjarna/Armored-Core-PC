@@ -23,10 +23,48 @@ static char g_override_mods_dir[1024];
 static char g_order_path[1152];
 static int g_safe_mode;
 
-static AcModInfo g_mods[AC_MOD_MAX];
-static int g_mod_count;
+static AcModInfo *g_mods = NULL;
+static int g_mod_count = 0;
+static int g_mod_cap = 0;
 static uint64_t g_gameplay_hash;
 static void (*g_apply_cb)(void);
+static void (*g_game_apply_cb)(void) = NULL;
+
+typedef struct {
+    char slot[64];
+    char full_key[128];
+} AcModEquipEntry;
+
+static AcModPartEntry *g_parts = NULL;
+static int g_part_count = 0;
+static int g_part_cap = 0;
+
+static AcModEquipEntry *g_equipped = NULL;
+static int g_equipped_count = 0;
+static int g_equipped_cap = 0;
+
+static AcModMailEntry *g_mails = NULL;
+static int g_mail_count = 0;
+static int g_mail_cap = 0;
+
+static int ensure_mod_cap(int need) {
+    int ncap;
+    AcModInfo *np;
+    if (need <= g_mod_cap) {
+        return 1;
+    }
+    ncap = g_mod_cap > 0 ? g_mod_cap * 2 : 64;
+    while (ncap < need) {
+        ncap *= 2;
+    }
+    np = (AcModInfo *)realloc(g_mods, (size_t)ncap * sizeof(AcModInfo));
+    if (!np) {
+        return 0;
+    }
+    g_mods = np;
+    g_mod_cap = ncap;
+    return 1;
+}
 
 static void copy_str(char *dst, size_t dst_sz, const char *src) {
     if (!dst || dst_sz == 0) {
@@ -408,9 +446,16 @@ static SDL_EnumerationResult SDLCALL scan_mods_cb(void *userdata, const char *di
             return SDL_ENUM_CONTINUE;
         }
     }
-    if (dl->count < dl->cap) {
-        dl->list[dl->count++] = info;
+    if (dl->count >= dl->cap) {
+        int ncap = dl->cap > 0 ? dl->cap * 2 : 64;
+        AcModInfo *np = (AcModInfo *)realloc(dl->list, (size_t)ncap * sizeof(AcModInfo));
+        if (!np) {
+            return SDL_ENUM_CONTINUE;
+        }
+        dl->list = np;
+        dl->cap = ncap;
     }
+    dl->list[dl->count++] = info;
     return SDL_ENUM_CONTINUE;
 }
 
@@ -709,21 +754,33 @@ void Host_ModApply(void) {
     if (g_apply_cb) {
         g_apply_cb();
     }
+    if (g_game_apply_cb) {
+        g_game_apply_cb();
+    }
 }
 
 void Host_ModSetApplyCallback(void (*cb)(void)) {
     g_apply_cb = cb;
 }
 
+void Host_ModSetGameApplyCallback(void (*cb)(void)) {
+    g_game_apply_cb = cb;
+}
+
 static void apply_saved_order(DiscoveredList *disc) {
     char *text = NULL;
     cJSON *root = NULL;
     const cJSON *mods_arr = NULL;
-    int used[AC_MOD_MAX];
+    unsigned char *used = NULL;
     int i, j;
 
-    memset(used, 0, sizeof(used));
     g_mod_count = 0;
+    if (disc->count > 0) {
+        used = (unsigned char *)calloc((size_t)disc->count, 1);
+        if (!used) {
+            return;
+        }
+    }
 
     if (g_order_path[0] && is_file(g_order_path)) {
         text = read_text_file(g_order_path, NULL);
@@ -745,7 +802,7 @@ static void apply_saved_order(DiscoveredList *disc) {
                 }
                 for (i = 0; i < disc->count; i++) {
                     if (!used[i] && strcmp(disc->list[i].id, id_item->valuestring) == 0) {
-                        if (g_mod_count < AC_MOD_MAX) {
+                        if (ensure_mod_cap(g_mod_count + 1)) {
                             g_mods[g_mod_count] = disc->list[i];
                             g_mods[g_mod_count].enabled = cJSON_IsBool(en_item)
                                                               ? (cJSON_IsTrue(en_item) ? 1 : 0)
@@ -762,23 +819,30 @@ static void apply_saved_order(DiscoveredList *disc) {
     cJSON_Delete(root);
 
     /* Newly discovered mods default to OFF and sort alphabetically by id. */
-    {
-        AcModInfo remaining[AC_MOD_MAX];
+    if (disc->count > 0) {
+        AcModInfo *remaining = (AcModInfo *)malloc((size_t)disc->count * sizeof(AcModInfo));
         int rem_count = 0;
-        for (i = 0; i < disc->count; i++) {
-            if (!used[i] && rem_count < AC_MOD_MAX) {
-                remaining[rem_count] = disc->list[i];
-                remaining[rem_count].enabled = 0;
-                rem_count++;
+        if (remaining) {
+            for (i = 0; i < disc->count; i++) {
+                if (!used[i]) {
+                    remaining[rem_count] = disc->list[i];
+                    remaining[rem_count].enabled = 0;
+                    rem_count++;
+                }
             }
-        }
-        if (rem_count > 1) {
-            qsort(remaining, (size_t)rem_count, sizeof(remaining[0]), cmp_mod_id);
-        }
-        for (j = 0; j < rem_count && g_mod_count < AC_MOD_MAX; j++) {
-            g_mods[g_mod_count++] = remaining[j];
+            if (rem_count > 1) {
+                qsort(remaining, (size_t)rem_count, sizeof(remaining[0]), cmp_mod_id);
+            }
+            for (j = 0; j < rem_count; j++) {
+                if (!ensure_mod_cap(g_mod_count + 1)) {
+                    break;
+                }
+                g_mods[g_mod_count++] = remaining[j];
+            }
+            free(remaining);
         }
     }
+    free(used);
 }
 
 int Host_ModReload(void) {
@@ -920,9 +984,25 @@ void Host_ModShutdown(void) {
     Host_PakClearModOverlays();
     PsxTex_ClearExtraDirs();
     Host_LocaleClearModOverrides();
+    free(g_mods);
+    g_mods = NULL;
     g_mod_count = 0;
+    g_mod_cap = 0;
+    free(g_parts);
+    g_parts = NULL;
+    g_part_count = 0;
+    g_part_cap = 0;
+    free(g_equipped);
+    g_equipped = NULL;
+    g_equipped_count = 0;
+    g_equipped_cap = 0;
+    free(g_mails);
+    g_mails = NULL;
+    g_mail_count = 0;
+    g_mail_cap = 0;
     g_gameplay_hash = 0ULL;
     g_apply_cb = NULL;
+    g_game_apply_cb = NULL;
     g_safe_mode = 0;
 }
 
@@ -1040,4 +1120,478 @@ int Host_ModForEachPartFile(AcModJsonFileFn cb, void *user) {
 
 int Host_ModForEachMissionFile(AcModJsonFileFn cb, void *user) {
     return iterate_json_list(1, cb, user);
+}
+
+/* ---- game-agnostic unlimited custom part registry & save sidecar ---- */
+
+static int ensure_part_cap(int need) {
+    int ncap;
+    AcModPartEntry *np;
+    if (need <= g_part_cap) {
+        return 1;
+    }
+    ncap = g_part_cap > 0 ? g_part_cap * 2 : 32;
+    while (ncap < need) {
+        ncap *= 2;
+    }
+    np = (AcModPartEntry *)realloc(g_parts, (size_t)ncap * sizeof(AcModPartEntry));
+    if (!np) {
+        return 0;
+    }
+    g_parts = np;
+    g_part_cap = ncap;
+    return 1;
+}
+
+static int ensure_equipped_cap(int need) {
+    int ncap;
+    AcModEquipEntry *np;
+    if (need <= g_equipped_cap) {
+        return 1;
+    }
+    ncap = g_equipped_cap > 0 ? g_equipped_cap * 2 : 16;
+    while (ncap < need) {
+        ncap *= 2;
+    }
+    np = (AcModEquipEntry *)realloc(g_equipped, (size_t)ncap * sizeof(AcModEquipEntry));
+    if (!np) {
+        return 0;
+    }
+    g_equipped = np;
+    g_equipped_cap = ncap;
+    return 1;
+}
+
+static void init_default_counts(AcModPartEntry *e) {
+    if (e->default_avail == AC_MOD_AVAIL_OWNED) {
+        e->owned_count = 1;
+        e->shop_count = 0;
+    } else if (e->default_avail == AC_MOD_AVAIL_HIDDEN) {
+        e->owned_count = 0;
+        e->shop_count = 0;
+    } else {
+        e->owned_count = 0;
+        e->shop_count = 1;
+    }
+}
+
+void Host_ModPartsClear(void) {
+    g_part_count = 0;
+    g_equipped_count = 0;
+}
+
+int Host_ModPartsFindByKey(const char *full_key) {
+    int i;
+    if (!full_key || !full_key[0]) {
+        return -1;
+    }
+    for (i = 0; i < g_part_count; i++) {
+        if (strcmp(g_parts[i].full_key, full_key) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Host_ModPartsFindByLocal(int32_t category, int32_t sub_category, int32_t local_id) {
+    int i;
+    for (i = 0; i < g_part_count; i++) {
+        if (g_parts[i].category == category &&
+            g_parts[i].sub_category == sub_category &&
+            g_parts[i].local_id == local_id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Host_ModPartsRegister(const char *mod_id, const char *part_id,
+                          int32_t category, int32_t sub_category,
+                          int32_t local_id, int default_avail) {
+    char full_key[128];
+    int idx;
+    AcModPartEntry *e;
+    if (!mod_id || !mod_id[0] || !part_id || !part_id[0]) {
+        return -1;
+    }
+    snprintf(full_key, sizeof(full_key), "%s:%s", mod_id, part_id);
+    idx = Host_ModPartsFindByKey(full_key);
+    if (idx >= 0) {
+        e = &g_parts[idx];
+        e->category = category;
+        e->sub_category = sub_category;
+        e->local_id = local_id;
+        e->default_avail = default_avail;
+        return idx;
+    }
+    if (!ensure_part_cap(g_part_count + 1)) {
+        return -1;
+    }
+    idx = g_part_count++;
+    e = &g_parts[idx];
+    memset(e, 0, sizeof(*e));
+    copy_str(e->full_key, sizeof(e->full_key), full_key);
+    copy_str(e->mod_id, sizeof(e->mod_id), mod_id);
+    copy_str(e->part_id, sizeof(e->part_id), part_id);
+    e->category = category;
+    e->sub_category = sub_category;
+    e->local_id = local_id;
+    e->default_avail = default_avail;
+    init_default_counts(e);
+    return idx;
+}
+
+int Host_ModPartsCount(void) {
+    return g_part_count;
+}
+
+const AcModPartEntry *Host_ModPartsGet(int idx) {
+    if (idx < 0 || idx >= g_part_count) {
+        return NULL;
+    }
+    return &g_parts[idx];
+}
+
+int Host_ModPartsSetCounts(int idx, int32_t owned_count, int32_t shop_count) {
+    if (idx < 0 || idx >= g_part_count) {
+        return -1;
+    }
+    if (owned_count < 0) owned_count = 0;
+    if (shop_count < 0) shop_count = 0;
+    g_parts[idx].owned_count = owned_count;
+    g_parts[idx].shop_count = shop_count;
+    return 0;
+}
+
+void Host_ModPartsResetInventory(void) {
+    int i;
+    for (i = 0; i < g_part_count; i++) {
+        init_default_counts(&g_parts[i]);
+    }
+    g_equipped_count = 0;
+}
+
+void Host_ModPartsSetEquipped(const char *slot_name, const char *full_key) {
+    int i;
+    if (!slot_name || !slot_name[0]) {
+        return;
+    }
+    for (i = 0; i < g_equipped_count; i++) {
+        if (strcmp(g_equipped[i].slot, slot_name) == 0) {
+            if (!full_key || !full_key[0]) {
+                if (i < g_equipped_count - 1) {
+                    g_equipped[i] = g_equipped[g_equipped_count - 1];
+                }
+                g_equipped_count--;
+            } else {
+                copy_str(g_equipped[i].full_key, sizeof(g_equipped[i].full_key), full_key);
+            }
+            return;
+        }
+    }
+    if (!full_key || !full_key[0]) {
+        return;
+    }
+    if (!ensure_equipped_cap(g_equipped_count + 1)) {
+        return;
+    }
+    copy_str(g_equipped[g_equipped_count].slot, sizeof(g_equipped[g_equipped_count].slot), slot_name);
+    copy_str(g_equipped[g_equipped_count].full_key, sizeof(g_equipped[g_equipped_count].full_key), full_key);
+    g_equipped_count++;
+}
+
+const char *Host_ModPartsGetEquipped(const char *slot_name) {
+    int i;
+    if (!slot_name || !slot_name[0]) {
+        return NULL;
+    }
+    for (i = 0; i < g_equipped_count; i++) {
+        if (strcmp(g_equipped[i].slot, slot_name) == 0) {
+            return g_equipped[i].full_key;
+        }
+    }
+    return NULL;
+}
+
+int Host_ModStateSave(const char *path) {
+    cJSON *root, *owned, *shop, *eq;
+    char *json;
+    char tmp_path[1408];
+    FILE *fp;
+    int i;
+
+    if (!path || !path[0]) {
+        return -1;
+    }
+    if (g_part_count == 0 && g_equipped_count == 0 && g_mail_count == 0) {
+        remove(path);
+        return 0;
+    }
+
+    root = cJSON_CreateObject();
+    if (!root) {
+        return -1;
+    }
+    cJSON_AddNumberToObject(root, "schema", 1);
+    owned = cJSON_AddObjectToObject(root, "owned");
+    shop = cJSON_AddObjectToObject(root, "shop");
+    eq = cJSON_AddObjectToObject(root, "equipped");
+    if (!owned || !shop || !eq) {
+        cJSON_Delete(root);
+        return -1;
+    }
+    for (i = 0; i < g_part_count; i++) {
+        cJSON_AddNumberToObject(owned, g_parts[i].full_key, (double)g_parts[i].owned_count);
+        cJSON_AddNumberToObject(shop, g_parts[i].full_key, (double)g_parts[i].shop_count);
+    }
+    for (i = 0; i < g_equipped_count; i++) {
+        cJSON_AddStringToObject(eq, g_equipped[i].slot, g_equipped[i].full_key);
+    }
+    if (g_mail_count > 0) {
+        cJSON *mails = cJSON_AddObjectToObject(root, "mails");
+        if (!mails) {
+            cJSON_Delete(root);
+            return -1;
+        }
+        for (i = 0; i < g_mail_count; i++) {
+            cJSON *mo = cJSON_AddObjectToObject(mails, g_mails[i].full_key);
+            if (!mo) {
+                cJSON_Delete(root);
+                return -1;
+            }
+            cJSON_AddBoolToObject(mo, "delivered", g_mails[i].delivered ? 1 : 0);
+            cJSON_AddBoolToObject(mo, "read", g_mails[i].read ? 1 : 0);
+            cJSON_AddBoolToObject(mo, "claimed", g_mails[i].claimed ? 1 : 0);
+        }
+    }
+
+    json = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!json) {
+        return -1;
+    }
+    if (snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path) >= (int)sizeof(tmp_path)) {
+        free(json);
+        return -1;
+    }
+    fp = fopen(tmp_path, "wb");
+    if (!fp) {
+        free(json);
+        return -1;
+    }
+    fputs(json, fp);
+    fputc('\n', fp);
+    free(json);
+    if (fclose(fp) != 0) {
+        remove(tmp_path);
+        return -1;
+    }
+    remove(path);
+    if (rename(tmp_path, path) != 0) {
+        remove(tmp_path);
+        return -1;
+    }
+    return 0;
+}
+
+int Host_ModStateLoad(const char *path) {
+    char *text;
+    cJSON *root, *owned, *shop, *eq, *it;
+
+    Host_ModPartsResetInventory();
+    Host_ModMailsResetState();
+    if (!path || !path[0] || !is_file(path)) {
+        return 0;
+    }
+    text = read_text_file(path, NULL);
+    if (!text) {
+        return -1;
+    }
+    root = cJSON_Parse(text);
+    free(text);
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return -1;
+    }
+
+    owned = cJSON_GetObjectItemCaseSensitive(root, "owned");
+    if (cJSON_IsObject(owned)) {
+        cJSON_ArrayForEach(it, owned) {
+            if (it->string && cJSON_IsNumber(it)) {
+                int idx = Host_ModPartsFindByKey(it->string);
+                if (idx >= 0) {
+                    int32_t v = (int32_t)it->valueint;
+                    g_parts[idx].owned_count = v > 0 ? v : 0;
+                }
+            }
+        }
+    }
+
+    shop = cJSON_GetObjectItemCaseSensitive(root, "shop");
+    if (cJSON_IsObject(shop)) {
+        cJSON_ArrayForEach(it, shop) {
+            if (it->string && cJSON_IsNumber(it)) {
+                int idx = Host_ModPartsFindByKey(it->string);
+                if (idx >= 0) {
+                    int32_t v = (int32_t)it->valueint;
+                    g_parts[idx].shop_count = v > 0 ? v : 0;
+                }
+            }
+        }
+    }
+
+    eq = cJSON_GetObjectItemCaseSensitive(root, "equipped");
+    if (cJSON_IsObject(eq)) {
+        cJSON_ArrayForEach(it, eq) {
+            if (it->string && cJSON_IsString(it) && it->valuestring) {
+                int idx = Host_ModPartsFindByKey(it->valuestring);
+                if (idx >= 0 && g_parts[idx].owned_count > 0) {
+                    Host_ModPartsSetEquipped(it->string, it->valuestring);
+                }
+            }
+        }
+    }
+
+    {
+        cJSON *mails = cJSON_GetObjectItemCaseSensitive(root, "mails");
+        if (cJSON_IsObject(mails)) {
+            cJSON_ArrayForEach(it, mails) {
+                if (it->string && cJSON_IsObject(it)) {
+                    int idx = Host_ModMailsFindByKey(it->string);
+                    if (idx >= 0) {
+                        const cJSON *del = cJSON_GetObjectItemCaseSensitive(it, "delivered");
+                        const cJSON *rd  = cJSON_GetObjectItemCaseSensitive(it, "read");
+                        const cJSON *clm = cJSON_GetObjectItemCaseSensitive(it, "claimed");
+                        g_mails[idx].delivered = cJSON_IsBool(del) ? (cJSON_IsTrue(del) ? 1 : 0) : 0;
+                        g_mails[idx].read      = cJSON_IsBool(rd)  ? (cJSON_IsTrue(rd)  ? 1 : 0) : 0;
+                        g_mails[idx].claimed   = cJSON_IsBool(clm) ? (cJSON_IsTrue(clm) ? 1 : 0) : 0;
+                    }
+                }
+            }
+        }
+    }
+
+    cJSON_Delete(root);
+    return 0;
+}
+
+/* ---- game-agnostic unlimited custom mail registry ---- */
+
+static int ensure_mail_cap(int need) {
+    int ncap;
+    AcModMailEntry *np;
+    if (need <= g_mail_cap) {
+        return 1;
+    }
+    ncap = g_mail_cap > 0 ? g_mail_cap * 2 : 16;
+    while (ncap < need) {
+        ncap *= 2;
+    }
+    np = (AcModMailEntry *)realloc(g_mails, (size_t)ncap * sizeof(AcModMailEntry));
+    if (!np) {
+        return 0;
+    }
+    g_mails = np;
+    g_mail_cap = ncap;
+    return 1;
+}
+
+void Host_ModMailsClear(void) {
+    g_mail_count = 0;
+}
+
+int Host_ModMailsFindByKey(const char *full_key) {
+    int i;
+    if (!full_key || !full_key[0]) {
+        return -1;
+    }
+    for (i = 0; i < g_mail_count; i++) {
+        if (strcmp(g_mails[i].full_key, full_key) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Host_ModMailsRegister(const char *mod_id, const char *mail_id,
+                          const char *subject, const char *header,
+                          const char *body, int trigger_type,
+                          int32_t trigger_param, const char *reward_part_key) {
+    char full_key[128];
+    int idx;
+    AcModMailEntry *m;
+    if (!mod_id || !mod_id[0] || !mail_id || !mail_id[0]) {
+        return -1;
+    }
+    snprintf(full_key, sizeof(full_key), "%s:%s", mod_id, mail_id);
+    idx = Host_ModMailsFindByKey(full_key);
+    if (idx < 0) {
+        if (!ensure_mail_cap(g_mail_count + 1)) {
+            return -1;
+        }
+        idx = g_mail_count++;
+        m = &g_mails[idx];
+        memset(m, 0, sizeof(*m));
+        copy_str(m->full_key, sizeof(m->full_key), full_key);
+        copy_str(m->mod_id, sizeof(m->mod_id), mod_id);
+        copy_str(m->mail_id, sizeof(m->mail_id), mail_id);
+    } else {
+        m = &g_mails[idx];
+    }
+    copy_str(m->subject, sizeof(m->subject), subject ? subject : mail_id);
+    copy_str(m->header, sizeof(m->header), header ? header : m->subject);
+    copy_str(m->body, sizeof(m->body), body ? body : "");
+    copy_str(m->reward_part_key, sizeof(m->reward_part_key), reward_part_key ? reward_part_key : "");
+    m->trigger_type = trigger_type;
+    m->trigger_param = trigger_param;
+    return idx;
+}
+
+int Host_ModMailsCount(void) {
+    return g_mail_count;
+}
+
+const AcModMailEntry *Host_ModMailsGet(int idx) {
+    if (idx < 0 || idx >= g_mail_count) {
+        return NULL;
+    }
+    return &g_mails[idx];
+}
+
+int Host_ModMailsSetState(int idx, int delivered, int read, int claimed) {
+    if (idx < 0 || idx >= g_mail_count) {
+        return -1;
+    }
+    g_mails[idx].delivered = delivered ? 1 : 0;
+    g_mails[idx].read = read ? 1 : 0;
+    g_mails[idx].claimed = claimed ? 1 : 0;
+    return 0;
+}
+
+void Host_ModMailsResetState(void) {
+    int i;
+    for (i = 0; i < g_mail_count; i++) {
+        g_mails[i].delivered = 0;
+        g_mails[i].read = 0;
+        g_mails[i].claimed = 0;
+    }
+}
+
+int Host_ModMailsClaimReward(int idx) {
+    AcModMailEntry *m;
+    int pidx;
+    if (idx < 0 || idx >= g_mail_count) {
+        return 0;
+    }
+    m = &g_mails[idx];
+    if (m->claimed || !m->reward_part_key[0]) {
+        return 0;
+    }
+    pidx = Host_ModPartsFindByKey(m->reward_part_key);
+    if (pidx < 0) {
+        return 0;
+    }
+    g_parts[pidx].owned_count += 1;
+    m->claimed = 1;
+    return 1;
 }
