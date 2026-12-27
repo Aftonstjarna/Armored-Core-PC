@@ -24130,6 +24130,53 @@ void func_8008B094(Obj8004DEB0 *arg0) {
         } else {
             arg0->unk4C += 0x18;
         }
+    } else if (total > 1 &&
+               (((D_801A2568 & 0x1) && !(D_801A256C & 0x1)) ||
+                ((D_801A2568 & 0x4) && !(D_801A256C & 0x4)))) {
+        s32 vis = ((Win87AEC *)D_801F5094[0])->unk1;
+        if (vis < 1) vis = 1;
+        s32 new_sel = s_mission_board.sel - vis;
+        s32 new_top = s_mission_board.top - vis;
+        if (new_sel < 0) new_sel = 0;
+        if (new_top < 0) new_top = 0;
+        if (new_top > new_sel) new_top = new_sel;
+        if (new_sel >= new_top + vis) new_top = new_sel - (vis - 1);
+        if (new_sel != s_mission_board.sel || new_top != s_mission_board.top) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_mission_board.sel = new_sel;
+            s_mission_board.top = new_top;
+            for (k = 0; k < vis; k++) {
+                int32_t row_id = s_mission_board.ids[(s_mission_board.top + k) % total];
+                ac1_mission_draw_title(row_id, (u8)k);
+                ac1_mission_draw_pay(row_id, (u8)k);
+            }
+            arg0->unk4C = (s_mission_board.sel - s_mission_board.top) * 0x18;
+            func_80087950();
+        }
+    } else if (total > 1 &&
+               (((D_801A2568 & 0x2) && !(D_801A256C & 0x2)) ||
+                ((D_801A2568 & 0x8) && !(D_801A256C & 0x8)))) {
+        s32 vis = ((Win87AEC *)D_801F5094[0])->unk1;
+        if (vis < 1) vis = 1;
+        s32 new_sel = s_mission_board.sel + vis;
+        s32 max_top = (total > vis) ? (total - vis) : 0;
+        s32 new_top = s_mission_board.top + vis;
+        if (new_sel > total - 1) new_sel = total - 1;
+        if (new_top > max_top) new_top = max_top;
+        if (new_sel < new_top) new_top = new_sel;
+        if (new_sel >= new_top + vis) new_top = new_sel - (vis - 1);
+        if (new_sel != s_mission_board.sel || new_top != s_mission_board.top) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_mission_board.sel = new_sel;
+            s_mission_board.top = new_top;
+            for (k = 0; k < vis; k++) {
+                int32_t row_id = s_mission_board.ids[(s_mission_board.top + k) % total];
+                ac1_mission_draw_title(row_id, (u8)k);
+                ac1_mission_draw_pay(row_id, (u8)k);
+            }
+            arg0->unk4C = (s_mission_board.sel - s_mission_board.top) * 0x18;
+            func_80087950();
+        }
     }
     D_801F37C9[0] = (s_mission_board.sel < 127) ? (s8)s_mission_board.sel : 0;
     D_801F37CA[0] = (s_mission_board.top < 127) ? (s8)s_mission_board.top : 0;
@@ -24195,7 +24242,11 @@ void func_8008B094(Obj8004DEB0 *arg0) {
         }
     }
 #endif
+#ifdef AC_NATIVE
+    if (!(D_801A2564 & 0x500F)) {
+#else
     if (!(D_801A2564 & 0x5000)) {
+#endif
         D_800B8A6C = 0;
     } else {
         D_800B8A6C++;
@@ -39772,6 +39823,57 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
                 s_opt_scroll = (u8)(s_opt_sel - (AC1_OPT_VIS_ROWS - 1));
             }
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_opt_page_refresh(1);
+        }
+    } else if ((D_801A2550_pad.press & 0x1) ||
+               (s_opt_page_kind != AC1_OPT_PAGE_MODS && (D_801A2550_pad.press & 0x4))) {
+        u16 bit = (D_801A2550_pad.press & 0x1) ? 0x1 : 0x4;
+        int max_scroll = (total > AC1_OPT_VIS_ROWS) ? (total - AC1_OPT_VIS_ROWS) : 0;
+        int next_sel = (int)s_opt_sel - AC1_OPT_VIS_ROWS;
+        int next_scroll = (int)s_opt_scroll - AC1_OPT_VIS_ROWS;
+        D_801A2550_pad.rep |= bit;
+        if (D_801A2574 != 0) {
+            D_801A2550_pad.delay = 6 / D_801A2574;
+            if (!(D_801A2550_pad.prev & bit)) D_801A2550_pad.delay2 = 0xC / D_801A2574;
+        } else {
+            D_801A2550_pad.delay = 6;
+            if (!(D_801A2550_pad.prev & bit)) D_801A2550_pad.delay2 = 0xC;
+        }
+        if (next_sel < 0) next_sel = 0;
+        if (next_scroll < 0) next_scroll = 0;
+        if (next_scroll > max_scroll) next_scroll = max_scroll;
+        if (next_sel < next_scroll) next_scroll = next_sel;
+        if (next_sel >= next_scroll + AC1_OPT_VIS_ROWS) next_scroll = next_sel - (AC1_OPT_VIS_ROWS - 1);
+        if (next_sel != (int)s_opt_sel || next_scroll != (int)s_opt_scroll) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_sel = (u8)next_sel;
+            s_opt_scroll = (u8)next_scroll;
+            ac1_opt_page_refresh(1);
+        }
+    } else if ((D_801A2550_pad.press & 0x2) ||
+               (s_opt_page_kind != AC1_OPT_PAGE_MODS && (D_801A2550_pad.press & 0x8))) {
+        u16 bit = (D_801A2550_pad.press & 0x2) ? 0x2 : 0x8;
+        int max_scroll = (total > AC1_OPT_VIS_ROWS) ? (total - AC1_OPT_VIS_ROWS) : 0;
+        int next_sel = (int)s_opt_sel + AC1_OPT_VIS_ROWS;
+        int next_scroll = (int)s_opt_scroll + AC1_OPT_VIS_ROWS;
+        D_801A2550_pad.rep |= bit;
+        if (D_801A2574 != 0) {
+            D_801A2550_pad.delay = 6 / D_801A2574;
+            if (!(D_801A2550_pad.prev & bit)) D_801A2550_pad.delay2 = 0xC / D_801A2574;
+        } else {
+            D_801A2550_pad.delay = 6;
+            if (!(D_801A2550_pad.prev & bit)) D_801A2550_pad.delay2 = 0xC;
+        }
+        if (next_sel >= total) next_sel = total - 1;
+        if (next_sel < 0) next_sel = 0;
+        if (next_scroll > max_scroll) next_scroll = max_scroll;
+        if (next_scroll < 0) next_scroll = 0;
+        if (next_sel < next_scroll) next_scroll = next_sel;
+        if (next_sel >= next_scroll + AC1_OPT_VIS_ROWS) next_scroll = next_sel - (AC1_OPT_VIS_ROWS - 1);
+        if (next_sel != (int)s_opt_sel || next_scroll != (int)s_opt_scroll) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_sel = (u8)next_sel;
+            s_opt_scroll = (u8)next_scroll;
             ac1_opt_page_refresh(1);
         }
     } else if (D_801A2550_pad.press & 0x20) {
