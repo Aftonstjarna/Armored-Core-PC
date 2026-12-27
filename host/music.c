@@ -19,8 +19,11 @@
 #define MUSIC_RELOAD_CHECK_FRAMES (MUSIC_RATE * 2u)
 #define MUSIC_MAX_POOL 64
 #define MUSIC_SLOT_NEST 16
+#define MUSIC_MAX_MOD_DIRS 32
 
 static char g_music_dir[1024];
+static char g_mod_music_dirs[MUSIC_MAX_MOD_DIRS][1024];
+static int g_mod_music_count;
 static int g_dir_ready;
 static int g_custom_dir;
 static int g_companion_dir;
@@ -108,6 +111,8 @@ typedef struct {
     int include_orig;
     int playing_orig;
     char music_dir[1024];
+    char mod_dirs[MUSIC_MAX_MOD_DIRS][1024];
+    int mod_dir_count;
     char last_path[1200];
     Sint64 last_mtime;
     Uint64 last_size;
@@ -467,17 +472,20 @@ static SDL_EnumerationResult SDLCALL ost_match_cb(void *userdata, const char *di
     return SDL_ENUM_CONTINUE;
 }
 
-static int find_slot_file_job(const MusicJob *job, uint32_t *rng, char *out, size_t out_sz) {
+static int find_slot_file_in_dir(const MusicJob *job, const char *base_dir, uint32_t *rng, char *out, size_t out_sz) {
     static const char *const k_exts[4] = { ".wav", ".mp3", ".flac", ".ogg" };
     char name[32];
     char folder[1152];
     SlotPoolCtx pool_ctx;
     int i;
 
+    if (!base_dir || !base_dir[0]) {
+        return 0;
+    }
     slot_name(job->slot, name, sizeof(name));
 
-    /* 1. Random pool folder: <music_dir>/<SLOT>/ */
-    snprintf(folder, sizeof(folder), "%s%s", job->music_dir, name);
+    /* 1. Random pool folder: <base_dir>/<SLOT>/ */
+    snprintf(folder, sizeof(folder), "%s%s", base_dir, name);
     pool_ctx.folder = folder;
     pool_ctx.count = 0;
     if (SDL_EnumerateDirectory(folder, slot_pool_cb, &pool_ctx) && pool_ctx.count > 0) {
@@ -499,10 +507,10 @@ static int find_slot_file_job(const MusicJob *job, uint32_t *rng, char *out, siz
         return 1;
     }
 
-    /* 2. Single file: <music_dir>/<SLOT>.{wav,mp3,flac,ogg} */
+    /* 2. Single file: <base_dir>/<SLOT>.{wav,mp3,flac,ogg} */
     for (i = 0; i < 4; i++) {
         FILE *fp;
-        snprintf(out, out_sz, "%s%s%s", job->music_dir, name, k_exts[i]);
+        snprintf(out, out_sz, "%s%s%s", base_dir, name, k_exts[i]);
         fp = fopen(out, "rb");
         if (fp) {
             fclose(fp);
@@ -516,14 +524,14 @@ static int find_slot_file_job(const MusicJob *job, uint32_t *rng, char *out, siz
             return 1;
         }
     }
-    /* 3. OST title match inside <music_dir> (read-only external OST folders). */
+    /* 3. OST title match inside <base_dir> (read-only external OST folders). */
     if (job->slot >= 0 && job->slot <= MUSIC_SLOT_NEST && k_slot_titles[job->slot] != NULL) {
         OstMatchCtx match_ctx;
-        match_ctx.music_dir = job->music_dir;
+        match_ctx.music_dir = base_dir;
         match_ctx.title = k_slot_titles[job->slot];
         match_ctx.std_count = 0;
         match_ctx.alb_count = 0;
-        (void)SDL_EnumerateDirectory(job->music_dir, ost_match_cb, &match_ctx);
+        (void)SDL_EnumerateDirectory(base_dir, ost_match_cb, &match_ctx);
         if (match_ctx.std_count > 0 || match_ctx.alb_count > 0) {
             char (*pool)[1200] = (match_ctx.std_count > 0) ? match_ctx.std_pool : match_ctx.alb_pool;
             int count = (match_ctx.std_count > 0) ? match_ctx.std_count : match_ctx.alb_count;
@@ -553,6 +561,17 @@ static int find_slot_file_job(const MusicJob *job, uint32_t *rng, char *out, siz
         }
     }
     return 0;
+}
+
+static int find_slot_file_job(const MusicJob *job, uint32_t *rng, char *out, size_t out_sz) {
+    int k;
+    for (k = job->mod_dir_count - 1; k >= 0; k--) {
+        int r = find_slot_file_in_dir(job, job->mod_dirs[k], rng, out, out_sz);
+        if (r != 0) {
+            return r;
+        }
+    }
+    return find_slot_file_in_dir(job, job->music_dir, rng, out, out_sz);
 }
 
 static int load_pcm_path(const char *path, uint64_t expected_gen, int16_t **out_pcm, size_t *out_frames, Sint64 *out_mtime, Uint64 *out_size) {
@@ -744,6 +763,10 @@ static void queue_slot_load(int slot, int avoid_last, int allow_xfade) {
     job.include_orig = cfg->music_include_orig ? 1 : 0;
     job.playing_orig = g_playing_orig ? 1 : 0;
     snprintf(job.music_dir, sizeof(job.music_dir), "%s", g_music_dir);
+    job.mod_dir_count = g_mod_music_count;
+    if (job.mod_dir_count > 0) {
+        memcpy(job.mod_dirs, g_mod_music_dirs, (size_t)job.mod_dir_count * sizeof(job.mod_dirs[0]));
+    }
     snprintf(job.last_path, sizeof(job.last_path), "%s", g_last_path);
 
     SDL_LockMutex(g_lock);
@@ -877,6 +900,30 @@ static void poll_async_result(void) {
         free(res.pcm);
         break;
     }
+}
+
+void Host_MusicClearModDirs(void) {
+    g_mod_music_count = 0;
+}
+
+int Host_MusicAddModDir(const char *dir) {
+    size_t n;
+    int idx;
+    if (!dir || !dir[0] || g_mod_music_count >= MUSIC_MAX_MOD_DIRS) {
+        return -1;
+    }
+    idx = g_mod_music_count;
+    n = strlen(dir);
+    if (n >= sizeof(g_mod_music_dirs[idx]) - 2) {
+        n = sizeof(g_mod_music_dirs[idx]) - 2;
+    }
+    memcpy(g_mod_music_dirs[idx], dir, n);
+    if (n > 0 && g_mod_music_dirs[idx][n - 1] != '/' && g_mod_music_dirs[idx][n - 1] != '\\') {
+        g_mod_music_dirs[idx][n++] = '/';
+    }
+    g_mod_music_dirs[idx][n] = '\0';
+    g_mod_music_count++;
+    return idx;
 }
 
 void Host_MusicSetDir(const char *dir) {

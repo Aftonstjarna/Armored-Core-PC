@@ -15,6 +15,7 @@
 #include "host/disc_fs.h"
 #include "host/host.h"
 #include "host/locale.h"
+#include "host/mod.h"
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/save.h"
@@ -36133,9 +36134,9 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_MENU_COUNT 6
+#define AC1_OPT_MENU_COUNT 7
 #define AC1_OPT_MENU_X 0x18
-#define AC1_OPT_MENU_Y 0x28
+#define AC1_OPT_MENU_Y 0x18
 #define AC1_OPT_MENU_W 0x88
 #define AC1_OPT_MENU_H (AC1_OPT_MENU_COUNT * 0x18)
 #define AC1_OPT_HELP_X 0x10
@@ -36149,6 +36150,7 @@ enum {
     AC1_OPT_PAGE_GRAPHICS = 2,
     AC1_OPT_PAGE_GAMEPLAY = 3,
     AC1_OPT_PAGE_KBM = 4,
+    AC1_OPT_PAGE_MODS = 5,
 };
 
 #define AC1_OPT_AUDIO_COUNT 15
@@ -36244,12 +36246,14 @@ static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
 static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
+static u8 s_opt_mods_dirty;
 static u8 s_opt_rebinding;
 static u8 s_opt_rebind_row;
 static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
 static char s_np_desc_buf[64];
 static char s_dump_desc_buf[64];
+static char s_mod_desc_buf[96];
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][36];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][36];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
@@ -36332,6 +36336,7 @@ static int ac1_opt_page_count(void) {
     case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
     case AC1_OPT_PAGE_KBM:      return AC1_OPT_KBM_COUNT;
+    case AC1_OPT_PAGE_MODS:     return Host_ModCount() > 0 ? Host_ModCount() : 1;
     default:                    return AC1_OPT_GAME_COUNT;
     }
 }
@@ -36467,6 +36472,13 @@ static const char *ac1_opt_row_label(int row) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_key[row], k_gfx_lbl[row]) : "";
     case AC1_OPT_PAGE_KBM:
         return (row >= 0 && row < AC1_OPT_KBM_COUNT) ? k_kbm_lbl[row] : "";
+    case AC1_OPT_PAGE_MODS: {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return "NO MODS FOUND";
+        }
+        return mi->name[0] ? mi->name : mi->id;
+    }
     default:
         return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? Host_LocaleStr(k_game_key[row], k_game_lbl[row]) : "";
     }
@@ -36601,6 +36613,20 @@ static const char *ac1_opt_row_desc(int row) {
         case AC1_KBM_ROW_PRESET_CLASSIC: return "Apply Classic keyboard preset (X).>";
         default:                         return "Press X to bind (Del=clear).>";
         }
+    case AC1_OPT_PAGE_MODS: {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return "Add folders with mod.json to mods/.>";
+        }
+        if (mi->status != AC_MOD_OK && mi->status_detail[0]) {
+            snprintf(s_mod_desc_buf, sizeof(s_mod_desc_buf), "%.36s>", mi->status_detail);
+            return s_mod_desc_buf;
+        }
+        snprintf(s_mod_desc_buf, sizeof(s_mod_desc_buf), "v%.10s %s L1/R1:ORDER>",
+                 mi->version[0] ? mi->version : "?",
+                 (mi->scope == AC_MOD_SCOPE_GAMEPLAY) ? "GAMEPLAY" : "COSMETIC");
+        return s_mod_desc_buf;
+    }
     default:
         if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
             return Host_LocaleStr("opt_desc_sp_only", "Available in single-player.>");
@@ -36633,6 +36659,21 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_vs_time[3] = { "2:00", "5:00", "NO LIMIT" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_MODS) {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            out[0] = '\0';
+            return;
+        }
+        if (!mi->enabled) {
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
+        } else if (mi->status != AC_MOD_OK) {
+            ac1_opt_copy_str(out, out_sz, Host_ModStatusLabel(mi->status));
+        } else {
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_on", "ON"));
+        }
+        return;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         switch (row) {
         case AC1_AUDIO_MASTER:
@@ -37014,6 +37055,16 @@ static void ac1_opt_page_refresh(int update_desc) {
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     static const int k_scales[9] = { 0, 1, 2, 3, 4, 6, 8, 10, 12 };
     AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_MODS) {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return 0;
+        }
+        Host_ModSetEnabled(row, !mi->enabled);
+        Host_ModRevalidate();
+        s_opt_mods_dirty = 1;
+        return 1;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         int nv;
         switch (row) {
@@ -37419,6 +37470,7 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
+        s_opt_mods_dirty = 0;
         s_opt_rebinding = 0;
         s_opt_rebind_row = 0;
         s_prev_music_active = -1;
@@ -37595,12 +37647,43 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             ac1_opt_page_refresh(res == 1);
         }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_MODS &&
+               ((D_801A2550_pad.press & 0x4) && !(D_801A2550_pad.prev & 0x4))) {
+        int n = Host_ModCount();
+        if (n > 1 && s_opt_sel > 0) {
+            s_opt_sel = (u8)Host_ModMove((int)s_opt_sel, -1);
+            Host_ModRevalidate();
+            s_opt_mods_dirty = 1;
+            if (s_opt_sel < s_opt_scroll) {
+                s_opt_scroll = s_opt_sel;
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_opt_page_refresh(1);
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_MODS &&
+               ((D_801A2550_pad.press & 0x8) && !(D_801A2550_pad.prev & 0x8))) {
+        int n = Host_ModCount();
+        if (n > 1 && s_opt_sel + 1 < n) {
+            s_opt_sel = (u8)Host_ModMove((int)s_opt_sel, 1);
+            Host_ModRevalidate();
+            s_opt_mods_dirty = 1;
+            if (s_opt_sel >= s_opt_scroll + AC1_OPT_VIS_ROWS) {
+                s_opt_scroll = (u8)(s_opt_sel - (AC1_OPT_VIS_ROWS - 1));
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_opt_page_refresh(1);
+        }
     } else if (D_801A2550_pad.press & 0x20) {
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         if (s_opt_dirty) {
             Host_ConfigSave();
             s_opt_dirty = 0;
+        }
+        if (s_opt_mods_dirty) {
+            Host_ModSaveOrder();
+            Host_ModApply();
+            s_opt_mods_dirty = 0;
         }
         arg0->unk74 = ac1_opt_page_close;
     }
@@ -37615,6 +37698,11 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     if (s_opt_dirty) {
         Host_ConfigSave();
         s_opt_dirty = 0;
+    }
+    if (s_opt_mods_dirty) {
+        Host_ModSaveOrder();
+        Host_ModApply();
+        s_opt_mods_dirty = 0;
     }
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
@@ -37636,10 +37724,10 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[5] = { 1, 5, 0, 2, 4 };
+    static const u8 k_page_to_row[6] = { 1, 5, 0, 2, 4, 6 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
-        arg0->unk88 = (s_opt_page_kind < 5) ? k_page_to_row[s_opt_page_kind] : 0;
+        arg0->unk88 = (s_opt_page_kind < 6) ? k_page_to_row[s_opt_page_kind] : 0;
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -37708,12 +37796,14 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x90, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x34, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x4C, 4);
         func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x64, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x7C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0x94, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -37759,6 +37849,9 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         break;
     case 5:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
+        break;
+    case 6:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_mods", "Enable and order installed mods.>"), 8, 4, 6);
         break;
     default:
         func_8005CB94((u8 *)">", 8, 4, 6);
@@ -37854,6 +37947,11 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
         case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_VS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 6:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_MODS;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         }
@@ -41736,6 +41834,7 @@ void Ac1_ResetFdat201State(void) {
     s_opt_sel = 0;
     s_opt_scroll = 0;
     s_opt_dirty = 0;
+    s_opt_mods_dirty = 0;
     memset(s_opt_lbl_env, 0, sizeof(s_opt_lbl_env));
     memset(s_opt_val_env, 0, sizeof(s_opt_val_env));
     s_opt_cur_env = NULL;

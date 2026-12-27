@@ -152,6 +152,7 @@ add_library(ac_host STATIC
     host/input.c
     host/interp.c
     host/locale.c
+    host/mod.c
     host/music.c
     host/overlay.c
     host/pacer.c
@@ -159,8 +160,10 @@ add_library(ac_host STATIC
     host/save.c
     host/shot.c
     host/sio_lan.c
+    third_party/cjson/cJSON.c
 )
 target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
+target_compile_definitions(ac_host PRIVATE AC_GAME_ID="ac1" AC_PORT_VERSION="${PROJECT_VERSION}")
 target_include_directories(ac_host PUBLIC ${AC_INCLUDES})
 target_link_libraries(ac_host PUBLIC ${AC_SDL3_TARGET} ac_backend ac_disc_fs ac_psyq)
 if(WIN32)
@@ -401,6 +404,7 @@ if(AC_EMBED_INSTALLER)
                 ${CMAKE_SOURCE_DIR}/installer/src/ffi.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/mods.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/undub.rs
                 ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
@@ -541,3 +545,10 @@ target_compile_options(tex_cache_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(tex_cache_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(tex_cache_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(tex_cache_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless game-agnostic JSON mod loader test suite.
+add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c)
+target_compile_options(mod_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(mod_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(mod_test PRIVATE ac_disc_fs ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(mod_test PRIVATE ${AC_LOW_LINK_FLAGS})

@@ -73,6 +73,7 @@ static uint8_t g_veteran_tainted;
 static uint8_t g_saved_veteran_eligible;
 static uint8_t g_saved_veteran_tainted;
 static uint8_t g_mission_hp_clean;
+static uint8_t g_mods_blocked;
 static int g_slot_mode = ACH_SLOT_NONE;
 static int g_run_id = 0;
 static int g_slot_port = 0;
@@ -495,11 +496,19 @@ int Host_IsObtainablePart(int idx) {
     }
 }
 
+void Host_AchSetModsBlocked(int blocked) {
+    g_mods_blocked = blocked ? 1 : 0;
+}
+
+int Host_AchModsBlocked(void) {
+    return g_mods_blocked ? 1 : 0;
+}
+
 static int ach_try_unlock_quiet(int idx) {
     if (idx < 0 || idx >= AC_ACH_COUNT || g_unlocked[idx]) {
         return 0;
     }
-    if (Host_CheatsUsedSession()) {
+    if (Host_CheatsUsedSession() || g_mods_blocked) {
         return 0;
     }
     g_unlocked[idx] = 1;

@@ -34,6 +34,8 @@ void Host_AchOnMissionStart(int human_plus, int hp_disabled);
 void Host_AchOnCampaignMissionClear(int mission_id, int human_plus);
 void Host_AchOnNewGamePreset(int is_original);
 void Host_AchOnControlsChanged(void);
+void Host_AchSetModsBlocked(int blocked);
+int Host_AchModsBlocked(void);
 
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
                        int rivals_defeated, int hidden_parts, int parts_owned,

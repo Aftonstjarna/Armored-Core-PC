@@ -27,6 +27,7 @@
 #define MAX_DUMP_SEEN             4096
 #define MAX_ASYNC_Q               256
 #define MAX_PACK_PATH             512
+#define PSXTEX_MAX_EXTRA_DIRS     32
 #define MAX_HD_SIDE               4096
 #define MAX_UPLOAD_BYTES_PER_FRAME (8u << 20)
 #define MAX_UPLOAD_PER_FRAME      8
@@ -65,6 +66,8 @@ static int g_aniso = 1;
 static int g_hd_on;
 static int g_dump_on;
 static char g_tex_dir[512];
+static char g_extra_dirs[PSXTEX_MAX_EXTRA_DIRS][512];
+static int g_extra_dir_count;
 static int g_pack_scanned;
 static uint64_t g_hash_count;
 
@@ -120,6 +123,7 @@ typedef struct {
     uint64_t tex_hash;
     uint64_t clut_hash;
     int has_clut;
+    int priority;
     char path[MAX_PACK_PATH];
 } PackEntry;
 
@@ -127,12 +131,19 @@ static PackEntry *g_pack;
 static int g_pack_count;
 static int g_pack_cap;
 
-static int pack_cmp(const void *a, const void *b) {
-    const PackEntry *pa = (const PackEntry *)a;
-    const PackEntry *pb = (const PackEntry *)b;
+static int pack_key_cmp(const PackEntry *pa, const PackEntry *pb) {
     if (pa->tex_hash != pb->tex_hash) return pa->tex_hash < pb->tex_hash ? -1 : 1;
     if (pa->has_clut != pb->has_clut) return pa->has_clut < pb->has_clut ? -1 : 1;
     if (pa->clut_hash != pb->clut_hash) return pa->clut_hash < pb->clut_hash ? -1 : 1;
+    return 0;
+}
+
+static int pack_cmp(const void *a, const void *b) {
+    const PackEntry *pa = (const PackEntry *)a;
+    const PackEntry *pb = (const PackEntry *)b;
+    int c = pack_key_cmp(pa, pb);
+    if (c != 0) return c;
+    if (pa->priority != pb->priority) return pa->priority > pb->priority ? -1 : 1;
     return 0;
 }
 
@@ -178,9 +189,10 @@ static int parse_pack_filename(const char *name, uint64_t *tex_h, uint64_t *clut
 
 typedef struct {
     int depth;
+    int priority;
 } ScanCtx;
 
-static void pack_add(uint64_t th, uint64_t ch, int has_clut, const char *full_path) {
+static void pack_add(uint64_t th, uint64_t ch, int has_clut, int priority, const char *full_path) {
     if (g_pack_count == g_pack_cap) {
         int ncap = g_pack_cap ? g_pack_cap * 2 : 64;
         PackEntry *np = (PackEntry *)realloc(g_pack, (size_t)ncap * sizeof(PackEntry));
@@ -191,6 +203,7 @@ static void pack_add(uint64_t th, uint64_t ch, int has_clut, const char *full_pa
     g_pack[g_pack_count].tex_hash = th;
     g_pack[g_pack_count].clut_hash = ch;
     g_pack[g_pack_count].has_clut = has_clut;
+    g_pack[g_pack_count].priority = priority;
     snprintf(g_pack[g_pack_count].path, MAX_PACK_PATH, "%s", full_path);
     g_pack_count++;
 }
@@ -211,21 +224,20 @@ static SDL_EnumerationResult SDLCALL scan_dir_cb(void *userdata, const char *dir
     }
     if (info.type == SDL_PATHTYPE_DIRECTORY) {
         if (ctx->depth < 2 && SDL_strcasecmp(fname, "dumps") != 0) {
-            ScanCtx sub = { ctx->depth + 1 };
+            ScanCtx sub = { ctx->depth + 1, ctx->priority };
             SDL_EnumerateDirectory(full, scan_dir_cb, &sub);
         }
         return SDL_ENUM_CONTINUE;
     }
     if (info.type == SDL_PATHTYPE_FILE && parse_pack_filename(fname, &th, &ch, &has_clut)) {
-        pack_add(th, ch, has_clut, full);
+        pack_add(th, ch, has_clut, ctx->priority, full);
     }
     return SDL_ENUM_CONTINUE;
 }
 
 int PsxTex_ScanPackDir(const char *dir) {
-    ScanCtx ctx = { 0 };
     char norm[512];
-    int count;
+    int count, k;
 
     ensure_tex_mtx();
     if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
@@ -236,15 +248,31 @@ int PsxTex_ScanPackDir(const char *dir) {
     g_pack_cap = 0;
 
     normalize_dir(dir, norm, sizeof(norm));
-    if (!norm[0]) {
-        g_pack_scanned = 1;
-        reset_hd_state_locked(g_hd_on);
-        if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
-        return 0;
+    if (norm[0]) {
+        ScanCtx ctx = { 0, 0 };
+        SDL_EnumerateDirectory(norm, scan_dir_cb, &ctx);
     }
-    SDL_EnumerateDirectory(norm, scan_dir_cb, &ctx);
+    for (k = 0; k < g_extra_dir_count; k++) {
+        if (g_extra_dirs[k][0]) {
+            ScanCtx ctx = { 0, 1 + k };
+            SDL_EnumerateDirectory(g_extra_dirs[k], scan_dir_cb, &ctx);
+        }
+    }
     if (g_pack_count > 1) {
+        int out = 1;
         qsort(g_pack, (size_t)g_pack_count, sizeof(PackEntry), pack_cmp);
+        for (k = 1; k < g_pack_count; k++) {
+            if (g_pack[k].tex_hash == g_pack[out - 1].tex_hash &&
+                g_pack[k].has_clut == g_pack[out - 1].has_clut &&
+                g_pack[k].clut_hash == g_pack[out - 1].clut_hash) {
+                continue;
+            }
+            if (out != k) {
+                g_pack[out] = g_pack[k];
+            }
+            out++;
+        }
+        g_pack_count = out;
     }
     g_pack_scanned = 1;
     reset_hd_state_locked(g_hd_on);
@@ -263,9 +291,10 @@ static int pack_find_exact(uint64_t tex_hash, uint64_t clut_hash, int has_clut) 
     key.tex_hash = tex_hash;
     key.clut_hash = clut_hash;
     key.has_clut = has_clut;
+    key.priority = 0;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
-        int c = pack_cmp(&g_pack[mid], &key);
+        int c = pack_key_cmp(&g_pack[mid], &key);
         if (c == 0) return mid;
         if (c < 0) lo = mid + 1;
         else hi = mid - 1;
@@ -313,6 +342,34 @@ void PsxTex_SetDir(const char *dir) {
 
 const char *PsxTex_Dir(void) {
     return g_tex_dir;
+}
+
+void PsxTex_ClearExtraDirs(void) {
+    ensure_tex_mtx();
+    if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
+    if (g_extra_dir_count > 0) {
+        g_extra_dir_count = 0;
+        g_pack_scanned = 0;
+    }
+    if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
+}
+
+int PsxTex_AddExtraDir(const char *dir) {
+    char norm[512];
+    int idx = -1;
+    normalize_dir(dir, norm, sizeof(norm));
+    if (!norm[0]) {
+        return -1;
+    }
+    ensure_tex_mtx();
+    if (g_tex_mtx) SDL_LockMutex(g_tex_mtx);
+    if (g_extra_dir_count < PSXTEX_MAX_EXTRA_DIRS) {
+        idx = g_extra_dir_count++;
+        snprintf(g_extra_dirs[idx], sizeof(g_extra_dirs[idx]), "%s", norm);
+        g_pack_scanned = 0;
+    }
+    if (g_tex_mtx) SDL_UnlockMutex(g_tex_mtx);
+    return idx;
 }
 
 /* ---- VRAM upload tracking & cache invalidation ---- */

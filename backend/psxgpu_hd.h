@@ -86,6 +86,8 @@ int PsxHd_HdTextures(void);
 void PsxHd_SetDumpTextures(int on);
 int PsxHd_DumpTextures(void);
 void PsxHd_SetTexturesDir(const char *dir);
+void PsxHd_ClearExtraTexDirs(void);
+int  PsxHd_AddExtraTexDir(const char *dir);
 void PsxHd_SetTrueColor(int on);
 int PsxHd_TrueColor(void);
 

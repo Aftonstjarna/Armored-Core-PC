@@ -214,6 +214,8 @@ int PsxHd_HdTextures(void) { return PsxTex_HdEnabled(); }
 void PsxHd_SetDumpTextures(int on) { PsxTex_SetDumpEnabled(on); }
 int PsxHd_DumpTextures(void) { return PsxTex_DumpEnabled(); }
 void PsxHd_SetTexturesDir(const char *dir) { PsxTex_SetDir(dir); }
+void PsxHd_ClearExtraTexDirs(void) { PsxTex_ClearExtraDirs(); }
+int  PsxHd_AddExtraTexDir(const char *dir) { return PsxTex_AddExtraDir(dir); }
 
 /* ---- queue and worker threads ---- */
 

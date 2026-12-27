@@ -40,4 +40,8 @@ const char *Host_LocaleUiCode(void);
 const char *Host_LocaleStr(const char *key, const char *fallback_en);
 const char *Host_LocaleTranslate(const char *en_text);
 
+/* Mod UI string overrides (checked before active locale strings.ini). */
+void Host_LocaleClearModOverrides(void);
+void Host_LocaleSetModOverride(const char *key, const char *val);
+
 #endif /* HOST_LOCALE_H */

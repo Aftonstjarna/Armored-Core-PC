@@ -12,12 +12,15 @@
 #define DISC_ARCHIVE_MAX_ENTRIES 1024 /* MIS.T has 884 entries (885 offset halfwords) */
 #define DISC_OVERLAY_BASE_LBA 260000 /* valid BCD MSF 57:48:50, strictly above retail USA disc */
 #define DISC_OVERLAY_STRIDE 32768
+#define DISC_MAX_MOD_OVERLAYS 32
+#define DISC_MOD_VLBA_BASE 392000 /* above locale mount slots, below PS1 BCD 99:59:74 (445500) */
 
 enum {
-    DISC_DOM_BASE  = 0,
-    DISC_DOM_VOICE = 1,
-    DISC_DOM_FMV   = 2,
-    DISC_DOM_UI    = 3
+    DISC_DOM_BASE     = 0,
+    DISC_DOM_VOICE    = 1,
+    DISC_DOM_FMV      = 2,
+    DISC_DOM_UI       = 3,
+    DISC_DOM_MOD_BASE = 10
 };
 
 typedef struct {
@@ -28,6 +31,10 @@ typedef struct {
     int voice_ov_sectors;
     int fmv_ov_sectors;
     int ui_ov_sectors;
+    int mod_ov_idx;
+    int mod_ov_sectors;
+    int mod_ov_size;
+    int mod_vlba;
     int jp_dur_scanned;
     unsigned short jp_dur[16];
     char *rel_path; /* relative to <assets_dir>/disc/ */
@@ -62,6 +69,8 @@ static char g_voice_overlay_root[1024];
 static char g_sub_overlay_root[1024];
 static char g_fmv_overlay_root[1024];
 static char g_ui_overlay_root[1024];
+static char g_mod_roots[DISC_MAX_MOD_OVERLAYS][1024];
+static int g_mod_count;
 static int g_voice_lang;
 static int g_fmv_lang = -1; /* -1 = follow g_voice_lang (legacy Host_PakSetOverlayDir), 0 = base, 1 = overlay */
 static int g_ui_lang;       /* 0 = base, 1 = overlay */
@@ -458,6 +467,10 @@ static int push_entry(int lba, int sectors, int size, int is_xa, const char *rel
     g_entries[g_count].voice_ov_sectors = 0;
     g_entries[g_count].fmv_ov_sectors = 0;
     g_entries[g_count].ui_ov_sectors = 0;
+    g_entries[g_count].mod_ov_idx = -1;
+    g_entries[g_count].mod_ov_sectors = 0;
+    g_entries[g_count].mod_ov_size = 0;
+    g_entries[g_count].mod_vlba = -1;
     g_entries[g_count].jp_dur_scanned = 0;
     memset(g_entries[g_count].jp_dur, 0, sizeof(g_entries[g_count].jp_dur));
     g_entries[g_count].rel_path = (char *)malloc(strlen(rel_path) + 1);
@@ -467,6 +480,84 @@ static int push_entry(int lba, int sectors, int size, int is_xa, const char *rel
     strcpy(g_entries[g_count].rel_path, rel_path);
     g_count++;
     return 0;
+}
+
+static void scan_mod_overlay_entries(void) {
+    int i, k;
+    int next_vlba = DISC_MOD_VLBA_BASE;
+    char full[1600];
+
+    ensure_mount_slots_meta();
+    for (i = 0; i < DISC_MAX_ARCHIVE_MOUNTS; i++) {
+        g_mounts[i].ov_scanned = 0;
+        g_mounts[i].ov_count = 0;
+        if (g_mounts[i].file_id >= 0 && g_mounts[i].file_id < g_count &&
+            g_entries[g_mounts[i].file_id].mod_ov_idx >= 0) {
+            int keep = 0;
+            if (i == 0 && g_entries[g_mounts[i].file_id].voice_ov_sectors > 0) keep = 1;
+            if (i > 0 && g_entries[g_mounts[i].file_id].ui_ov_sectors > 0) keep = 1;
+            if (!keep) {
+                g_mounts[i].file_id = -1;
+            }
+        }
+    }
+    for (i = 0; i < g_count; i++) {
+        g_entries[i].mod_ov_idx = -1;
+        g_entries[i].mod_ov_sectors = 0;
+        g_entries[i].mod_ov_size = 0;
+        g_entries[i].mod_vlba = -1;
+    }
+    if (g_mod_count <= 0) {
+        return;
+    }
+    for (i = 0; i < g_count; i++) {
+        for (k = g_mod_count - 1; k >= 0; k--) {
+            FILE *fp;
+            long bytes;
+            int sec_sz;
+            int secs;
+            if (!g_mod_roots[k][0]) {
+                continue;
+            }
+            if (snprintf(full, sizeof(full), "%s/%s", g_mod_roots[k], g_entries[i].rel_path) >= (int)sizeof(full)) {
+                continue;
+            }
+            fp = fopen(full, "rb");
+            if (!fp) {
+                continue;
+            }
+            bytes = -1;
+            if (fseek(fp, 0, SEEK_END) == 0) {
+                bytes = ftell(fp);
+            }
+            fclose(fp);
+            if (bytes <= 0) {
+                continue;
+            }
+            sec_sz = g_entries[i].is_xa ? DISC_SECTOR_XA : DISC_SECTOR_F1;
+            secs = (int)((bytes + sec_sz - 1) / sec_sz);
+            if (secs <= 0) {
+                secs = 1;
+            }
+            g_entries[i].mod_ov_idx = k;
+            g_entries[i].mod_ov_sectors = secs;
+            g_entries[i].mod_ov_size = (int)bytes;
+            if (secs > g_entries[i].sectors) {
+                g_entries[i].mod_vlba = next_vlba;
+                next_vlba += secs + 16;
+            }
+            {
+                int slot = ui_archive_slot_for_path(g_entries[i].rel_path);
+                if (slot < 0 && eq_normalized_rel(g_entries[i].rel_path, k_voice_fdat_path)) {
+                    slot = 0;
+                }
+                if (slot >= 0 && slot < DISC_MAX_ARCHIVE_MOUNTS) {
+                    g_mounts[slot].file_id = i;
+                }
+            }
+            break;
+        }
+    }
 }
 
 int Host_PakOpenDir(const char *assets_dir) {
@@ -541,6 +632,9 @@ int Host_PakOpenDir(const char *assets_dir) {
     if (g_sub_overlay_root[0]) {
         scan_sub_overlay_entries();
     }
+    if (g_mod_count > 0) {
+        scan_mod_overlay_entries();
+    }
     return g_count;
 }
 
@@ -594,6 +688,9 @@ int Host_PakOpenImage(const char *image_path) {
     if (g_sub_overlay_root[0]) {
         scan_sub_overlay_entries();
     }
+    if (g_mod_count > 0) {
+        scan_mod_overlay_entries();
+    }
     return g_count;
 }
 
@@ -644,10 +741,12 @@ int Host_PakFind(const char *ps1_path, int *lba_out, int *size_out) {
     for (i = 0; i < g_count; i++) {
         if (eq_normalized_rel(g_entries[i].rel_path, norm)) {
             if (lba_out) {
-                *lba_out = g_entries[i].lba;
+                *lba_out = (g_entries[i].mod_vlba >= 0) ? g_entries[i].mod_vlba : g_entries[i].lba;
             }
             if (size_out) {
-                *size_out = g_entries[i].size;
+                *size_out = (g_entries[i].mod_ov_idx >= 0 && g_entries[i].mod_ov_size > 0)
+                                ? g_entries[i].mod_ov_size
+                                : g_entries[i].size;
             }
             return i;
         }
@@ -656,6 +755,10 @@ int Host_PakFind(const char *ps1_path, int *lba_out, int *size_out) {
 }
 
 static int entry_active_domain(const DiscEntry *e, int *sectors_out) {
+    if (e->mod_ov_idx >= 0 && e->mod_ov_idx < g_mod_count && e->mod_ov_sectors > 0) {
+        if (sectors_out) *sectors_out = e->mod_ov_sectors;
+        return DISC_DOM_MOD_BASE + e->mod_ov_idx;
+    }
     if (g_voice_lang == 1 && e->voice_ov_sectors > 0) {
         if (sectors_out) *sectors_out = e->voice_ov_sectors;
         return DISC_DOM_VOICE;
@@ -673,14 +776,26 @@ static int entry_active_domain(const DiscEntry *e, int *sectors_out) {
 }
 
 static int mount_slot_active(int slot_idx) {
+    if (slot_idx >= 0 && slot_idx < DISC_MAX_ARCHIVE_MOUNTS) {
+        int fid = g_mounts[slot_idx].file_id;
+        if (fid >= 0 && fid < g_count && g_entries[fid].mod_ov_idx >= 0 && g_entries[fid].mod_ov_sectors > 0) {
+            return 1;
+        }
+    }
     return (slot_idx == 0) ? (g_voice_lang == 1) : (g_ui_lang == 1);
 }
 
 static int mount_slot_ov_sectors(int slot_idx, const DiscEntry *e) {
+    if (e && e->mod_ov_idx >= 0 && e->mod_ov_sectors > 0) {
+        return e->mod_ov_sectors;
+    }
     return (slot_idx == 0) ? e->voice_ov_sectors : e->ui_ov_sectors;
 }
 
 static const char *domain_root(int domain) {
+    if (domain >= DISC_DOM_MOD_BASE && domain < DISC_DOM_MOD_BASE + g_mod_count) {
+        return g_mod_roots[domain - DISC_DOM_MOD_BASE];
+    }
     switch (domain) {
     case DISC_DOM_VOICE: return g_voice_overlay_root;
     case DISC_DOM_FMV:   return g_fmv_overlay_root;
@@ -720,6 +835,17 @@ int Host_PakFileAt(int lba, int *sectors_out) {
                     *sectors_out = ov_secs;
                 }
                 return fid;
+            }
+        }
+    }
+    if (lba >= DISC_MOD_VLBA_BASE) {
+        for (m = 0; m < g_count; m++) {
+            const DiscEntry *e = &g_entries[m];
+            if (e->mod_vlba >= 0 && lba >= e->mod_vlba && lba < e->mod_vlba + e->mod_ov_sectors) {
+                if (sectors_out) {
+                    *sectors_out = e->mod_ov_sectors;
+                }
+                return m;
             }
         }
     }
@@ -894,6 +1020,14 @@ int Host_PakSector(int lba, unsigned char *body) {
             }
         }
     }
+    if (lba >= DISC_MOD_VLBA_BASE) {
+        for (m = 0; m < g_count; m++) {
+            const DiscEntry *e = &g_entries[m];
+            if (e->mod_vlba >= 0 && lba >= e->mod_vlba && lba < e->mod_vlba + e->mod_ov_sectors) {
+                return Host_PakFileSector(m, lba - e->mod_vlba, body);
+            }
+        }
+    }
     id = Host_PakFileAt(lba, NULL);
     if (id < 0) {
         memset(body, 0, DISC_SECTOR_XA);
@@ -1003,7 +1137,13 @@ static void sync_archive_mount(int slot_idx) {
     if (!ms->orig_valid || !ms->loc4 || !ms->size_ptr || !ms->tbl) {
         return;
     }
-    root = (slot_idx == 0) ? g_voice_overlay_root : g_ui_overlay_root;
+    if (ms->file_id >= 0 && ms->file_id < g_count &&
+        g_entries[ms->file_id].mod_ov_idx >= 0 &&
+        g_entries[ms->file_id].mod_ov_idx < g_mod_count) {
+        root = g_mod_roots[g_entries[ms->file_id].mod_ov_idx];
+    } else {
+        root = (slot_idx == 0) ? g_voice_overlay_root : g_ui_overlay_root;
+    }
     ov_secs = (ms->file_id >= 0 && ms->file_id < g_count) ? mount_slot_ov_sectors(slot_idx, &g_entries[ms->file_id]) : 0;
     if (mount_slot_active(slot_idx) && ms->file_id >= 0 && ms->file_id < g_count && ov_secs > 0) {
         if (!ms->ov_scanned) {
@@ -1328,4 +1468,39 @@ void Host_PakBindXaTable(unsigned short (*xa_table)[18]) {
         g_xa_orig_valid = 1;
     }
     Host_PakSyncXaDurations();
+}
+
+void Host_PakClearModOverlays(void) {
+    int k;
+    for (k = 0; k < g_mod_count; k++) {
+        cache_close_domain(DISC_DOM_MOD_BASE + k);
+        g_mod_roots[k][0] = '\0';
+    }
+    g_mod_count = 0;
+}
+
+int Host_PakAddModOverlay(const char *disc_dir) {
+    size_t n;
+    if (!disc_dir || !disc_dir[0] || g_mod_count >= DISC_MAX_MOD_OVERLAYS) {
+        return -1;
+    }
+    if (snprintf(g_mod_roots[g_mod_count], sizeof(g_mod_roots[g_mod_count]), "%s", disc_dir) >=
+        (int)sizeof(g_mod_roots[g_mod_count])) {
+        g_mod_roots[g_mod_count][0] = '\0';
+        return -1;
+    }
+    n = strlen(g_mod_roots[g_mod_count]);
+    while (n > 1 && (g_mod_roots[g_mod_count][n - 1] == '/' || g_mod_roots[g_mod_count][n - 1] == '\\')) {
+        g_mod_roots[g_mod_count][--n] = '\0';
+    }
+    return g_mod_count++;
+}
+
+void Host_PakCommitModOverlays(void) {
+    int k;
+    for (k = 0; k < DISC_MAX_MOD_OVERLAYS; k++) {
+        cache_close_domain(DISC_DOM_MOD_BASE + k);
+    }
+    scan_mod_overlay_entries();
+    sync_all_archive_mounts();
 }
