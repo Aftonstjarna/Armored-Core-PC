@@ -6,18 +6,13 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import ac1_export_stage  # noqa: E402
-import mission_editor  # noqa: E402
 import tb_compile  # noqa: E402
 
 
@@ -269,108 +264,6 @@ class TrenchBroomToolsTest(unittest.TestCase):
         self.assertEqual(compiled["objective"], src_mission["objective"])
         self.assertEqual(compiled["reward_part"], "my_mod:part_x")
         self.assertEqual(compiled["reward_mail"], src_mission["reward_mail"])
-
-    def test_mission_editor_http_api(self) -> None:
-        assets = REPO_ROOT / "assets/ac1"
-        if not (assets / "fdat/FDAT_005.BIN").is_file():
-            self.skipTest("assets/ac1 not extracted")
-        with tempfile.TemporaryDirectory() as td:
-            mods_dir = Path(td) / "mods"
-            mods_dir.mkdir()
-            srv = mission_editor.create_server(assets, mods_dir, host="127.0.0.1", port=0)
-            port = srv.server_address[1]
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
-            t.start()
-            base = f"http://127.0.0.1:{port}"
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            try:
-                with opener.open(f"{base}/") as r:
-                    html = r.read().decode("utf-8")
-                    self.assertEqual(r.status, 200)
-                    self.assertIn("AC1 Mission Remix Editor", html)
-
-                with opener.open(f"{base}/api/stages") as r:
-                    stages = json.loads(r.read().decode("utf-8"))["stages"]
-                    self.assertGreaterEqual(len(stages), 40)
-                    self.assertTrue(any(s["id"] == 2 for s in stages))
-
-                with opener.open(f"{base}/api/stage/2") as r:
-                    st2 = json.loads(r.read().decode("utf-8"))
-                    self.assertEqual(st2["id"], 2)
-                    self.assertGreater(st2["face_count"], 100)
-                    self.assertGreater(len(st2["vanilla_spawns"]), 5)
-
-                save_payload = json.dumps({
-                    "mod_id": "test_remix",
-                    "mod_name": "Test Remix",
-                    "mod_author": "Tester",
-                    "mission": {
-                        "schema": 1,
-                        "id": "m2_test",
-                        "title": "M2 Test",
-                        "base_mission": 2,
-                        "player_spawn": st2["player_spawn"],
-                        "objective": {"type": "eliminate_targets"},
-                        "spawns": [],
-                        "overrides": [],
-                    },
-                }).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{base}/api/save", data=save_payload, headers={"Content-Type": "application/json"}, method="POST"
-                )
-                with opener.open(req) as r:
-                    res = json.loads(r.read().decode("utf-8"))
-                    self.assertTrue(res["ok"])
-                    saved_mission_path = res["mission_path"]
-                    self.assertTrue(Path(saved_mission_path).is_file())
-                    self.assertTrue(Path(res["manifest_path"]).is_file())
-
-                with opener.open(f"{base}/api/mods") as r:
-                    mods = json.loads(r.read().decode("utf-8"))["missions"]
-                    self.assertEqual(len(mods), 1)
-                    self.assertEqual(mods[0]["mission_id"], "m2_test")
-
-                q = urllib.parse.urlencode({"path": saved_mission_path})
-                with opener.open(f"{base}/api/mission?{q}") as r:
-                    loaded = json.loads(r.read().decode("utf-8"))
-                    self.assertEqual(loaded["mission"]["id"], "m2_test")
-
-                # Path traversal must be rejected with 400
-                bad_q = urllib.parse.urlencode({"path": "/etc/passwd"})
-                with self.assertRaises(urllib.error.HTTPError) as ctx:
-                    opener.open(f"{base}/api/mission?{bad_q}")
-                self.assertEqual(ctx.exception.code, 400)
-                ctx.exception.close()
-
-                bad_save = json.dumps({
-                    "mod_id": "../escape",
-                    "mission": {"id": "m2_test", "base_mission": 2},
-                }).encode("utf-8")
-                bad_req = urllib.request.Request(
-                    f"{base}/api/save", data=bad_save, headers={"Content-Type": "application/json"}, method="POST"
-                )
-                with self.assertRaises(urllib.error.HTTPError) as ctx2:
-                    opener.open(bad_req)
-                self.assertEqual(ctx2.exception.code, 400)
-                ctx2.exception.close()
-
-                exp_payload = json.dumps({
-                    "mission": {"id": "m2_test", "title": "M2 Test", "base_mission": 2, "objective": {"type": "eliminate_targets"}},
-                    "scale": 4.0,
-                    "include_stage_preview": True,
-                    "save_mod_id": "test_remix",
-                }).encode("utf-8")
-                exp_req = urllib.request.Request(
-                    f"{base}/api/export-map", data=exp_payload, headers={"Content-Type": "application/json"}, method="POST"
-                )
-                with opener.open(exp_req) as r:
-                    exp_res = json.loads(r.read().decode("utf-8"))
-                    self.assertTrue(exp_res["ok"])
-                    self.assertIn("ac1_stage_preview", exp_res["map_text"])
-                    self.assertTrue(Path(exp_res["saved_path"]).is_file())
-            finally:
-                srv.shutdown()
-                srv.server_close()
 
 
 if __name__ == "__main__":

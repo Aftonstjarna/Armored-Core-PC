@@ -29,12 +29,13 @@ python3 tools/ac1_export_stage.py \
 
 In TrenchBroom's **Preferences -> Games -> Armored Core 1**, set the **Game Path** to `~/.TrenchBroom/games/ArmoredCore1`. Maps that include an `ac1_stage_preview` entity (`stage_model` set to `models/stage_02.obj`, etc.) will display the vanilla stage geometry directly in the 3D viewport. `tools/tb_compile.py` ignores `ac1_stage_preview` during compilation.
 
-## Standalone Mission Remix Editor
+## Standalone Mission Remix Editor (Native Rust GUI)
 
-For quick mission remixing without authoring raw entity key/values, launch the pure-Python offline WebGL editor:
+For quick mission remixing without authoring raw entity key/values, build and launch the native Rust `egui` / OpenGL editor (`ac1-mission-editor`):
 
 ```bash
-python3 tools/mission_editor.py --assets assets/ac1 --mods-dir examples/mods
+cargo build --release --bin ac1-mission-editor --manifest-path installer/Cargo.toml --locked
+./installer/target/release/ac1-mission-editor --assets assets/ac1 --mods-dir examples/mods
 ```
 
 It loads real AC1 collision meshes and vanilla spawn slots (`4..255`), lets you click/drag spawns and goal boxes directly onto the stage geometry, edit mission metadata and briefing pages, save `mods/<id>/missions/<mission>.json`, and export TrenchBroom `.map` files with `ac1_stage_preview`.
