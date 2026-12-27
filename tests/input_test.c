@@ -412,6 +412,186 @@ static void test_mouse_aim_convergence(void) {
     printf("[PASS] mouse_aim_convergence\n");
 }
 
+static int step_yaw_vel(int vel, int target, int accel, int max_vel) {
+    if (vel < target) {
+        int next = vel + accel;
+        vel = (next > target) ? target : next;
+    } else if (vel > target) {
+        int next = vel - accel;
+        vel = (next < target) ? target : next;
+    }
+    if (vel > max_vel) vel = max_vel;
+    if (vel < -max_vel) vel = -max_vel;
+    return vel;
+}
+
+static int step_pitch_vel(int pvel, int target) {
+    if (target > 0) {
+        if (pvel < target) { pvel += 8; if (pvel > target) pvel = target; }
+        else if (pvel > target) { pvel -= 16; if (pvel < target) pvel = target; }
+    } else if (target < 0) {
+        if (pvel > target) { pvel -= 8; if (pvel < target) pvel = target; }
+        else if (pvel < target) { pvel += 16; if (pvel > target) pvel = target; }
+    } else if (pvel > 0) {
+        pvel -= 16; if (pvel < 0) pvel = 0;
+    } else if (pvel < 0) {
+        pvel += 16; if (pvel > 0) pvel = 0;
+    }
+    return pvel;
+}
+
+static void test_mouse_aim_controller_no_drift(void) {
+    int tick, vel, pvel, pitch, ac_yaw, yoff, poff, world_cam_start, settled;
+
+    Host_InputOnFocusGained();
+    Host_InputSetCombatMode(1);
+    Host_InputSetMouseAim(1, 10, 0); /* scale = 2.0 */
+    Host_InputSetMouseCaptured(1);
+
+    /* 1. Controller yaw turn + release coast-down must never create offset or reverse drift. */
+    Host_MouseAimReset();
+    Host_MouseAimTick(1, 0, 0);
+    vel = 0;
+    for (tick = 0; tick < 20; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 4096);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(yoff == 0);
+    }
+    CHECK(vel == 60);
+    for (tick = 0; tick < 40; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(yoff == 0);
+        CHECK(vel >= 0);
+    }
+    CHECK(vel == 0);
+
+    /* 2. Controller pitch + release coast-down in cockpit view past +-400 must stay at poff == 0. */
+    Host_MouseAimReset();
+    pitch = 0;
+    pvel = 0;
+    for (tick = 0; tick < 20; tick++) {
+        int old_p = pitch;
+        int target;
+        Host_MouseAimTick(1, 1, pitch);
+        target = Host_MouseAimSteerPitch(8, 0x30, pvel, 4096);
+        pvel = step_pitch_vel(pvel, target);
+        pitch += pvel;
+        if (pitch > 0x300) { pitch = 0x300; pvel = 0; }
+        if (pitch < -0x300) { pitch = -0x300; pvel = 0; }
+        Host_MouseAimOnAcPitched(pitch - old_p);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(poff == 0);
+    }
+    CHECK(pitch > 400);
+    /* Releasing from cockpit pitch > 400 with non-zero velocity coasts down with poff == 0. */
+    pitch = 500;
+    pvel = 0x30;
+    for (tick = 0; tick < 30; tick++) {
+        int old_p = pitch;
+        int target;
+        Host_MouseAimTick(1, 1, pitch);
+        target = Host_MouseAimSteerPitch(8, 0x30, pvel, 0);
+        pvel = step_pitch_vel(pvel, target);
+        pitch += pvel;
+        if (pitch > 0x300) { pitch = 0x300; pvel = 0; }
+        if (pitch < -0x300) { pitch = -0x300; pvel = 0; }
+        Host_MouseAimOnAcPitched(pitch - old_p);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(poff == 0);
+        CHECK(pvel >= 0);
+    }
+    CHECK(pvel == 0);
+
+    /* 3. Mouse-to-controller handoff mid-offset decays cleanly without negative overshoot. */
+    Host_MouseAimReset();
+    Host_MouseAimTick(1, 0, 0);
+    feed_mouse_motion(-200.0f, 0.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == 400);
+    vel = 0;
+    for (tick = 0; tick < 2; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(yoff >= 0);
+    }
+    for (tick = 0; tick < 2; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 4096);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(yoff >= 0);
+    }
+    for (tick = 0; tick < 40; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        CHECK(yoff >= 0);
+    }
+    CHECK(yoff == 0);
+    CHECK(vel == 0);
+
+    /* 4. Controller-to-mouse handoff converges accurately, and ClearPitch resets pitch offset. */
+    Host_MouseAimReset();
+    Host_MouseAimTick(1, 0, 0);
+    vel = 0;
+    ac_yaw = 500;
+    for (tick = 0; tick < 10; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 4096);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        ac_yaw += vel;
+        Host_MouseAimOnAcTurned(vel);
+    }
+    for (tick = 0; tick < 20; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        ac_yaw += vel;
+        Host_MouseAimOnAcTurned(vel);
+    }
+    CHECK(vel == 0);
+    feed_mouse_motion(-100.0f, 0.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == 200);
+    world_cam_start = ac_yaw + yoff;
+    settled = 0;
+    for (tick = 0; tick < 200; tick++) {
+        int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        vel = step_yaw_vel(vel, target, 12, 60);
+        ac_yaw += vel;
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        if (yoff == 0 && vel == 0) {
+            settled = 1;
+            break;
+        }
+    }
+    CHECK(settled);
+    CHECK(ac_yaw == world_cam_start);
+
+    feed_mouse_motion(0.0f, 100.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(poff == 200);
+    Host_MouseAimClearPitch();
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(poff == 0);
+    CHECK(Host_MouseAimSteerPitch(8, 0x30, 0, 0) == 0);
+
+    Host_MouseAimReset();
+    Host_InputSetMouseCaptured(0);
+    Host_InputSetCombatMode(0);
+    printf("[PASS] mouse_aim_controller_no_drift\n");
+}
+
 static void test_rebind_state_machine(void) {
     int code = -999;
 
@@ -635,6 +815,7 @@ int main(void) {
     test_move_octants();
     test_mouse_aim_clamps_and_sens();
     test_mouse_aim_convergence();
+    test_mouse_aim_controller_no_drift();
     test_rebind_state_machine();
     test_kbm_menu_mapping();
     printf("All input unit tests passed.\n");
