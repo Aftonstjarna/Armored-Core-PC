@@ -1,4 +1,5 @@
 #include "ac1_mods.h"
+#include "ac1_missions.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -628,6 +629,7 @@ void Ac1_ModsApply(void) {
     Host_ModMailsClear();
 
     Host_ModForEachPartFile(parse_part_file_cb, NULL);
+    Ac1_MissionsLoadAll();
 
     if (saved) {
         for (i = 0; i < prev_part_count; i++) {
@@ -902,6 +904,8 @@ int Ac1_ModsGetBladeWave(int32_t blade_id, int human_plus_level, int ready,
 void Ac1_ModsNewGameReset(uint8_t *vanilla_left_arm_byte) {
     Host_ModPartsResetInventory();
     Host_ModMailsResetState();
+    Host_ModMissionsResetState();
+    Ac1_MissionsClearActive();
     g_equipped_left_arm = -1;
     if (vanilla_left_arm_byte && *vanilla_left_arm_byte == AC1_EQUIP_CUSTOM_SENTINEL) {
         *vanilla_left_arm_byte = 0xFF;
@@ -967,6 +971,11 @@ static int mail_trigger_met(const AcModMailEntry *m, const uint8_t *mission_flag
                    : 0;
     case AC_MOD_MAIL_TRIG_SORTIES:
         return (sorties >= m->trigger_param) ? 1 : 0;
+    case AC_MOD_MAIL_TRIG_CUSTOM_MISSION_CLEAR: {
+        int idx = Host_ModMissionsFindByKey(m->trigger_key);
+        const AcModMissionEntry *me = idx >= 0 ? Host_ModMissionsGet(idx) : NULL;
+        return (me && me->cleared) ? 1 : 0;
+    }
     default:
         return 0;
     }

@@ -20,6 +20,17 @@ extern void Ac1_LoadFirstTim(u32 *arg0);
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
 #include "ac1_mods.h"
+#include "ac1_missions.h"
+
+s32 func_8006E6B4(s32 arg0, Obj800895B0 *arg1);
+static int fdat202_find_area(int16_t x, int16_t y, int16_t z) {
+    SVECTOR pos;
+    pos.vx = x;
+    pos.vy = y;
+    pos.vz = z;
+    pos.pad = 0;
+    return (int)func_8006E6B4(-1, (Obj800895B0 *)&pos);
+}
 static inline int fdat202_unlock_draw_dist(void) {
     return Host_Config()->unlock_draw_distance != 0;
 }
@@ -192,6 +203,11 @@ s32 func_8004C25C(void) {
 }
 
 void func_8004C318(s32 arg0) {
+#ifdef AC_NATIVE
+    if (Ac1_MissionsIsActive() && !Ac1_MissionsAllowEndCode((int32_t)arg0)) {
+        return;
+    }
+#endif
     D_8019F524 = arg0;
     if (D_8019F528 == 0) {
         D_8019F528 = 100;
@@ -240,7 +256,16 @@ s32 func_8004C340(void) {
         if ((u8)D_80048610 & 0x100) {
             D_80048610 = 0;
         }
+#ifdef AC_NATIVE
+        if (Ac1_MissionsIsActive() && Ac1_MissionsShouldSkipIntro()) {
+            D_8019F52A = 0;
+            D_801AC80C = 1;
+        } else {
+            p[1]();
+        }
+#else
         p[1]();
+#endif
         func_80056C6C(0x200, 0x140, 0, 1, 1, 0x40, 0x40);
     } while (0);
     func_8002A4B0(1);
@@ -273,6 +298,19 @@ s32 func_8004C340(void) {
 #endif
         *(u16 *)gPlayer.unk10 &= 0xFFF8;
         func_8008AB68();
+#ifdef AC_NATIVE
+        if (Ac1_MissionsIsActive() && *fade == 0) {
+            int32_t custom_end = 0;
+            if (Ac1_MissionsTickRuntime(D_8019FAB8,
+                                        ((Actor *)D_801A26B8)->unk8.vx,
+                                        ((Actor *)D_801A26B8)->unk8.vy,
+                                        ((Actor *)D_801A26B8)->unk8.vz,
+                                        &custom_end)) {
+                func_800529F0(0, 0, (custom_end == 0x80) ? 0x68 : 0x69);
+                func_8004C318(custom_end);
+            }
+        }
+#endif
         func_80073104();
         func_800736AC();
         func_800796F4();
@@ -342,13 +380,24 @@ s32 func_8004C340(void) {
         D_80048610 = 2;
     } else {
         D_80048610 = 0;
+#ifdef AC_NATIVE
+        if (!Ac1_MissionsIsActive()) {
+            if (gPlayer.unk258 == 0x30) {
+                gPlayer.unk258 = 0x31;
+                ret = 1;
+            }
+        }
+#else
         if (gPlayer.unk258 == 0x30) {
             gPlayer.unk258 = 0x31;
             ret = 1;
         }
+#endif
     }
 #ifdef AC_NATIVE
-        if (D_80048610 == 0 && D_8019F518 != 0x00 && D_8019F518 != 0x46) {
+        if (Ac1_MissionsIsActive()) {
+            Ac1_MissionsMarkFinished(D_80048610 == 0);
+        } else if (D_80048610 == 0 && D_8019F518 != 0x00 && D_8019F518 != 0x46) {
             s32 end_ammo = 0;
             s32 slot;
             for (slot = 0; slot < 3; slot++) {
@@ -1828,6 +1877,11 @@ void func_8004F508(void) {
     func_800739AC((void *)(p + 1));
     p = (s32 *)((u8 *)p + (*p + 4));
     func_80073B74((u16 *)(p + 1));
+#ifdef AC_NATIVE
+    if (Ac1_MissionsIsActive()) {
+        Ac1_MissionsOnStageLoaded(D_8019FAB8, fdat202_find_area);
+    }
+#endif
     p = (s32 *)((u8 *)p + (*p + 4));
     switch (D_8004121C) {
     case 2:
@@ -26075,6 +26129,19 @@ void func_8008AF2C(void) {
     s32 prev;
     s32 pad;
 
+#ifdef AC_NATIVE
+    if (Ac1_MissionsIsActive() || D_8019F518 != 0x46) {
+        if (!Ac1_MissionsIsActive() && D_8019F518 == 0) {
+            D_80039CA4 = D_8004860C;
+        } else {
+            r.unk0[1] = 0;
+            r.unk0[4] = 0;
+            if (Ac1_MissionsIsActive() && Ac1_MissionsHasCustomObjective()) {
+                r.unk0[1] = D_80048614;
+            } else {
+                ((void (*)())((void * __ptr32 *)D_8019F51C)[3])(&r.unk0[1], &r.unk0[4]);
+            }
+#else
     if (D_8019F518 != 0x46) {
         if (D_8019F518 == 0) {
             D_80039CA4 = D_8004860C;
@@ -26082,6 +26149,7 @@ void func_8008AF2C(void) {
             r.unk0[1] = 0;
             r.unk0[4] = 0;
             ((void (*)())((void * __ptr32 *)D_8019F51C)[3])(&r.unk0[1], &r.unk0[4]);
+#endif
             if (D_8019F524 & 0x80) {
                 r.unk0[0] = D_8004860C;
             } else {

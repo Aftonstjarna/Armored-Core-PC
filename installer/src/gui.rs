@@ -770,7 +770,7 @@ impl eframe::App for InstallerApp {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(
-                                "Gameplay mods disable achievements and must match in Link VS.",
+                                "Gameplay mods must match in Link VS.",
                             )
                             .size(12.0)
                             .color(muted),

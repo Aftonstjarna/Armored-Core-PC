@@ -16,6 +16,7 @@
 #include <SDL3/SDL.h>
 
 #include "ac1_mods.h"
+#include "ac1_missions.h"
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_tex.h"
 #include "host/disc_fs.h"
@@ -489,7 +490,7 @@ static void test_unlimited_mods_and_parts(void) {
 }
 
 static void test_sample_moonlight_v2_mod(void) {
-    char temp_data[512], sidecar[768];
+    char temp_data[512], temp_mods[640], mod_dir[768], sub[896], p[1024], sidecar[768];
     const AcModInfo *m;
     uint8_t mission_flags[0x40];
     uint8_t vanilla_byte = 0xFF;
@@ -498,9 +499,53 @@ static void test_sample_moonlight_v2_mod(void) {
     const char *nl1, *nl2;
 
     make_temp_root(temp_data, sizeof(temp_data), "moonlight_v2");
+    snprintf(temp_mods, sizeof(temp_mods), "%s/mods", temp_data);
+    make_mod(
+        temp_data,
+        "moonlight-v2",
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"moonlight-v2\",\n"
+        "  \"name\": \"LS-99-MOONLIGHT V2\",\n"
+        "  \"version\": \"1.0.0\",\n"
+        "  \"author\": \"Armored Core PC\",\n"
+        "  \"description\": \"Awards LS-99-MLv2 via mail after completing the final mission. Fires a blade wave without Human Plus.\",\n"
+        "  \"games\": [\"ac1\"],\n"
+        "  \"scope\": \"gameplay\",\n"
+        "  \"min_port_version\": \"0.5.1\",\n"
+        "  \"parts\": [\"parts/moonlight_v2.json\"]\n"
+        "}\n",
+        mod_dir,
+        sizeof(mod_dir));
+    snprintf(sub, sizeof(sub), "%s/parts", mod_dir);
+    CHECK(SDL_CreateDirectory(sub));
+    snprintf(p, sizeof(p), "%s/moonlight_v2.json", sub);
+    write_text(
+        p,
+        "{\n"
+        "  \"parts\": [\n"
+        "    {\n"
+        "      \"category\": \"left_arm\",\n"
+        "      \"id\": \"LS-99-MOONLIGHT-V2\",\n"
+        "      \"name\": \"LS-99-MLv2\",\n"
+        "      \"type_label\": \"LASERBLADE\",\n"
+        "      \"description\": \"Prototype Moonlight model with built-in wave emitter. Fires blade wave without Human Plus.\",\n"
+        "      \"clone_from\": \"LS-99-MOONLIGHT\",\n"
+        "      \"price\": 68000,\n"
+        "      \"availability\": \"hidden\",\n"
+        "      \"blade_wave\": { \"requires_human_plus\": false },\n"
+        "      \"reward_mail\": {\n"
+        "        \"id\": \"final_reward\",\n"
+        "        \"trigger\": \"final_mission_complete\",\n"
+        "        \"subject\": \"PROTOTYPE BLADE AWARD\",\n"
+        "        \"header\": \"FROM: RAVENS NEST\\nSUBJ: LS-99-MLv2\",\n"
+        "        \"body\": \"Congratulations, Raven.\\n\\nFor completing the final\\nmission, Ravens Nest has\\ntransferred a prototype\\nLS-99-MLv2 blade\\nto your garage.\\n\\nThis model includes a\\nbuilt-in wave emitter and\\nfires a blade wave without\\nHuman Plus.\"\n"
+        "      }\n"
+        "    }\n"
+        "  ]\n"
+        "}\n");
 
-    /* Load real examples/mods directory without writing load_order.json inside repo. */
-    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, "examples/mods", 0) >= 1);
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, temp_mods, 0) >= 1);
     Ac1_ModsInit();
     m = Host_ModFind("moonlight-v2");
     CHECK(m != NULL);
@@ -589,6 +634,261 @@ static void test_sample_moonlight_v2_mod(void) {
     printf("[PASS] sample_moonlight_v2_mod\n");
 }
 
+typedef struct {
+    uint8_t state;
+    uint8_t unk1;
+    uint16_t hp;
+    int16_t x;
+    int16_t y;
+    int16_t z;
+    int16_t def;
+    int16_t rot_x;
+    int16_t rot_y;
+    int16_t rot_z;
+    int16_t area;
+    uint16_t flags;
+    uint8_t unk16[4];
+    uint16_t unk1A;
+    uint8_t unk1C[6];
+    int16_t unk22[5];
+} TestSpawnRec;
+
+_Static_assert(sizeof(TestSpawnRec) == 0x2C, "TestSpawnRec size mismatch");
+
+static int mock_find_area(int16_t x, int16_t y, int16_t z) {
+    (void)x; (void)y; (void)z;
+    return 42;
+}
+
+static void test_unlimited_custom_missions_and_sidecar(void) {
+    char root[512], d[768], sub[1024], p[1152], sidecar[1152];
+    char json_buf[2048], title_buf[32], page_buf[256];
+    uint8_t vanilla_flags[64];
+    uint8_t vanilla_byte = 0xFF;
+    TestSpawnRec recs[256];
+    int32_t end_code = 0, finished_id = -1;
+    int won = 0;
+
+    make_temp_root(root, sizeof(root), "missions70");
+    memset(vanilla_flags, 0, sizeof(vanilla_flags));
+
+    /* 70 custom missions in one mod -> proves no 64-entry cap. */
+    make_mod(root, "mpack",
+             "{\"schema\":1,\"id\":\"mpack\",\"name\":\"Mission Pack\",\"version\":\"1.0.0\","
+             "\"games\":[\"ac1\"],\"missions\":[\"missions/pack.json\"]}",
+             d, sizeof(d));
+    snprintf(sub, sizeof(sub), "%s/missions", d);
+    CHECK(SDL_CreateDirectory(sub));
+    snprintf(p, sizeof(p), "%s/pack.json", sub);
+    {
+        FILE *fp = fopen(p, "wb");
+        CHECK(fp != NULL);
+        fputs("{\"schema\":1,\"missions\":[", fp);
+        for (int i = 0; i < 70; i++) {
+            if (i > 0) fputc(',', fp);
+            if (i == 0) {
+                fprintf(fp,
+                        "{\"id\":\"m%02d\",\"title\":\"Alpha>One/\",\"base_mission\":2,"
+                        "\"advance\":1000,\"reward\":9000,\"clear_vanilla_spawns\":true,"
+                        "\"player_spawn\":{\"x\":10,\"y\":-20,\"z\":30,\"yaw\":1024},"
+                        "\"briefing\":[\"Page 1/>%s\",\"Page 2\"],"
+                        "\"spawns\":[{\"slot\":5,\"def\":1,\"x\":100,\"y\":-200,\"z\":300,\"hp\":1500,\"target\":true}],"
+                        "\"objective\":{\"type\":\"eliminate_targets\"},"
+                        "\"reward_mail\":{\"id\":\"clear_m00\",\"subject\":\"Done\",\"body\":\"Nice work\"}}",
+                        i, "%%1");
+            } else if (i == 1) {
+                fprintf(fp,
+                        "{\"id\":\"m%02d\",\"title\":\"Locked\",\"base_mission\":2,"
+                        "\"repeatable\":false,\"unlock\":{\"type\":\"after_custom_mission\",\"mission_key\":\"mpack:m00\"},"
+                        "\"objective\":{\"type\":\"reach_goal\",\"goal_box\":{\"min\":[0,-100,0],\"max\":[50,0,50]}}}",
+                        i);
+            } else if (i == 2) {
+                fprintf(fp,
+                        "{\"id\":\"m%02d\",\"title\":\"Survive\",\"base_mission\":2,"
+                        "\"unlock\":{\"type\":\"after_mission\",\"mission\":2},"
+                        "\"objective\":{\"type\":\"survive\",\"time_limit_sec\":1}}",
+                        i);
+            } else {
+                fprintf(fp, "{\"id\":\"m%02d\",\"title\":\"Sortie %02d\",\"base_mission\":2}", i, i);
+            }
+        }
+        fputs("]}", fp);
+        CHECK(fclose(fp) == 0);
+    }
+
+    (void)json_buf;
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, root, NULL, 0) == 1);
+    Host_ModSetEnabled(0, 1);
+    Host_ModRevalidate();
+    Ac1_ModsInit();
+    Host_ModApply();
+
+    CHECK(Ac1_MissionsCount() == 70);
+    CHECK(Host_ModMissionsCount() == 70);
+
+    /* Title sanitization & briefing pagination terminators ('>' then '/'). */
+    Ac1_MissionsFormatTitle(0, 0, title_buf, sizeof(title_buf));
+    CHECK(strcmp(title_buf, "Alpha One>") == 0);
+    Ac1_MissionsFormatTitle(0, 1, title_buf, sizeof(title_buf));
+    CHECK((uint8_t)title_buf[0] == 0x81 && (uint8_t)title_buf[1] == 0x40);
+    CHECK(Ac1_MissionsPageCount(0) == 2);
+    CHECK(Ac1_MissionsFormatBriefingPage(0, 0, page_buf, sizeof(page_buf)) == 1);
+    CHECK(page_buf[strlen(page_buf) - 1] == '>');
+    CHECK(strchr(page_buf, '/') == NULL && strchr(page_buf, '%') == NULL);
+    CHECK(Ac1_MissionsFormatBriefingPage(0, 1, page_buf, sizeof(page_buf)) == 1);
+    CHECK(page_buf[strlen(page_buf) - 1] == '/');
+
+    /* Unlock checks. */
+    CHECK(Ac1_MissionsIsAvailable(0, vanilla_flags, 0, 1) == 1);
+    CHECK(Ac1_MissionsIsAvailable(1, vanilla_flags, 0, 1) == 0);
+    CHECK(Ac1_MissionsIsAvailable(2, vanilla_flags, 0, 1) == 0);
+    vanilla_flags[2] = 2;
+    CHECK(Ac1_MissionsIsAvailable(2, vanilla_flags, 0, 1) == 1);
+
+    /* Stage load + runtime objective: eliminate_targets. */
+    memset(recs, 0, sizeof(recs));
+    for (int i = 4; i < 16; i++) {
+        recs[i].def = 1;
+        recs[i].hp = 500;
+    }
+    Ac1_MissionsSetActive(0);
+    CHECK(Ac1_MissionsIsActive() == 1);
+    CHECK(Ac1_MissionsShouldSkipIntro() == 1);
+    CHECK(Ac1_MissionsAllowEndCode(0x80) == 0);
+    CHECK(Ac1_MissionsAllowEndCode(0x101) == 1);
+    CHECK(Ac1_MissionsAllowEndCode(0x200) == 1);
+    Ac1_MissionsOnStageLoaded(recs, mock_find_area);
+    CHECK(recs[0].x == 10 && recs[0].y == -20 && recs[0].z == 30 && recs[0].rot_y == 1024 && recs[0].area == 42);
+    CHECK((recs[4].flags & 0x40) != 0 && recs[4].def == -1); /* cleared */
+    CHECK(recs[5].def == 1 && recs[5].hp == 1500 && (recs[5].flags & 0x80) != 0 && recs[5].area == 42);
+    CHECK(Ac1_MissionsTickRuntime(recs, 0, 0, 0, &end_code) == 0);
+    recs[5].state = 3; /* destroyed */
+    CHECK(Ac1_MissionsTickRuntime(recs, 0, 0, 0, &end_code) == 1 && end_code == 0x80);
+    CHECK(Ac1_MissionsAllowEndCode(0x80) == 1);
+    Ac1_MissionsMarkFinished(1);
+    CHECK(Ac1_MissionsIsActive() == 0);
+    CHECK(Ac1_MissionsConsumeFinished(&finished_id, &won) == 1 && finished_id == 0 && won == 1);
+
+    /* Clearing m00 unlocks m01 and triggers reward mail! */
+    CHECK(Ac1_MissionsIsCleared(0) == 1);
+    CHECK(Ac1_MissionsIsAvailable(1, vanilla_flags, 0, 1) == 1);
+    CHECK(Ac1_ModsHasDueMail(vanilla_flags, 0) == 1);
+    CHECK(Ac1_ModsDeliverDueMails(vanilla_flags, 0) == 1);
+
+    /* Reach-goal test (m01). */
+    Ac1_MissionsSetActive(1);
+    Ac1_MissionsOnStageLoaded(recs, mock_find_area);
+    CHECK(Ac1_MissionsTickRuntime(recs, 200, -50, 25, &end_code) == 0);
+    CHECK(Ac1_MissionsTickRuntime(recs, 25, -50, 25, &end_code) == 1 && end_code == 0x80);
+    Ac1_MissionsMarkFinished(1);
+    CHECK(Ac1_MissionsConsumeFinished(&finished_id, &won) == 1 && finished_id == 1 && won == 1);
+    /* Non-repeatable mission disappears in campaign mode after clear, stays in free play. */
+    CHECK(Ac1_MissionsIsAvailable(1, vanilla_flags, 0, 1) == 0);
+    CHECK(Ac1_MissionsIsAvailable(1, vanilla_flags, 0, 0) == 1);
+
+    /* Survive test (m02, 1 sec = 30 ticks). */
+    Ac1_MissionsSetActive(2);
+    Ac1_MissionsOnStageLoaded(recs, mock_find_area);
+    for (int f = 0; f < 29; f++) {
+        CHECK(Ac1_MissionsTickRuntime(recs, 0, 0, 0, &end_code) == 0);
+    }
+    CHECK(Ac1_MissionsTickRuntime(recs, 0, 0, 0, &end_code) == 1 && end_code == 0x80);
+    Ac1_MissionsMarkFinished(1);
+    CHECK(Ac1_MissionsConsumeFinished(&finished_id, &won) == 1 && finished_id == 2 && won == 1);
+
+    /* Save sidecar, reset, reload -> cleared states and delivered mail persist. */
+    snprintf(sidecar, sizeof(sidecar), "%s/auto.mods.json", root);
+    CHECK(Ac1_ModsSaveToPath(sidecar, vanilla_byte) == 0);
+    Host_ModMissionsResetState();
+    Host_ModMailsResetState();
+    CHECK(Ac1_MissionsIsCleared(0) == 0);
+    CHECK(Ac1_ModsLoadFromPath(sidecar, &vanilla_byte) == 0);
+    CHECK(Ac1_MissionsIsCleared(0) == 1);
+    CHECK(Ac1_MissionsIsCleared(1) == 1);
+    CHECK(Ac1_MissionsIsCleared(2) == 1);
+    CHECK(Ac1_ModsHasDueMail(vanilla_flags, 0) == 0);
+
+    Host_ModShutdown();
+    remove_tree(root);
+    printf("[PASS] unlimited_custom_missions_and_sidecar\n");
+}
+
+static void test_sample_guard_post_remix_mod(void) {
+    char temp_data[512], temp_mods[640], mod_dir[768], sub[896], p[1024];
+    make_temp_root(temp_data, sizeof(temp_data), "sample_gpr");
+    snprintf(temp_mods, sizeof(temp_mods), "%s/mods", temp_data);
+    make_mod(
+        temp_data,
+        "guard-post-remix",
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"guard-post-remix\",\n"
+        "  \"name\": \"Guard Post Remix\",\n"
+        "  \"version\": \"1.0.0\",\n"
+        "  \"author\": \"ac-psx-modding\",\n"
+        "  \"description\": \"Sample TrenchBroom-authored custom mission remixing Guard Post (Mission 2).\",\n"
+        "  \"games\": [\"ac1\"],\n"
+        "  \"scope\": \"gameplay\",\n"
+        "  \"missions\": [\"missions/guard-post-remix.json\"]\n"
+        "}\n",
+        mod_dir,
+        sizeof(mod_dir));
+    snprintf(sub, sizeof(sub), "%s/missions", mod_dir);
+    CHECK(SDL_CreateDirectory(sub));
+    snprintf(p, sizeof(p), "%s/guard-post-remix.json", sub);
+    write_text(
+        p,
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"guard_post_remix\",\n"
+        "  \"title\": \"Guard Post Sweep\",\n"
+        "  \"client\": \"Independent\",\n"
+        "  \"base_mission\": 2,\n"
+        "  \"advance\": 5000,\n"
+        "  \"reward\": 40000,\n"
+        "  \"rank_points\": 100,\n"
+        "  \"repeatable\": true,\n"
+        "  \"clear_vanilla_spawns\": true,\n"
+        "  \"skip_intro_carrier\": true,\n"
+        "  \"unlock\": { \"type\": \"always\" },\n"
+        "  \"briefing\": [\n"
+        "    \"Rogue defense units have seized\\nthe old guard post.\\nNeutralize all marked targets\\nto clear the compound.\",\n"
+        "    \"Two heavy turrets guard the\\nperimeter deck alongside a pair\\nof mobile MTs.\\n\\nGood luck, Raven.\"\n"
+        "  ],\n"
+        "  \"player_spawn\": { \"x\": 0, \"y\": -240, \"z\": 9600, \"yaw\": 2048 },\n"
+        "  \"objective\": { \"type\": \"eliminate_targets\" },\n"
+        "  \"spawns\": [\n"
+        "    { \"x\": 0, \"y\": -552, \"z\": 0, \"yaw\": 0, \"target\": true, \"always_active\": true, \"template_slot\": 5, \"def\": 1, \"hp\": 1600, \"bounty\": 2000 },\n"
+        "    { \"x\": -740, \"y\": -552, \"z\": -800, \"yaw\": 0, \"target\": true, \"always_active\": true, \"template_slot\": 5, \"def\": 1, \"hp\": 1600, \"bounty\": 2000 },\n"
+        "    { \"x\": -1512, \"y\": -652, \"z\": 1508, \"yaw\": 2048, \"target\": true, \"always_active\": true, \"template_slot\": 7, \"def\": 2, \"hp\": 4500, \"bounty\": 4000 },\n"
+        "    { \"x\": 1500, \"y\": -652, \"z\": 1508, \"yaw\": 2048, \"target\": true, \"always_active\": true, \"template_slot\": 7, \"def\": 2, \"hp\": 4500, \"bounty\": 4000 }\n"
+        "  ]\n"
+        "}\n");
+
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, temp_mods, 0) >= 1);
+    for (int i = 0; i < Host_ModCount(); i++) {
+        const AcModInfo *mi = Host_ModGet(i);
+        if (mi && strcmp(mi->id, "guard-post-remix") == 0) {
+            Host_ModSetEnabled(i, 1);
+        }
+    }
+    Host_ModRevalidate();
+    Ac1_ModsInit();
+    Host_ModApply();
+
+    CHECK(Ac1_MissionsCount() == 1);
+    CHECK(strcmp(Ac1_MissionsFullKey(0), "guard-post-remix:guard_post_remix") == 0);
+    CHECK(Ac1_MissionsBaseMission(0) == 2);
+    CHECK(Ac1_MissionsAdvance(0) == 5000);
+    CHECK(Ac1_MissionsReward(0) == 40000);
+    CHECK(Ac1_MissionsDisplayPay(0) == 45000);
+    CHECK(Ac1_MissionsPageCount(0) == 2);
+
+    Host_ModShutdown();
+    remove_tree(temp_data);
+    printf("[PASS] sample_guard_post_remix_mod\n");
+}
+
 int main(void) {
     test_semver();
     test_discovery_filtering_and_validation();
@@ -596,6 +896,8 @@ int main(void) {
     test_layered_vfs_tex_and_locale();
     test_unlimited_mods_and_parts();
     test_sample_moonlight_v2_mod();
+    test_unlimited_custom_missions_and_sidecar();
+    test_sample_guard_post_remix_mod();
     printf("All mod loader unit tests passed.\n");
     return 0;
 }

@@ -1632,7 +1632,6 @@ static void host_mod_apply_cb(void) {
             Host_CutsceneAddModDir(sub);
         }
     }
-    Host_AchSetModsBlocked(Host_ModHasGameplayMods());
 }
 
 int main(int argc, char **argv) {
