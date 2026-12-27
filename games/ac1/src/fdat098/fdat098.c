@@ -1,6 +1,7 @@
 #include "common.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include "host/achievements.h"
 #endif
 #include "mission.h"
 #include "fdat098.h"
@@ -968,6 +969,9 @@ void func_801C7788(Obj801C52C0 *arg0) {
         if (D_801CE3B4 == 2) {
             D_80049E74 = 0;
             func_800529F0(0, 0, 0x5C);
+#ifdef AC_NATIVE
+            Host_AchOnAllNineBallsKilled();
+#endif
         }
     }
 }
