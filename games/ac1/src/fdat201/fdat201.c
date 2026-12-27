@@ -19416,11 +19416,6 @@ void func_800810C0(Obj80080080 *arg0) {
    skips over it and folds the 0x7C pointer back into the task's offsets. */
 #ifdef AC_NATIVE
 static u8 s_name_entry_orig[18];
-
-static int ac1_name_entry_text_flags(Obj800810F0 *arg0) {
-    Obj8004DEB0 *parent = arg0 ? arg0->unk7C.unk0 : NULL;
-    return (parent && parent->unk70 != func_800A2D0C) ? HOST_TEXT_FLAG_CAPTURE_ESC : 0;
-}
 #endif
 
 void func_800810F0(arg0, arg1, arg2)
@@ -19462,7 +19457,7 @@ void func_800810F0(arg0, arg1, arg2)
     func_8008131C();
 #ifdef AC_NATIVE
     memcpy(s_name_entry_orig, (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6, sizeof(s_name_entry_orig));
-    Host_TextInputStart(ac1_name_entry_text_flags(obj));
+    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
 }
 
@@ -19559,15 +19554,60 @@ static int ac1_find_alnum_cell(u8 hi, u8 lo, u8 *out_col, u8 *out_row) {
 
 static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
     Name7C *sub = &arg0->unk7C;
-    int flags = ac1_name_entry_text_flags(arg0);
     HostTextEvent ev;
-    Host_TextInputKeepAlive(flags);
+    Host_TextInputKeepAlive(HOST_TEXT_FLAG_CAPTURE_ESC);
     while (Host_TextInputPoll(&ev)) {
         u8 *buf = (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6;
-        if (ev.key == HOST_TEXT_KEY_ESCAPE && (flags & HOST_TEXT_FLAG_CAPTURE_ESC)) {
+        if (ev.key == HOST_TEXT_KEY_ESCAPE) {
             memcpy(buf, s_name_entry_orig, sizeof(s_name_entry_orig));
             SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
             Host_TextInputStop();
+            if (sub->unk0 && sub->unk0->unk70 == func_800A2D0C) {
+                Obj8004DEB0 *box;
+                Obj8004DEB0 *lit;
+                s16 i;
+
+                func_800506EC(4);
+                box = func_8005015C(3);
+                if (box != &D_801BC4F8) box->unk1 = 1;
+                func_800506EC(6);
+                box = func_8005015C(5);
+                if (box != &D_801BC4F8) box->unk1 = 1;
+                func_800506EC(2);
+                box = func_8005015C(1);
+                if (box != &D_801BC4F8) box->unk1 = 1;
+
+                lit = func_80050078((void (*)())func_8005CC48);
+                if (lit != &D_801BC4F8) {
+                    lit->unk1 = 1;
+                }
+                sub->unk0->unk1 = 1;
+                ((Obj8004DEB0 *)arg0)->unk1 = 1;
+
+                for (i = 3; i < 15; i++) {
+                    if (D_801F36D0[i] != 0) {
+                        func_80051078((u32 *)D_801F36D0[i]);
+                        D_801F36D0[i] = 0;
+                        D_801BC478[i] = 0;
+                    }
+                }
+                while (func_800517C8() != 0) {
+                }
+                func_80050E94();
+                D_801BC44C = 0;
+                D_801BC474 = 0;
+                func_80050C18();
+
+                D_801A2574 = 0;
+                D_80039CA9 = 0;
+                D_80039CAC = 0;
+                D_80039CAD = 0;
+                D_80039C5E = 0;
+                func_80050804(4, 0);
+                func_8005B2CC();
+                func_800A2D0C(1);
+                return 1;
+            }
             func_800506EC(4);
             func_8005015C(3)->unk1 = 1;
             func_800506EC(6);
@@ -19892,7 +19932,7 @@ void func_80081BEC(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
+        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
         arg0->unk74 = func_80081C5C;
     }
@@ -20102,7 +20142,7 @@ void func_8008240C(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
+        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
         arg0->unk74 = (void (*)())func_80081C5C;
     }
@@ -20120,7 +20160,7 @@ void func_800824D0(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
+        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
         arg0->unk74 = (void (*)())func_800813A8;
     }
@@ -20174,7 +20214,7 @@ void func_800827B0(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
+        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
         arg0->unk74 = func_800813A8;
     }
@@ -20571,7 +20611,7 @@ void func_8008382C(Obj80081BEC *arg0) {
         func_80081290();
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
+        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
 #endif
         arg0->unk74 = func_800813A8;
     }
