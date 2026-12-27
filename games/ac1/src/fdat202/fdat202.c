@@ -347,7 +347,7 @@ s32 func_8004C340(void) {
         }
     }
 #ifdef AC_NATIVE
-        if (ret == 1) {
+        if (D_80048610 == 0 && D_8019F518 != 0x00 && D_8019F518 != 0x46) {
             s32 end_ammo = 0;
             s32 slot;
             for (slot = 0; slot < 3; slot++) {
@@ -358,7 +358,7 @@ s32 func_8004C340(void) {
                     end_ammo += cur;
                 }
             }
-            Host_AchOnMissionWin((int)Ps1_Ram[0x411F8u],
+            Host_AchOnMissionWin((int)D_8019F518,
                                  ((Actor *)D_801A26B8)->hp,
                                  ((Actor *)D_801A26B8)->unk162,
                                  (init_ammo > end_ammo) ? (init_ammo - end_ammo) : 0,
