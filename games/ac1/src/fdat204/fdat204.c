@@ -21578,7 +21578,7 @@ void func_8008181C(SVECTOR *pos, SVECTOR *rot, s32 *seg, SVECTOR *dir) {
     *(s32 *)((u8 *)seg + 4) = pos->vy;
     *(s32 *)((u8 *)seg + 8) = pos->vz;
 #ifdef AC_NATIVE
-    if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+    if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimOwnsCamera()) {
         D_80039D18->unk398->unk2C.vx = 0;
         D_80039D18->unk398->unk2C.vy = 0;
     } else
@@ -21628,7 +21628,7 @@ void func_80081A00(SVECTOR *out) {
     if (*(s32 *)PLAYER->unk254 & 0x10000) {
         func_80073138(D_80039D18->unk394, (uptr)&b, D_80039D18->unk398->unk1, D_80039D18->unk398->unk2, 1, 0);
 #ifdef AC_NATIVE
-        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimOwnsCamera()) {
             int ma_yaw = 0, ma_pitch = 0;
             Host_MouseAimGetCameraOffset(&ma_yaw, &ma_pitch);
             D_80039D18->unk398->unk2C.vx = 0;
@@ -21661,7 +21661,7 @@ void func_80081A00(SVECTOR *out) {
         D_80039D18->unk398->unk0 = 1;
     } else {
 #ifdef AC_NATIVE
-        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimOwnsCamera()) {
             int ma_yaw = 0, ma_pitch = 0;
             Host_MouseAimGetCameraOffset(&ma_yaw, &ma_pitch);
             ang.vx = (s16)(PLAYER->unk220 + ma_pitch);
@@ -21717,7 +21717,7 @@ void func_80081A00(SVECTOR *out) {
             goto walk;
         }
 #ifdef AC_NATIVE
-        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimOwnsCamera()) {
             goto walk;
         }
 #endif

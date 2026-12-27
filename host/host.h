@@ -74,6 +74,7 @@ void Host_MouseAimReset(void);
 void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch);
 void Host_MouseAimGetCameraOffset(int *out_yaw_off, int *out_pitch_off);
 int Host_MouseAimIsActive(void);
+int Host_MouseAimOwnsCamera(void);
 int Host_MouseAimStepAxis(float *offset, int max_accel, int max_vel, int cur_vel, int manual_axis);
 int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_yaw);
 void Host_MouseAimOnAcTurned(int actual_delta_yaw);
