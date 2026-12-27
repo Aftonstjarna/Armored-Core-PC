@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.5.1`** (early release — playtesting ongoing).
+Current version: **`v0.6.0`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.5.1`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.5.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.5.1-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.6.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.6.0-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -37,6 +37,7 @@ Current version: **`v0.5.1`** (early release — playtesting ongoing).
      files.
    - Switch to **Locale Pack** to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
      a user-supplied Japan disc image, or apply an `.xdelta3` undub patch.
+   - Switch to **Mods** to enable, disable, and reorder mods installed in `mods/`.
 
 ## Features
 
@@ -62,10 +63,13 @@ Current version: **`v0.5.1`** (early release — playtesting ongoing).
   configurable deadzone and response curve, New Game presets (`Analog`, `Original`, `Custom`),
   `PRESET ANALOG` / `PRESET ORIGINAL` in **Control Config**, and **Options → KB & MOUSE** with full
   in-game remapping across combat and menus, **WASD + Mouse** / **Classic** presets, and
-  balance-preserving decoupled **Mouse Aim** (with sensitivity and Y-invert).
+  balance-preserving decoupled **Mouse Aim** (with sensitivity and Y-invert), plus direct keyboard
+  typing and paste in native name and LAN fields (with arrow-key symbol-grid navigation, `Esc` or
+  empty-field `Backspace` to cancel, `Backspace` as backup Back, and `=` as backup Confirm).
 - **Native menus & quality of life:** Title Screen `Options` and `Exit Game`, Nest `System` menu
-  with `Audio`, `VS`, `KB & MOUSE`, `Graphics`, `Gameplay`, `TITLE SCREEN`, and `EXIT GAME` entries, native
-  `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, independent `UI LANGUAGE`,
+  with `Audio`, `VS`, `KB & MOUSE`, `Graphics`, `Gameplay`, `Mods`, `TITLE SCREEN`, and `EXIT GAME`
+  entries, `L2`/`R2` and `L1`/`R1` page scrolling in the Mission / Free Play list and Options pages,
+  native `MASTER VOLUME` and `BGM VOLUME` sliders synced with `settings.ini`, independent `UI LANGUAGE`,
   `FMV LANGUAGE`, `VOICE (DUB)`, and `SUBTITLES` options with multi-locale pack support (`locale/`),
   in-mission map coordinates and yaw heading, Shop stat diffs against the
   currently equipped part (including `±N` feature diffs), Garage Square-sell with confirmation,
@@ -76,6 +80,13 @@ Current version: **`v0.5.1`** (early release — playtesting ongoing).
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
   saved emblems in the garage's emblem editor (see [docs/EMBLEM_TOOLS.md](docs/EMBLEM_TOOLS.md);
   verified on Linux, Windows playtesting pending).
+- **Mod loader & custom missions:** Game-agnostic JSON mod loader (default-off; reads
+  `mods/<id>/mod.json` and `mods/load_order.json`) with **Options → Mods** and the setup window's
+  **Mods** tab for enabling and reordering mods. Supports layered asset, texture, and locale
+  overrides, unlimited custom AC parts (including custom blade waves usable without Human+),
+  unlimited custom Nest mail rewards, and unlimited custom JSON missions (`missions/*.json`)
+  selectable in Mission and Free Play lists, with companion `.mods.json` save state stored alongside
+  `.sav` slots.
 - **Audio, saves & companion media:** HQ cubic SPU interpolation with adaptive buffering,
   playthrough-paged 99-slot save system with a dedicated auto slot, Square delete confirmation,
   automatic migration of PS1 `.mcd` memory cards placed in `saves/mcd/`, background-threaded custom
@@ -85,32 +96,20 @@ Current version: **`v0.5.1`** (early release — playtesting ongoing).
 
 ### Campaign playtesting status
 
-- **Cleared route:** Full **Chrome route** cleared end-to-end (opening Raven Test plus 33 of 46
-  campaign missions, ending with *Destroy Base Computer*, *Mop Up Chrome Remnants* [Ravens' Nest],
-  and *Destroy Floating Mines*).
-- **Pending playtesting (13 missions — primarily the Murakumo route and alternate/optional contracts):**
-  - *Stop Terrorist Threat* (`0x01`, Isaac City Guard)
-  - *Secret Factory Recon* (`0x06`, Murakumo Millennium)
-  - *Repulse Enemy Attack* (`0x0E`, Murakumo Millennium)
-  - *Guard Wharf Warehouse* (`0x11`, Murakumo Millennium) (Played but ended with hidden part capture)
-  - *Mop Up Chrome Remnants* (`0x15`, Murakumo Millennium — Avalon Valley Military Base)
-  - *Chrome Uprising* (`0x17`, Murakumo Millennium)
-  - *Destroy Intruders* (`0x19`, Earth Environment Reclamation Committee)
-  - *Eliminate Squatters* (`0x1E`, Zam City Guard — alternate variant)
-  - *Destroy Unknown MTs* (`0x20`, Isaac City Guard)
-  - *Recover Capsules* (`0x26`, Chrome)
-  - *Release Organisms* (`0x2A`, Murakumo Millennium)
-  - *Retake Air Cleaner* (`0x2B`, Murakumo Millennium)
-  - *AC Battle* (`0x32`, Ravens' Nest — second AC Battle)
+- **Campaign cleared (Linux):** All **47 of 47** campaign missions plus the opening Raven Test
+  (**48 missions total**) cleared end-to-end on Linux, covering both the **Chrome** and **Murakumo**
+  routes, all alternate and optional contracts, **Free Play**, and all **11 of 11** hidden parts.
+- **Ongoing testing:** Windows x86_64 builds, custom mods and missions, and recently added QoL
+  features remain under ongoing playtesting.
 
 ## Saves, Settings, and Controls
 
-By default, saves, `settings.ini`, and optional companion media folders (`music/` and `cutscenes/`)
-are stored in the per-user SDL preferences directory (`~/.local/share/armored-core-pc/saves/`).
+By default, saves, `settings.ini`, and optional companion media folders (`music/`, `cutscenes/`, and
+`mods/`) are stored in the per-user SDL preferences directory (`~/.local/share/armored-core-pc/saves/`).
 
 - **Portable mode:** Automatically enabled if `portable.txt`, `settings.ini`, or `saves/` is in
-  the same folder as `ac1` (or pass `--portable`). Keep `saves/`, `music/`, `cutscenes/`, and
-  `settings.ini` beside the binary.
+  the same folder as `ac1` (or pass `--portable`). Keep `saves/`, `music/`, `cutscenes/`, `mods/`,
+  and `settings.ini` beside the binary.
 - **Diagnostic logging:** Off by default. To write `ac1.log` for troubleshooting, set **Gameplay →
   DIAGNOSTIC LOG** (`OFF` / `BASIC` / `FULL`), edit `[Diagnostics]` (`diag_log`, `diag_input`,
   `diag_collision`) in `settings.ini`, or pass `--diag`.
@@ -129,11 +128,12 @@ presets, and decoupled **Mouse Aim** can be configured in-game under **Options �
 | Action | Keyboard default |
 | --- | --- |
 | D-pad | Arrow keys |
-| Cross / Circle | `Z` / `X` |
+| Cross / Circle | `Z` (or `=` backup) / `X` (or `Backspace` backup) |
 | Square / Triangle | `A` / `S` |
 | L1 / R1 | `Q` / `E` |
 | L2 / R2 | `1` or `Tab` / `3` or `Left Shift` |
 | Start / Select | `Enter` / `Space` or `Backspace` |
+| Text entry | Direct keyboard typing, arrow keys for symbol grid, `Esc` or empty `Backspace` to cancel |
 | Exit prompt | `Esc` |
 | Soft reset (to Title Screen) | Hold `L1 + L2 + R1 + R2 + Start + Select` |
 
@@ -171,6 +171,7 @@ cmake --build build/linux64
 ./build/linux64/locale_test
 ./build/linux64/config_preset_test
 ./build/linux64/tex_cache_test
+./build/linux64/mod_test
 for t in convert disc history mirror png; do ./build/linux64/emblem_${t}_test; done
 
 # Run
@@ -208,6 +209,7 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
   `--subtitles off|CODE`, `--custom-music`, `--music-dir DIR`, `--custom-cutscenes`,
   `--cutscenes-dir DIR`, `--movies`, `--skip-startup-movies`, `--skip-startup-all`, `--skip-movies`,
   `--dump-fmvs` / `--dump-fmvs-raw`
+- **Mods:** `--no-mods`, `--mods-dir DIR`
 - **LAN VS:** `--lan-host [PORT]`, `--lan-join <HOST[:PORT]>`, `--lan-rollback`,
   `--lan-rollback-fast`, `--lan-lockstep`, `--lan-delay <auto|0..4>`,
   `--lan-netgraph <off|compact|graph|0..2>`, `--vs-auto-p2` / `--no-vs-auto-p2`,
@@ -225,6 +227,8 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 - **[chd-rs](https://github.com/SnowflakePowered/chd-rs)** (BSD-3-Clause),
   **[eframe / egui](https://github.com/emilk/egui)** (MIT/Apache-2.0), and
   **[rfd](https://github.com/PolyMeilex/rfd)** (MIT) for the embedded Rust disc installer.
+- **[cJSON](https://github.com/DaveGamble/cJSON)** (MIT license) for JSON mod manifest and
+  custom-mission parsing.
 - **FFmpeg** (optional runtime tool) for custom music and cutscene decoding.
 
 ## License
