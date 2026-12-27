@@ -1806,7 +1806,10 @@ static void package(uint64_t t, uint64_t period) {
     p->n = nflog;
     p->surf = *s;
     p->surf.px = NULL;
+    p->surf.zbuf = NULL;
     p->surf.tex = NULL;
+    p->surf.mstex = NULL;
+    p->surf.ztex = NULL;
     for (i = 0; i < nflog; i++) {
         p->cmd[i].s = &p->surf;
     }

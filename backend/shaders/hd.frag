@@ -15,9 +15,10 @@
  *         13 24-bit true color without 5-bit quantization/dither (F_TRUECOLOR)
  * v_par.w u limits: min | max << 8 */
 
-layout(location = 0) centroid in vec2 v_uv;
+layout(location = 0) in vec2 v_uv;
 layout(location = 1) noperspective centroid in vec3 v_col;
 layout(location = 2) flat in uvec4 v_par;
+layout(location = 3) centroid in vec2 v_uv_c;
 
 layout(location = 0) out vec4 o_col;
 
@@ -52,11 +53,11 @@ void main() {
     int S = params.scale;
     ivec2 P = ivec2(gl_FragCoord.xy) + ivec2(params.ox, params.oy);
     vec2 dx = dFdx(v_uv), dy = dFdy(v_uv);
-    vec2 uv = v_uv;
     int kind = int((fl >> 6) & 3u);
     int pass = int((fl >> 2) & 3u);
     int abr = int((fl >> 4) & 3u);
     bool mask = (fl & 0x100u) != 0u;
+    vec2 uv = ((fl & 2u) != 0u || kind == 2) ? v_uv : v_uv_c;
     ivec3 col, c5;
     ivec2 iuv;
 
@@ -79,7 +80,7 @@ void main() {
     int d = (fl & 1u) != 0u ? dither_tbl[((P.y / S) & 3) * 4 + ((P.x / S) & 3)] : 0;
     if ((tex & 8u) != 0u) {
         if ((fl & 0x400u) != 0u) {
-            vec4 ts = texture(u_tex, uv);
+            vec4 ts = textureGrad(u_tex, uv, dx, dy);
             if (ts.a < 0.5) {
                 discard;
             }
