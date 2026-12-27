@@ -99,6 +99,8 @@ static SDL_Renderer *g_renderer;
 static int g_win_minimized;
 static int g_win_hidden;
 static int g_win_occluded;
+static int g_win_focused = 1;
+static int g_rel_mouse_active;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
 static SDL_Texture *g_cutscene_tex;
@@ -691,6 +693,11 @@ void Host_Quit(const char *why) {
     if (Host_ConfigNeedsWrite()) {
         Host_ConfigSave();
     }
+    if (g_window && g_rel_mouse_active) {
+        SDL_SetWindowRelativeMouseMode(g_window, false);
+        g_rel_mouse_active = 0;
+        Host_InputSetMouseCaptured(0);
+    }
     Host_InputShutdown();
     Host_SioShutdown();
     Host_MusicShutdown();
@@ -847,9 +854,11 @@ static void pump_events(void) {
             Host_ResetVBlankClock();
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            g_win_focused = 0;
             Host_InputOnFocusLost();
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            g_win_focused = 1;
             g_win_minimized = 0;
             g_win_occluded = 0;
             Host_InputOnFocusGained();
@@ -858,11 +867,11 @@ static void pump_events(void) {
         default:
             break;
         }
-        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (!Host_InputIsRebinding() && ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
             continue;
         }
-        if (!Host_OverlayIsOpen() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+        if (!Host_InputIsRebinding() && !Host_OverlayIsOpen() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.scancode == SDL_SCANCODE_F3) {
             AcConfig *c = Host_Config();
             c->lan_netgraph = (c->lan_netgraph + 1) % AC_NETGRAPH_COUNT;
@@ -884,10 +893,23 @@ static void pump_events(void) {
             Host_OverlayHandleEvent(&ev);
             continue;
         }
-        if (Host_EmblemHandleEvent(&ev)) {
+        if (!Host_InputIsRebinding() && Host_EmblemHandleEvent(&ev)) {
             continue;
         }
         Host_InputHandleEvent(&ev);
+    }
+    {
+        int want_capture = (!g_no_window && g_window && g_win_focused &&
+                            !g_win_minimized && !g_win_hidden &&
+                            !Host_OverlayIsOpen() && !Host_InputIsRebinding() &&
+                            Host_InputShouldCaptureMouse());
+        if (want_capture != g_rel_mouse_active) {
+            if (g_window) {
+                SDL_SetWindowRelativeMouseMode(g_window, want_capture ? true : false);
+            }
+            g_rel_mouse_active = want_capture;
+            Host_InputSetMouseCaptured(g_rel_mouse_active);
+        }
     }
     if (!Host_OverlayIsOpen()) {
         Host_InputPoll(g_no_window);

@@ -14,6 +14,10 @@ void Host_InputOnFocusGained(void);
 int Host_InputAddPress(const char *spec);
 void Host_InputSetDeadzonePct(int pct);
 void Host_InputSetAnalogCurve(int blended);
+void Host_InputSetMouseAim(int enabled, int sens, int invert_y);
+void Host_InputSetKbmBinds(const int *binds, int count);
+void Host_InputSetMouseCaptured(int captured);
+int Host_InputShouldCaptureMouse(void);
 void Host_InputResetLogBudget(void);
 int Host_InputControllerCount(void);
 

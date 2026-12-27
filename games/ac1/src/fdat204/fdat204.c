@@ -226,7 +226,14 @@ s32 func_8004BF3C(void) {
     SsSetMVol(D_80041BBB, D_80041BBB);
     func_80012298();
     ClearImage(&D_800893C8, 0, 0, 0);
+#ifdef AC_NATIVE
+    Host_MouseAimReset();
+    Host_InputSetCombatMode(1);
+#endif
     while (1) {
+#ifdef AC_NATIVE
+        Host_InputSetCombatMode(gMission.fade == 0x1E ? 0 : 1);
+#endif
         PL_FLAGS(0) &= 0xFFF8;
         PL_FLAGS(1) &= 0xFFF8;
         func_80089354();
@@ -392,6 +399,10 @@ s32 func_8004BF3C(void) {
             gMission.time++;
         }
     }
+#ifdef AC_NATIVE
+    Host_InputSetCombatMode(0);
+    Host_MouseAimReset();
+#endif
     if (gCdSyncCb != 0) {
         CdSyncCallback(gCdSyncCb);
     }
@@ -17263,11 +17274,16 @@ void func_80077AA0(void) {
 #ifdef AC_NATIVE
             int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
             s32 pitch = Ac1_ActionAxis(player, 7, 6, (u16)PLAYER->unk8);
-            s32 target = (pitch * 0x30) / 4096;
-            if (pitch > 0 && target == 0) {
-                target = 1;
-            } else if (pitch < 0 && target == 0) {
-                target = -1;
+            s32 target;
+            if (player == 0) {
+                target = Host_MouseAimSteerPitch(8, 0x30, PLAYER->unk222, pitch);
+            } else {
+                target = (pitch * 0x30) / 4096;
+                if (pitch > 0 && target == 0) {
+                    target = 1;
+                } else if (pitch < 0 && target == 0) {
+                    target = -1;
+                }
             }
             if (target > 0) {
                 if (PLAYER->unk222 < target) {
@@ -17327,6 +17343,22 @@ void func_80077AA0(void) {
                 }
             }
 #endif
+#ifdef AC_NATIVE
+            {
+                s16 old_pitch = PLAYER->unk220;
+                PLAYER->unk220 += PLAYER->unk222;
+                if (PLAYER->unk220 > 0x300) {
+                    PLAYER->unk220 = 0x300;
+                    PLAYER->unk222 = 0;
+                } else if (PLAYER->unk220 < -0x300) {
+                    PLAYER->unk220 = -0x300;
+                    PLAYER->unk222 = 0;
+                }
+                if (D_80039D18 == &D_80040FA0[0]) {
+                    Host_MouseAimOnAcPitched((int)PLAYER->unk220 - (int)old_pitch);
+                }
+            }
+#else
             PLAYER->unk220 += PLAYER->unk222;
             if (PLAYER->unk220 > 0x300) {
                 PLAYER->unk220 = 0x300;
@@ -17335,6 +17367,7 @@ void func_80077AA0(void) {
                 PLAYER->unk220 = -0x300;
                 PLAYER->unk222 = 0;
             }
+#endif
         }
     } else {
         PLAYER->unk224--;
@@ -17384,6 +17417,11 @@ void func_80077CD8(void) {
         for (k = 0; k < 2; k++) {
             int idx = order[k];
             D_80039D18 = &D_80040FA0[idx];
+            if (idx == 0) {
+                Host_MouseAimTick(!(D_801AB684 & 0x400),
+                                  (*(s32 *)PLAYER->unk254 & 0x10000) != 0,
+                                  PLAYER->unk220);
+            }
             func_80077AA0();
             obj = D_80039D18->unk394;
             if (obj->unk54 != NULL) {
@@ -17438,11 +17476,16 @@ void func_80077F08(Obj80073138 *arg0, s32 arg1, s32 arg2) {
     {
         int player = (D_80039D18 == &D_80040FA0[1]) ? 1 : 0;
         s32 yaw = Ac1_ActionAxis(player, 2, 3, (u16)D_80039D18->unk8);
-        s32 target = (yaw * arg2) / 4096;
-        if (yaw > 0 && target == 0) {
-            target = 1;
-        } else if (yaw < 0 && target == 0) {
-            target = -1;
+        s32 target;
+        if (player == 0) {
+            target = Host_MouseAimSteerYaw(arg1, arg2, arg0->unk1A, yaw);
+        } else {
+            target = (yaw * arg2) / 4096;
+            if (yaw > 0 && target == 0) {
+                target = 1;
+            } else if (yaw < 0 && target == 0) {
+                target = -1;
+            }
         }
         cur = arg0->unk1A;
         if (cur < target) {
@@ -17486,6 +17529,11 @@ clamp:
     }
     arg0->unk10.unk0 += arg0->unk18;
     arg0->unk10.unk2 += arg0->unk1A;
+#ifdef AC_NATIVE
+    if (D_80039D18 == &D_80040FA0[0]) {
+        Host_MouseAimOnAcTurned(arg0->unk1A);
+    }
+#endif
 }
 
 /* FDAT_203's func_80078344 for this unit (with func_8004ED4C). */
@@ -21524,6 +21572,12 @@ void func_8008181C(SVECTOR *pos, SVECTOR *rot, s32 *seg, SVECTOR *dir) {
     *(s32 *)((u8 *)seg + 0) = pos->vx;
     *(s32 *)((u8 *)seg + 4) = pos->vy;
     *(s32 *)((u8 *)seg + 8) = pos->vz;
+#ifdef AC_NATIVE
+    if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+        D_80039D18->unk398->unk2C.vx = 0;
+        D_80039D18->unk398->unk2C.vy = 0;
+    } else
+#endif
     if (!(D_801AB684 & 0x2000)) {
         func_8008166C();
     }
@@ -21568,9 +21622,24 @@ void func_80081A00(SVECTOR *out) {
            + ((u16)((Actor *)D_80039D18->unk394)->motion.unk8 >> 3);
     if (*(s32 *)PLAYER->unk254 & 0x10000) {
         func_80073138(D_80039D18->unk394, (uptr)&b, D_80039D18->unk398->unk1, D_80039D18->unk398->unk2, 1, 0);
+#ifdef AC_NATIVE
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+            int ma_yaw = 0, ma_pitch = 0;
+            Host_MouseAimGetCameraOffset(&ma_yaw, &ma_pitch);
+            D_80039D18->unk398->unk2C.vx = 0;
+            D_80039D18->unk398->unk2C.vy = 0;
+            r.vx = (s16)(PLAYER->unk220 + ma_pitch);
+            r.vy = (s16)(((Actor *)D_80039D18->unk394)->unk10.vy + ma_yaw - 0x800);
+        } else {
+            func_8008166C();
+            r.vx = PLAYER->unk220 + D_80039D18->unk398->unk2C.vx;
+            r.vy = ((Actor *)D_80039D18->unk394)->unk10.vy + D_80039D18->unk398->unk2C.vy - 0x800;
+        }
+#else
         func_8008166C();
         r.vx = PLAYER->unk220 + D_80039D18->unk398->unk2C.vx;
         r.vy = ((Actor *)D_80039D18->unk394)->unk10.vy + D_80039D18->unk398->unk2C.vy - 0x800;
+#endif
         if (r.vx >= 0x800) {
             r.vx -= 0x1000;
         }
@@ -21586,8 +21655,20 @@ void func_80081A00(SVECTOR *out) {
         v.vz = b.vz - (v.vz >> 4);
         D_80039D18->unk398->unk0 = 1;
     } else {
+#ifdef AC_NATIVE
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+            int ma_yaw = 0, ma_pitch = 0;
+            Host_MouseAimGetCameraOffset(&ma_yaw, &ma_pitch);
+            ang.vx = (s16)(PLAYER->unk220 + ma_pitch);
+            ang.vy = (s16)(((Actor *)D_80039D18->unk394)->unk10.vy + ma_yaw);
+        } else {
+            ang.vx = PLAYER->unk220;
+            ang.vy = ((Actor *)D_80039D18->unk394)->unk10.vy;
+        }
+#else
         ang.vx = PLAYER->unk220;
         ang.vy = ((Actor *)D_80039D18->unk394)->unk10.vy;
+#endif
         func_8008181C(&a, &ang, seg, &v);
         if (func_8006F798(seg, (void *)&hit, 7) != NULL) {
             seg[3] = hit.vx;
@@ -21630,6 +21711,11 @@ void func_80081A00(SVECTOR *out) {
             D_80039D18->unk398->unk0 = 0;
             goto walk;
         }
+#ifdef AC_NATIVE
+        if (D_80039D18 == &D_80040FA0[0] && Host_MouseAimIsActive()) {
+            goto walk;
+        }
+#endif
         b.vx = D_80039D18->unk398->unk1C[0] + ((b.vx - D_80039D18->unk398->unk1C[0]) >> (u16)D_80039D18->unk398->unkE);
         b.vy = D_80039D18->unk398->unk1C[1] + ((b.vy - D_80039D18->unk398->unk1C[1]) >> (u16)D_80039D18->unk398->unkE);
         b.vz = D_80039D18->unk398->unk1C[2] + ((b.vz - D_80039D18->unk398->unk1C[2]) >> (u16)D_80039D18->unk398->unkE);

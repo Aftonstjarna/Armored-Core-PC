@@ -1,6 +1,8 @@
 #ifndef HOST_CONFIG_H
 #define HOST_CONFIG_H
 
+#include <stddef.h>
+
 #define AC_CHEAT_CREDITS (1u << 0)
 #define AC_CHEAT_ARMOR   (1u << 1)
 #define AC_CHEAT_ENERGY  (1u << 2)
@@ -47,6 +49,41 @@ enum {
     AC_NETCODE_ROLLBACK = 1,
     AC_NETCODE_RB_FAST  = 2,
     AC_NETCODE_COUNT    = 3
+};
+
+#define AC_KBM_ACT_COUNT 14
+
+enum {
+    AC_KBM_FORWARD  = 0,
+    AC_KBM_BACK     = 1,
+    AC_KBM_TURN_L   = 2,
+    AC_KBM_TURN_R   = 3,
+    AC_KBM_STRAFE_L = 4,
+    AC_KBM_STRAFE_R = 5,
+    AC_KBM_LOOK_UP  = 6,
+    AC_KBM_LOOK_DN  = 7,
+    AC_KBM_ACTION   = 8,
+    AC_KBM_BOOST    = 9,
+    AC_KBM_CHANGE   = 10,
+    AC_KBM_FIRE     = 11,
+    AC_KBM_PAUSE    = 12,
+    AC_KBM_CAMERA   = 13
+};
+
+enum {
+    AC_BIND_NONE       = 0,
+    AC_BIND_MOUSE_LEFT = 1001,
+    AC_BIND_MOUSE_MID  = 1002,
+    AC_BIND_MOUSE_RIGHT= 1003,
+    AC_BIND_MOUSE_X1   = 1004,
+    AC_BIND_MOUSE_X2   = 1005,
+    AC_BIND_WHEEL_UP   = 1010,
+    AC_BIND_WHEEL_DOWN = 1011
+};
+
+enum {
+    AC_KBM_PRESET_CLASSIC    = 0,
+    AC_KBM_PRESET_WASD_MOUSE = 1
 };
 
 enum {
@@ -98,6 +135,10 @@ typedef struct {
     int deadzone_pct;  /* 0..50 (default 10) */
     int analog_curve;  /* 0 = Linear, 1 = Blended quadratic (default 1) */
     int analog_360;    /* 0 = OG 8-way, 1 = 360 analog (default 1) */
+    int mouse_aim;     /* 0/1: decoupled mouse aim (default 0) */
+    int mouse_sens;    /* 1..30 -> 10%..300% (default 10) */
+    int mouse_invert_y;/* 0/1: invert mouse vertical look (default 0) */
+    int kbm_binds[AC_KBM_ACT_COUNT]; /* SDL_Scancode (1..511), AC_BIND_MOUSE_*, AC_BIND_WHEEL_*, or 0 */
 
     /* Audio & Music */
     int master_volume;       /* 0..100 (default 100) */
@@ -157,6 +198,9 @@ typedef struct {
 AcConfig *Host_Config(void);
 void Host_ConfigDefaults(AcConfig *c);
 void Host_ConfigApplyPreset(AcConfig *c, int preset);
+void Host_ConfigApplyKbmPreset(AcConfig *c, int preset);
+void Host_KbmBindName(int code, char *out, size_t out_sz);
+int Host_KbmParseBind(const char *s);
 void Host_ConfigSetUiLocale(AcConfig *c, const char *code);
 void Host_ConfigSetFmvLocale(AcConfig *c, const char *code);
 const char *Host_ConfigResolveFmvLocale(const AcConfig *c);
