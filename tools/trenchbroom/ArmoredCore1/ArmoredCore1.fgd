@@ -112,7 +112,7 @@
     reward_mail_id(string) : "Reward Mail ID" : "" : "Optional mail ID delivered on clear."
     reward_mail_subject(string) : "Reward Mail Subject" : "" : "Subject line for reward mail."
     reward_mail_body(string) : "Reward Mail Body" : "" : "Body text for reward mail."
-    coord_scale(float) : "Coordinate Scale" : 4.0 : "AC1 world units per 1 TrenchBroom unit."
+    coord_scale(float) : "Coordinate Scale" : "4.0" : "AC1 world units per 1 TrenchBroom unit."
 ]
 
 @PointClass size(-32 -32 0, 32 32 96) color(0 255 128) = info_player_start : "Player AC Spawn"
@@ -144,7 +144,7 @@
 [
     slot(integer) : "Vanilla Slot" : 4 : "Slot index in base stage (4..255)."
     hp(integer) : "HP Override" : -1 : "-1 leaves HP unchanged."
-    hp_scale(float) : "HP Scale" : 1.0 : "Used if hp is -1."
+    hp_scale(float) : "HP Scale" : "1.0" : "Used if hp is -1."
     bounty(integer) : "Bounty Override" : -1 : "-1 leaves bounty unchanged."
     angle(integer) : "Facing Angle Override" : -1 : "-1 leaves angle unchanged."
     disabled(choices) : "Disable Slot" : 0 =
