@@ -39,6 +39,8 @@ void PsxTex_SetDumpEnabled(int on);
 int  PsxTex_DumpEnabled(void);
 void PsxTex_SetDir(const char *dir);
 const char *PsxTex_Dir(void);
+void PsxTex_ClearExtraDirs(void);
+int  PsxTex_AddExtraDir(const char *dir);
 int  PsxTex_PackCount(void);
 
 /* VRAM tracking (called from backend/psxgpu.c). */

@@ -19,6 +19,7 @@ extern void Ac1_LoadFirstTim(u32 *arg0);
 #include "psyq/ps1mem.h"
 #include "backend/psxgpu_hd.h"
 #include "ac1_pgxp_vtx.h"
+#include "ac1_mods.h"
 static inline int fdat202_unlock_draw_dist(void) {
     return Host_Config()->unlock_draw_distance != 0;
 }
@@ -19358,6 +19359,28 @@ void func_8007A654(Actor *a) {
     }
     if (a->motion.frame >= 7 && a->motion.frame < 0xC) {
         func_8007A4F4(a, (s16 *)&gPlayer.blade);
+#ifdef AC_NATIVE
+        {
+            Ac1BladeWaveSpec bw;
+            int32_t la = Ac1_ModsGetCombatLeftArm(0, (int)gPlayer.unk285);
+            if (Ac1_ModsGetBladeWave(la, gPlayer.unk257, gPlayer.unk48,
+                                     (gPlayer.unk8 & gPlayer.unk29A) != 0, &bw)) {
+                Vec3s c = {7, bw.damage, bw.radius};
+                ang = a->unk10.vy;
+                func_80014728(ang - bw.spread, &dir[0]);
+                func_80014728(ang, &dir[1]);
+                func_80014728(ang + bw.spread, &dir[2]);
+                if (bw.count == 3) {
+                    for (i = 2; i != -1; i--) {
+                        func_8008915C(a, gPlayer.seg, &dir[i], &c, bw.range, bw.kind, 0x31, &a->unk10);
+                    }
+                } else {
+                    func_8008915C(a, gPlayer.seg, &dir[1], &c, bw.range, bw.kind, 0x31, &a->unk10);
+                }
+                gPlayer.unk48 = 0;
+            }
+        }
+#else
         if (gPlayer.unk257 != 0 && gPlayer.unk48 == 1 && (gPlayer.unk8 & gPlayer.unk29A)) {
             ang = a->unk10.vy;
             func_80014728(ang - 0x80, &dir[0]);
@@ -19388,6 +19411,7 @@ void func_8007A654(Actor *a) {
             }
             }
         }
+#endif
     } else if (a->motion.frame == 6) {
 #ifdef AC_NATIVE
         func_800745D0((Obj8007618C *)a, (uptr)gPlayer.seg, gPlayer.unk2AA, gPlayer.unk2AB, 2, 0, 1);

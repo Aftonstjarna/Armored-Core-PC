@@ -30,6 +30,7 @@
 #include "host/host.h"
 #include "host/input.h"
 #include "host/locale.h"
+#include "host/mod.h"
 #ifdef AC_HAVE_INSTALLER
 #include "host/installer.h"
 #endif
@@ -703,6 +704,7 @@ void Host_Quit(const char *why) {
         SDL_StopTextInput(g_window);
         g_sdl_text_active = 0;
     }
+    Host_ModShutdown();
     Host_InputShutdown();
     Host_SioShutdown();
     Host_MusicShutdown();
@@ -1612,6 +1614,27 @@ static void apply_installer_options(AcConfig *cfg, const AcInstallerOptions *opt
 }
 #endif
 
+static void host_mod_apply_cb(void) {
+    int i, n;
+    char sub[1280];
+    Host_MusicClearModDirs();
+    Host_CutsceneClearModDirs();
+    n = Host_ModCount();
+    for (i = 0; i < n; i++) {
+        const AcModInfo *m = Host_ModGet(i);
+        if (!m || !m->active) {
+            continue;
+        }
+        if (m->has_music && snprintf(sub, sizeof(sub), "%s/music", m->dir) < (int)sizeof(sub)) {
+            Host_MusicAddModDir(sub);
+        }
+        if (m->has_cutscenes && snprintf(sub, sizeof(sub), "%s/cutscenes", m->dir) < (int)sizeof(sub)) {
+            Host_CutsceneAddModDir(sub);
+        }
+    }
+    Host_AchSetModsBlocked(Host_ModHasGameplayMods());
+}
+
 int main(int argc, char **argv) {
     const char *assets_dir = "assets/ac1";
     const char *exe_dir;
@@ -1635,6 +1658,8 @@ int main(int argc, char **argv) {
     const char *verify_image = NULL;
     const char *extract_chd_image = NULL;
     const char *installer_out = NULL;
+    const char *mods_dir_cli = NULL;
+    int no_mods = 0;
     char chosen_path[1200];
     int direct_disc_mode = 0;
     const char *disc_source = NULL;
@@ -1786,6 +1811,10 @@ int main(int argc, char **argv) {
             cfg->custom_music = 1;
         } else if (strcmp(argv[i], "--custom-music") == 0) {
             cfg->custom_music = 1;
+        } else if (strcmp(argv[i], "--no-mods") == 0) {
+            no_mods = 1;
+        } else if (strcmp(argv[i], "--mods-dir") == 0 && i + 1 < argc) {
+            mods_dir_cli = argv[++i];
         } else if (strcmp(argv[i], "--cutscenes-dir") == 0 && i + 1 < argc) {
             snprintf(cfg->cutscenes_dir, sizeof(cfg->cutscenes_dir), "%s", argv[++i]);
             cfg->custom_cutscenes = 1;
@@ -2049,7 +2078,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--no-mods] [--mods-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -2109,6 +2138,9 @@ int main(int argc, char **argv) {
         inst_opts.preset = AC_INSTALLER_PRESET_KEEP;
         inst_opts.portable = Host_IsPortable() ? 1 : 0;
         inst_opts.apply_options = 0;
+        inst_opts.game_id = AC_GAME_ID;
+        inst_opts.exe_dir = exe_dir;
+        inst_opts.data_dir = Host_DataDir();
         chosen_path[0] = '\0';
         irc = ac_installer_run_gui(installer_out ? installer_out : assets_dir, 0,
                                    chosen_path, sizeof(chosen_path), &inst_opts);
@@ -2176,6 +2208,9 @@ int main(int argc, char **argv) {
         inst_opts.preset = AC_INSTALLER_PRESET_MODERN;
         inst_opts.portable = Host_IsPortable() ? 1 : 0;
         inst_opts.apply_options = 0;
+        inst_opts.game_id = AC_GAME_ID;
+        inst_opts.exe_dir = exe_dir;
+        inst_opts.data_dir = Host_DataDir();
         chosen_path[0] = '\0';
         irc = ac_installer_run_gui(exe_assets, 1, chosen_path, sizeof(chosen_path), &inst_opts);
         if (irc == AC_INSTALLER_LAUNCH_DIR) {
@@ -2216,14 +2251,19 @@ int main(int argc, char **argv) {
         Host_PakSetFmvOverlayDir(strcmp(floc, "en") == 0 ? "" : Host_LocaleDir(floc));
     }
     Host_PakSetVoiceLang(strcmp(cfg->voice_locale, "en") != 0 ? 1 : 0);
+    Host_ModSetApplyCallback(host_mod_apply_cb);
+    Host_ModInit(AC_GAME_ID, AC_PORT_VERSION, exe_dir, Host_DataDir(), mods_dir_cli, no_mods);
+    Host_ModApply();
     if (!g_no_window && Host_ConfigNeedsWrite()) {
         Host_ConfigSave();
     }
-    Host_Log("[host] opened %s%s (%d files, %d locale(s)%s)\n",
+    Host_Log("[host] opened %s%s (%d files, %d locale(s), %d mod(s)%s%s)\n",
              direct_disc_mode ? "disc image " : "",
              disc_source ? disc_source : assets_dir,
              nfiles,
              Host_LocaleCount(),
+             Host_ModCount(),
+             Host_ModHasGameplayMods() ? ", gameplay mods active" : "",
              Host_PakHasVoicePack() ? ", voice pack ready" : "");
 
     if (dump_fmvs) {

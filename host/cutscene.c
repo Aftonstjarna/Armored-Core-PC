@@ -26,6 +26,10 @@
 #define CUTSCENE_MAX_FPS      60.0
 #define CUTSCENE_MAX_PCM      (96u * 1024u * 1024u)
 #define CUTSCENE_QUEUE_SLOTS  3
+#define CUTSCENE_MAX_MOD_DIRS 32
+
+static char g_mod_cutscene_dirs[CUTSCENE_MAX_MOD_DIRS][1024];
+static int g_mod_cutscene_count;
 
 typedef struct {
     int width;
@@ -317,16 +321,46 @@ int Host_CutsceneDumpAll(int raw_str, int *out_dumped, int *out_skipped, char *o
     return (failed > 0 && dumped == 0) ? -1 : 0;
 }
 
+void Host_CutsceneClearModDirs(void) {
+    g_mod_cutscene_count = 0;
+}
+
+int Host_CutsceneAddModDir(const char *dir) {
+    size_t n;
+    int idx;
+    if (!dir || !dir[0] || g_mod_cutscene_count >= CUTSCENE_MAX_MOD_DIRS) {
+        return -1;
+    }
+    idx = g_mod_cutscene_count;
+    if (snprintf(g_mod_cutscene_dirs[idx], sizeof(g_mod_cutscene_dirs[idx]), "%s", dir) >=
+        (int)sizeof(g_mod_cutscene_dirs[idx])) {
+        g_mod_cutscene_dirs[idx][0] = '\0';
+        return -1;
+    }
+    n = strlen(g_mod_cutscene_dirs[idx]);
+    while (n > 1 && (g_mod_cutscene_dirs[idx][n - 1] == '/' || g_mod_cutscene_dirs[idx][n - 1] == '\\')) {
+        g_mod_cutscene_dirs[idx][--n] = '\0';
+    }
+    g_mod_cutscene_count++;
+    return idx;
+}
+
 int Host_CutsceneFind(const char *stem, int lba, char *out, size_t out_sz) {
     AcConfig *c = Host_Config();
     char exe_dir_clean[1152];
     char save_cutscenes[1152];
+    int k;
 
     if (((!stem || !stem[0]) && lba < 0) || !out || out_sz == 0) {
         return 0;
     }
     out[0] = '\0';
 
+    for (k = g_mod_cutscene_count - 1; k >= 0; k--) {
+        if (find_in_dir_stem_or_lba(g_mod_cutscene_dirs[k], stem, lba, out, out_sz)) {
+            return 1;
+        }
+    }
     if (c->cutscenes_dir[0] && find_in_dir_stem_or_lba(c->cutscenes_dir, stem, lba, out, out_sz)) {
         return 1;
     }

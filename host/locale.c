@@ -33,6 +33,13 @@ static int g_ui_string_count;
 static LocaleStrEntry g_tr_strings[LOC_MAX_TRANSLATIONS];
 static int g_tr_string_count;
 
+#define LOC_MAX_MOD_OVERRIDES 512
+#define LOC_MOD_POOL_SIZE     32768
+static char g_mod_str_pool[LOC_MOD_POOL_SIZE];
+static size_t g_mod_str_used;
+static LocaleStrEntry g_mod_strings[LOC_MAX_MOD_OVERRIDES];
+static int g_mod_string_count;
+
 static const char *const k_voice_xa_paths[18] = {
     "GG/BGM/TALK00.XA", "GG/BGM/TALK01.XA", "GG/BGM/TALK02.XA",
     "GG/BGM/TALK03.XA", "GG/BGM/TALK04.XA", "GG/BGM/TALK05.XA",
@@ -814,9 +821,62 @@ const char *Host_LocaleUiCode(void) {
     return g_ui_code[0] ? g_ui_code : "en";
 }
 
+void Host_LocaleClearModOverrides(void) {
+    g_mod_str_used = 0;
+    g_mod_string_count = 0;
+}
+
+static char *mod_pool_store(const char *s) {
+    size_t len = strlen(s);
+    char *dst;
+    if (g_mod_str_used + len + 1 > LOC_MOD_POOL_SIZE) {
+        return NULL;
+    }
+    dst = g_mod_str_pool + g_mod_str_used;
+    memcpy(dst, s, len + 1);
+    g_mod_str_used += len + 1;
+    return dst;
+}
+
+void Host_LocaleSetModOverride(const char *key, const char *val) {
+    int i;
+    char *kstored, *vstored;
+    if (!key || !key[0] || !val) {
+        return;
+    }
+    for (i = 0; i < g_mod_string_count; i++) {
+        if (strcmp(g_mod_strings[i].key, key) == 0) {
+            vstored = mod_pool_store(val);
+            if (vstored) {
+                g_mod_strings[i].val = vstored;
+            }
+            return;
+        }
+    }
+    if (g_mod_string_count >= LOC_MAX_MOD_OVERRIDES) {
+        return;
+    }
+    kstored = mod_pool_store(key);
+    vstored = mod_pool_store(val);
+    if (!kstored || !vstored) {
+        return;
+    }
+    g_mod_strings[g_mod_string_count].key = kstored;
+    g_mod_strings[g_mod_string_count].val = vstored;
+    g_mod_string_count++;
+}
+
 const char *Host_LocaleStr(const char *key, const char *fallback_en) {
     int i;
-    if (!key || !key[0] || g_ui_string_count == 0) {
+    if (!key || !key[0]) {
+        return fallback_en;
+    }
+    for (i = 0; i < g_mod_string_count; i++) {
+        if (strcmp(g_mod_strings[i].key, key) == 0) {
+            return g_mod_strings[i].val;
+        }
+    }
+    if (g_ui_string_count == 0) {
         return fallback_en;
     }
     for (i = 0; i < g_ui_string_count; i++) {

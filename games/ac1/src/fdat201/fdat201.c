@@ -3,6 +3,7 @@
 #include "psyq_gte.h"
 #include "gte.h"
 #ifdef AC_NATIVE
+#include "ac1_mods.h"
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
 #include "host/audio.h"
@@ -15,11 +16,119 @@
 #include "host/disc_fs.h"
 #include "host/host.h"
 #include "host/locale.h"
+#include "host/mod.h"
 #include "host/music.h"
 #include "host/overlay.h"
 #include "host/save.h"
 #include "host/sio_lan.h"
 #include "psyq/psyq_vblank.h"
+
+/* Unlimited dynamic Shop list, Mail inbox, and 32-bit Garage left-arm trackers. */
+typedef struct {
+    int32_t total;
+    int32_t cat_count[10];
+    int32_t cat_first[10];
+    int32_t cap;
+    int32_t *item_cat;
+    int32_t *item_id;
+} Ac1ShopList;
+
+typedef struct {
+    int32_t *ids;
+    int32_t count;
+    int32_t cap;
+    int32_t sel;
+    int32_t top;
+    int32_t open_id;
+} Ac1MailInbox;
+
+static Ac1ShopList s_shop_list;
+static Ac1MailInbox s_mail_inbox;
+static int32_t s_gar_la_cur = -1;
+static int32_t s_gar_la_next = -1;
+static int32_t s_gar_la_saved = -1;
+
+static void ac1_shop_list_reset(void) {
+    s_shop_list.total = 0;
+    memset(s_shop_list.cat_count, 0, sizeof(s_shop_list.cat_count));
+    memset(s_shop_list.cat_first, 0, sizeof(s_shop_list.cat_first));
+}
+
+static void ac1_shop_list_push(int32_t cat, int32_t id) {
+    if (s_shop_list.total >= s_shop_list.cap) {
+        int32_t ncap = s_shop_list.cap > 0 ? s_shop_list.cap * 2 : 256;
+        int32_t *nc = (int32_t *)realloc(s_shop_list.item_cat, (size_t)ncap * sizeof(int32_t));
+        int32_t *ni = (int32_t *)realloc(s_shop_list.item_id, (size_t)ncap * sizeof(int32_t));
+        if (!nc || !ni) {
+            if (nc) s_shop_list.item_cat = nc;
+            if (ni) s_shop_list.item_id = ni;
+            return;
+        }
+        s_shop_list.item_cat = nc;
+        s_shop_list.item_id = ni;
+        s_shop_list.cap = ncap;
+    }
+    s_shop_list.item_cat[s_shop_list.total] = cat;
+    s_shop_list.item_id[s_shop_list.total] = id;
+    s_shop_list.total++;
+    if (cat >= 0 && cat < 10) {
+        s_shop_list.cat_count[cat]++;
+    }
+}
+
+static void ac1_mail_inbox_push(int32_t id) {
+    if (s_mail_inbox.count >= s_mail_inbox.cap) {
+        int32_t ncap = s_mail_inbox.cap > 0 ? s_mail_inbox.cap * 2 : 128;
+        int32_t *np = (int32_t *)realloc(s_mail_inbox.ids, (size_t)ncap * sizeof(int32_t));
+        if (!np) {
+            return;
+        }
+        s_mail_inbox.ids = np;
+        s_mail_inbox.cap = ncap;
+    }
+    s_mail_inbox.ids[s_mail_inbox.count++] = id;
+}
+
+static inline int32_t ac1_eq_left_arm(void) {
+    return Ac1_ModsGetEquippedLeftArm(D_80031A5C);
+}
+
+static inline void ac1_set_eq_left_arm(int32_t id) {
+    Ac1_ModsSetEquippedLeftArm(id, &D_80031A5C);
+}
+
+static inline const uint8_t *ac1_la_rec(int32_t id) {
+    return Ac1_ModsGetLeftArmRec(id, D_800BAADC);
+}
+
+static inline void ac1_sync_legacy_shop_counts(void) {
+    int32_t i;
+    D_8019C0EC[0] = (s_shop_list.total > 32767) ? 32767 : (s16)s_shop_list.total;
+    for (i = 0; i < 10; i++) {
+        D_8019C11C[i] = (s_shop_list.cat_count[i] > 127) ? 127 : (s8)s_shop_list.cat_count[i];
+        D_8019C0EC[29 + i] = (s_shop_list.cat_first[i] > 32767) ? 32767 : (s16)s_shop_list.cat_first[i];
+    }
+}
+
+static void ac1_save_mod_sidecar(int run_id, int slot_idx) {
+    char mpath[1400];
+    if (run_id > 0 && Host_SaveModStatePath(run_id, slot_idx, mpath, sizeof(mpath))) {
+        Ac1_ModsSaveToPath(mpath, D_80031A5C);
+    }
+}
+
+static void ac1_load_mod_sidecar(int run_id, int slot_idx) {
+    char mpath[1400];
+    if (run_id > 0 && Host_SaveModStatePath(run_id, slot_idx, mpath, sizeof(mpath))) {
+        Ac1_ModsLoadFromPath(mpath, &D_80031A5C);
+    } else {
+        Host_ModPartsResetInventory();
+        Host_ModMailsResetState();
+    }
+    if (Ac1_ModsHasDueMail(D_801F3788, D_801F3750_rec.unk2)) {
+        D_80039CB0 = 0;
+    }
+}
 
 static void ac1_eval_nest_achievements(int in_nest) {
     static const u8 k_hidden[11] = {
@@ -71,11 +180,11 @@ static int ac1_gar_is_required_cat(u8 cat);
 static int ac1_gar_cat_owned_total(u8 cat);
 static void ac1_gar_sell_confirm_wait(Part78D84 *arg0);
 static void ac1_gar_opt_sell_confirm_wait(Obj8004DEB0 *arg0);
-static void ac1_shop_get_selected(s8 *out_cat, s16 *out_id);
+static void ac1_shop_get_selected(s8 *out_cat, s32 *out_id);
 static void ac1_shop_summary_open(void);
 static void ac1_shop_summary_close(void);
 static void ac1_shop_summary_draw(void);
-static void ac1_shop_draw_detail_diffs(s8 cat, s16 id);
+static void ac1_shop_draw_detail_diffs(s8 cat, s32 id);
 
 static u8 ac1_pct_to_vol63(int pct) {
     if (pct <= 0) return 0;
@@ -1759,6 +1868,11 @@ void func_800513F0(u16 arg0, u16 arg1, void (*arg2)()) {
 void func_80051450(u16 arg0, u16 arg1) {
     Obj800513F0 loc;
     s32 size;
+#ifdef AC_NATIVE
+    if (arg0 == 0xE) {
+        arg1 = (u16)Ac1_ModsBladeModelIndex((int32_t)arg1);
+    }
+#endif
 
     size = func_80015C9C(arg0, arg1, &loc);
     func_80015B78(0x10, &loc, size, func_80050FC4(size + 4), func_80051830);
@@ -3314,6 +3428,7 @@ static void ac1_sav_exec_save(Obj8004DEB0 *arg0) {
     run_id = (s_sav_page_run_id > 0) ? s_sav_page_run_id : Host_SaveAllocRun();
     ac1_save_pack_buffer(buf, row);
     if (run_id > 0 && Host_SaveWriteSlot(run_id, row, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        ac1_save_mod_sidecar(run_id, row);
         if (D_80039C5E == 0) {
             Host_SaveSetActiveRun(run_id);
             Host_AchSaveToRun(run_id);
@@ -3342,6 +3457,7 @@ static void ac1_sav_exec_load(Obj8004DEB0 *arg0) {
         ac1_save_unpack_buffer(buf, s_sav_page_run_id)) {
         u8 cad = D_80039CAD;
         u8 cab = D_80039CAB;
+        ac1_load_mod_sidecar(s_sav_page_run_id, row);
         ac1_sync_audio_from_config();
         ac1_sync_vs_from_config();
         func_800AE838();
@@ -6130,6 +6246,12 @@ void func_8005ACF4(void) {
     D_80039CA0 = D_800B70D0;
     *(BlkA0 *)D_80031A94 = *(BlkA0 *)D_800B70D4;
     *(BlkA0 *)D_80031B34 = *(BlkA0 *)D_800B7174;
+#ifdef AC_NATIVE
+    Ac1_ModsNewGameReset(&D_80031A5C);
+    s_gar_la_cur = -1;
+    s_gar_la_next = -1;
+    s_gar_la_saved = -1;
+#endif
 }
 
 /* func_8005ACF4 from the second set of defaults (D_800B7214, D_800B7220, D_800B7224 and D_800B72C4). */
@@ -10300,6 +10422,9 @@ s32 func_80066F90(slot, part)
     func_80086654();
     func_800960C0();
     *(Blk12 *)(buf + 0x230) = *(Blk12 *)&D_80031A58;
+    if (buf[0x234] == AC1_EQUIP_CUSTOM_SENTINEL) {
+        buf[0x234] = 0xFF;
+    }
     *(Blk60 *)(buf + 0x268) = *(Blk60 *)D_800485A0;
     *(Blk30b *)(buf + 0x2C8) = *(Blk30b *)D_80031A64;
     buf[0x23C] = D_80039CA2;
@@ -10537,6 +10662,9 @@ static void ac1_save_pack_buffer(u8 *buf, int slot_idx) {
     func_80086654();
     func_800960C0();
     *(Blk12 *)(buf + 0x230) = *(Blk12 *)&D_80031A58;
+    if (buf[0x234] == AC1_EQUIP_CUSTOM_SENTINEL) {
+        buf[0x234] = 0xFF;
+    }
     *(Blk60 *)(buf + 0x268) = *(Blk60 *)D_800485A0;
     *(Blk30b *)(buf + 0x2C8) = *(Blk30b *)D_80031A64;
     buf[0x23C] = D_80039CA2;
@@ -10661,6 +10789,7 @@ static void ac1_autosave_now(const char *reason) {
     }
     ac1_save_pack_buffer(buf, AC_SAVE_SLOT_AUTO);
     if (Host_SaveWriteSlot(run_id, AC_SAVE_SLOT_AUTO, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        ac1_save_mod_sidecar(run_id, AC_SAVE_SLOT_AUTO);
         Host_AchSaveToRun(run_id);
         printf("[autosave] saved Run %02d AUTO (%s)\n", run_id, reason ? reason : "auto");
         fflush(stdout);
@@ -14144,7 +14273,11 @@ u8 func_800714FC(u8 *arg0, u8 *arg1) {
                 w += *(u16 *)(D_800BA134 + D_80031A5D * 44 + 0x28);
             }
             if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+                w += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->wt;
+#else
                 w += *(u16 *)(D_800BA79C + (D_80031A5C + 16) * 52 + 0x28);
+#endif
             }
         }
     }
@@ -14177,7 +14310,11 @@ u8 func_800714FC(u8 *arg0, u8 *arg1) {
         sum += *(u16 *)(D_800BA3F4 + D_80031A5F * 52 + 0x28);
     }
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        sum += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->wt;
+#else
         sum += *(u16 *)(D_800BA79C + (D_80031A5C + 16) * 52 + 0x28);
+#endif
     }
     if (D_80031A5D != 0xFF) {
         sum += *(u16 *)(D_800BA134 + D_80031A5D * 44 + 0x28);
@@ -14306,6 +14443,17 @@ void func_80071A18(void) {
                 e = g;
                 break;
             case 3:
+#ifdef AC_NATIVE
+                {
+                    const PartStat52 *lr = (const PartStat52 *)ac1_la_rec(
+                        (part == AC1_EQUIP_CUSTOM_SENTINEL) ? ac1_eq_left_arm() : (int32_t)part);
+                    c = (core < 8) ? lr->en : 0;
+                    g = lr->en;
+                    w = lr->wt;
+                    p = lr->price;
+                    e = g;
+                }
+#else
                 if (core < 8) {
                     c = D_800BAADC_r[part].en;
                 } else {
@@ -14315,6 +14463,7 @@ void func_80071A18(void) {
                 w = D_800BAADC_r[part].wt;
                 p = D_800BAADC_r[part].price;
                 e = g;
+#endif
                 break;
             case 5:
                 g = D_800BABAC_r[part].en;
@@ -14842,6 +14991,11 @@ Obj8004DEB0 *func_80072C80(owner, kind, a, b, var)
     } else {
         part = (&D_80031A58)[slot];
     }
+#ifdef AC_NATIVE
+    if (row == 3 && part != 0xFF) {
+        part = (u8)Ac1_ModsBladeModelIndex((part == AC1_EQUIP_CUSTOM_SENTINEL) ? ac1_eq_left_arm() : (int32_t)part);
+    }
+#endif
     x += ((Tab16Pos *)D_800BCAC0)[row].pos[part].x;
     y += ((Tab16Pos *)D_800BCAC0)[row].pos[part].y;
     z += ((Tab16Pos *)D_800BCAC0)[row].pos[part].z;
@@ -14910,7 +15064,11 @@ void func_80073740(void) {
         }
     }
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        func_80050AF4(7, Ac1_ModsBladeModelIndex(ac1_eq_left_arm()) + 0x68);
+#else
         func_80050AF4(7, D_80031A5C + 0x68);
+#endif
     }
     if (D_80031A5D != 0xFF) {
         func_80050AF4(8, D_80031A5D + 0x6C);
@@ -15285,6 +15443,11 @@ Task744A8 *func_800744A8(Obj8004DEB0 *arg0, void (*arg1)(), u8 arg2) {
     b = D_80031A59_a;
     task->unk98 = *b;
     task->unk99 = D_80031A5C;
+#ifdef AC_NATIVE
+    s_gar_la_cur = ac1_eq_left_arm();
+    s_gar_la_next = s_gar_la_cur;
+    s_gar_la_saved = s_gar_la_cur;
+#endif
     task->unk9A = D_80031A5D;
     task->unkAE = 0;
     task->unkB0 = D_80039CA0;
@@ -15643,9 +15806,21 @@ void func_8007509C(Obj8004DEB0 *arg0) {
             break;
         case 3:
             b = 0;
+#ifdef AC_NATIVE
+            {
+                int32_t lid = (m->unk2A == AC1_EQUIP_CUSTOM_SENTINEL)
+                                  ? ((s_gar_la_cur >= 0) ? s_gar_la_cur : ac1_eq_left_arm())
+                                  : (int32_t)m->unk2A;
+                const PartStat52 *lr = (const PartStat52 *)ac1_la_rec(lid);
+                c = lr->en;
+                a = lr->wt;
+                rec = (u8 *)lr;
+            }
+#else
             c = D_800BAADC_r[m->unk2A].en;
             a = D_800BAADC_r[m->unk2A].wt;
             rec = (u8 *)&D_800BAADC_r[m->unk2A];
+#endif
             break;
         case 5:
             b = 0;
@@ -16075,6 +16250,18 @@ void func_80075898(arg0)
         break;
     case 3:
         if (sub->unk2A != 0xFF) {
+#ifdef AC_NATIVE
+            const ShopRec52 *lr = (const ShopRec52 *)ac1_la_rec(
+                (sub->unk16 == 4) ? s_gar_la_cur
+                                  : ((sub->unk2A == AC1_EQUIP_CUSTOM_SENTINEL) ? ac1_eq_left_arm() : (int32_t)sub->unk2A));
+            func_80074F5C(lr->price, D_8017EE80[0]);
+            func_80074F5C(lr->x28, D_8017EE80[1]);
+            func_80074F5C(lr->x2A, D_8017EE80[2]);
+            func_80074F5C(lr->x2C, D_8017EE80[3]);
+            func_80074F5C(lr->x30, D_8017EE80[4]);
+            func_8005D80C(1, (u8 *)lr->name, 6, 0x7A, 8, 0xA);
+            func_8005D80C(1, (u8 *)lr->name2, 6, 0x7A, 0x10, 0xA);
+#else
             func_80074F5C(D_800BAADC_h[sub->unk2A].price, D_8017EE80[0]);
             func_80074F5C(D_800BAADC_h[sub->unk2A].x28, D_8017EE80[1]);
             func_80074F5C(D_800BAADC_h[sub->unk2A].x2A, D_8017EE80[2]);
@@ -16082,6 +16269,7 @@ void func_80075898(arg0)
             func_80074F5C(D_800BAADC_h[sub->unk2A].x30, D_8017EE80[4]);
             func_8005D80C(1, D_800BAADC_h[sub->unk2A].name, 6, 0x7A, 8, 0xA);
             func_8005D80C(1, D_800BAADC_h[sub->unk2A].name2, 6, 0x7A, 0x10, 0xA);
+#endif
             func_8005D80C(1, D_8017EE80[0], 6, 0x7A, 0x18, 0xA);
             func_8005D80C(1, D_8017EE80[1], 6, 0x7A, 0x20, 0xA);
             func_8005D80C(1, D_8017EE80[2], 6, 0x7A, 0x28, 0xA);
@@ -16264,7 +16452,7 @@ void func_80078AAC(Obj80078AAC *arg0) {
             }
             break;
         }
-        if (*(u16 *)(sub + 0x2A) != 0xF) {
+        if (*(u16 *)(sub + 0x2A) != 0xF || *(u16 *)(sub + 0x16) != 5) {
             break;
         }
         JTBL_PAD();
@@ -16354,7 +16542,11 @@ void func_80078D84(Part78D84 *arg0) {
                     cur = 0xB;
                 }
                 bits = D_800BCABC[D_800B8228[cur]].bits;
-                if (bits[0] == 0 && bits[1] == 0) {
+                if (bits[0] == 0 && bits[1] == 0
+#ifdef AC_NATIVE
+                    && !(D_800B8228[cur] == 3 && Ac1_ModsHasAnyOwnedLeftArm())
+#endif
+                ) {
                     continue;
                 }
                 if (cur == 8 && (&D_80031A58)[7] >= 0x1F && (&D_80031A58)[7] != 0xFF) {
@@ -16378,7 +16570,11 @@ void func_80078D84(Part78D84 *arg0) {
                     cur = 0;
                 }
                 bits = D_800BCABC[D_800B8228[cur]].bits;
-                if (bits[0] == 0 && bits[1] == 0) {
+                if (bits[0] == 0 && bits[1] == 0
+#ifdef AC_NATIVE
+                    && !(D_800B8228[cur] == 3 && Ac1_ModsHasAnyOwnedLeftArm())
+#endif
+                ) {
                     continue;
                 }
                 if (cur == 8 && (&D_80031A58)[7] >= 0x1F && (&D_80031A58)[7] != 0xFF) {
@@ -16525,7 +16721,17 @@ void func_80078D84(Part78D84 *arg0) {
             }
         } else {
         next:
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                int32_t nl = Ac1_ModsStepOwnedLeftArm(D_800485B8, s_gar_la_cur, 'N');
+                s_gar_la_next = nl;
+                n = (nl < 0) ? 0xFF : ((nl < AC1_VANILLA_LEFT_ARM_COUNT) ? (u16)nl : AC1_EQUIP_CUSTOM_SENTINEL);
+            } else {
+                n = func_8007C2F0((Obj8007C2F0 *)arg0, 'N');
+            }
+#else
             n = func_8007C2F0((Obj8007C2F0 *)arg0, 'N');
+#endif
         }
         sub->unk2A = old;
         if (sub->unk25 == 2) {
@@ -16535,6 +16741,22 @@ void func_80078D84(Part78D84 *arg0) {
         }
         switch (sub->unk16) {
         default:
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                if (s_gar_la_cur >= 0 && (s_gar_la_next < 0 || s_gar_la_next <= s_gar_la_cur)) {
+                    func_80050AF4(sub->unk25, 2);
+                    sub->unk2C = 0xFF;
+                    s_gar_la_cur = -1;
+                } else {
+                    int m = Ac1_ModsBladeModelIndex(s_gar_la_next);
+                    func_80050AF4(sub->unk25, (s16)(D_800BCABA[sub->unk14 * 8] + m));
+                    func_80051450(sub->unk2F, sub->unk30 + s_gar_la_next);
+                    sub->unk2C = (s_gar_la_next < AC1_VANILLA_LEFT_ARM_COUNT) ? (u16)s_gar_la_next : AC1_EQUIP_CUSTOM_SENTINEL;
+                    s_gar_la_cur = s_gar_la_next;
+                }
+                break;
+            }
+#endif
             if (sub->unk2A != 0xFF && sub->unk2A >= n) {
                 func_80050AF4(sub->unk25, 2);
                 sub->unk2C = 0xFF;
@@ -16664,7 +16886,17 @@ void func_80078D84(Part78D84 *arg0) {
             }
         } else {
         prev:
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                int32_t pl = Ac1_ModsStepOwnedLeftArm(D_800485B8, s_gar_la_cur, 'P');
+                s_gar_la_next = pl;
+                n = (pl < 0) ? 0xFF : ((pl < AC1_VANILLA_LEFT_ARM_COUNT) ? (u16)pl : AC1_EQUIP_CUSTOM_SENTINEL);
+            } else {
+                n = func_8007C2F0((Obj8007C2F0 *)arg0, 'P');
+            }
+#else
             n = func_8007C2F0((Obj8007C2F0 *)arg0, 'P');
+#endif
         }
         sub->unk2A = old;
         if (sub->unk25 == 2) {
@@ -16674,6 +16906,22 @@ void func_80078D84(Part78D84 *arg0) {
         }
         switch (sub->unk16) {
         default:
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                if (s_gar_la_cur >= 0 && (s_gar_la_next < 0 || s_gar_la_next >= s_gar_la_cur)) {
+                    func_80050AF4(sub->unk25, 2);
+                    sub->unk2C = 0xFF;
+                    s_gar_la_cur = -1;
+                } else {
+                    int m = Ac1_ModsBladeModelIndex(s_gar_la_next);
+                    func_80050AF4(sub->unk25, (s16)(D_800BCABA[sub->unk14 * 8] + m));
+                    func_80051450(sub->unk2F, sub->unk30 + s_gar_la_next);
+                    sub->unk2C = (s_gar_la_next < AC1_VANILLA_LEFT_ARM_COUNT) ? (u16)s_gar_la_next : AC1_EQUIP_CUSTOM_SENTINEL;
+                    s_gar_la_cur = s_gar_la_next;
+                }
+                break;
+            }
+#endif
             if (sub->unk2A != 0xFF && n >= sub->unk2A) {
                 func_80050AF4(sub->unk25, 2);
                 sub->unk2C = 0xFF;
@@ -16722,9 +16970,18 @@ void func_80078D84(Part78D84 *arg0) {
         u8 r;
 
         D_801A2550_pad.rep |= 0x40;
+#ifdef AC_NATIVE
+        if (sub->unk16 == 4 && s_gar_la_cur == ac1_eq_left_arm()) {
+            goto same;
+        }
+        if (sub->unk16 != 4 && sub->unk2A == (&D_80031A58)[sub->unk16]) {
+            goto same;
+        }
+#else
         if (sub->unk2A == (&D_80031A58)[sub->unk16]) {
             goto same;
         }
+#endif
         if (sub->unk16 == 4 || sub->unk16 == 5) {
             if (D_80031A5B == 0xFF) {
                 func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Can't equip without an ARM part.>", 0xC);
@@ -16780,7 +17037,11 @@ void func_80078D84(Part78D84 *arg0) {
         }
         JTBL_PAD();
         if (sub->unk16 == 3 && sub->unk2A < 8 && (D_80031A5B == 0xFF || D_80031A5B >= 8)) {
+#ifdef AC_NATIVE
+            ac1_set_eq_left_arm(s_gar_la_saved);
+#else
             D_80031A5C = sub->unkB;
+#endif
             switch (D_80031A63) {
             case 5:
             case 21:
@@ -16807,9 +17068,25 @@ void func_80078D84(Part78D84 *arg0) {
             }
         }
         if (sub->unk2A == 0xFF) {
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                ac1_set_eq_left_arm(-1);
+            } else {
+                (&D_80031A58)[sub->unk16] = 0xFF;
+            }
+#else
             (&D_80031A58)[sub->unk16] = 0xFF;
+#endif
         } else {
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                ac1_set_eq_left_arm(s_gar_la_cur);
+            } else {
+                (&D_80031A58)[sub->unk16] = sub->unk2A;
+            }
+#else
             (&D_80031A58)[sub->unk16] = sub->unk2A;
+#endif
             func_800788C8(sub->unk18, sub->unk25);
         }
         if (sub->unk16 == 0) {
@@ -16834,7 +17111,11 @@ void func_80078D84(Part78D84 *arg0) {
             u8 *p = &D_80031A5C;
 
             if (*p != 0xFF || D_80031A5D != *p) {
+#ifdef AC_NATIVE
+                ac1_set_eq_left_arm(-1);
+#else
                 *p = 0xFF;
+#endif
                 D_80031A5D = 0xFF;
                 func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Unequipped the ARM weapon.>", 0xC);
                 arg0->unk74 = func_800507FC;
@@ -16845,7 +17126,11 @@ void func_80078D84(Part78D84 *arg0) {
             u8 *p = &D_80031A5C;
 
             if (*p != 0xFF || D_80031A5D != *p) {
+#ifdef AC_NATIVE
+                ac1_set_eq_left_arm(-1);
+#else
                 *p = 0xFF;
+#endif
                 D_80031A5D = 0xFF;
                 func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Unequipped the ARM weapon.>", 0xC);
                 arg0->unk74 = func_800507FC;
@@ -16984,6 +17269,9 @@ void func_80078D84(Part78D84 *arg0) {
             sub->unkA = D_80031A5D;
         } else if (sub->unk16 == 4) {
             sub->unkB = D_80031A5C;
+#ifdef AC_NATIVE
+            s_gar_la_saved = ac1_eq_left_arm();
+#endif
         }
         if (sub->unk2A == 0xFF) {
             SsUtKeyOn(D_801A2318, 0, 0xB, 0x3C, 0, 0x7F, 0x7F);
@@ -17002,7 +17290,8 @@ void func_80078D84(Part78D84 *arg0) {
     }
 #ifdef AC_NATIVE
     if ((D_801A2568 & 0x80) && !(D_801A256C & 0x80)) {
-        u8 cat, shop_id;
+        u8 cat;
+        s32 shop_id;
         s16 inv_idx;
         s32 price;
         const char *pname;
@@ -17014,22 +17303,31 @@ void func_80078D84(Part78D84 *arg0) {
             return;
         }
         cat = D_800B8A24[sub->unk14];
-        shop_id = (sub->unk14 == 3) ? (u8)(sub->unk2A + 0x10) : (u8)sub->unk2A;
-        inv_idx = func_8008CFD4((s8)cat, (s8)shop_id);
-        if (D_80031A94[inv_idx] == 0) {
-            func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "No part to sell.>", 0xC);
-            arg0->unk74 = func_800507FC;
-            return;
-        }
-        if (ac1_gar_is_required_cat(cat) && ac1_gar_cat_owned_total(cat) <= 1) {
-            func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Can't sell last required part.>", 0xC);
-            arg0->unk74 = func_800507FC;
-            return;
-        }
-        if (D_80039CA4 < 0 && ac1_gar_is_required_cat(cat) && D_80031A94[inv_idx] <= 1 && func_8008FA00(cat, shop_id)) {
-            func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Can't sell equipped in debt.>", 0xC);
-            arg0->unk74 = func_800507FC;
-            return;
+        if (sub->unk14 == 3 && s_gar_la_cur >= AC1_VANILLA_LEFT_ARM_COUNT) {
+            if (Ac1_ModsLeftArmOwnedCount(s_gar_la_cur) <= 0) {
+                func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "No part to sell.>", 0xC);
+                arg0->unk74 = func_800507FC;
+                return;
+            }
+            shop_id = AC1_SHOP_LEFT_ARM_BASE + s_gar_la_cur;
+        } else {
+            shop_id = (sub->unk14 == 3) ? (s32)(sub->unk2A + 0x10) : (s32)sub->unk2A;
+            inv_idx = func_8008CFD4((s8)cat, (s8)shop_id);
+            if (D_80031A94[inv_idx] == 0) {
+                func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "No part to sell.>", 0xC);
+                arg0->unk74 = func_800507FC;
+                return;
+            }
+            if (ac1_gar_is_required_cat(cat) && ac1_gar_cat_owned_total(cat) <= 1) {
+                func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Can't sell last required part.>", 0xC);
+                arg0->unk74 = func_800507FC;
+                return;
+            }
+            if (D_80039CA4 < 0 && ac1_gar_is_required_cat(cat) && D_80031A94[inv_idx] <= 1 && func_8008FA00(cat, shop_id)) {
+                func_8005DED8((Obj8004DEB0 *)arg0, func_80078D84, "Can't sell equipped in debt.>", 0xC);
+                arg0->unk74 = func_800507FC;
+                return;
+            }
         }
         price = func_8008F08C(cat, shop_id);
         pname = (const char *)func_8008EED4(cat, shop_id);
@@ -17045,9 +17343,20 @@ void func_80078D84(Part78D84 *arg0) {
         D_801A2550_pad.rep |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         if ((&D_80031A58)[sub->unk16] != 0xFF) {
+#ifdef AC_NATIVE
+            if (sub->unk16 == 4) {
+                int32_t eq = ac1_eq_left_arm();
+                if (s_gar_la_cur != eq) {
+                    func_80051450(sub->unk2F, sub->unk30 + eq);
+                }
+            } else if (sub->unk2A != (&D_80031A58)[sub->unk16]) {
+                func_80051450(sub->unk2F, sub->unk30 + (&D_80031A58)[sub->unk16]);
+            }
+#else
             if (sub->unk2A != (&D_80031A58)[sub->unk16]) {
                 func_80051450(sub->unk2F, sub->unk30 + (&D_80031A58)[sub->unk16]);
             }
+#endif
         }
         if ((&D_80031A58)[sub->unk16] == 0xFF) {
             if (sub->unk2A != 0xFF) {
@@ -17139,6 +17448,12 @@ void func_8007AAF0(Obj8007AAF0 *arg0) {
         arg0->unkAB = D_800B821C[i];
         arg0->unk90 = D_800B8228[i];
         arg0->unkA6 = arg0->unkA8 = (&D_80031A58)[D_800B8210[i]];
+#ifdef AC_NATIVE
+        if (D_800B8210[i] == 4) {
+            s_gar_la_cur = ac1_eq_left_arm();
+            s_gar_la_next = s_gar_la_cur;
+        }
+#endif
         if ((&D_80031A58)[D_800B8210[i]] == 0xFF) {
             func_800788C8(arg0->unkA1, 0x10);
         } else {
@@ -17228,7 +17543,11 @@ void func_8007AD64(ObjAD64 *arg0) {
                 sum += D_800BA134_r[D_80031A5D].en;
             }
             if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+                sum += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->en;
+#else
                 sum += D_800BAADC_r[D_80031A5C].en;
+#endif
             }
         }
         if (D_800B944C_r[D_80031A58].x32 < sum) {
@@ -17258,7 +17577,11 @@ void func_8007AD64(ObjAD64 *arg0) {
         sum2 += D_800BA3F4_r[D_80031A5F].en;
     }
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        sum2 += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->en;
+#else
         sum2 += D_800BAADC_r[D_80031A5C].en;
+#endif
     }
     if (D_80031A5D != 0xFF) {
         sum2 += D_800BA134_r[D_80031A5D].en;
@@ -17318,7 +17641,11 @@ void func_8007AD64(ObjAD64 *arg0) {
     if (D_80031A5C == 0xFF) {
         func_8005D80C(1, "NO EQUIP", 6, 0x2E, 0x3C, 4);
     } else {
+#ifdef AC_NATIVE
+        func_8005D80C(1, (u8 *)ac1_la_rec(ac1_eq_left_arm()), 6, 0x2E, 0x3C, 4);
+#else
         func_8005D80C(1, (u8 *)&D_800BAADC_r[D_80031A5C], 6, 0x2E, 0x3C, 4);
+#endif
     }
     if (D_80031A5D == 0xFF) {
         func_8005D80C(1, "NO EQUIP", 6, 0x2E, 0x32, 4)->unk16 = col;
@@ -17532,6 +17859,36 @@ Model78AAC *func_8007BE0C(s16 slot, Obj80078AAC *task, u8 part) {
         m->unk4C = -0x82;
         m->unk50 = ((Part16 *)D_800BCAC0[0].p)->unk4;
     } else {
+#ifdef AC_NATIVE
+        u16 lidx = *(u16 *)(tsub + 0x2A);
+        u16 lkind = *(u16 *)(msub + 4);
+        if (m->unk80 == 3) {
+            lidx = (u16)Ac1_ModsBladeModelIndex((lidx == AC1_EQUIP_CUSTOM_SENTINEL) ? s_gar_la_cur : (int32_t)lidx);
+        }
+        switch (part) {
+        case 'C':
+            m->unk7E = 0;
+            x = 0;
+            break;
+        case 'L':
+            x = ((Part16 *)D_800BCAC0[m->unk80].p)[lidx].unk0 * -1;
+            m->unk7E = m->unk7C;
+            break;
+        case 'R':
+            x = ((Part16 *)D_800BCAC0[m->unk80].p)[lidx].unk0;
+            m->unk7E = m->unk7C;
+            break;
+        }
+        if (lkind == 3) {
+            lidx = (u16)Ac1_ModsBladeModelIndex((lidx == AC1_EQUIP_CUSTOM_SENTINEL) ? s_gar_la_cur : (int32_t)lidx);
+        }
+        m->unk58 = ((Part16 *)D_800BCAC0[lkind].p)[lidx].unkC;
+        m->unk5C = ((Part16 *)D_800BCAC0[lkind].p)[lidx].unkC;
+        m->unk60 = ((Part16 *)D_800BCAC0[lkind].p)[lidx].unkC;
+        m->unk48 = x;
+        m->unk4C = ((Part16 *)D_800BCAC0[lkind].p)[lidx].unk2;
+        m->unk50 = ((Part16 *)D_800BCAC0[lkind].p)[lidx].unk4;
+#else
         switch (part) {
         case 'C':
             m->unk7E = 0;
@@ -17552,6 +17909,7 @@ Model78AAC *func_8007BE0C(s16 slot, Obj80078AAC *task, u8 part) {
         m->unk48 = x;
         m->unk4C = ((Part16 *)D_800BCAC0[*(u16 *)(msub + 4)].p)[*(u16 *)(tsub + 0x2A)].unk2;
         m->unk50 = ((Part16 *)D_800BCAC0[*(u16 *)(msub + 4)].p)[*(u16 *)(tsub + 0x2A)].unk4;
+#endif
     }
     return m;
 }
@@ -17602,7 +17960,15 @@ void func_8007C240(Obj8007C240 *arg0) {
     v = arg0->unk48 + arg0->unk7C;
     arg0->unk48 = v;
     if (arg0->unk88 != 0xFF) {
+#ifdef AC_NATIVE
+        u8 pidx = arg0->unk88;
+        if (arg0->unk80 == 3) {
+            pidx = (u8)Ac1_ModsBladeModelIndex((pidx == AC1_EQUIP_CUSTOM_SENTINEL) ? s_gar_la_cur : (int32_t)pidx);
+        }
+        lim = D_800BCAC0[arg0->unk80].p[pidx].lim;
+#else
         lim = D_800BCAC0[arg0->unk80].p[arg0->unk88].lim;
+#endif
         if (v < -lim || lim < v) {
             goto hit;
         }
@@ -19060,12 +19426,27 @@ void func_800800A4(s16 arg0, s16 arg1, s16 arg2) {
     task->unk40 = 0;
     task->unk42 = 0;
     task->unk44 = 0;
+#ifdef AC_NATIVE
+    {
+        u8 pidx = (&D_80031A58)[arg1];
+        if (arg2 == 3 && pidx != 0xFF) {
+            pidx = (u8)Ac1_ModsBladeModelIndex((pidx == AC1_EQUIP_CUSTOM_SENTINEL) ? ac1_eq_left_arm() : (int32_t)pidx);
+        }
+        task->unk58 = ((Part16 *)D_800BCAC0[arg2].p)[pidx].unkC;
+        task->unk5C = ((Part16 *)D_800BCAC0[arg2].p)[pidx].unkC;
+        task->unk60 = ((Part16 *)D_800BCAC0[arg2].p)[pidx].unkC;
+        task->unk48 = 0;
+        task->unk4C = ((Part16 *)D_800BCAC0[arg2].p)[pidx].unk2 + 0xCE;
+        task->unk50 = ((Part16 *)D_800BCAC0[arg2].p)[pidx].unk4;
+    }
+#else
     task->unk58 = ((Part16 *)D_800BCAC0[arg2].p)[(&D_80031A58)[arg1]].unkC;
     task->unk5C = ((Part16 *)D_800BCAC0[arg2].p)[(&D_80031A58)[arg1]].unkC;
     task->unk60 = ((Part16 *)D_800BCAC0[arg2].p)[(&D_80031A58)[arg1]].unkC;
     task->unk48 = 0;
     task->unk4C = ((Part16 *)D_800BCAC0[arg2].p)[(&D_80031A58)[arg1]].unk2 + 0xCE;
     task->unk50 = ((Part16 *)D_800BCAC0[arg2].p)[(&D_80031A58)[arg1]].unk4;
+#endif
 }
 
 /* Starts the task that shows one part of the AC by type, at the part's own offset (D_800BCAC0's second table, by the part
@@ -21612,7 +21993,11 @@ void func_80085640(Obj8004DEB0 *arg0) {
             off += D_800BB3D4[D_80031A5D].v;
         }
         if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+            off += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->x30;
+#else
             off += D_800BAADC_r[D_80031A5C].x30;
+#endif
         }
     }
     if (D_80031A5E != 0xFF) {
@@ -22758,7 +23143,11 @@ s32 func_8008935C(void) {
     core = *(u16 *)(D_800B9DF4 + D_80031A5B * 52 + 0x28);
     arms = core;
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        arms += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->wt;
+#else
         arms += *(u16 *)(D_800BA79C + (D_80031A5C + 16) * 52 + 0x28);
+#endif
     }
     if (D_80031A5D != 0xFF) {
         arms += *(u16 *)(D_800BA134 + D_80031A5D * 44 + 0x28);
@@ -22777,7 +23166,11 @@ s32 func_8008935C(void) {
         sum += *(u16 *)(D_800BA3F4 + D_80031A5F * 52 + 0x28);
     }
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        sum += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->wt;
+#else
         sum += *(u16 *)(D_800BA79C + (D_80031A5C + 16) * 52 + 0x28);
+#endif
     }
     if (D_80031A5D != 0xFF) {
         sum += *(u16 *)(D_800BA134 + D_80031A5D * 44 + 0x28);
@@ -22805,7 +23198,11 @@ s32 func_800895D4(void) {
         sum += *(u16 *)(D_800BA3F4 + D_80031A5F * 52 + 0x2A);
     }
     if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+        sum += ((const PartStat52 *)ac1_la_rec(ac1_eq_left_arm()))->en;
+#else
         sum += *(u16 *)(D_800BA79C + (D_80031A5C + 16) * 52 + 0x2A);
+#endif
     }
     if (D_80031A5D != 0xFF) {
         sum += *(u16 *)(D_800BA134 + D_80031A5D * 44 + 0x2A);
@@ -23183,7 +23580,11 @@ void func_8008A4BC(Obj8004DEB0 *arg0) {
                 sum += func_8008F08C(8, D_80031A5F);
             }
             if (D_80031A5C != 0xFF) {
+#ifdef AC_NATIVE
+                sum += func_8008F08C(9, AC1_SHOP_LEFT_ARM_BASE + ac1_eq_left_arm());
+#else
                 sum += func_8008F08C(9, D_80031A5C + 0x10);
+#endif
             }
             if (D_80031A5D != 0xFF) {
                 sum += func_8008F08C(9, D_80031A5D);
@@ -24126,6 +24527,57 @@ void func_8008D060(void) {
     s16 acc;
     s8 c;
 
+#ifdef AC_NATIVE
+    ac1_shop_list_reset();
+    for (i = 0; i < 0xA0; i++) {
+        if (D_80031B34[i] != 0) {
+            if (i < 0xA)       ac1_shop_list_push(0, i);
+            else if (i < 0xD)  ac1_shop_list_push(1, i - 0xA);
+            else if (i < 0x1D) ac1_shop_list_push(2, i - 0xD);
+            else if (i < 0x3D) ac1_shop_list_push(3, i - 0x1D);
+            else if (i < 0x44) ac1_shop_list_push(4, i - 0x3D);
+            else if (i < 0x4C) ac1_shop_list_push(5, i - 0x44);
+            else if (i < 0x57) ac1_shop_list_push(6, i - 0x4C);
+            else if (i < 0x5D) ac1_shop_list_push(7, i - 0x57);
+            else if (i < 0x7F) ac1_shop_list_push(8, i - 0x5D);
+            else if (i < 0x93) ac1_shop_list_push(9, i - 0x7F);
+        }
+    }
+    for (i = AC1_VANILLA_LEFT_ARM_COUNT; i < Ac1_ModsLeftArmCount(); i++) {
+        if (Ac1_ModsLeftArmShopCount(i) > 0) {
+            ac1_shop_list_push(9, AC1_SHOP_LEFT_ARM_BASE + i);
+        }
+    }
+    {
+        int32_t cat_acc = 0;
+        for (i = 0; i < 10; i++) {
+            s_shop_list.cat_first[i] = cat_acc;
+            cat_acc += s_shop_list.cat_count[i];
+        }
+    }
+    /* Sort s_shop_list entries grouped by category while preserving order. */
+    if (s_shop_list.total > 1) {
+        int32_t *sc = (int32_t *)malloc((size_t)s_shop_list.total * sizeof(int32_t));
+        int32_t *si = (int32_t *)malloc((size_t)s_shop_list.total * sizeof(int32_t));
+        int32_t pos[10];
+        if (sc && si) {
+            for (i = 0; i < 10; i++) pos[i] = s_shop_list.cat_first[i];
+            for (i = 0; i < s_shop_list.total; i++) {
+                int32_t cat = s_shop_list.item_cat[i];
+                int32_t dst = pos[cat]++;
+                sc[dst] = cat;
+                si[dst] = s_shop_list.item_id[i];
+            }
+            memcpy(s_shop_list.item_cat, sc, (size_t)s_shop_list.total * sizeof(int32_t));
+            memcpy(s_shop_list.item_id, si, (size_t)s_shop_list.total * sizeof(int32_t));
+        }
+        free(sc);
+        free(si);
+    }
+    ac1_sync_legacy_shop_counts();
+    (void)n; (void)acc; (void)c;
+    return;
+#endif
     for (i = 9; i != -1; i--) {
         D_8019C11C[i] = 0;
     }
@@ -24193,6 +24645,38 @@ void func_8008D2E0(void) {
     s16 acc;
     s8 c;
 
+#ifdef AC_NATIVE
+    ac1_shop_list_reset();
+    for (i = 0; i < 0xA0; i++) {
+        if (D_80031A94[i] != 0) {
+            if (i < 0xA)       ac1_shop_list_push(0, i);
+            else if (i < 0xD)  ac1_shop_list_push(1, i - 0xA);
+            else if (i < 0x1D) ac1_shop_list_push(2, i - 0xD);
+            else if (i < 0x3D) ac1_shop_list_push(3, i - 0x1D);
+            else if (i < 0x44) ac1_shop_list_push(4, i - 0x3D);
+            else if (i < 0x4C) ac1_shop_list_push(5, i - 0x44);
+            else if (i < 0x57) ac1_shop_list_push(6, i - 0x4C);
+            else if (i < 0x5D) ac1_shop_list_push(7, i - 0x57);
+            else if (i < 0x7F) ac1_shop_list_push(8, i - 0x5D);
+            else if (i < 0x93) ac1_shop_list_push(9, i - 0x7F);
+        }
+    }
+    for (i = AC1_VANILLA_LEFT_ARM_COUNT; i < Ac1_ModsLeftArmCount(); i++) {
+        if (Ac1_ModsLeftArmOwnedCount(i) > 0) {
+            ac1_shop_list_push(9, AC1_SHOP_LEFT_ARM_BASE + i);
+        }
+    }
+    {
+        int32_t cat_acc = 0;
+        for (i = 0; i < 10; i++) {
+            s_shop_list.cat_first[i] = cat_acc;
+            cat_acc += s_shop_list.cat_count[i];
+        }
+    }
+    ac1_sync_legacy_shop_counts();
+    (void)n; (void)acc; (void)c;
+    return;
+#endif
     for (i = 9; i != -1; i--) {
         D_8019C11C[i] = 0;
     }
@@ -24275,11 +24759,19 @@ void func_8008D560(Obj8004DEB0 *arg0) {
                 return;
             }
             func_8008D2E0();
+#ifdef AC_NATIVE
+            if (s_shop_list.total >= 4) {
+                D_8019C094 = 3;
+            } else {
+                D_8019C094 = (s8)s_shop_list.total;
+            }
+#else
             if (D_8019C0EC[0] >= 4) {
                 D_8019C094 = 3;
             } else {
                 D_8019C094 = D_8019C0EC[0];
             }
+#endif
             if (D_8019C094 <= 0) {
                 D_801A2309 = 1;
                 D_801A230A = 2;
@@ -24293,6 +24785,15 @@ void func_8008D560(Obj8004DEB0 *arg0) {
                 return;
             }
             D_8019C104 = D_8019C106;
+#ifdef AC_NATIVE
+            if (D_8019C106 > s_shop_list.total - D_8019C094) {
+                D_8019C104 = (s16)(s_shop_list.total - D_8019C094);
+            }
+            D_8019C0EA = D_8019C0EE;
+            if (D_8019C0EE > s_shop_list.total - 1) {
+                D_8019C0EA = (s16)(s_shop_list.total - 1);
+            }
+#else
             if (D_8019C106 > D_8019C0EC[0] - D_8019C094) {
                 D_8019C104 = D_8019C0EC[0] - D_8019C094;
             }
@@ -24300,6 +24801,7 @@ void func_8008D560(Obj8004DEB0 *arg0) {
             if (D_8019C0EE > D_8019C0EC[0] - 1) {
                 D_8019C0EA = D_8019C0EC[0] - 1;
             }
+#endif
             func_8008E70C();
             func_800902EC();
             func_80090B90();
@@ -24358,9 +24860,20 @@ void func_8008D8AC(void) {
         *p = 0xFF;
     }
     p = &D_80031A5C;
+#ifdef AC_NATIVE
+    if (*p == AC1_EQUIP_CUSTOM_SENTINEL) {
+        int32_t la = ac1_eq_left_arm();
+        if (la < AC1_VANILLA_LEFT_ARM_COUNT || Ac1_ModsLeftArmOwnedCount(la) <= 0) {
+            ac1_set_eq_left_arm(-1);
+        }
+    } else if (*p != 0xFF && (D_80031A94 + 0x10)[func_8008CFD4(9, *p)] == 0) {
+        *p = 0xFF;
+    }
+#else
     if (*p != 0xFF && (D_80031A94 + 0x10)[func_8008CFD4(9, *p)] == 0) {
         *p = 0xFF;
     }
+#endif
     p = &D_80031A5F;
     if (*p != 0xFF && D_80031A94[func_8008CFD4(8, *p)] == 0) {
         *p = 0xFF;
@@ -24487,12 +25000,20 @@ void func_8008E260(ObjE260 *arg0) {
     if ((D_801A2568 & 0x40) && !(D_801A256C & 0x40)) {
         arg0->unk7C->unk2 = 0;
         arg0->unk80->unk2 = 0;
+#ifdef AC_NATIVE
+        {
+            int32_t cn = s_shop_list.cat_count[D_8019C092[0]];
+            D_8019C094 = (cn >= 4) ? 3 : (s8)cn;
+            (void)n;
+        }
+#else
         n = D_8019C11C[D_8019C092[0]];
         if (n >= 4) {
             D_8019C094 = 3;
         } else {
             D_8019C094 = n;
         }
+#endif
         list->unk16 = 0x10;
         list->unk74 = func_800507FC;
         D_8019C154[0]->unk16 = 0x10;
@@ -24517,6 +25038,15 @@ void func_8008E260(ObjE260 *arg0) {
             return;
         }
         D_8019C104 = D_8019C090_s.topSave[D_8019C090_s.cat];
+#ifdef AC_NATIVE
+        if (D_8019C104 > s_shop_list.cat_count[D_8019C090_s.cat] - D_8019C090_s.rows) {
+            D_8019C104 = (s16)(s_shop_list.cat_count[D_8019C090_s.cat] - D_8019C090_s.rows);
+        }
+        D_8019C0EA = D_8019C090_s.selSave[D_8019C090_s.cat];
+        if (D_8019C0EA > s_shop_list.cat_count[D_8019C090_s.cat] - 1) {
+            D_8019C0EA = (s16)(s_shop_list.cat_count[D_8019C090_s.cat] - 1);
+        }
+#else
         if (D_8019C104 > (s8)D_8019C11C[D_8019C090_s.cat] - D_8019C090_s.rows) {
             D_8019C104 = (s8)D_8019C11C[D_8019C090_s.cat] - D_8019C090_s.rows;
         }
@@ -24524,6 +25054,7 @@ void func_8008E260(ObjE260 *arg0) {
         if (D_8019C0EA > (s8)D_8019C11C[D_8019C090_s.cat] - 1) {
             D_8019C0EA = (s8)D_8019C11C[D_8019C090_s.cat] - 1;
         }
+#endif
         func_8008E70C();
         func_800902EC();
         func_80090B90();
@@ -24692,7 +25223,11 @@ void func_8008EE88(u8 *arg0, u8 *arg1) {
 const s32 D_8004CCC4 = 0;
 
 /* The record of part arg1 of kind arg0 in its kind's table (kind 9's first sixteen from D_800BA134), or NULL. */
+#ifdef AC_NATIVE
+u8 *func_8008EED4(u8 arg0, s32 arg1) {
+#else
 u8 *func_8008EED4(u8 arg0, u8 arg1) {
+#endif
     switch (arg0) {
     case 0:
         return D_800B91F4 + arg1 * 60;
@@ -24714,7 +25249,11 @@ u8 *func_8008EED4(u8 arg0, u8 arg1) {
         return D_800BA3F4 + arg1 * 52;
     case 9:
         if (arg1 >= 16) {
+#ifdef AC_NATIVE
+            return (u8 *)ac1_la_rec(arg1 - 16);
+#else
             return D_800BA79C + arg1 * 52;
+#endif
         } else {
             return D_800BA134 + arg1 * 44;
         }
@@ -24724,7 +25263,11 @@ u8 *func_8008EED4(u8 arg0, u8 arg1) {
 #endif
 }
 
+#ifdef AC_NATIVE
+s32 func_8008F08C(u8 arg0, s32 arg1) {
+#else
 s32 func_8008F08C(u8 arg0, u8 arg1) {
+#endif
     switch (arg0) {
     case 0:
         return D_800B9218[arg1].unk0;
@@ -24746,7 +25289,11 @@ s32 func_8008F08C(u8 arg0, u8 arg1) {
         return D_800BA418[arg1].unk0;
     case 9:
         if (arg1 >= 0x10) {
+#ifdef AC_NATIVE
+            return ((const ShopRec52 *)ac1_la_rec(arg1 - 0x10))->price;
+#else
             return D_800BAB00[arg1 - 0x10].unk0;
+#endif
         }
         return D_800BA158[arg1].unk0;
     }
@@ -24755,7 +25302,11 @@ s32 func_8008F08C(u8 arg0, u8 arg1) {
 #endif
 }
 
+#ifdef AC_NATIVE
+void func_8008F274(u8 arg0, s32 arg1, u8 arg2) {
+#else
 void func_8008F274(u8 arg0, u8 arg1, u8 arg2) {
+#endif
     u8 buf[8];
 
     func_8008EC30(func_8008F08C(arg0, arg1), buf);
@@ -24765,7 +25316,11 @@ void func_8008F274(u8 arg0, u8 arg1, u8 arg2) {
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004CD18);
 
+#ifdef AC_NATIVE
+void func_8008F2D0(u8 arg0, s32 arg1, u8 arg2) {
+#else
 void func_8008F2D0(u8 arg0, u8 arg1, u8 arg2) {
+#endif
     u8 buf[8];
     s32 y;
 
@@ -24778,7 +25333,11 @@ void func_8008F2D0(u8 arg0, u8 arg1, u8 arg2) {
 
 INCLUDE_RODATA("asm/USA/fdat201/nonmatchings/fdat201", D_8004CD20);
 
+#ifdef AC_NATIVE
+void func_8008F344(u8 arg0, s32 arg1, u8 arg2) {
+#else
 void func_8008F344(u8 arg0, u8 arg1, u8 arg2) {
+#endif
     u8 buf[16];
     s32 y;
 
@@ -24812,6 +25371,27 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
         D_8019C090_s.price[i]->unk16 = 0x14;
     }
     if (D_8019C090_s.mode == 0) {
+#ifdef AC_NATIVE
+        D_8019C090_s.total = (s16)s_shop_list.cat_count[D_8019C090_s.cat];
+        if (D_8019C090_s.total != 0) {
+            if (D_8019C090_s.sel >= D_8019C090_s.total) {
+                D_8019C090_s.sel = D_8019C090_s.total - 1;
+                D_8019C090_s.top = D_8019C090_s.total - 3;
+            }
+        } else {
+            D_8019C090_s.sel = 0;
+        }
+        for (i = D_8019C090_s.rows; --i != -1;) {
+            j = (D_8019C090_s.top + i) % D_8019C090_s.total;
+            c = D_8019C090_s.cat;
+            func_8008F274((u8)c, s_shop_list.item_id[s_shop_list.cat_first[c] + j], i);
+        }
+        for (i = D_8019C090_s.rows; --i != -1;) {
+            j = (D_8019C090_s.top + i) % D_8019C090_s.total;
+            c = D_8019C090_s.cat;
+            func_8008F344((u8)c, s_shop_list.item_id[s_shop_list.cat_first[c] + j], i);
+        }
+#else
         D_8019C090_s.total = (s8)D_8019C11C[D_8019C090_s.cat];
         if (D_8019C090_s.total != 0) {
             if (D_8019C090_s.sel >= D_8019C090_s.total) {
@@ -24831,7 +25411,27 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
             c = D_8019C090_s.cat;
             func_8008F344(c, D_8019C24C[(s16)(D_8019C090_s.first[c] + j)], i);
         }
+#endif
     } else {
+#ifdef AC_NATIVE
+        D_8019C090_s.total = (s16)s_shop_list.total;
+        if (s_shop_list.total != 0) {
+            if (D_8019C090_s.sel >= s_shop_list.total) {
+                D_8019C090_s.sel = (s16)(s_shop_list.total - 1);
+                D_8019C090_s.top = (s16)(s_shop_list.total - 3);
+            }
+        } else {
+            D_8019C090_s.sel = 0;
+        }
+        for (i = D_8019C090_s.rows; --i != -1;) {
+            int32_t idx = (D_8019C090_s.top + i) % s_shop_list.total;
+            func_8008F2D0((u8)s_shop_list.item_cat[idx], s_shop_list.item_id[idx], i);
+        }
+        for (i = D_8019C090_s.rows; --i != -1;) {
+            int32_t idx = (D_8019C090_s.top + i) % s_shop_list.total;
+            func_8008F344((u8)s_shop_list.item_cat[idx], s_shop_list.item_id[idx], i);
+        }
+#else
         D_8019C090_s.total = (s8)D_8019C11C[0] + (s8)D_8019C11C[1] + (s8)D_8019C11C[2] + (s8)D_8019C11C[3] +
                              (s8)D_8019C11C[4] + (s8)D_8019C11C[5] + (s8)D_8019C11C[6] + (s8)D_8019C11C[7] +
                              (s8)D_8019C11C[8] + (s8)D_8019C11C[9];
@@ -24851,6 +25451,7 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
             func_8008F344(D_8019C1AC[(s16)((D_8019C090_s.top + i) % D_8019C090_s.count)],
                           D_8019C24C[(s16)((D_8019C090_s.top + i) % D_8019C090_s.count)], i);
         }
+#endif
     }
     for (i = D_8019C090_s.rows; --i != -1;) {
         D_8019C090_s.frame[i] = (Obj8004DEB0 *)func_8005CAE0(D_800B8BB4, 0, (s16)(i * 0x18), 0xA);
@@ -24868,7 +25469,11 @@ s32 func_8008F914(void) {
     s32 i = D_8019C092[0];
     u8 unused[8]; /* never used, but retail's frame has its 8 bytes */
 
+#ifdef AC_NATIVE
+    return D_80039CA4 < func_8008F08C((u8)i, s_shop_list.item_id[D_8019C0EA + s_shop_list.cat_first[i]]);
+#else
     return D_80039CA4 < func_8008F08C(i, D_8019C24C[(s16)(((u16 *)&D_8019C0EA)[0] + ((u16 *)&D_8019C0EA)[i + 0x1E])]);
+#endif
 }
 
 void func_8008F978(void) {
@@ -24884,7 +25489,11 @@ void func_8008F978(void) {
 }
 
 /* Whether slot arg0's entry of D_80031A58 (through the ten-entry map) equals arg1; never for slots 6, 8 and 9. */
+#ifdef AC_NATIVE
+s32 func_8008FA00(u8 arg0, s32 arg1) {
+#else
 s32 func_8008FA00(u8 arg0, u16 arg1) {
+#endif
     u8 t[10] = {2, 0, 3, 11, 8, 9, 10, 1, 0, 0};
 
     if (arg0 == 6 || arg0 == 8 || arg0 == 9) {
@@ -24971,6 +25580,17 @@ void func_8008FA94(Obj8008E70C *arg0) {
                 return;
             }
         } else if (D_80039CA4 < 0) {
+#ifdef AC_NATIVE
+            s32 sv = s_shop_list.item_id[D_8019C0EA];
+            u8 sc = (u8)s_shop_list.item_cat[D_8019C0EA];
+            if (sc != 6 && (u8)(sc - 8) >= 2) {
+                if ((u8)func_800892AC() || (u8)func_8008935C() || (u8)func_800895D4() || func_8008FA00(sc, sv)) {
+                    func_8008F978();
+                    return;
+                }
+            }
+            (void)v; (void)c;
+#else
             v = ((volatile s8 *)D_8019C24C)[D_8019C0EA];
             c = D_8019C1AC[D_8019C0EA];
             if (c != 6 && (u8)(c - 8) >= 2) {
@@ -24979,6 +25599,7 @@ void func_8008FA94(Obj8008E70C *arg0) {
                     return;
                 }
             }
+#endif
         }
         func_80093EE8();
     } else if ((D_801A2568 & 0x20) && !(D_801A256C & 0x20)) {
@@ -25083,7 +25704,7 @@ void func_8008FA94(Obj8008E70C *arg0) {
     } else if (((D_801A2568 & 0x04) && !(D_801A256C & 0x04)) ||
                ((D_801A2568 & 0x08) && !(D_801A256C & 0x08))) {
         s8 hcat = 0;
-        s16 hid = -1;
+        s32 hid = -1;
         ac1_shop_get_selected(&hcat, &hid);
         if (hcat == 8) {
             s_shop_back_slot = !s_shop_back_slot;
@@ -25154,6 +25775,26 @@ void func_80090448(void) {
     {
         u8 map[10] = {4, 0, 2, 1, 0xA, 8, 9, 5, 6, 7};
 
+#ifdef AC_NATIVE
+        {
+            s32 sc, si;
+            if (((Byte1 *)&D_8019C091)->v == 0) {
+                sc = D_8019C092[0];
+                si = s_shop_list.item_id[D_8019C0EA + s_shop_list.cat_first[sc]];
+            } else {
+                sc = s_shop_list.item_cat[D_8019C0EA];
+                si = s_shop_list.item_id[D_8019C0EA];
+            }
+            if (sc == 9 && si >= 0x10) {
+                cat = 3;
+                n = (u8)Ac1_ModsBladeModelIndex(si - 0x10);
+            } else {
+                cat = map[sc];
+                n = (u8)si;
+            }
+            (void)k;
+        }
+#else
         if (((Byte1 *)&D_8019C091)->v == 0) {
             k = D_8019C0EA + *(u16 *)((u8 *)&D_8019C091 + 0x95 + D_8019C092[0] * 2);
             if (D_8019C092[0] == 9 && (s8)D_8019C24C[k] >= 0x10) {
@@ -25172,6 +25813,7 @@ void func_80090448(void) {
                 n = D_8019C24C[D_8019C0EA];
             }
         }
+#endif
     }
     task->unk58 = ((Part16 *)D_800BCAC0[cat].p)[n].unkC;
     task->unk5C = ((Part16 *)D_800BCAC0[cat].p)[n].unkC;
@@ -25196,6 +25838,25 @@ void func_80090668(void) {
         }
         while (func_800517C8() != 0) {
         }
+#ifdef AC_NATIVE
+        {
+            s32 sc, si;
+            if (((Byte1 *)&D_8019C091)->v == 0) {
+                sc = D_8019C092[0];
+                si = s_shop_list.item_id[D_8019C0EA + s_shop_list.cat_first[sc]];
+            } else {
+                sc = s_shop_list.item_cat[D_8019C0EA];
+                si = s_shop_list.item_id[D_8019C0EA];
+            }
+            if (sc == 9 && si >= 0x10) {
+                t[9] = 0x68;
+                func_80050AF4(0x1D, t[9] + Ac1_ModsBladeModelIndex(si - 0x10));
+            } else {
+                func_80050AF4(0x1D, t[sc] + si);
+            }
+            (void)k;
+        }
+#else
         if (((Byte1 *)&D_8019C091)->v == 0) {
             k = D_8019C0EA + *(u16 *)((u8 *)&D_8019C091 + 0x95 + D_8019C092[0] * 2);
             if (D_8019C092[0] == 9 && (s8)D_8019C24C[k] >= 0x10) {
@@ -25212,6 +25873,7 @@ void func_80090668(void) {
                 func_80050AF4(0x1D, t[(s8)D_8019C1AC[D_8019C0EA]] + (s8)D_8019C24C[D_8019C0EA]);
             }
         }
+#endif
     }
     task->unk2 = 0;
     task->unk3 = 0;
@@ -25223,7 +25885,11 @@ void func_80090668(void) {
             *(s16 *)((u8 *)task + 0xC) = 0;
         }
     } else {
+#ifdef AC_NATIVE
+        if (s_shop_list.item_cat[D_8019C0EA] == 7) {
+#else
         if ((s8)D_8019C1AC[D_8019C0EA] == 7) {
+#endif
             *(s16 *)((u8 *)task + 0xC) = 1;
         } else {
             *(s16 *)((u8 *)task + 0xC) = 0;
@@ -25241,6 +25907,29 @@ void func_800908F8(void) {
     u8 c;
     u8 d;
 
+#ifdef AC_NATIVE
+    {
+        s32 sc, si;
+        if (((Byte1 *)&D_8019C091)->v == 0) {
+            sc = D_8019C092[0];
+            si = s_shop_list.item_id[D_8019C0EA + s_shop_list.cat_first[sc]];
+        } else {
+            sc = s_shop_list.item_cat[D_8019C0EA];
+            si = s_shop_list.item_id[D_8019C0EA];
+        }
+        if (sc == 0 || sc == 1 || sc == 2 || sc == 3) {
+            off = D_80039CA2 * rows[sc];
+        } else {
+            off = 0;
+        }
+        if (sc == 9 && si >= 0x10) {
+            func_80051450(0xE, (u16)(si - 0x10));
+        } else {
+            func_80051450(kind[sc], (u16)(si + off));
+        }
+        (void)k; (void)c; (void)d;
+    }
+#else
     if (((Byte1 *)&D_8019C091)->v == 0) {
         k = D_8019C0EA + *(u16 *)((u8 *)&D_8019C091 + 0x95 + D_8019C092[0] * 2);
         c = D_8019C092[0];
@@ -25267,6 +25956,7 @@ void func_800908F8(void) {
             func_80051450(kind[(s8)D_8019C1AC[D_8019C0EA]], (s8)D_8019C24C[D_8019C0EA] + off);
         }
     }
+#endif
 }
 
 void func_80090B90(void) {
@@ -25431,6 +26121,74 @@ static void ac1_gar_sell_confirm_wait(Part78D84 *arg0) {
         return;
     }
     cat = D_800B8A24[sub->unk14];
+    if (sub->unk14 == 3 && s_gar_la_cur >= AC1_VANILLA_LEFT_ARM_COUNT) {
+        s32 custom_id = s_gar_la_cur;
+        if (Ac1_ModsLeftArmOwnedCount(custom_id) <= 0) {
+            arg0->unk74 = func_80078D84;
+            return;
+        }
+        price = func_8008F08C(9, AC1_SHOP_LEFT_ARM_BASE + custom_id);
+        Ac1_ModsSellLeftArm(custom_id);
+        if (D_80039CA4 + price > 99999998) {
+            D_80039CA4 = 99999999;
+        } else {
+            D_80039CA4 += price;
+        }
+        *(BlkA0 *)D_80042AA8 = *(BlkA0 *)D_80031A94;
+        func_80083A58();
+        func_8008D8AC();
+        func_80074A18();
+        sub->unkA = D_80031A5D;
+        sub->unkB = D_80031A5C;
+        s_gar_la_saved = ac1_eq_left_arm();
+        ac1_eval_nest_achievements(1);
+        if (Ac1_ModsLeftArmOwnedCount(custom_id) > 0) {
+            func_8007509C(arg0);
+            func_80075898(arg0);
+            func_800740AC((Obj8004DEB0 *)arg0);
+            func_80075520();
+            arg0->unk74 = func_80078D84;
+            return;
+        }
+        bits = D_800BCABC[sub->unk14].bits;
+        if (bits[0] == 0 && bits[1] == 0 && !Ac1_ModsHasAnyOwnedLeftArm()) {
+            cur = sub->unk1A;
+            for (;;) {
+                if ((u16)++cur >= 0xC) cur = 0;
+                bits = D_800BCABC[D_800B8228[cur]].bits;
+                if (bits[0] == 0 && bits[1] == 0 && !(D_800B8228[cur] == 3 && Ac1_ModsHasAnyOwnedLeftArm())) continue;
+                break;
+            }
+            func_8005D15C(D_800B824C_a[cur], 0x3C0, 0);
+            sub->unk24 = 0x43;
+            sub->unk26 = sub->unk20->unk42;
+            sub->unk28 = sub->unk20->unk7C;
+            sub->unk20->unk1 = 1;
+            sub->unk20 = (Model78AAC *)&D_801BC4F8;
+            sub->unk1A = cur;
+            arg0->unk74 = func_8007AAF0;
+            return;
+        }
+        {
+            int32_t eq = ac1_eq_left_arm();
+            int32_t np = (eq >= 0) ? eq : Ac1_ModsStepOwnedLeftArm(D_800485B8, custom_id, 'N');
+            s_gar_sell_sync_slot = (eq >= 0) ? 1 : 0;
+            s_gar_la_cur = np;
+            s_gar_la_next = np;
+            next_p = (np < 0) ? 0xFF : ((np < AC1_VANILLA_LEFT_ARM_COUNT) ? (u16)np : AC1_EQUIP_CUSTOM_SENTINEL);
+            sub->unk25 = (sub->unk25 == 2) ? 1 : 2;
+            func_80050AF4(sub->unk25, (s16)(D_800BCABA[sub->unk14 * 8] + Ac1_ModsBladeModelIndex(np)));
+            func_80051450(sub->unk2F, sub->unk30 + np);
+            sub->unk26 = sub->unk20->unk42;
+            sub->unk28 = sub->unk20->unk7C;
+            sub->unk20->unk1 = 1;
+            sub->unk20 = (Model78AAC *)&D_801BC4F8;
+            sub->unk2C = next_p;
+            sub->unk24 = 0x43;
+            arg0->unk74 = func_80078A38;
+        }
+        return;
+    }
     shop_id = (sub->unk14 == 3) ? (u8)(sub->unk2A + 0x10) : (u8)sub->unk2A;
     inv_idx = func_8008CFD4((s8)cat, (s8)shop_id);
     if (D_80031A94[inv_idx] == 0) {
@@ -25634,20 +26392,27 @@ static void ac1_purge_text_pool(s16 pool) {
     }
 }
 
-static void ac1_shop_get_selected(s8 *out_cat, s16 *out_id) {
+static void ac1_shop_get_selected(s8 *out_cat, s32 *out_id) {
     if (D_8019C090_s.mode == 0) {
         s8 a = D_8019C090_s.cat;
+        s32 idx = D_8019C090_s.sel + s_shop_list.cat_first[a];
         *out_cat = a;
-        *out_id = (s8)D_8019C24C[(s16)(D_8019C090_s.sel + D_8019C090_s.first[a])];
+        *out_id = (idx >= 0 && idx < s_shop_list.total) ? s_shop_list.item_id[idx] : -1;
     } else {
-        *out_cat = D_8019C1AC[D_8019C090_s.sel];
-        *out_id = (s8)D_8019C24C[D_8019C090_s.sel];
+        s32 idx = D_8019C090_s.sel;
+        if (idx >= 0 && idx < s_shop_list.total) {
+            *out_cat = (s8)s_shop_list.item_cat[idx];
+            *out_id = s_shop_list.item_id[idx];
+        } else {
+            *out_cat = 0;
+            *out_id = -1;
+        }
     }
 }
 
 /* Returns: 1 = diff against valid equipped part, 0 = same part equipped, -1 = empty/option. */
-static int ac1_shop_equipped_for(s8 cat, s16 id, s16 *out_eq_id, const char **out_slot_lbl) {
-    s16 eq = 0xFF;
+static int ac1_shop_equipped_for(s8 cat, s32 id, s32 *out_eq_id, const char **out_slot_lbl) {
+    s32 eq = 0xFF;
     const char *lbl = "VS EQUIP";
 
     switch (cat) {
@@ -25668,7 +26433,8 @@ static int ac1_shop_equipped_for(s8 cat, s16 id, s16 *out_eq_id, const char **ou
         break;
     case 9:
         if (id >= 0x10) {
-            eq = (D_80031A5C == 0xFF) ? 0xFF : (s16)(D_80031A5C + 0x10);
+            s32 la = ac1_eq_left_arm();
+            eq = (la < 0) ? -1 : (AC1_SHOP_LEFT_ARM_BASE + la);
             lbl = "VS L-ARM";
         } else {
             eq = D_80031A5D;
@@ -25682,7 +26448,7 @@ static int ac1_shop_equipped_for(s8 cat, s16 id, s16 *out_eq_id, const char **ou
     }
     *out_eq_id = eq;
     *out_slot_lbl = lbl;
-    if (eq == 0xFF) {
+    if (eq < 0 || (cat != 9 && eq == 0xFF) || (cat == 9 && id < 0x10 && eq == 0xFF)) {
         return -1;
     }
     if (eq == id) {
@@ -25729,8 +26495,9 @@ static void ac1_shop_draw_diff_text(int idx, s32 shop_v, s32 eq_v, int dir, s16 
     }
 }
 
-static void ac1_shop_check_ac_fit(s8 cat, s16 id, char *out_msg, size_t out_sz, u16 *out_col) {
+static void ac1_shop_check_ac_fit(s8 cat, s32 id, char *out_msg, size_t out_sz, u16 *out_col) {
     u8 saved[12];
+    s32 saved_la = ac1_eq_left_arm();
     int i, w, v, wt_over, en_over;
 
     if (cat == 6) {
@@ -25774,7 +26541,7 @@ static void ac1_shop_check_ac_fit(s8 cat, s16 id, char *out_msg, size_t out_sz, 
         break;
     case 9:
         if (id >= 0x10) {
-            D_80031A5C = (u8)(id - 0x10);
+            ac1_set_eq_left_arm(id - 0x10);
         } else {
             D_80031A5D = (u8)id;
         }
@@ -25844,17 +26611,18 @@ static void ac1_shop_check_ac_fit(s8 cat, s16 id, char *out_msg, size_t out_sz, 
     for (i = 0; i < 12; i++) {
         (&D_80031A58)[i] = saved[i];
     }
+    ac1_set_eq_left_arm(saved_la);
 }
 
-static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
-    s16 eq_id = 0xFF;
+static void ac1_shop_draw_detail_diffs(s8 cat, s32 id) {
+    s32 eq_id = 0xFF;
     const char *slot_lbl = "";
     int st;
     int idx = 0;
     const s16 dx = 0xE0;
     const s16 layer = 0xC;
 
-    if (id < 0 || id == 0xFF) {
+    if (id < 0 || (cat != 9 && id == 0xFF)) {
         return;
     }
     st = ac1_shop_equipped_for(cat, id, &eq_id, &slot_lbl);
@@ -25890,7 +26658,7 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
     snprintf(s_shop_diff_hdr, sizeof(s_shop_diff_hdr), "%s", slot_lbl);
     func_8005D80C(1, (u8 *)s_shop_diff_hdr, 6, dx, 0x8, layer)->unk16 = 0x15;
     {
-        const char *enm = (const char *)func_8008EED4((u8)cat, (u8)eq_id);
+        const char *enm = (const char *)func_8008EED4((u8)cat, eq_id);
         snprintf(s_shop_diff_eqname, sizeof(s_shop_diff_eqname), "%.12s", enm ? enm : "");
         func_8005D80C(1, (u8 *)s_shop_diff_eqname, 6, dx, 0x10, layer)->unk16 = AC1_SHOP_COL_MUTED;
     }
@@ -25956,12 +26724,13 @@ static void ac1_shop_draw_detail_diffs(s8 cat, s16 id) {
         break;
     case 9:
         if (id >= 0x10 && eq_id >= 0x10) {
-            u8 l1 = (u8)(id - 0x10), l2 = (u8)(eq_id - 0x10);
-            ac1_shop_draw_diff_text(idx++, D_800BAADC_h[l1].price, D_800BAADC_h[l2].price, 0, dx, 0x18, layer);
-            ac1_shop_draw_diff_text(idx++, D_800BAADC_h[l1].x28, D_800BAADC_h[l2].x28, -1, dx, 0x20, layer);
-            ac1_shop_draw_diff_text(idx++, D_800BAADC_h[l1].x2A, D_800BAADC_h[l2].x2A, -1, dx, 0x28, layer);
-            ac1_shop_draw_diff_text(idx++, D_800BAADC_h[l1].x2C, D_800BAADC_h[l2].x2C, -1, dx, 0x30, layer);
-            ac1_shop_draw_diff_text(idx++, D_800BAADC_h[l1].x30, D_800BAADC_h[l2].x30, 1, dx, 0x38, layer);
+            const ShopRec52 *r1 = (const ShopRec52 *)ac1_la_rec(id - 0x10);
+            const ShopRec52 *r2 = (const ShopRec52 *)ac1_la_rec(eq_id - 0x10);
+            ac1_shop_draw_diff_text(idx++, r1->price, r2->price, 0, dx, 0x18, layer);
+            ac1_shop_draw_diff_text(idx++, r1->x28, r2->x28, -1, dx, 0x20, layer);
+            ac1_shop_draw_diff_text(idx++, r1->x2A, r2->x2A, -1, dx, 0x28, layer);
+            ac1_shop_draw_diff_text(idx++, r1->x2C, r2->x2C, -1, dx, 0x30, layer);
+            ac1_shop_draw_diff_text(idx++, r1->x30, r2->x30, 1, dx, 0x38, layer);
         } else if (id < 0x10 && eq_id < 0x10) {
             ac1_shop_draw_diff_text(idx++, D_800BA134_h[id].price, D_800BA134_h[eq_id].price, 0, dx, 0x18, layer);
             ac1_shop_draw_diff_text(idx++, D_800BA134_h[id].x28, D_800BA134_h[eq_id].x28, -1, dx, 0x20, layer);
@@ -26066,8 +26835,8 @@ static void ac1_shop_sum_row_str_diff(int row, const char *lbl, const char *val,
 
 static void ac1_shop_summary_draw(void) {
     s8 cat = 0;
-    s16 id = -1;
-    s16 eq_id = 0xFF;
+    s32 id = -1;
+    s32 eq_id = 0xFF;
     const char *slot_lbl = "";
     int st, has_diff, row = 0;
     u16 fit_col = AC1_SHOP_COL_MUTED;
@@ -26078,7 +26847,7 @@ static void ac1_shop_summary_draw(void) {
     func_800506EC(0x14);
     ac1_purge_text_pool(0x14);
     ac1_shop_get_selected(&cat, &id);
-    if (cat < 0 || cat > 9 || id < 0 || id == 0xFF) {
+    if (cat < 0 || cat > 9 || id < 0 || (cat != 9 && id == 0xFF)) {
         return;
     }
     st = ac1_shop_equipped_for(cat, id, &eq_id, &slot_lbl);
@@ -26112,7 +26881,7 @@ static void ac1_shop_summary_draw(void) {
         func_8005D80C(1, (u8 *)s_shop_sum_hdr, 6, 6, 5, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
         func_8005D80C(1, (u8 *)s_shop_sum_eq, 6, 6, 13, 0x14)->unk16 = AC1_SHOP_COL_MUTED;
     } else {
-        const char *enm = (const char *)func_8008EED4((u8)cat, (u8)eq_id);
+        const char *enm = (const char *)func_8008EED4((u8)cat, eq_id);
         if (cat == 8) {
             snprintf(s_shop_sum_hdr, sizeof(s_shop_sum_hdr), "%s [L/R]", slot_lbl);
         } else {
@@ -26225,13 +26994,13 @@ static void ac1_shop_summary_draw(void) {
     }
     case 9:
         if (id >= 0x10) {
-            u8 l1 = (u8)(id - 0x10);
+            const ShopRec52 *r1 = (const ShopRec52 *)ac1_la_rec(id - 0x10);
             int ld = has_diff && (eq_id >= 0x10);
-            u8 l2 = ld ? (u8)(eq_id - 0x10) : 0;
-            ac1_shop_sum_row_num(row++, "WT", D_800BAADC_h[l1].x28, ld, ld ? D_800BAADC_h[l2].x28 : 0, -1);
-            ac1_shop_sum_row_num(row++, "EN", D_800BAADC_h[l1].x2A, ld, ld ? D_800BAADC_h[l2].x2A : 0, -1);
-            ac1_shop_sum_row_num(row++, "CHGDRN", D_800BAADC_h[l1].x2C, ld, ld ? D_800BAADC_h[l2].x2C : 0, -1);
-            ac1_shop_sum_row_num(row++, "POWER", D_800BAADC_h[l1].x30, ld, ld ? D_800BAADC_h[l2].x30 : 0, 1);
+            const ShopRec52 *r2 = ld ? (const ShopRec52 *)ac1_la_rec(eq_id - 0x10) : NULL;
+            ac1_shop_sum_row_num(row++, "WT", r1->x28, ld, ld ? r2->x28 : 0, -1);
+            ac1_shop_sum_row_num(row++, "EN", r1->x2A, ld, ld ? r2->x2A : 0, -1);
+            ac1_shop_sum_row_num(row++, "CHGDRN", r1->x2C, ld, ld ? r2->x2C : 0, -1);
+            ac1_shop_sum_row_num(row++, "POWER", r1->x30, ld, ld ? r2->x30 : 0, 1);
         } else {
             int rd = has_diff && (eq_id < 0x10);
             ac1_shop_sum_row_num(row++, "WT", D_800BA134_h[id].x28, rd, rd ? D_800BA134_h[eq_id].x28 : 0, -1);
@@ -26275,7 +27044,11 @@ static void ac1_shop_summary_open(void) {
 /* The shop's stats panel: the category's labels down the left, then the entry's values (or dashes for an empty
    slot, arg1 0xFF) in a column at x 0x7A. Back units below 0x10, weapon-bearing arms (from 8) and category 8
    outside 0x18-0x1E have a weapon record too. */
+#ifdef AC_NATIVE
+void func_80090E88(s8 arg0, s32 arg1) {
+#else
 void func_80090E88(s8 arg0, s16 arg1) {
+#endif
     u8 * __ptr32 *tbl[11] = { D_800BB898, D_800BB8D8, D_800BB940, D_800BB90C, D_800BBA00, D_800BB9E0,
                      D_800BBA20, D_800BB9C0, D_800BB97C, D_800BB964, D_800BB9A0 };
     u8 * __ptr32 *labels;
@@ -26324,7 +27097,11 @@ void func_80090E88(s8 arg0, s16 arg1) {
             y += 8;
         }
     }
+#ifdef AC_NATIVE
+    if (arg1 < 0 || (arg1 == 0xFF && !(arg0 == 9 && (arg1 - 0x10) < Ac1_ModsLeftArmCount()))) {
+#else
     if (arg1 == 0xFF) {
+#endif
         switch (arg0) {
         case 0:
             func_8005D80C(1, "------", 6, 0x7A, 0x8, 0xC);
@@ -26563,6 +27340,16 @@ void func_80090E88(s8 arg0, s16 arg1) {
             break;
         case 9:
             if (arg1 >= 0x10) {
+#ifdef AC_NATIVE
+                const ShopRec52 *lr = (const ShopRec52 *)ac1_la_rec(arg1 - 0x10);
+                func_80090D60(lr->price, D_8017F358[0]);
+                func_80090D60(lr->x28, D_8017F358[1]);
+                func_80090D60(lr->x2A, D_8017F358[2]);
+                func_80090D60(lr->x2C, D_8017F358[3]);
+                func_80090D60(lr->x30, D_8017F358[4]);
+                func_8005D80C(1, (u8 *)lr->name, 6, 0x7A, 0x8, 0xC);
+                func_8005D80C(1, (u8 *)lr->name2, 6, 0x7A, 0x10, 0xC);
+#else
                 func_80090D60(D_800BAADC_h[(u8)(arg1 - 0x10)].price, D_8017F358[0]);
                 func_80090D60(D_800BAADC_h[(u8)(arg1 - 0x10)].x28, D_8017F358[1]);
                 func_80090D60(D_800BAADC_h[(u8)(arg1 - 0x10)].x2A, D_8017F358[2]);
@@ -26570,6 +27357,7 @@ void func_80090E88(s8 arg0, s16 arg1) {
                 func_80090D60(D_800BAADC_h[(u8)(arg1 - 0x10)].x30, D_8017F358[4]);
                 func_8005D80C(1, D_800BAADC_h[(u8)(arg1 - 0x10)].name, 6, 0x7A, 0x8, 0xC);
                 func_8005D80C(1, D_800BAADC_h[(u8)(arg1 - 0x10)].name2, 6, 0x7A, 0x10, 0xC);
+#endif
                 func_8005D80C(1, D_8017F358[0], 6, 0x7A, 0x18, 0xC);
                 func_8005D80C(1, D_8017F358[1], 6, 0x7A, 0x20, 0xC);
                 func_8005D80C(1, D_8017F358[2], 6, 0x7A, 0x28, 0xC);
@@ -26708,9 +27496,18 @@ void func_80090E88(s8 arg0, s16 arg1) {
    category and index. */
 void func_80093A20(Obj8004DEB0 *arg0) {
     s32 a;
-    s16 b;
+    s32 b;
     u8 unused[8]; /* never used, but retail's frame has its 8 bytes */
 
+#ifdef AC_NATIVE
+    if (D_8019C090_s.mode == 0) {
+        a = D_8019C090_s.cat;
+        b = s_shop_list.item_id[D_8019C090_s.sel + s_shop_list.cat_first[a]];
+    } else {
+        a = s_shop_list.item_cat[D_8019C090_s.sel];
+        b = s_shop_list.item_id[D_8019C090_s.sel];
+    }
+#else
     if (D_8019C090_s.mode == 0) {
         a = D_8019C090_s.cat;
         b = (s8)D_8019C24C[(s16)(D_8019C090_s.sel + D_8019C090_s.first[a])];
@@ -26718,7 +27515,8 @@ void func_80093A20(Obj8004DEB0 *arg0) {
         b = (s8)D_8019C24C[D_8019C090_s.sel];
         a = D_8019C1AC[D_8019C090_s.sel];
     }
-    func_80090E88(a, b);
+#endif
+    func_80090E88((s8)a, b);
     DrawSync(0);
     arg0->unk74 = func_80093AE8;
 }
@@ -26772,6 +27570,34 @@ void func_80093C3C(Obj8004DEB0 *arg0) {
 
     buf = D_8019C090_s.text;
     if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
+#ifdef AC_NATIVE
+        if (D_8019C091 == 0) {
+            cat = D_8019C090_s.cat;
+            row = s_shop_list.item_id[D_8019C0EA + s_shop_list.cat_first[cat]];
+        } else {
+            i = D_8019C0EA;
+            cat = (u8)s_shop_list.item_cat[i];
+            row = s_shop_list.item_id[i];
+        }
+        func_800506EC(0x12);
+        buf[0] = '@';
+        buf[1] = '0';
+        if (cat == 9 && row >= 0x10 + AC1_VANILLA_LEFT_ARM_COUNT) {
+            const char *desc = Ac1_ModsLeftArmDesc(row - 0x10);
+            size_t k = 0;
+            d = buf + 2;
+            if (desc) {
+                while (desc[k] && desc[k] != '>' && desc[k] != '/' && k < sizeof(D_8019C090_s.text) - 4) {
+                    *d++ = (u8)desc[k++];
+                }
+            }
+            *d = '>';
+            d[1] = 0;
+            func_8005CB94(buf, 8, 4, 0x12);
+            arg0->unk74 = func_80093E3C;
+            return;
+        }
+#else
         if (D_8019C091 == 0) {
             row = ((volatile s8 *)D_8019C24C)[(s16)(D_8019C0EA + D_8019C090_s.first[D_8019C090_s.cat])];
             cat = D_8019C090_s.cat;
@@ -26783,6 +27609,7 @@ void func_80093C3C(Obj8004DEB0 *arg0) {
         func_800506EC(0x12);
         buf[0] = '@';
         buf[1] = '0';
+#endif
         p = D_8019C360 + (u16)(t.v[cat] + row) * 78;
         d = buf + 2;
         while (*p != 0xD) {
@@ -26886,6 +27713,30 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                 Obj8004DEB0 *i2;
                 Obj8004DEB0 *s2;
 
+#ifdef AC_NATIVE
+                {
+                    s32 sc = D_8019C090_s.cat;
+                    s32 si = s_shop_list.item_id[D_8019C090_s.sel + s_shop_list.cat_first[sc]];
+                    s32 price = func_8008F08C((u8)sc, si);
+                    if (sc == 9 && si >= 0x10 + AC1_VANILLA_LEFT_ARM_COUNT) {
+                        Ac1_ModsBuyLeftArm(si - 0x10);
+                    } else {
+                        s16 idx = func_8008CFD4((s8)sc, (s8)si);
+                        if (D_80031A94[idx] != 0x7F) {
+                            D_80031A94[idx]++;
+                        }
+                        if (D_80031B34[idx] != 0x7F) {
+                            D_80031B34[idx]--;
+                        }
+                    }
+                    if (D_80039CA4 - price < -999999) {
+                        D_80039CA4 = -999999;
+                    } else {
+                        D_80039CA4 -= price;
+                    }
+                    (void)j;
+                }
+#else
                 j = D_8019C090_s.sel + D_8019C090_s.first[D_8019C090_s.cat];
                 if (D_80031A94[func_8008CFD4(D_8019C090_s.cat, D_8019C24C[j])] != 0x7F) {
                     D_80031A94[func_8008CFD4(D_8019C090_s.cat, D_8019C24C[j])]++;
@@ -26898,6 +27749,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                 } else {
                     D_80039CA4 -= func_8008F08C(D_8019C090_s.cat, D_8019C24C[j]);
                 }
+#endif
                 func_8009406C();
 #ifdef AC_NATIVE
                 ac1_eval_nest_achievements(1);
@@ -27001,6 +27853,29 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             Obj8004DEB0 *i2;
             Obj8004DEB0 *s2;
 
+#ifdef AC_NATIVE
+            {
+                s32 sc = s_shop_list.item_cat[D_8019C090_s.sel];
+                s32 si = s_shop_list.item_id[D_8019C090_s.sel];
+                s32 price = func_8008F08C((u8)sc, si);
+                if (sc == 9 && si >= 0x10 + AC1_VANILLA_LEFT_ARM_COUNT) {
+                    Ac1_ModsSellLeftArm(si - 0x10);
+                } else {
+                    s16 idx = func_8008CFD4((s8)sc, (s8)si);
+                    if (D_80031A94[idx] != 0x7F) {
+                        D_80031A94[idx]--;
+                    }
+                    if (D_80031B34[idx] != 0x7F) {
+                        D_80031B34[idx]++;
+                    }
+                }
+                if (D_80039CA4 + price > 99999998) {
+                    D_80039CA4 = 99999999;
+                } else {
+                    D_80039CA4 += price;
+                }
+            }
+#else
             if (D_80031A94[func_8008CFD4(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel])] != 0x7F) {
                 D_80031A94[func_8008CFD4(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel])]--;
             }
@@ -27012,6 +27887,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             } else {
                 D_80039CA4 += func_8008F08C(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel]);
             }
+#endif
             func_8009406C();
             box->unk74 = func_800960B4;
             func_800506EC(0xE);
@@ -27458,6 +28334,17 @@ void func_80095824(Obj8004DEB0 *arg0) {
                 D_8019C090_s.name[i]->unk16 = D_8019C090_s.name[i - 1]->unk16;
                 D_8019C090_s.price[i]->unk16 = D_8019C090_s.price[i - 1]->unk16;
             }
+#ifdef AC_NATIVE
+            if (D_8019C090_s.mode == 0) {
+                s32 idx = D_8019C090_s.sel + s_shop_list.cat_first[D_8019C090_s.cat];
+                func_8008F344(D_8019C090_s.cat, s_shop_list.item_id[idx], 0);
+                func_8008F274(D_8019C090_s.cat, s_shop_list.item_id[idx], 0);
+            } else {
+                func_8008F344((u8)s_shop_list.item_cat[D_8019C090_s.sel], s_shop_list.item_id[D_8019C090_s.sel], 0);
+                func_8008F2D0((u8)s_shop_list.item_cat[D_8019C090_s.sel], s_shop_list.item_id[D_8019C090_s.sel], 0);
+            }
+            (void)k;
+#else
             if (D_8019C090_s.mode == 0) {
                 k = D_8019C090_s.sel + D_8019C090_s.first[D_8019C090_s.cat];
                 func_8008F344(D_8019C090_s.cat, D_8019C24C[k], 0);
@@ -27466,6 +28353,7 @@ void func_80095824(Obj8004DEB0 *arg0) {
                 func_8008F344(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel], 0);
                 func_8008F2D0(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel], 0);
             }
+#endif
             D_8019C090_s.top--;
         }
         } else {
@@ -27503,6 +28391,17 @@ void func_80095824(Obj8004DEB0 *arg0) {
                 D_8019C090_s.name[i - 1]->unk16 = D_8019C090_s.name[i]->unk16;
                 D_8019C090_s.price[i - 1]->unk16 = D_8019C090_s.price[i]->unk16;
             }
+#ifdef AC_NATIVE
+            if (D_8019C090_s.mode == 0) {
+                s32 idx = D_8019C090_s.sel + s_shop_list.cat_first[D_8019C090_s.cat];
+                func_8008F344(D_8019C090_s.cat, s_shop_list.item_id[idx], D_8019C090_s.rows - 1);
+                func_8008F274(D_8019C090_s.cat, s_shop_list.item_id[idx], D_8019C090_s.rows - 1);
+            } else {
+                func_8008F344((u8)s_shop_list.item_cat[D_8019C090_s.sel], s_shop_list.item_id[D_8019C090_s.sel], D_8019C090_s.rows - 1);
+                func_8008F2D0((u8)s_shop_list.item_cat[D_8019C090_s.sel], s_shop_list.item_id[D_8019C090_s.sel], D_8019C090_s.rows - 1);
+            }
+            (void)k;
+#else
             if (D_8019C090_s.mode == 0) {
                 k = D_8019C090_s.sel + D_8019C090_s.first[D_8019C090_s.cat];
                 func_8008F344(D_8019C090_s.cat, D_8019C24C[k], D_8019C090_s.rows - 1);
@@ -27511,6 +28410,7 @@ void func_80095824(Obj8004DEB0 *arg0) {
                 func_8008F344(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel], D_8019C090_s.rows - 1);
                 func_8008F2D0(D_8019C1AC[D_8019C090_s.sel], D_8019C24C[D_8019C090_s.sel], D_8019C090_s.rows - 1);
             }
+#endif
             D_8019C090_s.top++;
         }
         } else {
@@ -27653,6 +28553,11 @@ u8 func_80096550(void) {
     s32 k;
     u8 f;
 
+#ifdef AC_NATIVE
+    if (Ac1_ModsHasDueMail(D_801F3788, D_801F3750_rec.unk2)) {
+        return 1;
+    }
+#endif
     for (n = 0x40; n != 0; n--) {
         if (!(D_8017F6D0[0x40 - n] & 1)) {
             k = (0x40 - n) * 2;
@@ -27693,6 +28598,9 @@ u8 func_80096550(void) {
 void func_80096684(void) {
     s32 n;
 
+#ifdef AC_NATIVE
+    Ac1_ModsDeliverDueMails(D_801F3788, D_801F3750_rec.unk2);
+#endif
     n = 0x40;
     if ((s8)D_8017F6D0[0xC1] == 1 && (D_801A2568 & 0xC) == 0xC) {
         for (; n != 0; n--) {
@@ -27884,24 +28792,31 @@ Obj8004DEB0 *func_80096944(void) {
 /* func_80087950 for the second list window (D_80180860[0], top at D_8017F796): starts or retires its up and down arrows (func_8009A658, func_8009A714). */
 void func_80096E60(void) {
     Obj8004DEB0 *t;
+#ifdef AC_NATIVE
+    s32 cnt = s_mail_inbox.count;
+    s32 top = s_mail_inbox.top;
+#else
+    s32 cnt = ((Win87AEC *)D_80180860[0])->unk0;
+    s32 top = D_8017F796[0];
+#endif
 
-    if (((Win87AEC *)D_80180860[0])->unk0 >= 6 && D_8017F796[0] > 0) {
+    if (cnt >= 6 && top > 0) {
         if (func_80050078(func_8009A658) == &D_801BC4F8) {
             func_8009A658();
         }
     }
-    if (((Win87AEC *)D_80180860[0])->unk0 >= 6 && D_8017F796[0] <= 0) {
+    if (cnt >= 6 && top <= 0) {
         t = func_80050078(func_8009A658);
         if (t != &D_801BC4F8) {
             t->unk74 = func_8009A708;
         }
     }
-    if (((Win87AEC *)D_80180860[0])->unk0 >= 6 && D_8017F796[0] <= ((Win87AEC *)D_80180860[0])->unk0 - 6) {
+    if (cnt >= 6 && top <= cnt - 6) {
         if (func_80050078(func_8009A714) == &D_801BC4F8) {
             func_8009A714();
         }
     }
-    if (((Win87AEC *)D_80180860[0])->unk0 >= 6 && D_8017F796[0] >= ((Win87AEC *)D_80180860[0])->unk0 - 5) {
+    if (cnt >= 6 && top >= cnt - 5) {
         t = func_80050078(func_8009A714);
         if (t != &D_801BC4F8) {
             t->unk74 = func_8009A7DC;
@@ -27918,6 +28833,42 @@ void func_80096FFC(Obj8004DEB0 *arg0) {
         func_80096684();
         func_800968C4();
         func_800968EC();
+#ifdef AC_NATIVE
+        s_mail_inbox.count = 0;
+        {
+            s32 mc = Host_ModMailsCount();
+            for (i = mc - 1; i >= 0; i--) {
+                const AcModMailEntry *m = Host_ModMailsGet(i);
+                if (m && m->delivered) {
+                    ac1_mail_inbox_push(64 + i);
+                }
+            }
+        }
+        for (i = 0; i < 64; i++) {
+            if (D_8017F7A0[i] >= 0) {
+                ac1_mail_inbox_push((s32)D_8017F7A0[i]);
+            }
+        }
+        if (s_mail_inbox.count > 0) {
+            if (s_mail_inbox.sel < 0) s_mail_inbox.sel = 0;
+            if (s_mail_inbox.sel >= s_mail_inbox.count) s_mail_inbox.sel = s_mail_inbox.count - 1;
+            if (s_mail_inbox.top < 0) s_mail_inbox.top = 0;
+            if (s_mail_inbox.count <= 5) {
+                s_mail_inbox.top = 0;
+            } else if (s_mail_inbox.top > s_mail_inbox.count - 5) {
+                s_mail_inbox.top = s_mail_inbox.count - 5;
+            }
+            if (s_mail_inbox.sel < s_mail_inbox.top) s_mail_inbox.top = s_mail_inbox.sel;
+            if (s_mail_inbox.sel >= s_mail_inbox.top + 5) s_mail_inbox.top = s_mail_inbox.sel - 4;
+        } else {
+            s_mail_inbox.sel = 0;
+            s_mail_inbox.top = 0;
+        }
+        ((Win87AEC *)D_80180860[0])->unk0 = (s_mail_inbox.count > 127) ? 127 : (s8)s_mail_inbox.count;
+        ((Win87AEC *)D_80180860[0])->unk1 = (s_mail_inbox.count >= 6) ? 5 : (s8)s_mail_inbox.count;
+        D_8017F795[0] = (s8)(s_mail_inbox.sel - s_mail_inbox.top);
+        D_8017F796[0] = 0;
+#else
         ((Win87AEC *)D_80180860[0])->unk0 = 0;
         for (i = 63; i != -1; i--) {
             if (D_8017F7A0[i] >= 0) {
@@ -27932,6 +28883,7 @@ void func_80096FFC(Obj8004DEB0 *arg0) {
         if (((Win87AEC *)D_80180860[0])->unk0 < D_8017F795[0]) {
             D_8017F795[0] = ((Win87AEC *)D_80180860[0])->unk0 - 1;
         }
+#endif
         ((Win87AEC *)D_80180860[0])->unk24 = (5 - ((Win87AEC *)D_80180860[0])->unk1) * 12;
         func_8005BA2C(0x20, (s16)(((Win87AEC *)D_80180860[0])->unk24 + 0x5C), 0x100, ((Win87AEC *)D_80180860[0])->unk1 * 24, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
@@ -27940,6 +28892,43 @@ void func_80096FFC(Obj8004DEB0 *arg0) {
 }
 
 /* Marks item arg1 of the window D_80180860[0] on (1) when entry arg0 of D_8017F6D0 has bit 1, else off. */
+#ifdef AC_NATIVE
+void func_800971AC(s32 arg0, u8 arg1) {
+    int is_read = (arg0 >= 64) ? Ac1_ModsMailIsRead(arg0 - 64) : ((D_8017F6D0[arg0] & 2) != 0);
+    ((Obj800971AC *)D_80180860[0])->unk3C[arg1][2] = is_read ? 1 : 0;
+}
+
+void func_8009720C(s32 arg0, u8 arg1) {
+    Obj8009A658 * __ptr32 *pw;
+    u8 *names;
+    u8 *src;
+    u8 *dst;
+
+    ((Win972 *)D_80180860[0])->line[arg1].a = '@';
+    ((Win972 *)D_80180860[0])->line[arg1].b = '0';
+    dst = ((Win972 *)D_80180860[0])->line[arg1].text;
+    if (arg0 >= 64) {
+        const char *subj = Ac1_ModsMailSubject(arg0 - 64);
+        size_t n = 0;
+        if (subj) {
+            while (subj[n] && subj[n] != '>' && subj[n] != '/' && n < 30) {
+                *dst++ = (u8)subj[n++];
+            }
+        }
+        *dst = '>';
+        dst[1] = 0;
+        return;
+    }
+    pw = D_80180860;
+    names = (u8 *)pw - 0x1000;
+    src = names + arg0 * 32;
+    while (*src != '>') {
+        *dst++ = *src++;
+    }
+    *dst = '>';
+    dst[1] = 0;
+}
+#else
 void func_800971AC(u8 arg0, u8 arg1) {
     if (!(D_8017F6D0[arg0] & 2)) {
         ((Obj800971AC *)D_80180860[0])->unk3C[arg1][2] = 0;
@@ -27967,6 +28956,7 @@ void func_8009720C(u8 arg0, u8 arg1) {
     *dst = '>';
     dst[1] = 0;
 }
+#endif
 
 /* The name list's draw (func_80088040's twin for the second window, D_80180860[0]): waits for the queue, rebuilds the
    names (func_8009A3B8, func_8009A508, func_80096E60), sets the nine shades at 0x80 and 0x20, then for each shown row
@@ -28002,6 +28992,23 @@ void func_800972A0(Obj8004DEB0 *arg0) {
         D_800B9044[7] = 0x20;
         D_800B9044[8] = 0x20;
         func_800997C8();
+#ifdef AC_NATIVE
+        for (i = ((Win88040 *)D_80180860[0])->unk1; --i != -1;) {
+            s32 mid = s_mail_inbox.ids[(i + s_mail_inbox.top) % s_mail_inbox.count];
+            ((Win88040 *)D_80180860[0])->unk3C[i] = func_8005CAE0(D_800B8D54, 0xE0, (s16)(i * 0x18 + 5), 4);
+            func_800971AC(mid, (u8)i);
+        }
+        DrawSync(0);
+        for (i = ((Win88040 *)D_80180860[0])->unk1; --i != -1;) {
+            s32 mid = s_mail_inbox.ids[(i + s_mail_inbox.top) % s_mail_inbox.count];
+            int is_read = (mid >= 64) ? Ac1_ModsMailIsRead(mid - 64) : ((D_8017F6D0[mid] & 2) != 0);
+            func_8009720C(mid, (u8)i);
+            ((Win88040 *)D_80180860[0])->unk28[i] = (Obj8004DEB0 *)func_8005CB94(*(u8 * __ptr32 *)((u8 *)D_8017F796 + 0x10CA) + 0x447 + i * 0x22, 8, (s16)(i * 0x18 + 5), 4);
+            ((Win88040 *)D_80180860[0])->unk28[i]->unk16 = is_read ? 0x14 : 0xC;
+        }
+        (void)j;
+        (void)k;
+#else
         for (i = ((Win88040 *)D_80180860[0])->unk1; --i != -1;) {
             j = (i + D_8017F796[0]) % ((Win88040 *)D_80180860[0])->unk0;
             ((Win88040 *)D_80180860[0])->unk3C[i] = func_8005CAE0(D_800B8D54, 0xE0, (s16)(i * 0x18 + 5), 4);
@@ -28018,6 +29025,7 @@ void func_800972A0(Obj8004DEB0 *arg0) {
                 ((Win88040 *)D_80180860[0])->unk28[i]->unk16 = 0xC;
             }
         }
+#endif
         for (i = ((Win88040 *)D_80180860[0])->unk1; --i != -1;) {
             func_8005CAE0(D_800B8CD0, 0, (s16)(i * 0x18), 4);
         }
@@ -28042,8 +29050,21 @@ void func_8009760C(Obj8004DEB0 *arg0) {
     t2 = func_80050078(func_8009A658);
     t3 = func_80050078(func_8009A714);
     if ((D_801A2568 & 0x40) && !(D_801A256C & 0x40)) {
+#ifdef AC_NATIVE
+        if (s_mail_inbox.count <= 0) {
+            return;
+        }
+        s_mail_inbox.open_id = s_mail_inbox.ids[s_mail_inbox.sel];
+        if (s_mail_inbox.open_id >= 64) {
+            Ac1_ModsOpenMail(s_mail_inbox.open_id - 64);
+        } else {
+            D_8017F6D0[s_mail_inbox.open_id] |= 2;
+        }
+        (void)k;
+#else
         k = D_8017F7A0[D_8017F795[0]];
         D_8017F6D0[k] |= 2;
+#endif
         func_80098550();
         func_80097B4C();
         t0->unk74 = func_8009A4FC;
@@ -28458,6 +29479,26 @@ Obj8004DEB0 *func_80098550(void) {
     pw = &D_8017F71C_g.win;
     func_80015538(((Win98550 *)pw[0])->unk520, 0, 0x13);
     func_80015538(((Win98550 *)pw[0])->unk56C, 0, 0x100);
+#ifdef AC_NATIVE
+    if (s_mail_inbox.open_id >= 64) {
+        Ac1_ModsFormatMailViewer(s_mail_inbox.open_id - 64,
+                                 (char *)((Win98550 *)D_80180860[0])->unk520, 0x4C,
+                                 (char *)((Win98550 *)D_80180860[0])->unk56C, 0x400);
+        ((Win98550 *)D_80180860[0])->unkA = 0;
+        (void)v;
+    } else {
+        v = D_8017F71C_g.text[s_mail_inbox.open_id].page[((Win98550 *)D_80180860[0])->unk7];
+        if (v >= 0) {
+            ((Win98550 *)D_80180860[0])->unkA = 1;
+            func_800513F0(0x13, v + 0x333, func_80097F30);
+        } else {
+            ((Win98550 *)D_80180860[0])->unk520[0] = 0x2F;
+            ((Win98550 *)D_80180860[0])->unk520[1] = 0;
+            ((Win98550 *)D_80180860[0])->unk56C[0] = 0x2F;
+            ((Win98550 *)D_80180860[0])->unk56C[1] = 0;
+        }
+    }
+#else
     v = D_8017F71C_g.text[D_8017F71C_g.list[D_8017F71C_g.sel]].page[((Win98550 *)D_80180860[0])->unk7];
     if (v >= 0) {
         ((Win98550 *)D_80180860[0])->unkA = 1;
@@ -28468,6 +29509,7 @@ Obj8004DEB0 *func_80098550(void) {
         ((Win98550 *)D_80180860[0])->unk56C[0] = 0x2F;
         ((Win98550 *)D_80180860[0])->unk56C[1] = 0;
     }
+#endif
     {
         Rect98550 r = {0, 0, 0x32, 0x64};
 
@@ -28587,11 +29629,21 @@ void func_80098A58(Obj8004DEB0 *arg0) {
                 s32 v;
 
                 ((Win98A58 *)D_80180860[0])->unk6--;
+#ifdef AC_NATIVE
+                if (s_mail_inbox.open_id < 64) {
+                    v = D_8017F71C_g.text[s_mail_inbox.open_id].page[((Win98A58 *)D_80180860[0])->unk6];
+                    if (v >= 0) {
+                        ((Win98A58 *)D_80180860[0])->unkA = 1;
+                        func_800513F0(0x13, v + 0x333, func_80097F30);
+                    }
+                }
+#else
                 v = D_8017F71C_g.text[D_8017F71C_g.list[D_8017F71C_g.sel]].page[((Win98A58 *)D_80180860[0])->unk6];
                 if (v >= 0) {
                     ((Win98A58 *)D_80180860[0])->unkA = 1;
                     func_800513F0(0x13, v + 0x333, func_80097F30);
                 }
+#endif
                 ((Win98A58 *)D_80180860[0])->unk2 = 0;
                 ((Win98A58 *)D_80180860[0])->unkD = 1;
                 ((Win98A58 *)D_80180860[0])->unk5 = 5;
@@ -28625,11 +29677,21 @@ void func_80098A58(Obj8004DEB0 *arg0) {
                 return;
             }
             ((Win98A58 *)D_80180860[0])->unk6++;
+#ifdef AC_NATIVE
+            if (s_mail_inbox.open_id < 64) {
+                v = D_8017F71C_g.text[s_mail_inbox.open_id].page[((Win98A58 *)D_80180860[0])->unk6];
+                if (v >= 0) {
+                    ((Win98A58 *)D_80180860[0])->unkA = 1;
+                    func_800513F0(0x13, v + 0x333, func_80097F30);
+                }
+            }
+#else
             v = D_8017F71C_g.text[D_8017F71C_g.list[D_8017F71C_g.sel]].page[((Win98A58 *)D_80180860[0])->unk6];
             if (v >= 0) {
                 ((Win98A58 *)D_80180860[0])->unkA = 1;
                 func_800513F0(0x13, v + 0x333, func_80097F30);
             }
+#endif
             ((Win98A58 *)D_80180860[0])->unk2 = 0;
             ((Win98A58 *)D_80180860[0])->unkD = 1;
             ((Win98A58 *)D_80180860[0])->unk4 = 5;
@@ -28661,11 +29723,21 @@ void func_80098A58(Obj8004DEB0 *arg0) {
                 ((Win98A58 *)D_80180860[0])->unk6++;
                 ((Win98A58 *)D_80180860[0])->unk7++;
             }
+#ifdef AC_NATIVE
+            if (s_mail_inbox.open_id < 64) {
+                v = D_8017F71C_g.text[s_mail_inbox.open_id].page[((Win98A58 *)D_80180860[0])->unk6];
+                if (v >= 0) {
+                    ((Win98A58 *)D_80180860[0])->unkA = 1;
+                    func_800513F0(0x13, v + 0x333, func_80097F30);
+                }
+            }
+#else
             v = D_8017F71C_g.text[D_8017F71C_g.list[D_8017F71C_g.sel]].page[((Win98A58 *)D_80180860[0])->unk6];
             if (v >= 0) {
                 ((Win98A58 *)D_80180860[0])->unkA = 1;
                 func_800513F0(0x13, v + 0x333, func_80097F30);
             }
+#endif
             ((Win98A58 *)D_80180860[0])->unk2 = 0;
             ((Win98A58 *)D_80180860[0])->unkD = 1;
             ((Win98A58 *)D_80180860[0])->unk4 = 5;
@@ -28837,6 +29909,70 @@ void func_800998B4(Obj8004DEB0 *arg0) {
     s32 old;
     s32 k;
 
+#ifdef AC_NATIVE
+    old = s_mail_inbox.sel;
+    if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        if (--s_mail_inbox.sel < 0) {
+            if (s_mail_inbox.count < 6) {
+                s_mail_inbox.sel += s_mail_inbox.count;
+            } else {
+                s_mail_inbox.sel = 0;
+            }
+        }
+        if (arg0->unk4C <= 0) {
+            if (s_mail_inbox.count < 6) {
+                arg0->unk4C = (s_mail_inbox.count - 1) * 0x18;
+            } else if (old != s_mail_inbox.sel) {
+                s32 mid = s_mail_inbox.ids[s_mail_inbox.sel];
+                int is_read = (mid >= 64) ? Ac1_ModsMailIsRead(mid - 64) : ((D_8017F6D0[mid] & 2) != 0);
+                for (k = ((Win998B4 *)D_80180860[0])->rows; --k != 0;) {
+                    func_80099868((u8 *)&((Win998B4 *)D_80180860[0])->line[k],
+                                  (u8 *)&((Win998B4 *)D_80180860[0])->line[k - 1]);
+                    ((Win998B4 *)D_80180860[0])->item[k][2] = ((Win998B4 *)D_80180860[0])->item[k - 1][2];
+                    ((Win998B4 *)D_80180860[0])->row[k]->unk16 = ((Win998B4 *)D_80180860[0])->row[k - 1]->unk16;
+                }
+                func_8009720C(mid, 0);
+                func_800971AC(mid, 0);
+                ((Win998B4 *)D_80180860[0])->row[0]->unk16 = is_read ? 0x14 : 0xC;
+                s_mail_inbox.top--;
+                func_80096E60();
+            }
+        } else {
+            arg0->unk4C -= 0x18;
+        }
+    } else if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        if (++s_mail_inbox.sel > s_mail_inbox.count - 1) {
+            if (s_mail_inbox.count < 6) {
+                s_mail_inbox.sel -= s_mail_inbox.count;
+            } else {
+                s_mail_inbox.sel = s_mail_inbox.count - 1;
+            }
+        }
+        if (arg0->unk4C >= (((Win998B4 *)D_80180860[0])->rows - 1) * 0x18) {
+            if (s_mail_inbox.count < 6) {
+                arg0->unk4C = 0;
+            } else if (old != s_mail_inbox.sel) {
+                s32 mid = s_mail_inbox.ids[s_mail_inbox.sel];
+                int is_read = (mid >= 64) ? Ac1_ModsMailIsRead(mid - 64) : ((D_8017F6D0[mid] & 2) != 0);
+                for (k = 1; k < ((Win998B4 *)D_80180860[0])->rows; k++) {
+                    func_80099868((u8 *)&((Win998B4 *)D_80180860[0])->line[k - 1],
+                                  (u8 *)&((Win998B4 *)D_80180860[0])->line[k]);
+                    ((Win998B4 *)D_80180860[0])->item[k - 1][2] = ((Win998B4 *)D_80180860[0])->item[k][2];
+                    ((Win998B4 *)D_80180860[0])->row[k - 1]->unk16 = ((Win998B4 *)D_80180860[0])->row[k]->unk16;
+                }
+                func_8009720C(mid, ((Win998B4 *)D_80180860[0])->rows - 1);
+                func_800971AC(mid, ((Win998B4 *)D_80180860[0])->rows - 1);
+                ((Win998B4 *)D_80180860[0])->row[((Win998B4 *)D_80180860[0])->rows - 1]->unk16 = is_read ? 0x14 : 0xC;
+                s_mail_inbox.top++;
+                func_80096E60();
+            }
+        } else {
+            arg0->unk4C += 0x18;
+        }
+    }
+#else
     old = D_8017F795[0];
     if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
@@ -28903,6 +30039,7 @@ void func_800998B4(Obj8004DEB0 *arg0) {
             arg0->unk4C += 0x18;
         }
     }
+#endif
     if (!(D_801A2564 & 0x5000)) {
         D_800B8CC8 = 0;
     } else {
@@ -29941,7 +31078,11 @@ void func_8009C964(s32 arg0) {
         wt += D_800BA134_c[D_80031A58_a[5]].x28;
     }
     if (D_80031A58_a[4] != 0xFF) {
+#ifdef AC_NATIVE
+        wt += ((const BackRec *)ac1_la_rec(ac1_eq_left_arm()))->x28;
+#else
         wt += D_800BAADC_c[D_80031A58_a[4]].x28;
+#endif
     }
     if (D_80031A58_a[6] != 0xFF) {
         wt += D_800BA3F4_c[D_80031A58_a[6]].x28;
@@ -30096,7 +31237,11 @@ void func_8009C964(s32 arg0) {
     if (D_80031A58_a[4] == 0xFF) {
         ac->x1A = 0;
     } else {
+#ifdef AC_NATIVE
+        ac->x1A = ((const BackRec *)ac1_la_rec(ac1_eq_left_arm()))->x2C;
+#else
         ac->x1A = D_800BAADC_c[D_80031A58_a[4]].x2C;
+#endif
     }
     ac->x1E = (D_800B91F4_c[D_80031A5A_a[0]].x2C + D_800B944C_c[D_80031A58].x2C + D_800B94F4_c[D_80031A63].x2C + D_800B9DF4_c[D_80031A5B].x2C) * 4;
     {
@@ -30180,7 +31325,11 @@ void func_8009C964(s32 arg0) {
     ac->x22 = d;
     }
     if (D_80031A58_a[4] != 0xFF) {
+#ifdef AC_NATIVE
+        ac->x64 = ((const BackRec *)ac1_la_rec(ac1_eq_left_arm()))->x2E;
+#else
         ac->x64 = D_800BAADC_c[D_80031A58_a[4]].x2E;
+#endif
     } else {
         ac->x64.a = 0;
         ac->x64.c = 0;
@@ -30188,7 +31337,15 @@ void func_8009C964(s32 arg0) {
     }
     ac->x6A = (1 << D_800BD73C[fi].bytes[0x10]) | (1 << D_800BD73C[fi].bytes[0x11]);
     ac->x26 = *(u16 *)&D_800BD73C[fi].x4;
+#ifdef AC_NATIVE
+    {
+        int32_t la = ac1_eq_left_arm();
+        ac->x31 = (la < 0) ? 0xFF : (u8)Ac1_ModsBladeModelIndex(la);
+        Ac1_ModsSetCombatLeftArm(0, la);
+    }
+#else
     ac->x31 = D_80031A58_a[4];
+#endif
     ac->x29 = D_80031A58_a[0];
     ac->x2A = D_80031A58_a[11];
     ac->x2B = D_80031A58_a[2];
@@ -33310,6 +34467,7 @@ static int ac1_vs_autoload_first_save(void) {
     if (!ac1_save_unpack_buffer(buf, run_id)) {
         return 0;
     }
+    ac1_load_mod_sidecar(run_id, slot_idx);
     ac1_sync_audio_from_config();
     ac1_sync_vs_from_config();
     func_800AE838();
@@ -36686,9 +37844,9 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_MENU_COUNT 6
+#define AC1_OPT_MENU_COUNT 7
 #define AC1_OPT_MENU_X 0x18
-#define AC1_OPT_MENU_Y 0x28
+#define AC1_OPT_MENU_Y 0x18
 #define AC1_OPT_MENU_W 0x88
 #define AC1_OPT_MENU_H (AC1_OPT_MENU_COUNT * 0x18)
 #define AC1_OPT_HELP_X 0x10
@@ -36702,6 +37860,7 @@ enum {
     AC1_OPT_PAGE_GRAPHICS = 2,
     AC1_OPT_PAGE_GAMEPLAY = 3,
     AC1_OPT_PAGE_KBM = 4,
+    AC1_OPT_PAGE_MODS = 5,
 };
 
 #define AC1_OPT_AUDIO_COUNT 15
@@ -36797,12 +37956,14 @@ static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
 static u8 s_opt_sel;
 static u8 s_opt_scroll;
 static u8 s_opt_dirty;
+static u8 s_opt_mods_dirty;
 static u8 s_opt_rebinding;
 static u8 s_opt_rebind_row;
 static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
 static char s_np_desc_buf[64];
 static char s_dump_desc_buf[64];
+static char s_mod_desc_buf[96];
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][36];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][36];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
@@ -36885,6 +38046,7 @@ static int ac1_opt_page_count(void) {
     case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
     case AC1_OPT_PAGE_KBM:      return AC1_OPT_KBM_COUNT;
+    case AC1_OPT_PAGE_MODS:     return Host_ModCount() > 0 ? Host_ModCount() : 1;
     default:                    return AC1_OPT_GAME_COUNT;
     }
 }
@@ -37020,6 +38182,13 @@ static const char *ac1_opt_row_label(int row) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_key[row], k_gfx_lbl[row]) : "";
     case AC1_OPT_PAGE_KBM:
         return (row >= 0 && row < AC1_OPT_KBM_COUNT) ? k_kbm_lbl[row] : "";
+    case AC1_OPT_PAGE_MODS: {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return "NO MODS FOUND";
+        }
+        return mi->name[0] ? mi->name : mi->id;
+    }
     default:
         return (row >= 0 && row < AC1_OPT_GAME_COUNT) ? Host_LocaleStr(k_game_key[row], k_game_lbl[row]) : "";
     }
@@ -37154,6 +38323,20 @@ static const char *ac1_opt_row_desc(int row) {
         case AC1_KBM_ROW_PRESET_CLASSIC: return "Apply Classic keyboard preset (X).>";
         default:                         return "Press X to bind (Del=clear).>";
         }
+    case AC1_OPT_PAGE_MODS: {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return "Add folders with mod.json to mods/.>";
+        }
+        if (mi->status != AC_MOD_OK && mi->status_detail[0]) {
+            snprintf(s_mod_desc_buf, sizeof(s_mod_desc_buf), "%.36s>", mi->status_detail);
+            return s_mod_desc_buf;
+        }
+        snprintf(s_mod_desc_buf, sizeof(s_mod_desc_buf), "v%.10s %s L1/R1:ORDER>",
+                 mi->version[0] ? mi->version : "?",
+                 (mi->scope == AC_MOD_SCOPE_GAMEPLAY) ? "GAMEPLAY" : "COSMETIC");
+        return s_mod_desc_buf;
+    }
     default:
         if (row == AC1_GAME_TEXT_MSG && !ac1_opt_can_edit_text_msg()) {
             return Host_LocaleStr("opt_desc_sp_only", "Available in single-player.>");
@@ -37186,6 +38369,21 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
     static const char *const k_vs_time[3] = { "2:00", "5:00", "NO LIMIT" };
     static const int k_cam_pct[5] = { 100, 125, 150, 175, 200 };
     AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_MODS) {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            out[0] = '\0';
+            return;
+        }
+        if (!mi->enabled) {
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
+        } else if (mi->status != AC_MOD_OK) {
+            ac1_opt_copy_str(out, out_sz, Host_ModStatusLabel(mi->status));
+        } else {
+            ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_on", "ON"));
+        }
+        return;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         switch (row) {
         case AC1_AUDIO_MASTER:
@@ -37567,6 +38765,16 @@ static void ac1_opt_page_refresh(int update_desc) {
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     static const int k_scales[9] = { 0, 1, 2, 3, 4, 6, 8, 10, 12 };
     AcConfig *c = Host_Config();
+    if (s_opt_page_kind == AC1_OPT_PAGE_MODS) {
+        const AcModInfo *mi = Host_ModGet(row);
+        if (!mi) {
+            return 0;
+        }
+        Host_ModSetEnabled(row, !mi->enabled);
+        Host_ModRevalidate();
+        s_opt_mods_dirty = 1;
+        return 1;
+    }
     if (s_opt_page_kind == AC1_OPT_PAGE_AUDIO) {
         int nv;
         switch (row) {
@@ -37972,6 +39180,7 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_sel = 0;
         s_opt_scroll = 0;
         s_opt_dirty = 0;
+        s_opt_mods_dirty = 0;
         s_opt_rebinding = 0;
         s_opt_rebind_row = 0;
         s_prev_music_active = -1;
@@ -38148,12 +39357,46 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             ac1_opt_page_refresh(res == 1);
         }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_MODS &&
+               ((D_801A2550_pad.press & 0x4) && !(D_801A2550_pad.prev & 0x4))) {
+        int n = Host_ModCount();
+        if (n > 1 && s_opt_sel > 0) {
+            s_opt_sel = (u8)Host_ModMove((int)s_opt_sel, -1);
+            Host_ModRevalidate();
+            s_opt_mods_dirty = 1;
+            if (s_opt_sel < s_opt_scroll) {
+                s_opt_scroll = s_opt_sel;
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_opt_page_refresh(1);
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_MODS &&
+               ((D_801A2550_pad.press & 0x8) && !(D_801A2550_pad.prev & 0x8))) {
+        int n = Host_ModCount();
+        if (n > 1 && s_opt_sel + 1 < n) {
+            s_opt_sel = (u8)Host_ModMove((int)s_opt_sel, 1);
+            Host_ModRevalidate();
+            s_opt_mods_dirty = 1;
+            if (s_opt_sel >= s_opt_scroll + AC1_OPT_VIS_ROWS) {
+                s_opt_scroll = (u8)(s_opt_sel - (AC1_OPT_VIS_ROWS - 1));
+            }
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            ac1_opt_page_refresh(1);
+        }
     } else if (D_801A2550_pad.press & 0x20) {
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         if (s_opt_dirty) {
             Host_ConfigSave();
             s_opt_dirty = 0;
+        }
+        if (s_opt_mods_dirty) {
+            Host_ModSaveOrder();
+            Host_ModApply();
+            if (Ac1_ModsHasDueMail(D_801F3788, D_801F3750_rec.unk2)) {
+                D_80039CB0 = 0;
+            }
+            s_opt_mods_dirty = 0;
         }
         arg0->unk74 = ac1_opt_page_close;
     }
@@ -38168,6 +39411,11 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     if (s_opt_dirty) {
         Host_ConfigSave();
         s_opt_dirty = 0;
+    }
+    if (s_opt_mods_dirty) {
+        Host_ModSaveOrder();
+        Host_ModApply();
+        s_opt_mods_dirty = 0;
     }
     if (s_opt_up_arrow) {
         s_opt_up_arrow->unk1 = 1;
@@ -38189,10 +39437,10 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[5] = { 1, 5, 0, 2, 4 };
+    static const u8 k_page_to_row[6] = { 1, 5, 0, 2, 4, 6 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
-        arg0->unk88 = (s_opt_page_kind < 5) ? k_page_to_row[s_opt_page_kind] : 0;
+        arg0->unk88 = (s_opt_page_kind < 6) ? k_page_to_row[s_opt_page_kind] : 0;
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -38261,12 +39509,14 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0x90, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x34, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x4C, 4);
         func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x64, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x7C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0x94, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -38312,6 +39562,9 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         break;
     case 5:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
+        break;
+    case 6:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_mods", "Enable and order installed mods.>"), 8, 4, 6);
         break;
     default:
         func_8005CB94((u8 *)">", 8, 4, 6);
@@ -38407,6 +39660,11 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
         case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_VS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 6:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_MODS;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         }
@@ -40701,6 +41959,11 @@ Obj8004DEB0 *func_800B3748(kind, a, b, var, arg4)
     } else {
         part = (&D_80031A58)[slot];
     }
+#ifdef AC_NATIVE
+    if (row == 3 && part != 0xFF) {
+        part = (u8)Ac1_ModsBladeModelIndex((part == AC1_EQUIP_CUSTOM_SENTINEL) ? ac1_eq_left_arm() : (int32_t)part);
+    }
+#endif
     x += ((Tab16Pos *)D_800BCAC0)[row].pos[part].x;
     y += ((Tab16Pos *)D_800BCAC0)[row].pos[part].y;
     z += ((Tab16Pos *)D_800BCAC0)[row].pos[part].z;
@@ -42296,6 +43559,7 @@ void Ac1_ResetFdat201State(void) {
     s_opt_sel = 0;
     s_opt_scroll = 0;
     s_opt_dirty = 0;
+    s_opt_mods_dirty = 0;
     memset(s_opt_lbl_env, 0, sizeof(s_opt_lbl_env));
     memset(s_opt_val_env, 0, sizeof(s_opt_val_env));
     s_opt_cur_env = NULL;
@@ -42314,5 +43578,15 @@ void Ac1_ResetFdat201State(void) {
     s_gar_sell_sync_slot = 0;
     s_gar_opt_sell_ans = 2;
     s_gar_opt_sell_k = -1;
+
+    free(s_shop_list.item_cat);
+    free(s_shop_list.item_id);
+    memset(&s_shop_list, 0, sizeof(s_shop_list));
+    free(s_mail_inbox.ids);
+    memset(&s_mail_inbox, 0, sizeof(s_mail_inbox));
+    s_mail_inbox.open_id = -1;
+    s_gar_la_cur = -1;
+    s_gar_la_next = -1;
+    s_gar_la_saved = -1;
 }
 #endif

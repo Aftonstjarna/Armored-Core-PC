@@ -68,6 +68,23 @@ static int slot_file_path(int run_id, int slot_idx, char *out, size_t out_sz) {
     return 1;
 }
 
+int Host_SaveModStatePath(int run_id, int slot_idx, char *out, size_t out_sz) {
+    char rdir[1200];
+    if (!out || out_sz == 0 || run_id <= 0) {
+        return 0;
+    }
+    if (slot_idx < 0 || slot_idx > AC_SAVE_MAX_MANUAL_SLOTS) {
+        return 0;
+    }
+    run_dir_path(run_id, rdir, sizeof(rdir));
+    if (slot_idx == AC_SAVE_SLOT_AUTO) {
+        snprintf(out, out_sz, "%s/auto.mods.json", rdir);
+    } else {
+        snprintf(out, out_sz, "%s/slot_%02d.mods.json", rdir, slot_idx);
+    }
+    return 1;
+}
+
 static int file_exists_regular(const char *path) {
     SDL_PathInfo info;
     return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
@@ -707,6 +724,12 @@ int Host_SaveDeleteSlot(int run_id, int slot_idx) {
     }
     if (remove(path) != 0) {
         return 0;
+    }
+    {
+        char mod_path[1400];
+        if (Host_SaveModStatePath(run_id, slot_idx, mod_path, sizeof(mod_path))) {
+            remove(mod_path);
+        }
     }
     if (!run_has_any_save(run_id)) {
         char rdir[1200];

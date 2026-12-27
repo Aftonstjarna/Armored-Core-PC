@@ -9,6 +9,7 @@ use crate::extract::{
     default_out_dir, find_disc_in_dir, inspect_disc, run_extract, DiscSummary, ExtractOptions,
     ExtractResult,
 };
+use crate::mods::ModManager;
 use crate::undub::{inspect_voice_disc, run_install_undub, UndubOptions, UndubResult, VoiceDiscProbe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,7 @@ enum Mode {
     InstallAssets,
     InstallUndub,
     ExtractChd,
+    Mods,
 }
 
 #[derive(Debug, Clone)]
@@ -89,6 +91,9 @@ pub struct GuiConfig {
     pub embedded: bool,
     pub initial_preset: SettingsPreset,
     pub initial_portable: bool,
+    pub game_id: Option<String>,
+    pub exe_dir: Option<PathBuf>,
+    pub data_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,6 +126,8 @@ struct InstallerApp {
     options_ready_to_apply: bool,
     detected: Option<Result<ProbeResult, String>>,
     worker: Arc<Mutex<WorkerState>>,
+    mod_mgr: ModManager,
+    mod_feedback: Option<(bool, String)>,
 }
 
 impl InstallerApp {
@@ -130,6 +137,27 @@ impl InstallerApp {
             .as_ref()
             .cloned()
             .unwrap_or_else(|| default_out_dir("ac1"));
+        let game_id = config
+            .game_id
+            .clone()
+            .unwrap_or_else(|| "ac1".to_string());
+        let fallback_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        let exe_dir = config.exe_dir.clone().or(fallback_exe);
+        let data_dir = config.data_dir.clone().or_else(|| {
+            initial_out
+                .parent()
+                .and_then(|p| p.parent())
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+        });
+        let mod_mgr = ModManager::load(
+            &game_id,
+            env!("CARGO_PKG_VERSION"),
+            exe_dir.as_deref(),
+            data_dir.as_deref(),
+        );
         let preset = resolve_initial_preset(config.first_run, config.initial_preset);
         let portable = config.initial_portable;
         if let Ok(mut ex) = exit_state.lock() {
@@ -150,6 +178,8 @@ impl InstallerApp {
             options_ready_to_apply: false,
             detected: None,
             worker: Arc::new(Mutex::new(WorkerState::default())),
+            mod_mgr,
+            mod_feedback: None,
         };
         let scan_dir = app
             .config
@@ -216,6 +246,7 @@ impl InstallerApp {
                     .display()
                     .to_string(),
                 Mode::ExtractChd => String::new(),
+                Mode::Mods => return,
             };
         }
         let trimmed = self.image_path.trim().to_string();
@@ -263,6 +294,7 @@ impl InstallerApp {
                     res
                 }
             }
+            Mode::Mods => return,
         };
         self.detected = Some(probe);
         if let Ok(mut st) = self.worker.lock() {
@@ -273,6 +305,9 @@ impl InstallerApp {
     }
 
     fn start_job(&mut self, ctx: &egui::Context, verify_only: bool) {
+        if self.mode == Mode::Mods {
+            return;
+        }
         let input = PathBuf::from(self.image_path.trim());
         if input.as_os_str().is_empty() {
             return;
@@ -306,6 +341,7 @@ impl InstallerApp {
                 (Mode::InstallUndub, _) => "Starting voice pack install...".to_string(),
                 (Mode::InstallAssets, true) => "Starting verification...".to_string(),
                 (Mode::InstallAssets, false) => "Starting extraction...".to_string(),
+                (Mode::Mods, _) => unreachable!(),
             };
             st.result = None;
             st.was_verify_only = verify_only;
@@ -359,6 +395,7 @@ impl InstallerApp {
                     })
                     .map(JobOutcome::Chd)
                 }
+                Mode::Mods => return,
             };
             if let Ok(mut st) = worker.lock() {
                 st.running = false;
@@ -540,6 +577,22 @@ impl eframe::App for InstallerApp {
                             egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
                         },
                     ));
+                    let mods_btn = egui::Button::new(
+                        egui::RichText::new("Mods").color(text_col),
+                    )
+                    .fill(if self.mode == Mode::Mods {
+                        accent
+                    } else {
+                        egui::Color32::from_rgb(0x17, 0x1A, 0x1F)
+                    })
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        if self.mode == Mode::Mods {
+                            accent_hover
+                        } else {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                        },
+                    ));
                     if ui.add_enabled(!running, assets_btn).clicked() {
                         self.set_mode(Mode::InstallAssets);
                     }
@@ -549,8 +602,192 @@ impl eframe::App for InstallerApp {
                     if ui.add_enabled(!running, chd_btn).clicked() {
                         self.set_mode(Mode::ExtractChd);
                     }
+                    if ui.add_enabled(!running, mods_btn).clicked() {
+                        self.set_mode(Mode::Mods);
+                    }
                 });
                 ui.add_space(8.0);
+                if self.mode == Mode::Mods {
+                    ui.label(
+                        egui::RichText::new(
+                            "Enable mods and set load order. Later mods override earlier ones.",
+                        )
+                        .color(muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Folder: {}",
+                            self.mod_mgr.display_mods_dir().display()
+                        ))
+                        .size(12.0)
+                        .color(muted),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Rescan").clicked() {
+                            self.mod_mgr.reload();
+                            self.mod_feedback = Some((true, format!("Found {} mod(s).", self.mod_mgr.mods.len())));
+                        }
+                        let save_btn = egui::Button::new(
+                            egui::RichText::new("Save Load Order").color(text_col),
+                        )
+                        .fill(if self.mod_mgr.dirty {
+                            accent
+                        } else {
+                            egui::Color32::from_rgb(0x28, 0x2C, 0x33)
+                        })
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            if self.mod_mgr.dirty {
+                                accent_hover
+                            } else {
+                                egui::Color32::from_rgb(0x3A, 0x3F, 0x48)
+                            },
+                        ));
+                        if ui.add_enabled(self.mod_mgr.dirty, save_btn).clicked() {
+                            match self.mod_mgr.save_order() {
+                                Ok(()) => {
+                                    self.mod_feedback = Some((true, "Saved load_order.json.".to_string()));
+                                }
+                                Err(e) => {
+                                    self.mod_feedback = Some((false, e));
+                                }
+                            }
+                        }
+                        if ui
+                            .add_enabled(
+                                self.mod_mgr.mods.iter().any(|m| m.enabled),
+                                egui::Button::new("Disable All"),
+                            )
+                            .clicked()
+                        {
+                            self.mod_mgr.disable_all();
+                            self.mod_feedback = None;
+                        }
+                    });
+                    if let Some((ok, ref msg)) = self.mod_feedback {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .size(12.5)
+                                .color(if ok { ok_col } else { err_col }),
+                        );
+                    }
+                    ui.add_space(8.0);
+                    let list_h = (ui.available_height() - 62.0).max(120.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(list_h)
+                        .show(ui, |ui| {
+                            if self.mod_mgr.mods.is_empty() {
+                                ui.add_space(12.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "No mods found for this game. Place mod folders containing mod.json into the mods/ directory above.",
+                                    )
+                                    .color(muted),
+                                );
+                            } else {
+                                let count = self.mod_mgr.mods.len();
+                                let mut pending_toggle: Option<(usize, bool)> = None;
+                                let mut pending_move: Option<(usize, isize)> = None;
+                                for (idx, m) in self.mod_mgr.mods.iter().enumerate() {
+                                    egui::Frame::none()
+                                        .fill(egui::Color32::from_rgb(0x17, 0x1A, 0x1F))
+                                        .stroke(egui::Stroke::new(
+                                            1.0_f32,
+                                            egui::Color32::from_rgb(0x2D, 0x32, 0x3A),
+                                        ))
+                                        .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let mut en = m.enabled;
+                                                if ui.checkbox(&mut en, "").changed() {
+                                                    pending_toggle = Some((idx, en));
+                                                }
+                                                let title = if m.version.is_empty() {
+                                                    m.name.clone()
+                                                } else {
+                                                    format!("{}  v{}", m.name, m.version)
+                                                };
+                                                ui.label(egui::RichText::new(title).color(text_col));
+                                                ui.label(
+                                                    egui::RichText::new(m.scope.label())
+                                                        .size(11.5)
+                                                        .color(muted),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        if ui
+                                                            .add_enabled(
+                                                                idx + 1 < count,
+                                                                egui::Button::new("Down").min_size(egui::vec2(48.0, 22.0)),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            pending_move = Some((idx, 1));
+                                                        }
+                                                        if ui
+                                                            .add_enabled(
+                                                                idx > 0,
+                                                                egui::Button::new("Up").min_size(egui::vec2(38.0, 22.0)),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            pending_move = Some((idx, -1));
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            if !m.author.is_empty() || !m.description.is_empty() {
+                                                let sub = if !m.author.is_empty() && !m.description.is_empty() {
+                                                    format!("by {} — {}", m.author, m.description)
+                                                } else if !m.author.is_empty() {
+                                                    format!("by {}", m.author)
+                                                } else {
+                                                    m.description.clone()
+                                                };
+                                                ui.label(egui::RichText::new(sub).size(12.0).color(muted));
+                                            }
+                                            if let Some(detail) = m.status.detail() {
+                                                ui.label(egui::RichText::new(detail).size(12.0).color(err_col));
+                                            }
+                                        });
+                                    ui.add_space(4.0);
+                                }
+                                if let Some((idx, en)) = pending_toggle {
+                                    self.mod_mgr.set_enabled(idx, en);
+                                    self.mod_feedback = None;
+                                }
+                                if let Some((idx, delta)) = pending_move {
+                                    self.mod_mgr.move_mod(idx, delta);
+                                    self.mod_feedback = None;
+                                }
+                            }
+                        });
+                    if self.mod_mgr.has_gameplay_mods() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Gameplay mods disable achievements and must match in Link VS.",
+                            )
+                            .size(12.0)
+                            .color(muted),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
+                                .clicked()
+                            {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        });
+                    });
+                    return;
+                }
                 let subtitle = match self.mode {
                     Mode::InstallAssets if self.config.first_run => {
                         "No extracted assets found. Pick a USA PlayStation disc image (.chd, .cue, or .bin) to extract into assets/ac1/ or read directly."
@@ -564,6 +801,7 @@ impl eframe::App for InstallerApp {
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
                     }
+                    Mode::Mods => "",
                 };
                 ui.label(egui::RichText::new(subtitle).color(muted));
                 ui.add_space(14.0);
@@ -573,10 +811,12 @@ impl eframe::App for InstallerApp {
                     Mode::InstallAssets => "Disc image",
                     Mode::InstallUndub => "Japan disc image, or USA disc (with .xdelta patch)",
                     Mode::ExtractChd => "CHD image",
+                    Mode::Mods => "",
                 };
                 let hint = match self.mode {
                     Mode::InstallAssets | Mode::InstallUndub => "Select or drop a .chd, .cue, or .bin file",
                     Mode::ExtractChd => "Select or drop a .chd file",
+                    Mode::Mods => "",
                 };
                 ui.label(egui::RichText::new(input_label).color(text_col));
                 ui.add_space(4.0);
@@ -604,6 +844,7 @@ impl eframe::App for InstallerApp {
                                 .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"]),
                             Mode::ExtractChd => rfd::FileDialog::new()
                                 .add_filter("CHD Disc Image", &["chd"]),
+                            Mode::Mods => unreachable!(),
                         };
                         if let Some(path) = dialog.pick_file() {
                             self.set_image_path(path);
@@ -934,6 +1175,7 @@ impl eframe::App for InstallerApp {
                             Mode::InstallAssets => "Extract",
                             Mode::InstallUndub => "Install Locale Pack",
                             Mode::ExtractChd => "Extract CUE/BIN",
+                            Mode::Mods => "Close",
                         };
                         let extract_btn = egui::Button::new(
                             egui::RichText::new(primary_label).color(text_col),

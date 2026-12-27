@@ -1557,10 +1557,18 @@ extern volatile s8 D_8019C090; /* fork: volatile: its store stays out of the nex
 void func_8008C348(u8 *arg0); /* (fork) from void: a load callback, given the buffer */
 void func_8008DDA0(Obj8004DEB0 *arg0);
 void func_8008EC30(s32 arg0, u8 *arg1);
+#ifdef AC_NATIVE
+s32 func_8008F08C(u8 arg0, s32 arg1);
+#else
 s32 func_8008F08C(u8 arg0, u8 arg1);
+#endif
 extern u8 D_8004CD18[];
 void func_8008EE88(u8 *arg0, u8 *arg1);
+#ifdef AC_NATIVE
+u8 *func_8008EED4(u8 arg0, s32 arg1);
+#else
 u8 *func_8008EED4(u8 arg0, u8 arg1);
+#endif
 extern u8 D_8004CD20[];
 void func_8009033C(Obj8004DEB0 *arg0);
 void func_800903A8(Obj8004DEB0 *arg0);
@@ -2838,7 +2846,11 @@ extern s16 D_8019C0E8;
 s32 func_800892AC(void);
 s32 func_8008935C(void);
 s32 func_800895D4(void);
+#ifdef AC_NATIVE
+s32 func_8008FA00(u8 arg0, s32 arg1);
+#else
 s32 func_8008FA00(u8 arg0, u16 arg1);
+#endif
 void func_8008F978(void);
 void func_80093EE8(void);
 void func_80095F4C(Obj8004DEB0 *arg0);
@@ -3179,8 +3191,13 @@ typedef struct Win998B4 {
 extern s32 D_800B8CC8;
 extern s32 D_800B8CCC;
 void func_80099868(u8 *arg0, u8 *arg1);
+#ifdef AC_NATIVE
+void func_800971AC(s32 arg0, u8 arg1);
+void func_8009720C(s32 arg0, u8 arg1);
+#else
 void func_800971AC(u8 arg0, u8 arg1);
 void func_8009720C(u8 arg0, u8 arg1);
+#endif
 /* The task func_8004F588 places by its kind at 0x7C. */
 typedef struct Obj8004F588 {
     u8 _pad0[0x7C];
@@ -3351,7 +3368,11 @@ typedef struct Obj8008240C {
     u8 unk94;
 } Obj8008240C;
 void func_80082594();
+#ifdef AC_NATIVE
+void func_80090E88(s8 arg0, s32 arg1);
+#else
 void func_80090E88(s8 arg0, s16 arg1);
+#endif
 extern u8 D_8019C1AC[];
 void func_800519A4(u8 *arg0, s32 arg1);
 /* The two sound banks: their VAB ids, header and body pointers, and the load flags at 0x20-0x23 (func_8005D430). */

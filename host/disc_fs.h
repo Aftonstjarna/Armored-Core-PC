@@ -64,4 +64,9 @@ void Host_PakBindFdatMount(unsigned char *loc4, int *size_out, unsigned short *t
 void Host_PakBindUiArchiveMount(int slot_idx, const char *rel_path, unsigned char *loc4, int *size_out, unsigned short *tbl, int entry_count);
 void Host_PakSyncXaDurations(void);
 
+/* Layered mod disc/ overrides (highest priority above locale overlays and base disc). */
+void Host_PakClearModOverlays(void);
+int Host_PakAddModOverlay(const char *disc_dir);
+void Host_PakCommitModOverlays(void);
+
 #endif /* HOST_DISC_FS_H */

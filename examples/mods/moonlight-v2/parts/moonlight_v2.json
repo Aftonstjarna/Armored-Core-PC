@@ -1,0 +1,24 @@
+{
+  "parts": [
+    {
+      "category": "left_arm",
+      "id": "LS-99-MOONLIGHT-V2",
+      "name": "LS-99-MLv2",
+      "type_label": "LASERBLADE",
+      "description": "Prototype Moonlight model with built-in wave emitter. Fires blade wave without Human Plus.",
+      "clone_from": "LS-99-MOONLIGHT",
+      "price": 68000,
+      "availability": "hidden",
+      "blade_wave": {
+        "requires_human_plus": false
+      },
+      "reward_mail": {
+        "id": "final_reward",
+        "trigger": "final_mission_complete",
+        "subject": "PROTOTYPE BLADE AWARD",
+        "header": "FROM: RAVENS NEST\nSUBJ: LS-99-MLv2",
+        "body": "Congratulations, Raven.\n\nFor completing the final\nmission, Ravens Nest has\ntransferred a prototype\nLS-99-MLv2 blade\nto your garage.\n\nThis model includes a\nbuilt-in wave emitter and\nfires a blade wave without\nHuman Plus."
+      }
+    }
+  ]
+}

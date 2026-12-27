@@ -13,9 +13,12 @@
 #define AC_INSTALLER_PRESET_ORIGINAL 2
 
 typedef struct {
-    int preset;        /* in/out: AC_INSTALLER_PRESET_* */
-    int portable;      /* in/out: 0 = standard user data dir, 1 = portable next to binary */
-    int apply_options; /* out: 1 if user launched or completed asset extraction */
+    int preset;          /* in/out: AC_INSTALLER_PRESET_* */
+    int portable;        /* in/out: 0 = standard user data dir, 1 = portable next to binary */
+    int apply_options;   /* out: 1 if user launched or completed asset extraction */
+    const char *game_id; /* in: optional game id for mod filtering (e.g. "ac1") */
+    const char *exe_dir; /* in: optional executable directory for companion mods/ */
+    const char *data_dir;/* in: optional user data directory for user mods/ */
 } AcInstallerOptions;
 
 #ifdef __cplusplus
