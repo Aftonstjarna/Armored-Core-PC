@@ -467,6 +467,162 @@ static void test_rebind_state_machine(void) {
     printf("[PASS] rebind_state_machine\n");
 }
 
+static void test_kbm_menu_mapping(void) {
+    /* PS1 button bit order matching host/input.c. */
+    enum {
+        BTN_SELECT   = (1u << 0),
+        BTN_START    = (1u << 3),
+        BTN_UP       = (1u << 4),
+        BTN_RIGHT    = (1u << 5),
+        BTN_DOWN     = (1u << 6),
+        BTN_LEFT     = (1u << 7),
+        BTN_L2       = (1u << 8),
+        BTN_R2       = (1u << 9),
+        BTN_L1       = (1u << 10),
+        BTN_R1       = (1u << 11),
+        BTN_TRIANGLE = (1u << 12),
+        BTN_CIRCLE   = (1u << 13),
+        BTN_CROSS    = (1u << 14),
+        BTN_SQUARE   = (1u << 15)
+    };
+    const int classic[AC_KBM_ACT_COUNT] = {
+        SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+        SDL_SCANCODE_Q, SDL_SCANCODE_E, SDL_SCANCODE_TAB, SDL_SCANCODE_LSHIFT,
+        SDL_SCANCODE_X, SDL_SCANCODE_Z, SDL_SCANCODE_S, SDL_SCANCODE_A,
+        SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE
+    };
+    const int wasd_mouse[AC_KBM_ACT_COUNT] = {
+        SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_J, SDL_SCANCODE_L,
+        SDL_SCANCODE_A, SDL_SCANCODE_D, SDL_SCANCODE_I, SDL_SCANCODE_K,
+        AC_BIND_MOUSE_RIGHT, SDL_SCANCODE_SPACE, SDL_SCANCODE_E, AC_BIND_MOUSE_LEFT,
+        SDL_SCANCODE_RETURN, SDL_SCANCODE_TAB
+    };
+    int custom[AC_KBM_ACT_COUNT];
+    bool keys[SDL_SCANCODE_COUNT];
+
+    /* Classic preset (mouse_aim=0). */
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_UP] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_UP);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_DOWN] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_DOWN);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_LEFT] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_LEFT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_RIGHT] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_RIGHT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_Q] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_L1);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_E] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_R1);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_TAB] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_L2);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_LSHIFT] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_R2);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_Z] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CROSS);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_X] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CIRCLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_S] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_TRIANGLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_A] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_SQUARE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_RETURN] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_START);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_SPACE] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_SELECT);
+
+    /* WASD + Mouse preset (mouse_aim=1). */
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_W] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_UP);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_S] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_DOWN);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_A] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_LEFT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_D] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_RIGHT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_J] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_L1);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_L] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_R1);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_I] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_L2);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_K] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_R2);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_SPACE] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_CROSS);
+    memset(keys, 0, sizeof(keys));
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, (1u << SDL_BUTTON_RIGHT), 0, 0) == BTN_CIRCLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_E] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_TRIANGLE);
+    memset(keys, 0, sizeof(keys));
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, (1u << SDL_BUTTON_LEFT), 0, 0) == BTN_SQUARE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_RETURN] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_START);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_TAB] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_SELECT);
+
+    /* Unbound arrow keys still fall back to D-pad without colliding. */
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_UP] = true;
+    keys[SDL_SCANCODE_LEFT] = true;
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == (BTN_UP | BTN_LEFT));
+
+    /* Custom WASD without mouse (mouse_aim=0): STRAFE=A/D -> LEFT/RIGHT, TURN=J/L -> L1/R1. */
+    memcpy(custom, wasd_mouse, sizeof(custom));
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_A] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_LEFT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_D] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_RIGHT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_J] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_L1);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_L] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_R1);
+
+    /* Unbound BOOST/ACTION fall back to Z/X; bound UP arrow does not double-fire BTN_UP. */
+    custom[AC_KBM_BOOST] = AC_BIND_NONE;
+    custom[AC_KBM_ACTION] = AC_BIND_NONE;
+    custom[AC_KBM_LOOK_UP] = SDL_SCANCODE_UP;
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_Z] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_CROSS);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_X] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_CIRCLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_UP] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_L2);
+    printf("[PASS] kbm_menu_mapping\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -480,6 +636,7 @@ int main(void) {
     test_mouse_aim_clamps_and_sens();
     test_mouse_aim_convergence();
     test_rebind_state_machine();
+    test_kbm_menu_mapping();
     printf("All input unit tests passed.\n");
     return 0;
 }

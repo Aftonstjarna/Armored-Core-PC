@@ -18,6 +18,8 @@ void Host_InputSetMouseAim(int enabled, int sens, int invert_y);
 void Host_InputSetKbmBinds(const int *binds, int count);
 void Host_InputSetMouseCaptured(int captured);
 int Host_InputShouldCaptureMouse(void);
+unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool *keys,
+                                    unsigned int mouse_buttons, int wheel_up, int wheel_dn);
 void Host_InputResetLogBudget(void);
 int Host_InputControllerCount(void);
 

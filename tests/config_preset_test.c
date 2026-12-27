@@ -452,8 +452,8 @@ int main(void) {
                   "kbm defaults: mouse_aim=0 sens=10 invert_y=0");
             check(kc.kbm_binds[AC_KBM_FORWARD] == SDL_SCANCODE_UP &&
                   kc.kbm_binds[AC_KBM_FIRE] == SDL_SCANCODE_A &&
-                  kc.kbm_binds[AC_KBM_ACTION] == SDL_SCANCODE_Z &&
-                  kc.kbm_binds[AC_KBM_BOOST] == SDL_SCANCODE_X,
+                  kc.kbm_binds[AC_KBM_ACTION] == SDL_SCANCODE_X &&
+                  kc.kbm_binds[AC_KBM_BOOST] == SDL_SCANCODE_Z,
                   "kbm defaults: classic keyboard binds");
 
             for (bi = 0; bi < sizeof(k_roundtrip_codes) / sizeof(k_roundtrip_codes[0]); bi++) {

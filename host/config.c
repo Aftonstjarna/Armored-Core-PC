@@ -501,8 +501,8 @@ void Host_ConfigApplyKbmPreset(AcConfig *c, int preset) {
         c->kbm_binds[AC_KBM_STRAFE_R] = SDL_SCANCODE_E;
         c->kbm_binds[AC_KBM_LOOK_UP]  = SDL_SCANCODE_TAB;
         c->kbm_binds[AC_KBM_LOOK_DN]  = SDL_SCANCODE_LSHIFT;
-        c->kbm_binds[AC_KBM_ACTION]   = SDL_SCANCODE_Z;
-        c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_X;
+        c->kbm_binds[AC_KBM_ACTION]   = SDL_SCANCODE_X;
+        c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_Z;
         c->kbm_binds[AC_KBM_CHANGE]   = SDL_SCANCODE_S;
         c->kbm_binds[AC_KBM_FIRE]     = SDL_SCANCODE_A;
         c->kbm_binds[AC_KBM_PAUSE]    = SDL_SCANCODE_RETURN;

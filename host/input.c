@@ -863,8 +863,14 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
     if (g_rebinding) {
         if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
             SDL_Scancode sc = ev->key.scancode;
-            if (!g_rebind_ready && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
-                                    sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z)) {
+            int is_confirm_key = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                                  sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z);
+            if (g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] > 0 &&
+                g_kbm_binds[AC_KBM_BOOST] < SDL_SCANCODE_COUNT &&
+                (int)sc == g_kbm_binds[AC_KBM_BOOST]) {
+                is_confirm_key = 1;
+            }
+            if (!g_rebind_ready && is_confirm_key) {
                 g_rebind_ready = 1;
                 return;
             }
@@ -887,12 +893,25 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
         }
         if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             int code = mouse_button_to_bind(ev->button.button);
+            if (!g_rebind_ready && g_kbm_binds_init && code != AC_BIND_NONE &&
+                code == g_kbm_binds[AC_KBM_BOOST]) {
+                g_rebind_ready = 1;
+                return;
+            }
             if (code != AC_BIND_NONE) {
                 g_rebind_result = 1;
                 g_rebind_code = code;
                 g_rebinding = 0;
                 g_rebind_ready = 0;
                 g_rebind_suppress_ticks = 6;
+                return;
+            }
+        }
+        if (ev->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            int code = mouse_button_to_bind(ev->button.button);
+            if (g_kbm_binds_init && code != AC_BIND_NONE &&
+                code == g_kbm_binds[AC_KBM_BOOST]) {
+                g_rebind_ready = 1;
                 return;
             }
         }
@@ -990,11 +1009,102 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
     }
 }
 
+static int is_kbm_bind_active(const bool *keys, int code, unsigned int mouse_buttons,
+                              int wheel_up, int wheel_dn) {
+    if (code == AC_BIND_NONE) {
+        return 0;
+    }
+    if (code >= AC_BIND_MOUSE_LEFT && code <= AC_BIND_MOUSE_X2) {
+        int btn = code - AC_BIND_MOUSE_LEFT + 1;
+        return (mouse_buttons & (1u << btn)) != 0;
+    }
+    if (code == AC_BIND_WHEEL_UP) {
+        return wheel_up > 0;
+    }
+    if (code == AC_BIND_WHEEL_DOWN) {
+        return wheel_dn > 0;
+    }
+    if (keys && code > 0 && code < SDL_SCANCODE_COUNT) {
+        return keys[code] ? 1 : 0;
+    }
+    return 0;
+}
+
+static int kbm_code_is_bound(const int *binds, int code) {
+    int i;
+    if (!binds || code == AC_BIND_NONE) {
+        return 0;
+    }
+    for (i = 0; i < AC_KBM_ACT_COUNT; i++) {
+        if (binds[i] == code) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool *keys,
+                                    unsigned int mouse_buttons, int wheel_up, int wheel_dn) {
+    unsigned short btns = 0;
+    int strafe_is_lr;
+    int left_act, right_act, l1_act, r1_act;
+
+    if (!binds) {
+        return 0;
+    }
+    strafe_is_lr = mouse_aim ||
+        (binds[AC_KBM_TURN_L] != SDL_SCANCODE_LEFT &&
+         binds[AC_KBM_TURN_R] != SDL_SCANCODE_RIGHT &&
+         binds[AC_KBM_STRAFE_L] != SDL_SCANCODE_Q &&
+         binds[AC_KBM_STRAFE_R] != SDL_SCANCODE_E);
+    left_act  = strafe_is_lr ? AC_KBM_STRAFE_L : AC_KBM_TURN_L;
+    right_act = strafe_is_lr ? AC_KBM_STRAFE_R : AC_KBM_TURN_R;
+    l1_act    = strafe_is_lr ? AC_KBM_TURN_L   : AC_KBM_STRAFE_L;
+    r1_act    = strafe_is_lr ? AC_KBM_TURN_R   : AC_KBM_STRAFE_R;
+
+    if (is_kbm_bind_active(keys, binds[AC_KBM_FORWARD], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_UP;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_BACK],    mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_DOWN;
+    if (is_kbm_bind_active(keys, binds[left_act],       mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_LEFT;
+    if (is_kbm_bind_active(keys, binds[right_act],      mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_RIGHT;
+    if (is_kbm_bind_active(keys, binds[l1_act],         mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_L1;
+    if (is_kbm_bind_active(keys, binds[r1_act],         mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_R1;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_LOOK_UP], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_L2;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_LOOK_DN], mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_R2;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_BOOST],   mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_CROSS;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_ACTION],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_CIRCLE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_CHANGE],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_TRIANGLE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_FIRE],    mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_SQUARE;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_PAUSE],   mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_START;
+    if (is_kbm_bind_active(keys, binds[AC_KBM_CAMERA],  mouse_buttons, wheel_up, wheel_dn)) btns |= PS1_BTN_SELECT;
+
+    /* Lockout-safety fallbacks for unbound keys only. */
+    if (keys) {
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_UP)    && keys[SDL_SCANCODE_UP])    btns |= PS1_BTN_UP;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_DOWN)  && keys[SDL_SCANCODE_DOWN])  btns |= PS1_BTN_DOWN;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_LEFT)  && keys[SDL_SCANCODE_LEFT])  btns |= PS1_BTN_LEFT;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_RIGHT) && keys[SDL_SCANCODE_RIGHT]) btns |= PS1_BTN_RIGHT;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN)    && keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_BACKSPACE) && keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
+        if (binds[AC_KBM_BOOST] == AC_BIND_NONE) {
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_Z) && keys[SDL_SCANCODE_Z]) btns |= PS1_BTN_CROSS;
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN) && keys[SDL_SCANCODE_RETURN]) btns |= PS1_BTN_CROSS;
+        }
+        if (binds[AC_KBM_ACTION] == AC_BIND_NONE) {
+            if (!kbm_code_is_bound(binds, SDL_SCANCODE_X) && keys[SDL_SCANCODE_X]) btns |= PS1_BTN_CIRCLE;
+        }
+    }
+    return btns;
+}
+
 static unsigned short poll_keyboard(void) {
     unsigned short btns = 0;
     const bool *keys = SDL_GetKeyboardState(NULL);
     if (!keys || Host_EmblemHoldsKeyboard(keys) || g_rebinding || g_rebind_suppress_ticks > 0 || g_combat_mode != 0) {
         return 0;
+    }
+    if (g_kbm_binds_init) {
+        return Host_InputMapKbmMenu(g_kbm_binds, g_mouse_aim_enabled, keys,
+                                    g_mouse_buttons, g_wheel_up_ticks, g_wheel_dn_ticks);
     }
     if (keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
     if (keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
@@ -1023,21 +1133,8 @@ static unsigned int poll_kbm_actions(void) {
         return 0;
     }
     for (i = 0; i < AC_KBM_ACT_COUNT; i++) {
-        int code = g_kbm_binds[i];
-        int active = 0;
-        if (code == AC_BIND_NONE) {
-            continue;
-        } else if (code >= AC_BIND_MOUSE_LEFT && code <= AC_BIND_MOUSE_X2) {
-            int btn = code - AC_BIND_MOUSE_LEFT + 1;
-            active = (g_mouse_buttons & (1u << btn)) != 0;
-        } else if (code == AC_BIND_WHEEL_UP) {
-            active = (g_wheel_up_ticks > 0);
-        } else if (code == AC_BIND_WHEEL_DOWN) {
-            active = (g_wheel_dn_ticks > 0);
-        } else if (keys && code > 0 && code < SDL_SCANCODE_COUNT) {
-            active = keys[code] ? 1 : 0;
-        }
-        if (active) {
+        if (is_kbm_bind_active(keys, g_kbm_binds[i], g_mouse_buttons,
+                               g_wheel_up_ticks, g_wheel_dn_ticks)) {
             mask |= (1u << i);
         }
     }
@@ -1049,7 +1146,7 @@ static void poll_keyboard_rstick(int *out_x, int *out_y, unsigned int *out_bind)
     int kx = 0, ky = 0;
     unsigned int bind = 0;
 
-    if (!keys || g_combat_mode != 0 || g_rebinding || g_rebind_suppress_ticks > 0) {
+    if (!keys || g_kbm_binds_init || g_combat_mode != 0 || g_rebinding || g_rebind_suppress_ticks > 0) {
         return;
     }
     if (keys[SDL_SCANCODE_I]) { ky = -4096; bind |= AC_KEY_RS_UP; }
@@ -1150,8 +1247,14 @@ void Host_InputPoll(int no_window) {
     } else {
         if (g_rebinding && !g_rebind_ready) {
             const bool *keys = SDL_GetKeyboardState(NULL);
-            if (!keys || (!keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_KP_ENTER] &&
-                          !keys[SDL_SCANCODE_SPACE] && !keys[SDL_SCANCODE_Z])) {
+            int confirm_held = (!keys) ? 0 :
+                (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER] ||
+                 keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z]);
+            if (g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] != AC_BIND_NONE) {
+                confirm_held = confirm_held || is_kbm_bind_active(keys, g_kbm_binds[AC_KBM_BOOST],
+                                                                  g_mouse_buttons, 0, 0);
+            }
+            if (!confirm_held) {
                 g_rebind_ready = 1;
             }
         }
