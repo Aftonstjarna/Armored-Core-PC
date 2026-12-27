@@ -85,6 +85,7 @@ static int g_rebind_result;        /* 0 = waiting, 1 = captured, 2 = cleared, -1
 static int g_rebind_code;
 static int g_rebind_suppress_ticks;
 #define HOST_TEXT_QUEUE_CAP 128
+#define HOST_TEXT_TTL_TICKS 12
 static HostTextEvent g_text_queue[HOST_TEXT_QUEUE_CAP];
 static int g_text_head;
 static int g_text_tail;
@@ -228,7 +229,7 @@ static void text_queue_push(int key, char ch) {
 
 void Host_TextInputStart(int flags) {
     text_queue_clear();
-    g_text_ttl = 3;
+    g_text_ttl = HOST_TEXT_TTL_TICKS;
     g_text_flags = flags;
     g_text_wait_release = 0;
 }
@@ -238,7 +239,7 @@ void Host_TextInputKeepAlive(int flags) {
         text_queue_clear();
         g_text_wait_release = 0;
     }
-    g_text_ttl = 3;
+    g_text_ttl = HOST_TEXT_TTL_TICKS;
     g_text_flags = flags;
 }
 

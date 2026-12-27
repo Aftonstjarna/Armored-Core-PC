@@ -873,7 +873,8 @@ static void pump_events(void) {
             break;
         }
         if (!Host_InputIsRebinding() && !Host_TextInputCapturesEscape() &&
-            ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+            ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+            ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
             continue;
         }

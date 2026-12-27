@@ -897,13 +897,16 @@ static void test_text_input_queue(void) {
     CHECK(Host_TextInputPoll(&tev) == 0);
     Host_InputOnFocusGained();
 
-    /* TTL auto-expires after 3 polls without KeepAlive. */
+    /* TTL auto-expires after 12 polls without KeepAlive. */
     Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
-    Host_InputPoll(1);
-    CHECK(Host_TextInputIsActive() == 1);
-    Host_InputPoll(1);
-    CHECK(Host_TextInputIsActive() == 1);
-    Host_InputPoll(1);
+    {
+        int i;
+        for (i = 0; i < 11; i++) {
+            Host_InputPoll(1);
+            CHECK(Host_TextInputIsActive() == 1);
+        }
+        Host_InputPoll(1);
+    }
     CHECK(Host_TextInputIsActive() == 0);
     CHECK(Host_TextInputCapturesEscape() == 0);
 

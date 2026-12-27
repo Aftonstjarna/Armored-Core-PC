@@ -19414,6 +19414,15 @@ void func_800810C0(Obj80080080 *arg0) {
    func_8008131C's eight rows) and the title and name labels. K&R: retail masks the kind only at its first test. The
    length call is written in both arms: as a ternary, jump1 makes it a default and an override before CSE, which then
    skips over it and folds the 0x7C pointer back into the task's offsets. */
+#ifdef AC_NATIVE
+static u8 s_name_entry_orig[18];
+
+static int ac1_name_entry_text_flags(Obj800810F0 *arg0) {
+    Obj8004DEB0 *parent = arg0 ? arg0->unk7C.unk0 : NULL;
+    return (parent && parent->unk70 != func_800A2D0C) ? HOST_TEXT_FLAG_CAPTURE_ESC : 0;
+}
+#endif
+
 void func_800810F0(arg0, arg1, arg2)
     Obj8004DEB0 *arg0;
     void (*arg1)();
@@ -19452,7 +19461,8 @@ void func_800810F0(arg0, arg1, arg2)
     }
     func_8008131C();
 #ifdef AC_NATIVE
-    Host_TextInputStart(0);
+    memcpy(s_name_entry_orig, (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6, sizeof(s_name_entry_orig));
+    Host_TextInputStart(ac1_name_entry_text_flags(obj));
 #endif
 }
 
@@ -19549,11 +19559,28 @@ static int ac1_find_alnum_cell(u8 hi, u8 lo, u8 *out_col, u8 *out_row) {
 
 static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
     Name7C *sub = &arg0->unk7C;
+    int flags = ac1_name_entry_text_flags(arg0);
     HostTextEvent ev;
-    Host_TextInputKeepAlive(0);
+    Host_TextInputKeepAlive(flags);
     while (Host_TextInputPoll(&ev)) {
         u8 *buf = (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6;
-        if (ev.key == HOST_TEXT_KEY_BACKSPACE || ev.key == HOST_TEXT_KEY_DELETE) {
+        if (ev.key == HOST_TEXT_KEY_ESCAPE && (flags & HOST_TEXT_FLAG_CAPTURE_ESC)) {
+            memcpy(buf, s_name_entry_orig, sizeof(s_name_entry_orig));
+            SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+            Host_TextInputStop();
+            func_800506EC(4);
+            func_8005015C(3)->unk1 = 1;
+            func_800506EC(6);
+            func_8005015C(5)->unk1 = 1;
+            if (is_alnum) {
+                func_8005C2D0(0x18, 0x28, 0x120, 0x88, 3);
+            } else {
+                func_8005C2D0(0x18, 0x40, 0xC0, 0x58, 3);
+            }
+            func_8005C2D0(0x18, 0xB2, 0x90, 0x30, 5);
+            arg0->unk74 = func_80082594;
+            return 1;
+        } else if (ev.key == HOST_TEXT_KEY_BACKSPACE || ev.key == HOST_TEXT_KEY_DELETE) {
             if (sub->unk1A != 0) {
                 sub->unk1A--;
                 buf[sub->unk1A * 2 + 1] = 0;
@@ -19865,7 +19892,7 @@ void func_80081BEC(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(0);
+        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
 #endif
         arg0->unk74 = func_80081C5C;
     }
@@ -20075,7 +20102,7 @@ void func_8008240C(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(0);
+        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
 #endif
         arg0->unk74 = (void (*)())func_80081C5C;
     }
@@ -20093,7 +20120,7 @@ void func_800824D0(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(0);
+        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
 #endif
         arg0->unk74 = (void (*)())func_800813A8;
     }
@@ -20147,7 +20174,7 @@ void func_800827B0(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(0);
+        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
 #endif
         arg0->unk74 = func_800813A8;
     }
@@ -20544,7 +20571,7 @@ void func_8008382C(Obj80081BEC *arg0) {
         func_80081290();
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(0);
+        Host_TextInputStart(ac1_name_entry_text_flags((Obj800810F0 *)arg0));
 #endif
         arg0->unk74 = func_800813A8;
     }
@@ -31329,10 +31356,10 @@ static const char *ac1_lan_row_desc(int row) {
         "Current link status.>",
     };
     if (s_lan_port_edit) {
-        return "Type port 1-65535, Enter save.>";
+        return "Type 1-65535, Enter OK, Esc cancel.>";
     }
     if (s_lan_ip_edit) {
-        return "Type IP/host or D-pad, Enter save.>";
+        return "Type IP/host, Enter OK, Esc cancel.>";
     }
     return (row >= 0 && row < AC1_LAN_ROW_COUNT) ? k_desc[row] : ">";
 }
