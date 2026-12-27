@@ -91,7 +91,7 @@ Current version: **`v0.5.0`** (early release — playtesting ongoing).
   - *Stop Terrorist Threat* (`0x01`, Isaac City Guard)
   - *Secret Factory Recon* (`0x06`, Murakumo Millennium)
   - *Repulse Enemy Attack* (`0x0E`, Murakumo Millennium)
-  - *Guard Wharf Warehouse* (`0x11`, Murakumo Millennium)
+  - *Guard Wharf Warehouse* (`0x11`, Murakumo Millennium) (Played but ended with hidden part capture)
   - *Mop Up Chrome Remnants* (`0x15`, Murakumo Millennium — Avalon Valley Military Base)
   - *Chrome Uprising* (`0x17`, Murakumo Millennium)
   - *Destroy Intruders* (`0x19`, Earth Environment Reclamation Committee)
