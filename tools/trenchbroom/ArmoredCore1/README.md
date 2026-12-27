@@ -17,6 +17,28 @@ Copy `tools/trenchbroom/ArmoredCore1/` into TrenchBroom's user games directory:
 
 Restart TrenchBroom and choose **Armored Core 1** when creating a new map.
 
+## Enabling Live 3D Stage Previews in TrenchBroom
+
+Export all extracted vanilla AC1 collision meshes as TrenchBroom-oriented `.obj` models (aligned for Assimp's axis convention with a tiled grid material):
+
+```bash
+python3 tools/ac1_export_stage.py \
+  --assets assets/ac1 \
+  --export-all-tb-models ~/.TrenchBroom/games/ArmoredCore1
+```
+
+In TrenchBroom's **Preferences -> Games -> Armored Core 1**, set the **Game Path** to `~/.TrenchBroom/games/ArmoredCore1`. Maps that include an `ac1_stage_preview` entity (`stage_model` set to `models/stage_02.obj`, etc.) will display the vanilla stage geometry directly in the 3D viewport. `tools/tb_compile.py` ignores `ac1_stage_preview` during compilation.
+
+## Standalone Mission Remix Editor
+
+For quick mission remixing without authoring raw entity key/values, launch the pure-Python offline WebGL editor:
+
+```bash
+python3 tools/mission_editor.py --assets assets/ac1 --mods-dir examples/mods
+```
+
+It loads real AC1 collision meshes and vanilla spawn slots (`4..255`), lets you click/drag spawns and goal boxes directly onto the stage geometry, edit mission metadata and briefing pages, save `mods/<id>/missions/<mission>.json`, and export TrenchBroom `.map` files with `ac1_stage_preview`.
+
 ## Exporting a Vanilla AC1 Stage Reference
 
 ```bash
@@ -24,11 +46,13 @@ python3 tools/ac1_export_stage.py \
   --assets assets/ac1 \
   --mission 2 \
   --obj-out guard_post.obj \
+  --tb-model-out ~/.TrenchBroom/games/ArmoredCore1/models/stage_02.obj \
+  --stage-model models/stage_02.obj \
   --map-out guard_post_base.map
 ```
 
-- `guard_post_base.map` opens directly in TrenchBroom with `info_player_start` and all active vanilla `ac1_enemy_spawn` positions pre-placed.
-- `guard_post.obj` provides exact AC1 collision mesh geometry in TrenchBroom Z-up coordinates for viewing in TrenchBroom or Blender.
+- `guard_post_base.map` opens directly in TrenchBroom with `ac1_stage_preview`, `info_player_start`, and all active vanilla `ac1_enemy_spawn` positions pre-placed.
+- `guard_post.obj` provides exact AC1 collision mesh geometry in TrenchBroom Z-up coordinates for viewing in Blender.
 
 ## Compiling a `.map` to a Mission JSON
 

@@ -40,6 +40,26 @@ def unescape_kv(s: str) -> str:
     )
 
 
+def escape_kv(s: str) -> str:
+    return (
+        str(s)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
+def ac1_to_tb_pos(p: tuple[float, float, float], scale: float) -> tuple[float, float, float]:
+    return (p[0] / scale, p[2] / scale, -p[1] / scale)
+
+
+def ac1_yaw_to_tb_angle(yaw: int) -> int:
+    deg = ((int(yaw) & 0xFFF) * 360.0 / 4096.0 + 90.0) % 360.0
+    return int(round(deg)) % 360
+
+
 def v_sub(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
     return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
@@ -415,6 +435,8 @@ def compile_entities_to_mission(
                 if tgt in (0, 1):
                     ov["target"] = (tgt == 1)
             overrides.append(ov)
+        elif cls in ("ac1_stage_preview", "ac1_waypoint"):
+            continue
         elif cls == "trigger_goal":
             for b in ent["brushes"]:
                 c0 = tb_to_ac1_pos(b["min"], scale)
@@ -461,6 +483,185 @@ def compile_entities_to_mission(
         "brushes": stage_brushes,
     }
     return mission, stage_doc
+
+
+def _fmt_num(v: float) -> str:
+    if abs(v - round(v)) < 1e-4:
+        return str(int(round(v)))
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def export_mission_to_map(
+    mission: dict[str, Any],
+    scale: float = 4.0,
+    stage_model: str | None = None,
+) -> str:
+    """Convert an armored-core-pc mission JSON dict back into a TrenchBroom Valve 220 .map."""
+    if scale <= 0.0:
+        raise ValueError("scale must be positive")
+
+    base_mission = int(mission.get("base_mission", 2))
+    mission_id = str(mission.get("id", "custom_mission")).strip() or "custom_mission"
+    title = str(mission.get("title", "Custom Mission")).strip() or "Custom Mission"
+    client = str(mission.get("client", "Independent"))
+
+    def kv(k: str, v: Any) -> str:
+        return f'"{escape_kv(k)}" "{escape_kv(v)}"'
+
+    lines = [
+        "// Game: Armored Core 1",
+        "// Format: Valve",
+        "{",
+        kv("classname", "worldspawn"),
+        kv("mission_id", mission_id),
+        kv("title", title),
+        kv("client", client),
+        kv("base_mission", base_mission),
+    ]
+
+    if "music" in mission and mission["music"] is not None and int(mission["music"]) >= 0:
+        lines.append(kv("music", int(mission["music"])))
+
+    lines.extend([
+        kv("advance", int(mission.get("advance", 0))),
+        kv("reward", int(mission.get("reward", 20000))),
+        kv("rank_points", int(mission.get("rank_points", 0))),
+        kv("repeatable", 1 if mission.get("repeatable", True) else 0),
+    ])
+
+    unlock = mission.get("unlock") or {"type": "always"}
+    utype = str(unlock.get("type", "always"))
+    lines.append(kv("unlock_type", utype))
+    if utype == "after_mission" and "mission" in unlock:
+        lines.append(kv("unlock_param", int(unlock["mission"])))
+    elif utype == "sorties" and "sorties" in unlock:
+        lines.append(kv("unlock_param", int(unlock["sorties"])))
+    elif utype == "after_custom_mission" and unlock.get("mission_key"):
+        lines.append(kv("unlock_param", str(unlock["mission_key"])))
+
+    lines.extend([
+        kv("clear_vanilla_spawns", 1 if mission.get("clear_vanilla_spawns", False) else 0),
+        kv("skip_intro_carrier", 1 if mission.get("skip_intro_carrier", True) else 0),
+    ])
+
+    obj = mission.get("objective") or {"type": "eliminate_targets"}
+    lines.append(kv("objective_type", str(obj.get("type", "eliminate_targets"))))
+    if obj.get("time_limit_sec") and int(obj["time_limit_sec"]) > 0:
+        lines.append(kv("time_limit_sec", int(obj["time_limit_sec"])))
+    if obj.get("require_targets_cleared"):
+        lines.append(kv("require_targets_cleared", 1))
+
+    briefing = mission.get("briefing") or []
+    for idx, page in enumerate(briefing[:8], 1):
+        txt = str(page)
+        if txt.strip():
+            lines.append(kv(f"briefing_{idx}", txt))
+
+    if mission.get("reward_part"):
+        lines.append(kv("reward_part", str(mission["reward_part"])))
+
+    rmail = mission.get("reward_mail")
+    if isinstance(rmail, dict) and rmail.get("id"):
+        lines.append(kv("reward_mail_id", str(rmail["id"])))
+        if rmail.get("subject"):
+            lines.append(kv("reward_mail_subject", str(rmail["subject"])))
+        if rmail.get("body"):
+            lines.append(kv("reward_mail_body", str(rmail["body"])))
+
+    lines.append(kv("coord_scale", f"{scale:g}"))
+    lines.append("}")
+
+    if stage_model:
+        lines.extend([
+            "{",
+            kv("classname", "ac1_stage_preview"),
+            kv("origin", "0 0 0"),
+            kv("stage_model", stage_model),
+            "}",
+        ])
+
+    ps = mission.get("player_spawn")
+    if isinstance(ps, dict):
+        tx, ty, tz = ac1_to_tb_pos((float(ps.get("x", 0)), float(ps.get("y", 0)), float(ps.get("z", 0))), scale)
+        ang = ac1_yaw_to_tb_angle(int(ps.get("yaw", 0)))
+        lines.extend([
+            "{",
+            kv("classname", "info_player_start"),
+            kv("origin", f"{_fmt_num(tx)} {_fmt_num(ty)} {_fmt_num(tz)}"),
+            kv("angle", ang),
+            "}",
+        ])
+
+    for sp in mission.get("spawns") or []:
+        tx, ty, tz = ac1_to_tb_pos((float(sp.get("x", 0)), float(sp.get("y", 0)), float(sp.get("z", 0))), scale)
+        ang = ac1_yaw_to_tb_angle(int(sp.get("yaw", 0)))
+        lines.extend([
+            "{",
+            kv("classname", "ac1_enemy_spawn"),
+            kv("origin", f"{_fmt_num(tx)} {_fmt_num(ty)} {_fmt_num(tz)}"),
+            kv("angle", ang),
+        ])
+        if sp.get("slot") is not None and int(sp["slot"]) >= 4:
+            lines.append(kv("slot", int(sp["slot"])))
+        if sp.get("template_slot") is not None and int(sp["template_slot"]) >= 4:
+            lines.append(kv("template_slot", int(sp["template_slot"])))
+        if sp.get("def") is not None and int(sp["def"]) >= 0:
+            lines.append(kv("def", int(sp["def"])))
+        if sp.get("hp") is not None and int(sp["hp"]) > 0:
+            lines.append(kv("hp", int(sp["hp"])))
+        if sp.get("bounty") is not None and int(sp["bounty"]) >= 0:
+            lines.append(kv("bounty", int(sp["bounty"])))
+        lines.append(kv("target", 1 if sp.get("target", True) else 0))
+        lines.append(kv("always_active", 1 if sp.get("always_active", True) else 0))
+        lines.append("}")
+
+    for ov in mission.get("overrides") or []:
+        slot = int(ov.get("slot", -1))
+        if slot < 4:
+            continue
+        lines.extend([
+            "{",
+            kv("classname", "ac1_enemy_override"),
+            kv("slot", slot),
+        ])
+        if ov.get("disabled"):
+            lines.append(kv("disabled", 1))
+        else:
+            if ov.get("hp") is not None and int(ov["hp"]) > 0:
+                lines.append(kv("hp", int(ov["hp"])))
+            elif ov.get("hp_scale") is not None and abs(float(ov["hp_scale"]) - 1.0) > 1e-4:
+                lines.append(kv("hp_scale", _fmt_num(float(ov["hp_scale"]))))
+            if ov.get("bounty") is not None and int(ov["bounty"]) >= 0:
+                lines.append(kv("bounty", int(ov["bounty"])))
+            if ov.get("yaw") is not None:
+                lines.append(kv("angle", ac1_yaw_to_tb_angle(int(ov["yaw"]))))
+            if "target" in ov and ov["target"] is not None:
+                lines.append(kv("target", 1 if ov["target"] else 0))
+        lines.append("}")
+
+    gb = obj.get("goal_box")
+    if isinstance(gb, dict) and len(gb.get("min", [])) == 3 and len(gb.get("max", [])) == 3:
+        ax0, ay0, az0 = (float(v) for v in gb["min"])
+        ax1, ay1, az1 = (float(v) for v in gb["max"])
+        x0, x1 = _fmt_num(min(ax0, ax1) / scale), _fmt_num(max(ax0, ax1) / scale)
+        y0, y1 = _fmt_num(min(az0, az1) / scale), _fmt_num(max(az0, az1) / scale)
+        # AC1 Y = -TB Z -> swap min/max when negating.
+        z0, z1 = _fmt_num(-max(ay0, ay1) / scale), _fmt_num(-min(ay0, ay1) / scale)
+        lines.extend([
+            "{",
+            kv("classname", "trigger_goal"),
+            "{",
+            f"( {x0} {y1} {z1} ) ( {x1} {y1} {z1} ) ( {x1} {y0} {z1} ) trigger [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1",
+            f"( {x0} {y0} {z0} ) ( {x1} {y0} {z0} ) ( {x1} {y1} {z0} ) trigger [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1",
+            f"( {x0} {y1} {z1} ) ( {x0} {y0} {z1} ) ( {x0} {y0} {z0} ) trigger [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1",
+            f"( {x1} {y1} {z0} ) ( {x1} {y0} {z0} ) ( {x1} {y0} {z1} ) trigger [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1",
+            f"( {x1} {y1} {z1} ) ( {x0} {y1} {z1} ) ( {x0} {y1} {z0} ) trigger [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1",
+            f"( {x0} {y0} {z1} ) ( {x1} {y0} {z1} ) ( {x1} {y0} {z0} ) trigger [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1",
+            "}",
+            "}",
+        ])
+
+    return "\n".join(lines) + "\n"
 
 
 def main() -> int:

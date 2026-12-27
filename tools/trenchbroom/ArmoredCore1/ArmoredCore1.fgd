@@ -168,3 +168,8 @@
 [
     label(string) : "Label" : "" : "Descriptive label for map authors."
 ]
+
+@PointClass size(-16 -16 -16, 16 16 16) color(128 160 200) model({ "path": stage_model }) = ac1_stage_preview : "Vanilla AC1 Stage 3D Reference Mesh (editor-only, ignored by tb_compile)"
+[
+    stage_model(string) : "Stage Model Path" : "models/stage_02.obj" : "Relative path to exported TrenchBroom stage .obj under the TrenchBroom game path."
+]
