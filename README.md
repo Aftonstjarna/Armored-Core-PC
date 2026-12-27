@@ -80,7 +80,7 @@ Current version: **`v0.6.0`** (early release — playtesting ongoing).
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
   saved emblems in the garage's emblem editor (see [docs/EMBLEM_TOOLS.md](docs/EMBLEM_TOOLS.md);
   verified on Linux, Windows playtesting pending).
-- **Mod loader & custom missions:** Game-agnostic JSON mod loader (default-off; reads
+- **Experimental Mod loader & custom missions:** Game-agnostic JSON mod loader (default-off; reads
   `mods/<id>/mod.json` and `mods/load_order.json`) with **Options → Mods** and the setup window's
   **Mods** tab for enabling and reordering mods. Supports layered asset, texture, and locale
   overrides, unlimited custom AC parts (including custom blade waves usable without Human+),
