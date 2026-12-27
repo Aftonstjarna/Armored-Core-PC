@@ -101,6 +101,8 @@ static int g_win_hidden;
 static int g_win_occluded;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
+static SDL_Texture *g_cutscene_tex;
+static int g_cutscene_w, g_cutscene_h;
 static uint32_t *g_frame_buf;
 static size_t g_frame_cap;
 
@@ -355,6 +357,7 @@ static int host_window_can_present(void) {
 }
 
 void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
+    static int logged_fail = 0;
     int rw = 0, rh = 0;
     float target_ar, win_ar;
     SDL_FRect dst;
@@ -362,16 +365,27 @@ void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
     if (g_no_window || !g_renderer || !pixels || w <= 0 || h <= 0 || !host_window_can_present()) {
         return;
     }
-    if (!g_texture || g_tex_w != w || g_tex_h != h) {
-        if (g_texture) {
-            SDL_DestroyTexture(g_texture);
+    if (!g_cutscene_tex || g_cutscene_w != w || g_cutscene_h != h) {
+        if (g_cutscene_tex) {
+            SDL_DestroyTexture(g_cutscene_tex);
+            g_cutscene_tex = NULL;
         }
-        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_XRGB8888,
-                                      SDL_TEXTUREACCESS_STREAMING, w, h);
-        g_tex_w = w;
-        g_tex_h = h;
+        g_cutscene_tex = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                           SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (g_cutscene_tex) {
+            SDL_SetTextureBlendMode(g_cutscene_tex, SDL_BLENDMODE_NONE);
+            g_cutscene_w = w;
+            g_cutscene_h = h;
+        } else {
+            g_cutscene_w = 0;
+            g_cutscene_h = 0;
+            if (!logged_fail) {
+                logged_fail = 1;
+                Host_Log("[host] cutscene texture create failed (%dx%d): %s\n", w, h, SDL_GetError());
+            }
+        }
     }
-    if (!g_texture) {
+    if (!g_cutscene_tex) {
         return;
     }
     target_ar = (float)w / (float)h;
@@ -395,19 +409,47 @@ void Host_PresentRgb32(const uint32_t *pixels, int w, int h) {
         dst.w = (float)w;
         dst.h = (float)h;
     }
-    apply_texture_scale_mode(g_texture, Host_Config()->movie_filter ? 2 : 0);
-    SDL_UpdateTexture(g_texture, NULL, pixels, w * 4);
+    apply_texture_scale_mode(g_cutscene_tex, Host_Config()->movie_filter ? 2 : 0);
+    SDL_UpdateTexture(g_cutscene_tex, NULL, pixels, w * 4);
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
     SDL_RenderClear(g_renderer);
-    SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
+    SDL_RenderTexture(g_renderer, g_cutscene_tex, NULL, &dst);
     SDL_RenderPresent(g_renderer);
 }
 
 int Host_PollCutsceneSkip(void) {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
-        if (ev.type == SDL_EVENT_QUIT) {
-            Host_Quit("window closed");
+        if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            return -1;
+        }
+        switch (ev.type) {
+        case SDL_EVENT_WINDOW_MINIMIZED:
+            g_win_minimized = 1;
+            break;
+        case SDL_EVENT_WINDOW_RESTORED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            break;
+        case SDL_EVENT_WINDOW_HIDDEN:
+            g_win_hidden = 1;
+            break;
+        case SDL_EVENT_WINDOW_SHOWN:
+            g_win_hidden = 0;
+            g_win_occluded = 0;
+            break;
+        case SDL_EVENT_WINDOW_OCCLUDED:
+            g_win_occluded = 1;
+            break;
+        case SDL_EVENT_WINDOW_EXPOSED:
+            g_win_occluded = 0;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            g_win_minimized = 0;
+            g_win_occluded = 0;
+            break;
+        default:
+            break;
         }
         if (ev.type == SDL_EVENT_KEY_DOWN) {
             SDL_Scancode sc = ev.key.scancode;
@@ -661,6 +703,10 @@ void Host_Quit(const char *why) {
     if (g_ovl_tex) {
         SDL_DestroyTexture(g_ovl_tex);
         g_ovl_tex = NULL;
+    }
+    if (g_cutscene_tex) {
+        SDL_DestroyTexture(g_cutscene_tex);
+        g_cutscene_tex = NULL;
     }
     if (g_texture) {
         SDL_DestroyTexture(g_texture);

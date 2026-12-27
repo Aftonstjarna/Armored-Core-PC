@@ -1,3 +1,13 @@
+#ifndef _WIN32
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <fcntl.h>
+#include <poll.h>
+#else
+#include <windows.h>
+#endif
+
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -10,11 +20,12 @@
 #include "host/cutscene.h"
 #include "host/host.h"
 
-#define CUTSCENE_AUDIO_RATE 44100
-#define CUTSCENE_MAX_WIDTH  4096
-#define CUTSCENE_MAX_HEIGHT 2160
-#define CUTSCENE_MAX_FPS    60.0
-#define CUTSCENE_MAX_PCM    (96u * 1024u * 1024u)
+#define CUTSCENE_AUDIO_RATE   44100
+#define CUTSCENE_MAX_WIDTH    4096
+#define CUTSCENE_MAX_HEIGHT   2160
+#define CUTSCENE_MAX_FPS      60.0
+#define CUTSCENE_MAX_PCM      (96u * 1024u * 1024u)
+#define CUTSCENE_QUEUE_SLOTS  3
 
 typedef struct {
     int width;
@@ -387,7 +398,7 @@ static SDL_Process *spawn_pipe_stdout(const char *const *args) {
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, false);
     proc = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
     return proc;
@@ -452,6 +463,76 @@ static void probe_cutscene(const char *path, CutsceneInfo *info) {
     if (info->height < 2) info->height = 2;
 }
 
+static void prepare_pipe_io(SDL_IOStream *io, int *out_fd) {
+    if (out_fd) {
+        *out_fd = -1;
+    }
+    if (!io) {
+        return;
+    }
+#ifndef _WIN32
+    {
+        SDL_PropertiesID props = SDL_GetIOProperties(io);
+        if (props) {
+            Sint64 fd = SDL_GetNumberProperty(props, SDL_PROP_IOSTREAM_FILE_DESCRIPTOR_NUMBER, -1);
+            if (fd >= 0) {
+                if (out_fd) {
+                    *out_fd = (int)fd;
+                }
+#ifdef F_SETPIPE_SZ
+                (void)fcntl((int)fd, F_SETPIPE_SZ, 1048576);
+#endif
+            }
+        }
+    }
+#endif
+}
+
+static size_t read_pipe_some(SDL_IOStream *io, int fd, void *buf, size_t max_bytes, int *out_eof) {
+    size_t n;
+    SDL_IOStatus st;
+
+    *out_eof = 0;
+#ifdef _WIN32
+    {
+        SDL_PropertiesID props = SDL_GetIOProperties(io);
+        HANDLE h = props ? (HANDLE)SDL_GetPointerProperty(props, SDL_PROP_IOSTREAM_WINDOWS_HANDLE_POINTER, NULL) : NULL;
+        if (h && h != INVALID_HANDLE_VALUE) {
+            DWORD want = (max_bytes > 65536u) ? 65536u : (DWORD)max_bytes;
+            DWORD got = 0;
+            if (ReadFile(h, buf, want, &got, NULL) && got > 0) {
+                return (size_t)got;
+            }
+            *out_eof = 1;
+            return 0;
+        }
+    }
+#endif
+    n = SDL_ReadIO(io, buf, max_bytes);
+    if (n > 0) {
+        return n;
+    }
+    st = SDL_GetIOStatus(io);
+    if (st == SDL_IO_STATUS_NOT_READY) {
+#ifndef _WIN32
+        if (fd >= 0) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            (void)poll(&pfd, 1, 5);
+            return 0;
+        }
+#else
+        (void)fd;
+#endif
+        SDL_Delay(1);
+        return 0;
+    }
+    *out_eof = 1;
+    return 0;
+}
+
 static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_frames) {
     const char *args[] = {
         "ffmpeg",
@@ -469,6 +550,7 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
     SDL_IOStream *io;
     uint8_t *buf;
     size_t cap = 262144u, len = 0;
+    int fd = -1;
     int exitcode = -1;
     int capped = 0;
 
@@ -488,8 +570,10 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
         SDL_DestroyProcess(proc);
         return 0;
     }
+    prepare_pipe_io(io, &fd);
     for (;;) {
         size_t n;
+        int eof = 0;
         if (len + 16384u > cap) {
             size_t ncap = cap * 2u;
             uint8_t *nb;
@@ -505,16 +589,14 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
             buf = nb;
             cap = ncap;
         }
-        n = SDL_ReadIO(io, buf + len, cap - len);
+        n = read_pipe_some(io, fd, buf + len, cap - len, &eof);
         if (n > 0) {
             len += n;
             continue;
         }
-        if (SDL_GetIOStatus(io) == SDL_IO_STATUS_NOT_READY) {
-            SDL_Delay(1);
-            continue;
+        if (eof) {
+            break;
         }
-        break;
     }
     if (capped) {
         SDL_KillProcess(proc, false);
@@ -530,22 +612,98 @@ static int decode_audio_pcm(const char *path, int16_t **out_pcm, size_t *out_fra
     return 1;
 }
 
-static int read_exact(SDL_IOStream *io, void *buf, size_t bytes) {
+static int read_exact_cancel(SDL_IOStream *io, int fd, void *buf, size_t bytes, SDL_AtomicInt *cancel) {
     uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
     while (got < bytes) {
-        size_t n = SDL_ReadIO(io, p + got, bytes - got);
+        int eof = 0;
+        size_t n;
+        if (cancel && SDL_GetAtomicInt(cancel)) {
+            return 0;
+        }
+        n = read_pipe_some(io, fd, p + got, bytes - got, &eof);
         if (n > 0) {
             got += n;
             continue;
         }
-        if (SDL_GetIOStatus(io) == SDL_IO_STATUS_NOT_READY) {
-            SDL_Delay(1);
-            continue;
+        if (eof) {
+            return 0;
         }
-        return 0;
     }
     return 1;
+}
+
+typedef struct {
+    SDL_Mutex *mu;
+    SDL_Condition *cv_data;
+    SDL_Condition *cv_space;
+    SDL_IOStream *io;
+    int fd;
+    size_t frame_bytes;
+    uint32_t *slots[CUTSCENE_QUEUE_SLOTS];
+    int head;
+    int tail;
+    int count;
+    int eof;
+    SDL_AtomicInt cancel;
+} CutsceneQueue;
+
+static int SDLCALL cutscene_reader_thread(void *userdata) {
+    CutsceneQueue *q = (CutsceneQueue *)userdata;
+    for (;;) {
+        uint32_t *dst;
+        SDL_LockMutex(q->mu);
+        while (q->count == CUTSCENE_QUEUE_SLOTS && !SDL_GetAtomicInt(&q->cancel)) {
+            SDL_WaitCondition(q->cv_space, q->mu);
+        }
+        if (SDL_GetAtomicInt(&q->cancel)) {
+            q->eof = 1;
+            SDL_BroadcastCondition(q->cv_data);
+            SDL_UnlockMutex(q->mu);
+            return 0;
+        }
+        dst = q->slots[q->tail];
+        SDL_UnlockMutex(q->mu);
+
+        if (!read_exact_cancel(q->io, q->fd, dst, q->frame_bytes, &q->cancel)) {
+            SDL_LockMutex(q->mu);
+            q->eof = 1;
+            SDL_BroadcastCondition(q->cv_data);
+            SDL_UnlockMutex(q->mu);
+            return 0;
+        }
+
+        SDL_LockMutex(q->mu);
+        q->tail = (q->tail + 1) % CUTSCENE_QUEUE_SLOTS;
+        q->count++;
+        SDL_BroadcastCondition(q->cv_data);
+        SDL_UnlockMutex(q->mu);
+    }
+}
+
+static void push_cutscene_audio(const int16_t *pcm, size_t audio_frames,
+                                size_t *audio_pos, double elapsed_s) {
+    size_t want;
+    if (!pcm || *audio_pos >= audio_frames) {
+        return;
+    }
+    want = (size_t)((elapsed_s + 0.25) * (double)CUTSCENE_AUDIO_RATE);
+    if (want > audio_frames) {
+        want = audio_frames;
+    }
+    if (want > *audio_pos) {
+        Host_AudioPushPcm(pcm + (*audio_pos) * 2u, (int)(want - *audio_pos));
+        *audio_pos = want;
+    }
+}
+
+static int poll_skip_or_quit(int *quit_requested) {
+    int r = Host_PollCutsceneSkip();
+    if (r < 0) {
+        *quit_requested = 1;
+        return 1;
+    }
+    return r > 0;
 }
 
 int Host_CutscenePlay(const char *stem, int lba) {
@@ -555,12 +713,14 @@ int Host_CutscenePlay(const char *stem, int lba) {
     int16_t *pcm = NULL;
     size_t audio_frames = 0;
     size_t frame_bytes;
-    uint32_t *frame;
     SDL_Process *proc;
     SDL_IOStream *io;
+    int fd = -1;
     int exitcode = -1;
     int stopped_early = 0;
+    int quit_requested = 0;
     unsigned long long vid_frames = 0;
+    unsigned long long dropped_frames = 0;
 
     if (!Host_Config()->custom_cutscenes) {
         return 0;
@@ -575,11 +735,6 @@ int Host_CutscenePlay(const char *stem, int lba) {
     }
 
     frame_bytes = (size_t)info.width * (size_t)info.height * 4u;
-    frame = (uint32_t *)malloc(frame_bytes);
-    if (!frame) {
-        free(pcm);
-        return 0;
-    }
     snprintf(scale_expr, sizeof(scale_expr), "scale=%d:%d", info.width, info.height);
     {
         const char *args[16];
@@ -608,7 +763,6 @@ int Host_CutscenePlay(const char *stem, int lba) {
         proc = spawn_pipe_stdout(args);
     }
     if (!proc) {
-        free(frame);
         free(pcm);
         return 0;
     }
@@ -617,14 +771,18 @@ int Host_CutscenePlay(const char *stem, int lba) {
         SDL_KillProcess(proc, false);
         SDL_WaitProcess(proc, true, &exitcode);
         SDL_DestroyProcess(proc);
-        free(frame);
         free(pcm);
         return 0;
     }
+    prepare_pipe_io(io, &fd);
 
     if (Host_IsHeadless()) {
-        int got = read_exact(io, frame, frame_bytes);
-        SDL_KillProcess(proc, false);
+        uint32_t *frame = (uint32_t *)malloc(frame_bytes);
+        int got = 0;
+        if (frame) {
+            got = read_exact_cancel(io, fd, frame, frame_bytes, NULL);
+        }
+        SDL_KillProcess(proc, true);
         SDL_WaitProcess(proc, true, &exitcode);
         SDL_DestroyProcess(proc);
         free(frame);
@@ -632,61 +790,184 @@ int Host_CutscenePlay(const char *stem, int lba) {
         if (!got) {
             return 0;
         }
-        printf("[cutscene] played %s (%dx%d @ %.2f fps, %zu audio frames, headless)\n",
-               path, info.width, info.height, info.fps, audio_frames);
-        fflush(stdout);
+        Host_Log("[cutscene] played %s (%dx%d @ %.2f fps, %zu audio frames, headless)\n",
+                 path, info.width, info.height, info.fps, audio_frames);
         return 1;
     }
 
     {
-        Uint64 t0 = SDL_GetTicksNS();
+        CutsceneQueue q;
+        SDL_Thread *reader;
+        Uint64 t0 = 0;
+        int started = 0;
+        int consecutive_drops = 0;
         size_t audio_pos = 0;
         double frame_ns = 1000000000.0 / info.fps;
+        int i;
 
+        memset(&q, 0, sizeof(q));
+        q.io = io;
+        q.fd = fd;
+        q.frame_bytes = frame_bytes;
+        SDL_SetAtomicInt(&q.cancel, 0);
+        q.mu = SDL_CreateMutex();
+        q.cv_data = SDL_CreateCondition();
+        q.cv_space = SDL_CreateCondition();
+        for (i = 0; i < CUTSCENE_QUEUE_SLOTS; i++) {
+            q.slots[i] = (uint32_t *)malloc(frame_bytes);
+        }
+        if (!q.mu || !q.cv_data || !q.cv_space ||
+            !q.slots[0] || !q.slots[1] || !q.slots[2]) {
+            SDL_KillProcess(proc, true);
+            SDL_WaitProcess(proc, true, &exitcode);
+            SDL_DestroyProcess(proc);
+            if (q.cv_space) SDL_DestroyCondition(q.cv_space);
+            if (q.cv_data) SDL_DestroyCondition(q.cv_data);
+            if (q.mu) SDL_DestroyMutex(q.mu);
+            for (i = 0; i < CUTSCENE_QUEUE_SLOTS; i++) {
+                free(q.slots[i]);
+            }
+            free(pcm);
+            return 0;
+        }
+
+        Host_Log("[cutscene] start %s (%dx%d @ %.2f fps, %zu audio frames)\n",
+                 path, info.width, info.height, info.fps, audio_frames);
         Host_AudioClear();
-        while (read_exact(io, frame, frame_bytes)) {
-            Uint64 target;
-            Uint64 now;
 
-            if (Host_PollCutsceneSkip()) {
+        reader = SDL_CreateThread(cutscene_reader_thread, "cutscene_reader", &q);
+        if (!reader) {
+            SDL_KillProcess(proc, true);
+            SDL_WaitProcess(proc, true, &exitcode);
+            SDL_DestroyProcess(proc);
+            SDL_DestroyCondition(q.cv_space);
+            SDL_DestroyCondition(q.cv_data);
+            SDL_DestroyMutex(q.mu);
+            for (i = 0; i < CUTSCENE_QUEUE_SLOTS; i++) {
+                free(q.slots[i]);
+            }
+            free(pcm);
+            return 0;
+        }
+
+        for (;;) {
+            uint32_t *cur = NULL;
+            for (;;) {
+                SDL_LockMutex(q.mu);
+                if (q.count > 0) {
+                    cur = q.slots[q.head];
+                    SDL_UnlockMutex(q.mu);
+                    break;
+                }
+                if (q.eof) {
+                    SDL_UnlockMutex(q.mu);
+                    break;
+                }
+                SDL_WaitConditionTimeout(q.cv_data, q.mu, 16);
+                SDL_UnlockMutex(q.mu);
+                if (started) {
+                    Uint64 now_wait = SDL_GetTicksNS();
+                    double elapsed_s = (now_wait > t0) ? ((double)(now_wait - t0) / 1000000000.0) : 0.0;
+                    push_cutscene_audio(pcm, audio_frames, &audio_pos, elapsed_s);
+                }
+                if (poll_skip_or_quit(&quit_requested)) {
+                    stopped_early = 1;
+                    break;
+                }
+            }
+            if (stopped_early || !cur) {
+                break;
+            }
+
+            if (!started) {
+                started = 1;
+                t0 = SDL_GetTicksNS();
+            }
+            if (poll_skip_or_quit(&quit_requested)) {
                 stopped_early = 1;
                 break;
             }
-            Host_PresentRgb32(frame, info.width, info.height);
-            if (pcm && audio_pos < audio_frames) {
-                size_t want = (size_t)(((double)(vid_frames + 4ULL) * (double)CUTSCENE_AUDIO_RATE) / info.fps);
-                if (want > audio_frames) {
-                    want = audio_frames;
-                }
-                if (want > audio_pos) {
-                    Host_AudioPushPcm(pcm + audio_pos * 2u, (int)(want - audio_pos));
-                    audio_pos = want;
+
+            {
+                Uint64 target = t0 + (Uint64)((double)vid_frames * frame_ns);
+                Uint64 now = SDL_GetTicksNS();
+                double elapsed_s = (now > t0) ? ((double)(now - t0) / 1000000000.0) : 0.0;
+                int drop = (vid_frames > 0 && (double)now > (double)target + frame_ns && consecutive_drops < 3);
+
+                push_cutscene_audio(pcm, audio_frames, &audio_pos, elapsed_s);
+                if (drop) {
+                    dropped_frames++;
+                    consecutive_drops++;
+                } else {
+                    Host_PresentRgb32(cur, info.width, info.height);
+                    consecutive_drops = 0;
                 }
             }
+
+            SDL_LockMutex(q.mu);
+            q.head = (q.head + 1) % CUTSCENE_QUEUE_SLOTS;
+            q.count--;
+            SDL_SignalCondition(q.cv_space);
+            SDL_UnlockMutex(q.mu);
+
             vid_frames++;
-            target = t0 + (Uint64)((double)vid_frames * frame_ns);
-            now = SDL_GetTicksNS();
-            if (target > now) {
-                SDL_DelayNS(target - now);
+
+            {
+                Uint64 next_target = t0 + (Uint64)((double)vid_frames * frame_ns);
+                for (;;) {
+                    Uint64 now = SDL_GetTicksNS();
+                    double elapsed_s = (now > t0) ? ((double)(now - t0) / 1000000000.0) : 0.0;
+                    Uint64 rem;
+                    if (now >= next_target) {
+                        break;
+                    }
+                    push_cutscene_audio(pcm, audio_frames, &audio_pos, elapsed_s);
+                    if (poll_skip_or_quit(&quit_requested)) {
+                        stopped_early = 1;
+                        break;
+                    }
+                    rem = next_target - now;
+                    if (rem > 4000000ULL) {
+                        SDL_DelayNS(4000000ULL);
+                    } else {
+                        SDL_DelayNS(rem);
+                    }
+                }
+                if (stopped_early) {
+                    break;
+                }
             }
         }
+
+        SDL_SetAtomicInt(&q.cancel, 1);
+        SDL_LockMutex(q.mu);
+        SDL_BroadcastCondition(q.cv_space);
+        SDL_UnlockMutex(q.mu);
         if (stopped_early) {
-            SDL_KillProcess(proc, false);
+            SDL_KillProcess(proc, true);
         }
+        SDL_WaitThread(reader, NULL);
         SDL_WaitProcess(proc, true, &exitcode);
         SDL_DestroyProcess(proc);
+        SDL_DestroyCondition(q.cv_space);
+        SDL_DestroyCondition(q.cv_data);
+        SDL_DestroyMutex(q.mu);
+        for (i = 0; i < CUTSCENE_QUEUE_SLOTS; i++) {
+            free(q.slots[i]);
+        }
         Host_AudioClear();
         Host_ResetVBlankClock();
     }
 
-    free(frame);
     free(pcm);
     if (vid_frames == 0 && !stopped_early) {
         return 0;
     }
-    printf("[cutscene] played %s (%dx%d @ %.2f fps, %llu video frames, %zu audio frames%s)\n",
-           path, info.width, info.height, info.fps, vid_frames, audio_frames,
-           stopped_early ? ", skipped" : "");
-    fflush(stdout);
+    Host_Log("[cutscene] played %s (%dx%d @ %.2f fps, %llu video frames, %llu dropped, %zu audio frames%s)\n",
+             path, info.width, info.height, info.fps, vid_frames, dropped_frames, audio_frames,
+             quit_requested ? ", quit" : (stopped_early ? ", skipped" : ""));
+    if (quit_requested) {
+        Host_Quit("window closed");
+    }
     return 1;
 }
