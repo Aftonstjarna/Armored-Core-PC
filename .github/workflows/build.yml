@@ -158,7 +158,7 @@ jobs:
           cp build/linux64/ac1 "build/release/${PKG}/ac1"
           llvm-strip-22 --strip-unneeded "build/release/${PKG}/ac1"
           chmod +x "build/release/${PKG}/ac1"
-          cp README.md CHANGELOG.md LICENSE "build/release/${PKG}/"
+          cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
           (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
           ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
@@ -289,7 +289,7 @@ jobs:
           mkdir -p "build/release/${PKG}"
           cp build/win64/ac1.exe "build/release/${PKG}/ac1.exe"
           llvm-strip --strip-unneeded "build/release/${PKG}/ac1.exe"
-          cp README.md CHANGELOG.md LICENSE "build/release/${PKG}/"
+          cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
           (cd build/release && zip -r "${PKG}.zip" "${PKG}" && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
           ls -lh "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
