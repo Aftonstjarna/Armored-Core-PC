@@ -826,7 +826,186 @@ static void test_kbm_menu_mapping(void) {
     memset(keys, 0, sizeof(keys));
     keys[SDL_SCANCODE_UP] = true;
     CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_L2);
+
+    /* Unbound Backspace -> BTN_CIRCLE, unshifted '=' -> BTN_CROSS (Shift+'=' ignored). */
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_BACKSPACE] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CIRCLE);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_CIRCLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_EQUALS] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CROSS);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_CROSS);
+    keys[SDL_SCANCODE_LSHIFT] = true;
+    /* In classic preset, LSHIFT is bound to LOOK_DN (BTN_R2); Shift+'=' must NOT fire BTN_CROSS. */
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_R2);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == 0);
+    keys[SDL_SCANCODE_LSHIFT] = false;
+    keys[SDL_SCANCODE_RSHIFT] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == 0);
+
+    /* Bound Backspace / '=' do not double-fire fallback buttons. */
+    memcpy(custom, classic, sizeof(custom));
+    custom[AC_KBM_CAMERA] = SDL_SCANCODE_BACKSPACE;
+    custom[AC_KBM_CHANGE] = SDL_SCANCODE_EQUALS;
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_BACKSPACE] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_SELECT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_EQUALS] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_TRIANGLE);
     printf("[PASS] kbm_menu_mapping\n");
+}
+
+static void feed_text_input(const char *s) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.text.text = s;
+    Host_InputHandleEvent(&ev);
+}
+
+static void feed_text_key_down_mod(SDL_Scancode sc, SDL_Keymod mod, bool repeat) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.scancode = sc;
+    ev.key.mod = mod;
+    ev.key.repeat = repeat;
+    Host_InputHandleEvent(&ev);
+}
+
+static void feed_text_key_down(SDL_Scancode sc, bool repeat) {
+    feed_text_key_down_mod(sc, SDL_KMOD_NONE, repeat);
+}
+
+static void test_text_input_queue(void) {
+    HostTextEvent tev;
+    bool keys[SDL_SCANCODE_COUNT];
+
+    Host_InputOnFocusGained();
+    Host_TextInputStop();
+    CHECK(Host_TextInputIsActive() == 0);
+    CHECK(Host_TextInputCapturesEscape() == 0);
+
+    /* Inactive mode ignores text and key events. */
+    feed_text_input("X");
+    feed_text_key_down(SDL_SCANCODE_BACKSPACE, false);
+    CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Start without ESC capture: filters non-printable chars and does not queue Escape. */
+    Host_TextInputStart(0);
+    CHECK(Host_TextInputIsActive() == 1);
+    CHECK(Host_TextInputCapturesEscape() == 0);
+    feed_text_key_down(SDL_SCANCODE_ESCAPE, false);
+    feed_text_input("A1-z\n");
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == 'A');
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == '1');
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == '-');
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == 'z');
+    CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Start with CAPTURE_ESC clears stale events and queues edit keys properly. */
+    feed_text_input("Z");
+    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+    CHECK(Host_TextInputCapturesEscape() == 1);
+    CHECK(Host_TextInputPoll(&tev) == 0);
+    feed_text_key_down(SDL_SCANCODE_ESCAPE, false);
+    feed_text_key_down(SDL_SCANCODE_BACKSPACE, false);
+    feed_text_key_down(SDL_SCANCODE_BACKSPACE, true);
+    feed_text_key_down(SDL_SCANCODE_DELETE, false);
+    feed_text_key_down(SDL_SCANCODE_RETURN, false);
+    feed_text_key_down(SDL_SCANCODE_RETURN, true);
+    feed_text_key_down(SDL_SCANCODE_KP_ENTER, false);
+    feed_text_key_down(SDL_SCANCODE_END, false);
+    feed_text_key_down(SDL_SCANCODE_END, true);
+    feed_text_key_down_mod(SDL_SCANCODE_RETURN, SDL_KMOD_CTRL, false);
+    feed_text_key_down_mod(SDL_SCANCODE_RETURN, SDL_KMOD_CTRL, true);
+    feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, false);
+    feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, true);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ESCAPE);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE && tev.ch == 0);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE && tev.ch == 1);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_DELETE);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_END);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_CONFIRM);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_CONFIRM);
+    CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Unshifted '=' is suppressed from text queue under ALLOW_ARROWS while '+' still types. */
+    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC | HOST_TEXT_FLAG_ALLOW_ARROWS);
+    feed_text_input("=+");
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == '+');
+    CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Arrow-key passthrough and unshifted '=' confirm only enable with HOST_TEXT_FLAG_ALLOW_ARROWS. */
+    {
+        enum {
+            BTN_UP    = (1u << 4),
+            BTN_RIGHT = (1u << 5),
+            BTN_DOWN  = (1u << 6),
+            BTN_LEFT  = (1u << 7),
+            BTN_CROSS = (1u << 14)
+        };
+        memset(keys, 0, sizeof(keys));
+        keys[SDL_SCANCODE_UP] = true;
+        keys[SDL_SCANCODE_DOWN] = true;
+        keys[SDL_SCANCODE_LEFT] = true;
+        keys[SDL_SCANCODE_RIGHT] = true;
+        CHECK(Host_InputMapTextNav(0, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_CAPTURE_ESC, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) ==
+              (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT));
+
+        memset(keys, 0, sizeof(keys));
+        keys[SDL_SCANCODE_EQUALS] = true;
+        CHECK(Host_InputMapTextNav(0, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == BTN_CROSS);
+        keys[SDL_SCANCODE_LSHIFT] = true;
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
+        keys[SDL_SCANCODE_LSHIFT] = false;
+        keys[SDL_SCANCODE_RSHIFT] = true;
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
+    }
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_W] = true;
+    keys[SDL_SCANCODE_A] = true;
+    keys[SDL_SCANCODE_S] = true;
+    keys[SDL_SCANCODE_D] = true;
+    keys[SDL_SCANCODE_Z] = true;
+    keys[SDL_SCANCODE_X] = true;
+    keys[SDL_SCANCODE_RETURN] = true;
+    keys[SDL_SCANCODE_SPACE] = true;
+    CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
+
+    /* Focus loss clears queued events. */
+    feed_text_input("Q");
+    Host_InputOnFocusLost();
+    CHECK(Host_TextInputPoll(&tev) == 0);
+    Host_InputOnFocusGained();
+
+    /* TTL auto-expires after 12 polls without KeepAlive. */
+    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+    {
+        int i;
+        for (i = 0; i < 11; i++) {
+            Host_InputPoll(1);
+            CHECK(Host_TextInputIsActive() == 1);
+        }
+        Host_InputPoll(1);
+    }
+    CHECK(Host_TextInputIsActive() == 0);
+    CHECK(Host_TextInputCapturesEscape() == 0);
+
+    /* Stop immediately deactivates and clears queued events. */
+    Host_TextInputStart(0);
+    feed_text_input("W");
+    Host_TextInputStop();
+    CHECK(Host_TextInputIsActive() == 0);
+    CHECK(Host_TextInputPoll(&tev) == 0);
+    printf("[PASS] text_input_queue\n");
 }
 
 int main(void) {
@@ -844,6 +1023,7 @@ int main(void) {
     test_mouse_aim_controller_no_drift();
     test_rebind_state_machine();
     test_kbm_menu_mapping();
+    test_text_input_queue();
     printf("All input unit tests passed.\n");
     return 0;
 }
