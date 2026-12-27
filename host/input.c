@@ -1068,6 +1068,10 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
             const unsigned char *s = (const unsigned char *)ev->text.text;
             while (*s) {
                 if (*s >= 0x20 && *s <= 0x7E) {
+                    if ((g_text_flags & HOST_TEXT_FLAG_ALLOW_ARROWS) && *s == '=') {
+                        s++;
+                        continue;
+                    }
                     text_queue_push(HOST_TEXT_KEY_NONE, (char)*s);
                 }
                 s++;
@@ -1093,7 +1097,7 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 }
                 return;
             } else if (sc == SDL_SCANCODE_BACKSPACE) {
-                text_queue_push(HOST_TEXT_KEY_BACKSPACE, 0);
+                text_queue_push(HOST_TEXT_KEY_BACKSPACE, ev->key.repeat ? 1 : 0);
                 return;
             } else if (sc == SDL_SCANCODE_DELETE) {
                 text_queue_push(HOST_TEXT_KEY_DELETE, 0);
@@ -1253,7 +1257,11 @@ unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool 
         if (!kbm_code_is_bound(binds, SDL_SCANCODE_LEFT)  && keys[SDL_SCANCODE_LEFT])  btns |= PS1_BTN_LEFT;
         if (!kbm_code_is_bound(binds, SDL_SCANCODE_RIGHT) && keys[SDL_SCANCODE_RIGHT]) btns |= PS1_BTN_RIGHT;
         if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN)    && keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
-        if (!kbm_code_is_bound(binds, SDL_SCANCODE_BACKSPACE) && keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_BACKSPACE) && keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_CIRCLE;
+        if (!kbm_code_is_bound(binds, SDL_SCANCODE_EQUALS) && keys[SDL_SCANCODE_EQUALS] &&
+            !keys[SDL_SCANCODE_LSHIFT] && !keys[SDL_SCANCODE_RSHIFT]) {
+            btns |= PS1_BTN_CROSS;
+        }
         if (binds[AC_KBM_BOOST] == AC_BIND_NONE) {
             if (!kbm_code_is_bound(binds, SDL_SCANCODE_Z) && keys[SDL_SCANCODE_Z]) btns |= PS1_BTN_CROSS;
             if (!kbm_code_is_bound(binds, SDL_SCANCODE_RETURN) && keys[SDL_SCANCODE_RETURN]) btns |= PS1_BTN_CROSS;
@@ -1274,6 +1282,10 @@ unsigned short Host_InputMapTextNav(int flags, const bool *keys) {
     if (keys[SDL_SCANCODE_DOWN])  btns |= PS1_BTN_DOWN;
     if (keys[SDL_SCANCODE_LEFT])  btns |= PS1_BTN_LEFT;
     if (keys[SDL_SCANCODE_RIGHT]) btns |= PS1_BTN_RIGHT;
+    if (keys[SDL_SCANCODE_EQUALS] &&
+        !keys[SDL_SCANCODE_LSHIFT] && !keys[SDL_SCANCODE_RSHIFT]) {
+        btns |= PS1_BTN_CROSS;
+    }
     return btns;
 }
 
@@ -1288,7 +1300,8 @@ static unsigned short poll_keyboard(void) {
     }
     if (g_text_wait_release > 0) {
         if (!keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_KP_ENTER] &&
-            !keys[SDL_SCANCODE_ESCAPE] && !keys[SDL_SCANCODE_BACKSPACE]) {
+            !keys[SDL_SCANCODE_ESCAPE] && !keys[SDL_SCANCODE_BACKSPACE] &&
+            !keys[SDL_SCANCODE_EQUALS]) {
             g_text_wait_release = 0;
         } else {
             g_text_wait_release--;
@@ -1300,7 +1313,12 @@ static unsigned short poll_keyboard(void) {
                                     g_mouse_buttons, g_wheel_up_ticks, g_wheel_dn_ticks);
     }
     if (keys[SDL_SCANCODE_RETURN])    btns |= PS1_BTN_START;
-    if (keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_SELECT;
+    if (keys[SDL_SCANCODE_SPACE])     btns |= PS1_BTN_SELECT;
+    if (keys[SDL_SCANCODE_BACKSPACE]) btns |= PS1_BTN_CIRCLE;
+    if (keys[SDL_SCANCODE_EQUALS] &&
+        !keys[SDL_SCANCODE_LSHIFT] && !keys[SDL_SCANCODE_RSHIFT]) {
+        btns |= PS1_BTN_CROSS;
+    }
     if (keys[SDL_SCANCODE_UP])        btns |= PS1_BTN_UP;
     if (keys[SDL_SCANCODE_RIGHT])     btns |= PS1_BTN_RIGHT;
     if (keys[SDL_SCANCODE_DOWN])      btns |= PS1_BTN_DOWN;

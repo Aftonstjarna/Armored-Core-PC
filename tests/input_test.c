@@ -826,6 +826,34 @@ static void test_kbm_menu_mapping(void) {
     memset(keys, 0, sizeof(keys));
     keys[SDL_SCANCODE_UP] = true;
     CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_L2);
+
+    /* Unbound Backspace -> BTN_CIRCLE, unshifted '=' -> BTN_CROSS (Shift+'=' ignored). */
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_BACKSPACE] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CIRCLE);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_CIRCLE);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_EQUALS] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_CROSS);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == BTN_CROSS);
+    keys[SDL_SCANCODE_LSHIFT] = true;
+    /* In classic preset, LSHIFT is bound to LOOK_DN (BTN_R2); Shift+'=' must NOT fire BTN_CROSS. */
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == BTN_R2);
+    CHECK(Host_InputMapKbmMenu(wasd_mouse, 1, keys, 0, 0, 0) == 0);
+    keys[SDL_SCANCODE_LSHIFT] = false;
+    keys[SDL_SCANCODE_RSHIFT] = true;
+    CHECK(Host_InputMapKbmMenu(classic, 0, keys, 0, 0, 0) == 0);
+
+    /* Bound Backspace / '=' do not double-fire fallback buttons. */
+    memcpy(custom, classic, sizeof(custom));
+    custom[AC_KBM_CAMERA] = SDL_SCANCODE_BACKSPACE;
+    custom[AC_KBM_CHANGE] = SDL_SCANCODE_EQUALS;
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_BACKSPACE] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_SELECT);
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_EQUALS] = true;
+    CHECK(Host_InputMapKbmMenu(custom, 0, keys, 0, 0, 0) == BTN_TRIANGLE);
     printf("[PASS] kbm_menu_mapping\n");
 }
 
@@ -896,8 +924,8 @@ static void test_text_input_queue(void) {
     feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, false);
     feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, true);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ESCAPE);
-    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE);
-    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE && tev.ch == 0);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE && tev.ch == 1);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_DELETE);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
@@ -906,13 +934,20 @@ static void test_text_input_queue(void) {
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_CONFIRM);
     CHECK(Host_TextInputPoll(&tev) == 0);
 
-    /* Arrow-key passthrough only enables with HOST_TEXT_FLAG_ALLOW_ARROWS. */
+    /* Unshifted '=' is suppressed from text queue under ALLOW_ARROWS while '+' still types. */
+    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC | HOST_TEXT_FLAG_ALLOW_ARROWS);
+    feed_text_input("=+");
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_NONE && tev.ch == '+');
+    CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Arrow-key passthrough and unshifted '=' confirm only enable with HOST_TEXT_FLAG_ALLOW_ARROWS. */
     {
         enum {
             BTN_UP    = (1u << 4),
             BTN_RIGHT = (1u << 5),
             BTN_DOWN  = (1u << 6),
-            BTN_LEFT  = (1u << 7)
+            BTN_LEFT  = (1u << 7),
+            BTN_CROSS = (1u << 14)
         };
         memset(keys, 0, sizeof(keys));
         keys[SDL_SCANCODE_UP] = true;
@@ -923,6 +958,16 @@ static void test_text_input_queue(void) {
         CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_CAPTURE_ESC, keys) == 0);
         CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) ==
               (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT));
+
+        memset(keys, 0, sizeof(keys));
+        keys[SDL_SCANCODE_EQUALS] = true;
+        CHECK(Host_InputMapTextNav(0, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == BTN_CROSS);
+        keys[SDL_SCANCODE_LSHIFT] = true;
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
+        keys[SDL_SCANCODE_LSHIFT] = false;
+        keys[SDL_SCANCODE_RSHIFT] = true;
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
     }
     memset(keys, 0, sizeof(keys));
     keys[SDL_SCANCODE_W] = true;

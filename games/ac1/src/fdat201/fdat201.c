@@ -19561,7 +19561,8 @@ static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
     Host_TextInputKeepAlive(AC1_NAME_TEXT_FLAGS);
     while (Host_TextInputPoll(&ev)) {
         u8 *buf = (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6;
-        if (ev.key == HOST_TEXT_KEY_ESCAPE) {
+        if (ev.key == HOST_TEXT_KEY_ESCAPE ||
+            (ev.key == HOST_TEXT_KEY_BACKSPACE && ev.ch == 0 && sub->unk1A == 0)) {
             memcpy(buf, s_name_entry_orig, sizeof(s_name_entry_orig));
             SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
             Host_TextInputStop();
