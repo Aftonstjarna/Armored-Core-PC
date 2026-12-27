@@ -71,13 +71,16 @@ int Host_InputIsRebinding(void);
 int Host_InputPollRebind(int *out_code);
 void Host_InputCancelRebind(void);
 
-#define HOST_TEXT_FLAG_CAPTURE_ESC 1
+#define HOST_TEXT_FLAG_CAPTURE_ESC  1
+#define HOST_TEXT_FLAG_ALLOW_ARROWS 2
 
 #define HOST_TEXT_KEY_NONE      0
 #define HOST_TEXT_KEY_BACKSPACE 1
 #define HOST_TEXT_KEY_DELETE    2
 #define HOST_TEXT_KEY_ENTER     3
 #define HOST_TEXT_KEY_ESCAPE    4
+#define HOST_TEXT_KEY_END       5
+#define HOST_TEXT_KEY_CONFIRM   6
 
 typedef struct {
     int key;

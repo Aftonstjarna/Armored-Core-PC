@@ -20,6 +20,7 @@ void Host_InputSetMouseCaptured(int captured);
 int Host_InputShouldCaptureMouse(void);
 unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool *keys,
                                     unsigned int mouse_buttons, int wheel_up, int wheel_dn);
+unsigned short Host_InputMapTextNav(int flags, const bool *keys);
 void Host_InputResetLogBudget(void);
 int Host_InputControllerCount(void);
 

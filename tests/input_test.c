@@ -837,17 +837,23 @@ static void feed_text_input(const char *s) {
     Host_InputHandleEvent(&ev);
 }
 
-static void feed_text_key_down(SDL_Scancode sc, bool repeat) {
+static void feed_text_key_down_mod(SDL_Scancode sc, SDL_Keymod mod, bool repeat) {
     SDL_Event ev;
     memset(&ev, 0, sizeof(ev));
     ev.type = SDL_EVENT_KEY_DOWN;
     ev.key.scancode = sc;
+    ev.key.mod = mod;
     ev.key.repeat = repeat;
     Host_InputHandleEvent(&ev);
 }
 
+static void feed_text_key_down(SDL_Scancode sc, bool repeat) {
+    feed_text_key_down_mod(sc, SDL_KMOD_NONE, repeat);
+}
+
 static void test_text_input_queue(void) {
     HostTextEvent tev;
+    bool keys[SDL_SCANCODE_COUNT];
 
     Host_InputOnFocusGained();
     Host_TextInputStop();
@@ -883,13 +889,51 @@ static void test_text_input_queue(void) {
     feed_text_key_down(SDL_SCANCODE_RETURN, false);
     feed_text_key_down(SDL_SCANCODE_RETURN, true);
     feed_text_key_down(SDL_SCANCODE_KP_ENTER, false);
+    feed_text_key_down(SDL_SCANCODE_END, false);
+    feed_text_key_down(SDL_SCANCODE_END, true);
+    feed_text_key_down_mod(SDL_SCANCODE_RETURN, SDL_KMOD_CTRL, false);
+    feed_text_key_down_mod(SDL_SCANCODE_RETURN, SDL_KMOD_CTRL, true);
+    feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, false);
+    feed_text_key_down_mod(SDL_SCANCODE_KP_ENTER, SDL_KMOD_LCTRL, true);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ESCAPE);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_BACKSPACE);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_DELETE);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
     CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_ENTER);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_END);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_CONFIRM);
+    CHECK(Host_TextInputPoll(&tev) == 1 && tev.key == HOST_TEXT_KEY_CONFIRM);
     CHECK(Host_TextInputPoll(&tev) == 0);
+
+    /* Arrow-key passthrough only enables with HOST_TEXT_FLAG_ALLOW_ARROWS. */
+    {
+        enum {
+            BTN_UP    = (1u << 4),
+            BTN_RIGHT = (1u << 5),
+            BTN_DOWN  = (1u << 6),
+            BTN_LEFT  = (1u << 7)
+        };
+        memset(keys, 0, sizeof(keys));
+        keys[SDL_SCANCODE_UP] = true;
+        keys[SDL_SCANCODE_DOWN] = true;
+        keys[SDL_SCANCODE_LEFT] = true;
+        keys[SDL_SCANCODE_RIGHT] = true;
+        CHECK(Host_InputMapTextNav(0, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_CAPTURE_ESC, keys) == 0);
+        CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) ==
+              (BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT));
+    }
+    memset(keys, 0, sizeof(keys));
+    keys[SDL_SCANCODE_W] = true;
+    keys[SDL_SCANCODE_A] = true;
+    keys[SDL_SCANCODE_S] = true;
+    keys[SDL_SCANCODE_D] = true;
+    keys[SDL_SCANCODE_Z] = true;
+    keys[SDL_SCANCODE_X] = true;
+    keys[SDL_SCANCODE_RETURN] = true;
+    keys[SDL_SCANCODE_SPACE] = true;
+    CHECK(Host_InputMapTextNav(HOST_TEXT_FLAG_ALLOW_ARROWS, keys) == 0);
 
     /* Focus loss clears queued events. */
     feed_text_input("Q");

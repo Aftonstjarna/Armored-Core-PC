@@ -19415,7 +19415,9 @@ void func_800810C0(Obj80080080 *arg0) {
    length call is written in both arms: as a ternary, jump1 makes it a default and an override before CSE, which then
    skips over it and folds the 0x7C pointer back into the task's offsets. */
 #ifdef AC_NATIVE
+#define AC1_NAME_TEXT_FLAGS (HOST_TEXT_FLAG_CAPTURE_ESC | HOST_TEXT_FLAG_ALLOW_ARROWS)
 static u8 s_name_entry_orig[18];
+static u8 s_name_grid_nav;
 #endif
 
 void func_800810F0(arg0, arg1, arg2)
@@ -19457,7 +19459,8 @@ void func_800810F0(arg0, arg1, arg2)
     func_8008131C();
 #ifdef AC_NATIVE
     memcpy(s_name_entry_orig, (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6, sizeof(s_name_entry_orig));
-    Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+    s_name_grid_nav = 0;
+    Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
 }
 
@@ -19555,7 +19558,7 @@ static int ac1_find_alnum_cell(u8 hi, u8 lo, u8 *out_col, u8 *out_row) {
 static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
     Name7C *sub = &arg0->unk7C;
     HostTextEvent ev;
-    Host_TextInputKeepAlive(HOST_TEXT_FLAG_CAPTURE_ESC);
+    Host_TextInputKeepAlive(AC1_NAME_TEXT_FLAGS);
     while (Host_TextInputPoll(&ev)) {
         u8 *buf = (sub->unk19 == 'A') ? D_80031BD4 : D_80031BE6;
         if (ev.key == HOST_TEXT_KEY_ESCAPE) {
@@ -19630,7 +19633,11 @@ static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
             } else {
                 SsUtKeyOn(D_801A2318, 0, 7, 0x3C, 0, 0x7F, 0x7F);
             }
-        } else if (ev.key == HOST_TEXT_KEY_ENTER) {
+        } else if (ev.key == HOST_TEXT_KEY_END) {
+            sub->unk1E = is_alnum ? 16 : 10;
+            sub->unk1F = is_alnum ? 7 : 4;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        } else if (ev.key == HOST_TEXT_KEY_CONFIRM) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             sub->unk1E = is_alnum ? 16 : 10;
             sub->unk1F = is_alnum ? 7 : 4;
@@ -19638,6 +19645,53 @@ static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
             func_8005D8D4(D_8004C878, (u8 *)sub + 0x18, 0xC, 0);
             arg0->unk74 = is_alnum ? (void (*)())func_8008240C : (void (*)())func_800824D0;
             return 1;
+        } else if (ev.key == HOST_TEXT_KEY_ENTER) {
+            int on_end = is_alnum ? (sub->unk1E == 16 && sub->unk1F == 7) : (sub->unk1E == 10 && sub->unk1F == 4);
+            if (!s_name_grid_nav || on_end) {
+                SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+                sub->unk1E = is_alnum ? 16 : 10;
+                sub->unk1F = is_alnum ? 7 : 4;
+                Host_TextInputStop();
+                func_8005D8D4(D_8004C878, (u8 *)sub + 0x18, 0xC, 0);
+                arg0->unk74 = is_alnum ? (void (*)())func_8008240C : (void (*)())func_800824D0;
+                return 1;
+            } else if (is_alnum) {
+                u8 *p = (sub->unk1A != 8) ? &buf[sub->unk1A * 2] : &buf[14];
+                SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+                if (sub->unk1E == 15 && sub->unk1F == 7) {
+                    p[0] = 0x81;
+                    p[1] = 0x40;
+                } else {
+                    p[0] = D_800B8608[sub->unk1F][sub->unk1E * 2];
+                    p[1] = D_800B8608[sub->unk1F][sub->unk1E * 2 + 1];
+                }
+                p[2] = 0x3E;
+                if (sub->unk1A != 8) {
+                    sub->unk1A++;
+                }
+            } else {
+                if (sub->unk1E == 10 && (sub->unk1F == 0 || sub->unk1F == 1 || sub->unk1F == 3)) {
+                    u8 *p = (sub->unk1A != 8) ? &buf[sub->unk1A * 2] : &buf[14];
+                    if (sub->unk1F != 3) {
+                        p[0] = D_800B85F4[sub->unk1F][sub->unk1E * 2];
+                        p[1] = D_800B85F4[sub->unk1F][sub->unk1E * 2 + 1];
+                    } else {
+                        p[0] = 0x81;
+                        p[1] = 0x40;
+                    }
+                    p[2] = 0x3E;
+                    if (sub->unk1A != 8) {
+                        sub->unk1A++;
+                    }
+                } else {
+                    Host_TextInputStop();
+                    func_800506EC(4);
+                    func_8005015C(3)->unk1 = 1;
+                    func_8005C2D0(0x18, 0x40, 0xC0, 0x58, 3);
+                    arg0->unk74 = func_80082820;
+                    return 1;
+                }
+            }
         } else if (ev.key == HOST_TEXT_KEY_NONE) {
             u8 hi = 0, lo = 0;
             if (!ac1_ascii_to_name_sjis(ev.ch, &hi, &lo) || sub->unk1A >= 8) {
@@ -19648,6 +19702,7 @@ static int ac1_name_entry_handle_text(Obj800810F0 *arg0, int is_alnum) {
                 p[1] = lo;
                 p[2] = 0x3E;
                 sub->unk1A++;
+                s_name_grid_nav = 0;
                 if (is_alnum) {
                     u8 col = sub->unk1E, row = sub->unk1F;
                     if (ac1_find_alnum_cell(hi, lo, &col, &row)) {
@@ -19673,6 +19728,9 @@ void func_800813A8(Obj800810F0 *arg0) {
 #ifdef AC_NATIVE
     if (ac1_name_entry_handle_text(arg0, 0)) {
         return;
+    }
+    if (D_801A2550_pad.press & 0xF000) {
+        s_name_grid_nav = 1;
     }
 #endif
     if (D_801A2550_pad.press & 0x8000) {
@@ -19932,7 +19990,8 @@ void func_80081BEC(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+        s_name_grid_nav = 0;
+        Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
         arg0->unk74 = func_80081C5C;
     }
@@ -19951,6 +20010,9 @@ void func_80081C5C(Obj800810F0 *arg0) {
 #ifdef AC_NATIVE
     if (ac1_name_entry_handle_text(arg0, 1)) {
         return;
+    }
+    if (D_801A2550_pad.press & 0xF000) {
+        s_name_grid_nav = 1;
     }
 #endif
     if (D_801A2550_pad.press & 0x8000) {
@@ -20142,7 +20204,8 @@ void func_8008240C(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+        s_name_grid_nav = 0;
+        Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
         arg0->unk74 = (void (*)())func_80081C5C;
     }
@@ -20160,7 +20223,8 @@ void func_800824D0(Obj8008240C *arg0) {
         arg0->unk74 = func_80082594;
     } else if (arg0->unk94 == 1) {
 #ifdef AC_NATIVE
-        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+        s_name_grid_nav = 0;
+        Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
         arg0->unk74 = (void (*)())func_800813A8;
     }
@@ -20214,7 +20278,8 @@ void func_800827B0(Obj80081BEC *arg0) {
         arg0->unk9B = 0;
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+        s_name_grid_nav = 0;
+        Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
         arg0->unk74 = func_800813A8;
     }
@@ -20611,7 +20676,8 @@ void func_8008382C(Obj80081BEC *arg0) {
         func_80081290();
         func_80083894(&arg0->unk9A, &arg0->unk9B, 4);
 #ifdef AC_NATIVE
-        Host_TextInputStart(HOST_TEXT_FLAG_CAPTURE_ESC);
+        s_name_grid_nav = 0;
+        Host_TextInputStart(AC1_NAME_TEXT_FLAGS);
 #endif
         arg0->unk74 = func_800813A8;
     }
@@ -31643,6 +31709,7 @@ static void ac1_lan_page_open(Obj8004DEB0 *arg0) {
         s_lan_port_edit = 0;
         s_lan_port_pristine = 0;
         s_lan_port_buf[0] = '\0';
+    s_name_grid_nav = 0;
         s_lan_prev_status[0] = '\0';
         s_lan_prev_ip[0] = '\0';
         func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
@@ -31715,7 +31782,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
                 Host_TextInputStop();
                 ac1_lan_page_refresh(1);
                 return;
-            } else if (ev.key == HOST_TEXT_KEY_ENTER) {
+            } else if (ev.key == HOST_TEXT_KEY_ENTER || ev.key == HOST_TEXT_KEY_CONFIRM) {
                 int p = atoi(s_lan_port_buf);
                 if (len > 0 && p >= 1 && p <= 65535) {
                     SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -31731,6 +31798,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
             } else if (ev.key == HOST_TEXT_KEY_BACKSPACE || ev.key == HOST_TEXT_KEY_DELETE) {
                 if (s_lan_port_pristine) {
                     s_lan_port_buf[0] = '\0';
+    s_name_grid_nav = 0;
                     s_lan_port_pristine = 0;
                     SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
                 } else if (len > 0) {
@@ -31743,6 +31811,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
             } else if (ev.key == HOST_TEXT_KEY_NONE && ev.ch >= '0' && ev.ch <= '9') {
                 if (s_lan_port_pristine) {
                     s_lan_port_buf[0] = '\0';
+    s_name_grid_nav = 0;
                     s_lan_port_pristine = 0;
                     len = 0;
                 }
@@ -31814,7 +31883,7 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
                 Host_TextInputStop();
                 ac1_lan_page_refresh(1);
                 return;
-            } else if (ev.key == HOST_TEXT_KEY_ENTER) {
+            } else if (ev.key == HOST_TEXT_KEY_ENTER || ev.key == HOST_TEXT_KEY_CONFIRM) {
                 if (s_lan_ip_text_mode) {
                     if (s_lan_ip_buf[0] != '\0') {
                         snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "%s", s_lan_ip_buf);
@@ -42214,6 +42283,7 @@ void Ac1_ResetFdat201State(void) {
     s_lan_port_edit = 0;
     s_lan_port_pristine = 0;
     s_lan_port_buf[0] = '\0';
+    s_name_grid_nav = 0;
     memset(s_lan_lbl_env, 0, sizeof(s_lan_lbl_env));
     memset(s_lan_val_env, 0, sizeof(s_lan_val_env));
     s_lan_cur_env = NULL;

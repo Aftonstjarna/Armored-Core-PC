@@ -1099,7 +1099,14 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 text_queue_push(HOST_TEXT_KEY_DELETE, 0);
                 return;
             } else if ((sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && !ev->key.repeat) {
-                text_queue_push(HOST_TEXT_KEY_ENTER, 0);
+                if (ev->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) {
+                    text_queue_push(HOST_TEXT_KEY_CONFIRM, 0);
+                } else {
+                    text_queue_push(HOST_TEXT_KEY_ENTER, 0);
+                }
+                return;
+            } else if (sc == SDL_SCANCODE_END && !ev->key.repeat) {
+                text_queue_push(HOST_TEXT_KEY_END, 0);
                 return;
             } else if (sc == SDL_SCANCODE_ESCAPE && !ev->key.repeat &&
                        (g_text_flags & HOST_TEXT_FLAG_CAPTURE_ESC)) {
@@ -1258,6 +1265,18 @@ unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool 
     return btns;
 }
 
+unsigned short Host_InputMapTextNav(int flags, const bool *keys) {
+    unsigned short btns = 0;
+    if (!keys || !(flags & HOST_TEXT_FLAG_ALLOW_ARROWS)) {
+        return 0;
+    }
+    if (keys[SDL_SCANCODE_UP])    btns |= PS1_BTN_UP;
+    if (keys[SDL_SCANCODE_DOWN])  btns |= PS1_BTN_DOWN;
+    if (keys[SDL_SCANCODE_LEFT])  btns |= PS1_BTN_LEFT;
+    if (keys[SDL_SCANCODE_RIGHT]) btns |= PS1_BTN_RIGHT;
+    return btns;
+}
+
 static unsigned short poll_keyboard(void) {
     unsigned short btns = 0;
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -1265,7 +1284,7 @@ static unsigned short poll_keyboard(void) {
         return 0;
     }
     if (g_text_ttl > 0) {
-        return 0;
+        return Host_InputMapTextNav(g_text_flags, keys);
     }
     if (g_text_wait_release > 0) {
         if (!keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_KP_ENTER] &&
