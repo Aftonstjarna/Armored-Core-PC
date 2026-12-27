@@ -490,7 +490,7 @@ static void test_unlimited_mods_and_parts(void) {
 }
 
 static void test_sample_moonlight_v2_mod(void) {
-    char temp_data[512], sidecar[768];
+    char temp_data[512], temp_mods[640], mod_dir[768], sub[896], p[1024], sidecar[768];
     const AcModInfo *m;
     uint8_t mission_flags[0x40];
     uint8_t vanilla_byte = 0xFF;
@@ -499,9 +499,53 @@ static void test_sample_moonlight_v2_mod(void) {
     const char *nl1, *nl2;
 
     make_temp_root(temp_data, sizeof(temp_data), "moonlight_v2");
+    snprintf(temp_mods, sizeof(temp_mods), "%s/mods", temp_data);
+    make_mod(
+        temp_data,
+        "moonlight-v2",
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"moonlight-v2\",\n"
+        "  \"name\": \"LS-99-MOONLIGHT V2\",\n"
+        "  \"version\": \"1.0.0\",\n"
+        "  \"author\": \"Armored Core PC\",\n"
+        "  \"description\": \"Awards LS-99-MLv2 via mail after completing the final mission. Fires a blade wave without Human Plus.\",\n"
+        "  \"games\": [\"ac1\"],\n"
+        "  \"scope\": \"gameplay\",\n"
+        "  \"min_port_version\": \"0.5.1\",\n"
+        "  \"parts\": [\"parts/moonlight_v2.json\"]\n"
+        "}\n",
+        mod_dir,
+        sizeof(mod_dir));
+    snprintf(sub, sizeof(sub), "%s/parts", mod_dir);
+    CHECK(SDL_CreateDirectory(sub));
+    snprintf(p, sizeof(p), "%s/moonlight_v2.json", sub);
+    write_text(
+        p,
+        "{\n"
+        "  \"parts\": [\n"
+        "    {\n"
+        "      \"category\": \"left_arm\",\n"
+        "      \"id\": \"LS-99-MOONLIGHT-V2\",\n"
+        "      \"name\": \"LS-99-MLv2\",\n"
+        "      \"type_label\": \"LASERBLADE\",\n"
+        "      \"description\": \"Prototype Moonlight model with built-in wave emitter. Fires blade wave without Human Plus.\",\n"
+        "      \"clone_from\": \"LS-99-MOONLIGHT\",\n"
+        "      \"price\": 68000,\n"
+        "      \"availability\": \"hidden\",\n"
+        "      \"blade_wave\": { \"requires_human_plus\": false },\n"
+        "      \"reward_mail\": {\n"
+        "        \"id\": \"final_reward\",\n"
+        "        \"trigger\": \"final_mission_complete\",\n"
+        "        \"subject\": \"PROTOTYPE BLADE AWARD\",\n"
+        "        \"header\": \"FROM: RAVENS NEST\\nSUBJ: LS-99-MLv2\",\n"
+        "        \"body\": \"Congratulations, Raven.\\n\\nFor completing the final\\nmission, Ravens Nest has\\ntransferred a prototype\\nLS-99-MLv2 blade\\nto your garage.\\n\\nThis model includes a\\nbuilt-in wave emitter and\\nfires a blade wave without\\nHuman Plus.\"\n"
+        "      }\n"
+        "    }\n"
+        "  ]\n"
+        "}\n");
 
-    /* Load real examples/mods directory without writing load_order.json inside repo. */
-    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, "examples/mods", 0) >= 1);
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, temp_mods, 0) >= 1);
     Ac1_ModsInit();
     m = Host_ModFind("moonlight-v2");
     CHECK(m != NULL);
@@ -770,14 +814,58 @@ static void test_unlimited_custom_missions_and_sidecar(void) {
 }
 
 static void test_sample_guard_post_remix_mod(void) {
-    char temp_data[512];
-    const char *repo_mods = "examples/mods";
-    SDL_PathInfo info;
-    if (!SDL_GetPathInfo("examples/mods/guard-post-remix/mod.json", &info)) {
-        repo_mods = "../../examples/mods";
-    }
+    char temp_data[512], temp_mods[640], mod_dir[768], sub[896], p[1024];
     make_temp_root(temp_data, sizeof(temp_data), "sample_gpr");
-    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, repo_mods, 0) >= 1);
+    snprintf(temp_mods, sizeof(temp_mods), "%s/mods", temp_data);
+    make_mod(
+        temp_data,
+        "guard-post-remix",
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"guard-post-remix\",\n"
+        "  \"name\": \"Guard Post Remix\",\n"
+        "  \"version\": \"1.0.0\",\n"
+        "  \"author\": \"ac-psx-modding\",\n"
+        "  \"description\": \"Sample TrenchBroom-authored custom mission remixing Guard Post (Mission 2).\",\n"
+        "  \"games\": [\"ac1\"],\n"
+        "  \"scope\": \"gameplay\",\n"
+        "  \"missions\": [\"missions/guard-post-remix.json\"]\n"
+        "}\n",
+        mod_dir,
+        sizeof(mod_dir));
+    snprintf(sub, sizeof(sub), "%s/missions", mod_dir);
+    CHECK(SDL_CreateDirectory(sub));
+    snprintf(p, sizeof(p), "%s/guard-post-remix.json", sub);
+    write_text(
+        p,
+        "{\n"
+        "  \"schema\": 1,\n"
+        "  \"id\": \"guard_post_remix\",\n"
+        "  \"title\": \"Guard Post Sweep\",\n"
+        "  \"client\": \"Independent\",\n"
+        "  \"base_mission\": 2,\n"
+        "  \"advance\": 5000,\n"
+        "  \"reward\": 40000,\n"
+        "  \"rank_points\": 100,\n"
+        "  \"repeatable\": true,\n"
+        "  \"clear_vanilla_spawns\": true,\n"
+        "  \"skip_intro_carrier\": true,\n"
+        "  \"unlock\": { \"type\": \"always\" },\n"
+        "  \"briefing\": [\n"
+        "    \"Rogue defense units have seized\\nthe old guard post.\\nNeutralize all marked targets\\nto clear the compound.\",\n"
+        "    \"Two heavy turrets guard the\\nperimeter deck alongside a pair\\nof mobile MTs.\\n\\nGood luck, Raven.\"\n"
+        "  ],\n"
+        "  \"player_spawn\": { \"x\": 0, \"y\": -240, \"z\": 9600, \"yaw\": 2048 },\n"
+        "  \"objective\": { \"type\": \"eliminate_targets\" },\n"
+        "  \"spawns\": [\n"
+        "    { \"x\": 0, \"y\": -552, \"z\": 0, \"yaw\": 0, \"target\": true, \"always_active\": true, \"template_slot\": 5, \"def\": 1, \"hp\": 1600, \"bounty\": 2000 },\n"
+        "    { \"x\": -740, \"y\": -552, \"z\": -800, \"yaw\": 0, \"target\": true, \"always_active\": true, \"template_slot\": 5, \"def\": 1, \"hp\": 1600, \"bounty\": 2000 },\n"
+        "    { \"x\": -1512, \"y\": -652, \"z\": 1508, \"yaw\": 2048, \"target\": true, \"always_active\": true, \"template_slot\": 7, \"def\": 2, \"hp\": 4500, \"bounty\": 4000 },\n"
+        "    { \"x\": 1500, \"y\": -652, \"z\": 1508, \"yaw\": 2048, \"target\": true, \"always_active\": true, \"template_slot\": 7, \"def\": 2, \"hp\": 4500, \"bounty\": 4000 }\n"
+        "  ]\n"
+        "}\n");
+
+    CHECK(Host_ModInit("ac1", "0.5.1", NULL, temp_data, temp_mods, 0) >= 1);
     for (int i = 0; i < Host_ModCount(); i++) {
         const AcModInfo *mi = Host_ModGet(i);
         if (mi && strcmp(mi->id, "guard-post-remix") == 0) {
