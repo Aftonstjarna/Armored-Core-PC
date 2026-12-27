@@ -9,7 +9,7 @@ Early release; playtesting ongoing.
 ### Changes
 - **Hardware Vulkan MSAA:** Added an **MSAA** option under **Options → Graphics** (`Off`, `2x`, `4x`, `8x`; `msaa` in `settings.ini`, `--msaa <off|2|4|8>`, defaulting to `4x` on the **Modern** preset and `Off` on **Original**) covering both normal 3D rendering and smooth `60` / `120` / `Unlocked` replay frames, with separate pixel-center derivatives and centroid 3D UV sampling to avoid 2D quad-diagonal artifacts.
 - **Options menu reorganization:** Reordered the top-level **Options** categories (`GRAPHICS`, `AUDIO`, `GAMEPLAY`, `CONTROL CONFIG`, `KB & MOUSE`, `VS SETTINGS`) and grouped rows logically inside **Graphics**, **Audio**, **Gameplay**, and **VS Settings**.
-- **Controller & Mouse Aim handoff:** Fixed controller yaw/pitch turning and post-release coast-down accumulating opposite mouse-aim camera offsets (which caused camera lag and reverse aim/FCS drift when **Mouse Aim** was enabled), prevented cockpit-view controller pitch past `±400` from injecting phantom pitch offsets, and cleared mouse pitch offset on the Look Up + Look Down recenter chord.
+- **Controller & Mouse Aim handoff:** Fixed controller yaw/pitch turning and post-release coast-down accumulating opposite mouse-aim camera offsets (which caused camera lag and reverse aim/FCS drift when **Mouse Aim** was enabled), kept retail chase-camera easing and FCS target-tracking camera active on controller until the mouse takes camera control, prevented cockpit-view controller pitch past `±400` from injecting phantom pitch offsets, and cleared mouse pitch offset on the Look Up + Look Down recenter chord.
 
 ## [0.5.0] - 2026-12-26
 
