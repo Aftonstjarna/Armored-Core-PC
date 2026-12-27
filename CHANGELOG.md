@@ -2,6 +2,17 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.6.0] - 2026-12-27
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Mod loader & load-order manager:** Added a game-agnostic JSON mod loader (default-off; reads `mods/<id>/mod.json` and `mods/load_order.json`) supporting layered asset, texture, and locale overrides, unlimited custom AC parts (including custom blade waves usable without Human+), unlimited custom Nest mail rewards, an in-game **Options → Mods** toggle/reorder menu, a **Mods** tab in the built-in setup window, and `--no-mods` / `--mods-dir DIR` CLI flags.
+- **Custom missions:** Added unlimited custom JSON mission support (`missions/*.json`) selectable in Mission and Free Play lists, companion `.mods.json` save state stored alongside `.sav` slots for modded parts/mails/missions, and removed the gameplay-mod achievement blocker.
+- **Native keyboard typing & backup menu keys:** Added direct keyboard typing and clipboard paste in native pilot/AC/emblem name and LAN IP/hostname entry fields, `Esc` or empty-field `Backspace` to cancel typing, arrow-key navigation over the original character grid for symbol entry, `Backspace` as a backup Back (`Circle`) key, and unshifted `=` as a backup Confirm (`Cross`) key.
+- **Trigger page scrolling:** Added `L2`/`R2` and `L1`/`R1` page scrolling to the Mission / Free Play list and Options pages.
+- **Achievement fixes:** Fixed mission-win achievements (such as `Untouchable` and `Blade Master`) not unlocking on mission clear, and preserved unknown keys with union-merged unlocks when saving `achievements.txt` so switching builds or mods does not relock previously earned achievements.
+
 ## [0.5.1] - 2026-12-27
 
 Early release; playtesting ongoing.
