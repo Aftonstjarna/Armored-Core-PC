@@ -12,6 +12,10 @@
     } \
 } while (0)
 
+#include <string.h>
+#include <SDL3/SDL.h>
+
+#include "host/config.h"
 #include "host/host.h"
 #include "host/input.h"
 
@@ -180,6 +184,289 @@ static void test_move_octants(void) {
     printf("[PASS] move_octant_boundaries\n");
 }
 
+static void feed_mouse_motion(float dx, float dy) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.xrel = dx;
+    ev.motion.yrel = dy;
+    Host_InputHandleEvent(&ev);
+}
+
+static void feed_key_down(SDL_Scancode sc) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.scancode = sc;
+    ev.key.repeat = false;
+    Host_InputHandleEvent(&ev);
+}
+
+static void feed_mouse_btn_down(Uint8 btn) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    ev.button.button = btn;
+    Host_InputHandleEvent(&ev);
+}
+
+static void feed_mouse_wheel(float y) {
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_MOUSE_WHEEL;
+    ev.wheel.y = y;
+    Host_InputHandleEvent(&ev);
+}
+
+static void test_mouse_aim_clamps_and_sens(void) {
+    int yoff = 0, poff = 0;
+
+    Host_InputOnFocusGained();
+    Host_InputSetCombatMode(1);
+    Host_InputSetMouseAim(1, 10, 0); /* scale = 2.0 */
+    Host_InputSetMouseCaptured(1);
+    CHECK(Host_InputShouldCaptureMouse() == 1);
+
+    /* Non-SP combat mode (LAN=2) must never capture mouse or activate mouse aim. */
+    Host_InputSetCombatMode(2);
+    CHECK(Host_InputShouldCaptureMouse() == 0);
+    Host_MouseAimTick(1, 0, 0);
+    CHECK(Host_MouseAimIsActive() == 0);
+
+    Host_InputSetCombatMode(1);
+    Host_InputSetMouseCaptured(1);
+    Host_MouseAimReset();
+    Host_MouseAimTick(1, 0, 0);
+    CHECK(Host_MouseAimIsActive() == 1);
+
+    /* Sensitivity 10 -> 2.0 units per pixel; +dx right decreases yaw_off, +dy down increases pitch_off. */
+    feed_mouse_motion(50.0f, 30.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == -100 && poff == 60);
+
+    /* Invert Y flips pitch direction. */
+    Host_InputSetMouseAim(1, 10, 1);
+    feed_mouse_motion(0.0f, 20.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == -100 && poff == 20);
+
+    /* 3rd-person clamps: yaw +-1365, pitch total +-768. */
+    Host_InputSetMouseAim(1, 10, 0);
+    feed_mouse_motion(-2000.0f, 2000.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == 1365 && poff == 768);
+
+    feed_mouse_motion(4000.0f, -4000.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == -1365 && poff == -768);
+
+    /* Pitch offset is clamped relative to current_ac_pitch so ac_pitch + pitch_off stays in [-768, 768]. */
+    feed_mouse_motion(0.0f, 2000.0f);
+    Host_MouseAimTick(1, 0, 300);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(300 + poff == 768);
+
+    /* Cockpit clamps: yaw +-512, pitch +-400. */
+    feed_mouse_motion(-2000.0f, 2000.0f);
+    Host_MouseAimTick(1, 1, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == 512 && poff == 400);
+
+    feed_mouse_motion(4000.0f, -4000.0f);
+    Host_MouseAimTick(1, 1, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == -512 && poff == -400);
+
+    Host_MouseAimReset();
+    Host_InputSetMouseCaptured(0);
+    Host_InputSetCombatMode(0);
+    printf("[PASS] mouse_aim_clamps_and_sens\n");
+}
+
+static void run_yaw_convergence_case(int accel, int max_vel, int init_off) {
+    int ac_yaw = 1000;
+    int vel = 0;
+    int yoff = 0, poff = 0;
+    int world_cam_start;
+    int tick;
+    int settled = 0;
+
+    Host_InputOnFocusGained();
+    Host_InputSetCombatMode(1);
+    Host_InputSetMouseAim(1, 10, 0); /* scale = 2.0 */
+    Host_InputSetMouseCaptured(1);
+    Host_MouseAimReset();
+    Host_MouseAimTick(1, 0, 0);
+    feed_mouse_motion(-(float)init_off * 0.5f, 0.0f);
+    Host_MouseAimTick(1, 0, 0);
+    Host_MouseAimGetCameraOffset(&yoff, &poff);
+    CHECK(yoff == init_off);
+    world_cam_start = ac_yaw + yoff;
+
+    for (tick = 0; tick < 600; tick++) {
+        int prev_vel = vel;
+        int target = Host_MouseAimSteerYaw(accel, max_vel, vel, 0);
+        if (vel < target) {
+            int next = vel + accel;
+            vel = (next > target) ? target : next;
+        } else if (vel > target) {
+            int next = vel - accel;
+            vel = (next < target) ? target : next;
+        }
+        if (vel > max_vel) vel = max_vel;
+        if (vel < -max_vel) vel = -max_vel;
+        CHECK(abs(vel) <= max_vel);
+        CHECK(abs(vel - prev_vel) <= accel);
+
+        ac_yaw += vel;
+        Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+
+        /* World camera angle stays constant (within 1 LSB rounding). */
+        CHECK(abs((ac_yaw + yoff) - world_cam_start) <= 1);
+        /* Zero overshoot past 0. */
+        if (init_off > 0) CHECK(yoff >= 0);
+        if (init_off < 0) CHECK(yoff <= 0);
+
+        if (yoff == 0 && vel == 0) {
+            settled = 1;
+            break;
+        }
+    }
+    CHECK(settled);
+    CHECK(ac_yaw == world_cam_start);
+}
+
+static void test_mouse_aim_convergence(void) {
+    static const int k_offsets[] = { 5, -5, 41, -41, 100, -100, 512, -512, 1365, -1365 };
+    size_t i;
+    int pitch, pvel, p_settled, tick, yoff, poff;
+    float manual_off;
+
+    for (i = 0; i < sizeof(k_offsets) / sizeof(k_offsets[0]); i++) {
+        run_yaw_convergence_case(4, 20, k_offsets[i]);  /* heavy tank */
+        run_yaw_convergence_case(12, 60, k_offsets[i]); /* light biped */
+    }
+
+    /* Pitch convergence (accel=8, decel=16, max_vel=0x30, clamp +-0x300). */
+    for (i = 0; i < sizeof(k_offsets) / sizeof(k_offsets[0]); i++) {
+        int off = k_offsets[i];
+        int world_pitch_start;
+        if (off > 0x300) off = 0x300;
+        if (off < -0x300) off = -0x300;
+        pitch = 0;
+        pvel = 0;
+        p_settled = 0;
+        Host_MouseAimReset();
+        Host_MouseAimTick(1, 0, 0);
+        feed_mouse_motion(0.0f, (float)off * 0.5f);
+        Host_MouseAimTick(1, 0, 0);
+        Host_MouseAimGetCameraOffset(&yoff, &poff);
+        world_pitch_start = pitch + poff;
+
+        for (tick = 0; tick < 200; tick++) {
+            int old_p = pitch;
+            int target = Host_MouseAimSteerPitch(8, 0x30, pvel, 0);
+            if (target > 0) {
+                if (pvel < target) { pvel += 8; if (pvel > target) pvel = target; }
+                else if (pvel > target) { pvel -= 16; if (pvel < target) pvel = target; }
+            } else if (target < 0) {
+                if (pvel > target) { pvel -= 8; if (pvel < target) pvel = target; }
+                else if (pvel < target) { pvel += 16; if (pvel > target) pvel = target; }
+            } else if (pvel > 0) {
+                pvel -= 16; if (pvel < 0) pvel = 0;
+            } else if (pvel < 0) {
+                pvel += 16; if (pvel > 0) pvel = 0;
+            }
+            pitch += pvel;
+            if (pitch > 0x300) { pitch = 0x300; pvel = 0; }
+            if (pitch < -0x300) { pitch = -0x300; pvel = 0; }
+            Host_MouseAimOnAcPitched(pitch - old_p);
+            Host_MouseAimGetCameraOffset(&yoff, &poff);
+            CHECK(abs((pitch + poff) - world_pitch_start) <= 1);
+            if (off > 0) CHECK(poff >= 0);
+            if (off < 0) CHECK(poff <= 0);
+            if (poff == 0 && pvel == 0) {
+                p_settled = 1;
+                break;
+            }
+        }
+        CHECK(p_settled);
+    }
+
+    /* Manual override decays offset by 0.75 per tick down to 0 while returning manual target. */
+    manual_off = 400.0f;
+    for (tick = 0; tick < 40; tick++) {
+        int t = Host_MouseAimStepAxis(&manual_off, 8, 40, 0, 4096);
+        CHECK(t == 40);
+    }
+    CHECK(manual_off == 0.0f);
+
+    Host_MouseAimReset();
+    Host_InputSetMouseCaptured(0);
+    Host_InputSetCombatMode(0);
+    printf("[PASS] mouse_aim_convergence\n");
+}
+
+static void test_rebind_state_machine(void) {
+    int code = -999;
+
+    Host_InputCancelRebind();
+    CHECK(Host_InputIsRebinding() == 0);
+
+    /* Key bind (first Enter is swallowed as confirm key until released/ready). */
+    Host_InputBeginRebind();
+    CHECK(Host_InputIsRebinding() == 1);
+    feed_key_down(SDL_SCANCODE_RETURN);
+    CHECK(Host_InputIsRebinding() == 1);
+    CHECK(Host_InputPollRebind(&code) == 0);
+    feed_key_down(SDL_SCANCODE_F);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == SDL_SCANCODE_F);
+    CHECK(Host_InputPollRebind(&code) == 0);
+
+    /* Mouse button bind. */
+    Host_InputBeginRebind();
+    feed_mouse_btn_down(SDL_BUTTON_RIGHT);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_BIND_MOUSE_RIGHT);
+
+    /* Mouse wheel bind. */
+    Host_InputBeginRebind();
+    feed_mouse_wheel(1.0f);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_BIND_WHEEL_UP);
+
+    Host_InputBeginRebind();
+    feed_mouse_wheel(-1.0f);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_BIND_WHEEL_DOWN);
+
+    /* Delete clears to AC_BIND_NONE with result 2. */
+    Host_InputBeginRebind();
+    feed_key_down(SDL_SCANCODE_DELETE);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 2 && code == AC_BIND_NONE);
+
+    /* Escape cancels with result -1. */
+    Host_InputBeginRebind();
+    feed_key_down(SDL_SCANCODE_ESCAPE);
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == -1 && code == AC_BIND_NONE);
+
+    /* Explicit cancel resets cleanly. */
+    Host_InputBeginRebind();
+    CHECK(Host_InputIsRebinding() == 1);
+    Host_InputCancelRebind();
+    CHECK(Host_InputIsRebinding() == 0);
+    CHECK(Host_InputPollRebind(&code) == 0);
+    printf("[PASS] rebind_state_machine\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -190,6 +477,9 @@ int main(void) {
     test_rescale_360_sweep(100, 1);
     test_radial_monotonicity();
     test_move_octants();
+    test_mouse_aim_clamps_and_sens();
+    test_mouse_aim_convergence();
+    test_rebind_state_machine();
     printf("All input unit tests passed.\n");
     return 0;
 }

@@ -16,6 +16,7 @@
 #define test_pid() ((int)getpid())
 #endif
 
+#include <SDL3/SDL.h>
 #include "host/config.h"
 
 /* Minimal stubs so host/config.c links standalone for preset verification. */
@@ -40,6 +41,10 @@ void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
 void PsxSpu_SetHqAudio(int on) { (void)on; }
 void Host_InputSetDeadzonePct(int pct) { (void)pct; }
 void Host_InputSetAnalogCurve(int blended) { (void)blended; }
+void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
+    (void)enabled; (void)sens; (void)invert_y;
+}
+void Host_InputSetKbmBinds(const int *binds, int count) { (void)binds; (void)count; }
 void Host_AudioSetMasterVolume(int vol) { (void)vol; }
 const char *Host_LocaleDir(const char *code) { (void)code; return ""; }
 int Host_LocaleSetUi(const char *code) { (void)code; return 1; }
@@ -421,6 +426,113 @@ int main(void) {
         check(strcmp(Host_Config()->fmv_locale, "de") == 0, "config: fmv_locale roundtrips");
         check(strcmp(Host_Config()->voice_locale, "jp") == 0, "config: voice_locale roundtrips");
         check(strcmp(Host_Config()->sub_locale, "fr") == 0, "config: sub_locale roundtrips");
+
+        /* KB & Mouse defaults, presets, bind name/parse round-trip, and INI persistence. */
+        {
+            static const int k_roundtrip_codes[] = {
+                AC_BIND_NONE,
+                AC_BIND_MOUSE_LEFT, AC_BIND_MOUSE_MID, AC_BIND_MOUSE_RIGHT,
+                AC_BIND_MOUSE_X1, AC_BIND_MOUSE_X2,
+                AC_BIND_WHEEL_UP, AC_BIND_WHEEL_DOWN,
+                SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D,
+                SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_TAB,
+                SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT,
+                SDL_SCANCODE_LCTRL, SDL_SCANCODE_RCTRL,
+                SDL_SCANCODE_LALT, SDL_SCANCODE_RALT,
+                SDL_SCANCODE_BACKSPACE,
+                SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT
+            };
+            char name_buf[32];
+            size_t bi;
+            int act;
+            AcConfig kc;
+
+            Host_ConfigDefaults(&kc);
+            check(kc.mouse_aim == 0 && kc.mouse_sens == 10 && kc.mouse_invert_y == 0,
+                  "kbm defaults: mouse_aim=0 sens=10 invert_y=0");
+            check(kc.kbm_binds[AC_KBM_FORWARD] == SDL_SCANCODE_UP &&
+                  kc.kbm_binds[AC_KBM_FIRE] == SDL_SCANCODE_A &&
+                  kc.kbm_binds[AC_KBM_ACTION] == SDL_SCANCODE_Z &&
+                  kc.kbm_binds[AC_KBM_BOOST] == SDL_SCANCODE_X,
+                  "kbm defaults: classic keyboard binds");
+
+            for (bi = 0; bi < sizeof(k_roundtrip_codes) / sizeof(k_roundtrip_codes[0]); bi++) {
+                int code = k_roundtrip_codes[bi];
+                Host_KbmBindName(code, name_buf, sizeof(name_buf));
+                check(Host_KbmParseBind(name_buf) == code, "kbm bind name/parse roundtrip");
+            }
+            check(Host_KbmParseBind("mouse1") == AC_BIND_MOUSE_LEFT &&
+                  Host_KbmParseBind("mouse3") == AC_BIND_MOUSE_RIGHT &&
+                  Host_KbmParseBind("wheelup") == AC_BIND_WHEEL_UP &&
+                  Host_KbmParseBind("wheeldown") == AC_BIND_WHEEL_DOWN &&
+                  Host_KbmParseBind("NONE") == AC_BIND_NONE,
+                  "kbm parse aliases");
+
+            Host_ConfigApplyKbmPreset(&kc, AC_KBM_PRESET_WASD_MOUSE);
+            check(kc.mouse_aim == 1 &&
+                  kc.kbm_binds[AC_KBM_FORWARD] == SDL_SCANCODE_W &&
+                  kc.kbm_binds[AC_KBM_BACK] == SDL_SCANCODE_S &&
+                  kc.kbm_binds[AC_KBM_STRAFE_L] == SDL_SCANCODE_A &&
+                  kc.kbm_binds[AC_KBM_STRAFE_R] == SDL_SCANCODE_D &&
+                  kc.kbm_binds[AC_KBM_FIRE] == AC_BIND_MOUSE_LEFT &&
+                  kc.kbm_binds[AC_KBM_ACTION] == AC_BIND_MOUSE_RIGHT &&
+                  kc.kbm_binds[AC_KBM_BOOST] == SDL_SCANCODE_SPACE &&
+                  kc.kbm_binds[AC_KBM_CHANGE] == SDL_SCANCODE_E &&
+                  kc.kbm_binds[AC_KBM_CAMERA] == SDL_SCANCODE_TAB,
+                  "kbm preset: WASD + Mouse");
+
+            Host_ConfigApplyKbmPreset(&kc, AC_KBM_PRESET_CLASSIC);
+            check(kc.mouse_aim == 0 &&
+                  kc.kbm_binds[AC_KBM_FORWARD] == SDL_SCANCODE_UP &&
+                  kc.kbm_binds[AC_KBM_CHANGE] == SDL_SCANCODE_S &&
+                  kc.kbm_binds[AC_KBM_CAMERA] == SDL_SCANCODE_SPACE,
+                  "kbm preset: Classic");
+
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigApplyKbmPreset(Host_Config(), AC_KBM_PRESET_WASD_MOUSE);
+            Host_Config()->mouse_sens = 22;
+            Host_Config()->mouse_invert_y = 1;
+            Host_Config()->kbm_binds[AC_KBM_CHANGE] = AC_BIND_WHEEL_UP;
+            Host_Config()->kbm_binds[AC_KBM_LOOK_UP] = AC_BIND_NONE;
+            Host_ConfigSave();
+
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->mouse_aim == 1 &&
+                  Host_Config()->mouse_sens == 22 &&
+                  Host_Config()->mouse_invert_y == 1,
+                  "kbm ini roundtrip: mouse fields");
+            check(Host_Config()->kbm_binds[AC_KBM_CHANGE] == AC_BIND_WHEEL_UP &&
+                  Host_Config()->kbm_binds[AC_KBM_LOOK_UP] == AC_BIND_NONE &&
+                  Host_Config()->kbm_binds[AC_KBM_FIRE] == AC_BIND_MOUSE_LEFT &&
+                  Host_Config()->kbm_binds[AC_KBM_ACTION] == AC_BIND_MOUSE_RIGHT,
+                  "kbm ini roundtrip: special binds");
+            for (act = 0; act < AC_KBM_ACT_COUNT; act++) {
+                int exp_code = (act == AC_KBM_CHANGE) ? AC_BIND_WHEEL_UP :
+                               (act == AC_KBM_LOOK_UP) ? AC_BIND_NONE : kc.kbm_binds[act];
+                if (act != AC_KBM_CHANGE && act != AC_KBM_LOOK_UP) {
+                    Host_ConfigApplyKbmPreset(&kc, AC_KBM_PRESET_WASD_MOUSE);
+                    exp_code = kc.kbm_binds[act];
+                }
+                check(Host_Config()->kbm_binds[act] == exp_code, "kbm ini roundtrip: all 14 actions");
+            }
+
+            fp = fopen(ini, "w");
+            if (fp) {
+                fprintf(fp, "mouse_sens=0\n");
+                fclose(fp);
+            }
+            Host_ConfigLoad();
+            check(Host_Config()->mouse_sens == 1, "kbm ini clamp: mouse_sens=0 -> 1");
+
+            fp = fopen(ini, "w");
+            if (fp) {
+                fprintf(fp, "mouse_sens=99\n");
+                fclose(fp);
+            }
+            Host_ConfigLoad();
+            check(Host_Config()->mouse_sens == 30, "kbm ini clamp: mouse_sens=99 -> 30");
+        }
 
         remove(ini);
         test_rmdir(dir);
