@@ -165,42 +165,189 @@ static void load_ach_file(const char *path, int vs_only) {
     fclose(fp);
 }
 
+typedef struct {
+    char *key;
+    char *val;
+} AchUnknownKv;
+
+static int is_managed_state_key(const char *key) {
+    return strcmp(key, "opt_disable_hp") == 0 ||
+           strcmp(key, "struggler_mask") == 0 ||
+           strcmp(key, "struggler_tainted") == 0 ||
+           strcmp(key, "veteran_eligible") == 0 ||
+           strcmp(key, "veteran_tainted") == 0;
+}
+
+static char *ach_dup_str(const char *s) {
+    size_t len = strlen(s);
+    char *out = (char *)malloc(len + 1);
+    if (out) {
+        memcpy(out, s, len + 1);
+    }
+    return out;
+}
+
+static void free_unknown_kvs(AchUnknownKv *kvs, size_t count) {
+    size_t i;
+    for (i = 0; i < count; i++) {
+        free(kvs[i].key);
+        free(kvs[i].val);
+    }
+    free(kvs);
+}
+
+static void upsert_unknown_kv(AchUnknownKv **kvs, size_t *count, size_t *cap,
+                              const char *key, const char *val) {
+    size_t i;
+    for (i = 0; i < *count; i++) {
+        if (strcmp((*kvs)[i].key, key) == 0) {
+            char *nv = ach_dup_str(val);
+            if (nv) {
+                free((*kvs)[i].val);
+                (*kvs)[i].val = nv;
+            }
+            return;
+        }
+    }
+    if (*count >= *cap) {
+        size_t ncap = (*cap > 0) ? (*cap * 2) : 16;
+        AchUnknownKv *np = (AchUnknownKv *)realloc(*kvs, ncap * sizeof(*np));
+        if (!np) {
+            return;
+        }
+        *kvs = np;
+        *cap = ncap;
+    }
+    (*kvs)[*count].key = ach_dup_str(key);
+    (*kvs)[*count].val = ach_dup_str(val);
+    if ((*kvs)[*count].key && (*kvs)[*count].val) {
+        (*count)++;
+    } else {
+        free((*kvs)[*count].key);
+        free((*kvs)[*count].val);
+    }
+}
+
 static void save_ach_file(const char *path, int vs_only) {
+    uint8_t merged[AC_ACH_COUNT];
+    AchUnknownKv *unknowns = NULL;
+    size_t unk_count = 0, unk_cap = 0;
+    char tmp_path[1500];
     FILE *fp;
     int i;
+    size_t u;
+    int write_ok = 1;
 
-    fp = fopen(path, "w");
-    if (!fp) {
+    memcpy(merged, g_unlocked, sizeof(merged));
+
+    /* Union-merge already-unlocked achievements and preserve unknown keys on disk. */
+    fp = fopen(path, "r");
+    if (fp) {
+        char line[512];
+        while (fgets(line, sizeof(line), fp)) {
+            char *eq;
+            size_t n = strlen(line);
+            int matched = 0;
+            while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ')) {
+                line[--n] = '\0';
+            }
+            if (!line[0] || line[0] == '#') {
+                continue;
+            }
+            eq = strchr(line, '=');
+            if (!eq) {
+                continue;
+            }
+            *eq++ = '\0';
+            if (vs_only) {
+                if (strcmp(line, k_ach[AC_ACH_VS_IDX].id) == 0) {
+                    if (eq[0] == '1') {
+                        merged[AC_ACH_VS_IDX] = 1;
+                        g_unlocked[AC_ACH_VS_IDX] = 1;
+                    }
+                    matched = 1;
+                }
+            } else {
+                if (is_managed_state_key(line)) {
+                    continue;
+                }
+                for (i = 0; i < AC_ACH_COUNT; i++) {
+                    if (strcmp(line, k_ach[i].id) == 0) {
+                        if (eq[0] == '1') {
+                            merged[i] = 1;
+                            g_unlocked[i] = 1;
+                        }
+                        matched = 1;
+                        break;
+                    }
+                }
+            }
+            if (!matched) {
+                upsert_unknown_kv(&unknowns, &unk_count, &unk_cap, line, eq);
+            }
+        }
+        fclose(fp);
+    }
+
+    if (snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path) >= (int)sizeof(tmp_path)) {
+        free_unknown_kvs(unknowns, unk_count);
         return;
     }
-    fprintf(fp, "# Armored Core PC offline achievements\n");
+
+    fp = fopen(tmp_path, "w");
+    if (!fp) {
+        free_unknown_kvs(unknowns, unk_count);
+        return;
+    }
+    if (fprintf(fp, "# Armored Core PC offline achievements\n") < 0) {
+        write_ok = 0;
+    }
     if (vs_only) {
-        if (g_unlocked[AC_ACH_VS_IDX]) {
-            fprintf(fp, "%s=1\n", k_ach[AC_ACH_VS_IDX].id);
+        if (merged[AC_ACH_VS_IDX]) {
+            if (fprintf(fp, "%s=1\n", k_ach[AC_ACH_VS_IDX].id) < 0) {
+                write_ok = 0;
+            }
         }
     } else {
         for (i = 0; i < AC_ACH_COUNT; i++) {
-            if (g_unlocked[i]) {
-                fprintf(fp, "%s=1\n", k_ach[i].id);
+            if (merged[i]) {
+                if (fprintf(fp, "%s=1\n", k_ach[i].id) < 0) {
+                    write_ok = 0;
+                }
             }
         }
-        if (g_opt_disable_hp) {
-            fprintf(fp, "opt_disable_hp=1\n");
+        if (g_opt_disable_hp && fprintf(fp, "opt_disable_hp=1\n") < 0) {
+            write_ok = 0;
         }
-        if (g_saved_struggler_mask) {
-            fprintf(fp, "struggler_mask=%llx\n", (unsigned long long)g_saved_struggler_mask);
+        if (g_saved_struggler_mask &&
+            fprintf(fp, "struggler_mask=%llx\n", (unsigned long long)g_saved_struggler_mask) < 0) {
+            write_ok = 0;
         }
-        if (g_saved_struggler_tainted) {
-            fprintf(fp, "struggler_tainted=1\n");
+        if (g_saved_struggler_tainted && fprintf(fp, "struggler_tainted=1\n") < 0) {
+            write_ok = 0;
         }
-        if (g_saved_veteran_eligible) {
-            fprintf(fp, "veteran_eligible=1\n");
+        if (g_saved_veteran_eligible && fprintf(fp, "veteran_eligible=1\n") < 0) {
+            write_ok = 0;
         }
-        if (g_saved_veteran_tainted) {
-            fprintf(fp, "veteran_tainted=1\n");
+        if (g_saved_veteran_tainted && fprintf(fp, "veteran_tainted=1\n") < 0) {
+            write_ok = 0;
         }
     }
-    fclose(fp);
+    for (u = 0; u < unk_count; u++) {
+        if (fprintf(fp, "%s=%s\n", unknowns[u].key, unknowns[u].val) < 0) {
+            write_ok = 0;
+        }
+    }
+    if (fflush(fp) != 0) {
+        write_ok = 0;
+    }
+    if (fclose(fp) != 0) {
+        write_ok = 0;
+    }
+    if (!write_ok || !SDL_RenamePath(tmp_path, path)) {
+        remove(tmp_path);
+    }
+    free_unknown_kvs(unknowns, unk_count);
 }
 
 static void merge_global_vs(void) {

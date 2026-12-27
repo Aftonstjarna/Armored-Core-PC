@@ -372,6 +372,70 @@ static void test_organic_and_veteran_achievements(void) {
     Host_SaveRefresh();
 }
 
+static int count_substr(const char *hay, const char *needle) {
+    int count = 0;
+    size_t nlen = strlen(needle);
+    const char *p = hay;
+    while ((p = strstr(p, needle)) != NULL) {
+        count++;
+        p += nlen;
+    }
+    return count;
+}
+
+static void read_text_buf(const char *path, char *out, size_t out_sz) {
+    FILE *fp = fopen(path, "r");
+    size_t n = 0;
+    out[0] = '\0';
+    if (!fp) {
+        return;
+    }
+    n = fread(out, 1, out_sz - 1, fp);
+    out[n] = '\0';
+    fclose(fp);
+}
+
+static void test_achievement_preserve_unknown_and_merge(void) {
+    uint8_t wbuf[AC_SAVE_PAYLOAD_SIZE];
+    char ach_path[1400];
+    char text[2048];
+    FILE *fp;
+    int run_id, unlocked = 0;
+
+    run_id = Host_SaveAllocRun();
+    build_test_save(wbuf, "MERGE", 15, 25000, 0xD1);
+    check(Host_SaveWriteSlot(run_id, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write merge run slot 1");
+
+    Host_SaveAchPath(run_id, ach_path, sizeof(ach_path));
+    fp = fopen(ach_path, "w");
+    check(fp != NULL, "seed achievements.txt with unknown key");
+    if (fp) {
+        fprintf(fp, "# seed\nkill_a_pair=1\nfuture_ach_xyz=1\nopt_disable_hp=1\n");
+        fclose(fp);
+    }
+
+    Host_AchBindRun(run_id);
+    check(Host_AchHumanPlusDisabled() == 1, "seeded opt_disable_hp loaded");
+    Host_AchSetHumanPlusDisabled(0); /* forces a save */
+    Host_AchUnlock(0);               /* forces a second save */
+
+    read_text_buf(ach_path, text, sizeof(text));
+    check(strstr(text, "kill_a_pair=1") != NULL, "kill_a_pair=1 preserved after saves");
+    check(count_substr(text, "future_ach_xyz=1") == 1, "unknown key preserved exactly once");
+    check(strstr(text, "opt_disable_hp=1") == NULL, "managed opt_disable_hp cleared to 0");
+
+    /* Saving an empty in-memory new game over the existing run must union-merge unlocks. */
+    Host_AchStartNewGame();
+    Host_AchSaveToRun(run_id);
+    read_text_buf(ach_path, text, sizeof(text));
+    check(count_substr(text, "future_ach_xyz=1") == 1, "unknown key still preserved after save-over");
+    Host_AchBindRun(run_id);
+    Host_AchInfo(28, NULL, NULL, &unlocked);
+    check(unlocked == 1, "Kill a Pair remains unlocked after saving unbound state over run");
+
+    Host_SaveRefresh();
+}
+
 int main(void) {
     char tmp_dir[512];
     const char *base = getenv("TEMP");
@@ -390,6 +454,7 @@ int main(void) {
     test_achievement_isolation();
     test_legacy_migration_no_reimport(tmp_dir);
     test_organic_and_veteran_achievements();
+    test_achievement_preserve_unknown_and_merge();
 
     rm_tree(tmp_dir);
 
