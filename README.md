@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.5.0`** (early release — playtesting ongoing).
+Current version: **`v0.5.1`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.5.0`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.5.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.5.0-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.5.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.5.1-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -51,6 +51,7 @@ Current version: **`v0.5.0`** (early release — playtesting ongoing).
   `Auto` / `1x–12x` internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`,
   `Linear`), `4:3`, `16:10`, `16:9`, and `21:9` aspect ratios, configurable UI aspect ratio with HUD
   edge anchoring, widescreen split-screen VS, Vulkan mipmaps, up to 16× anisotropic filtering,
+  hardware Vulkan **MSAA** (`Off`, `2x`, `4x`, `8x`),
   **COLOR DEPTH** (`PS1 15-BIT` / `24-BIT` true color), HD texture pack loading (`textures/`,
   including dynamic-paint `-pal.png` textures), an **Unlock Draw Distance** toggle, PGXP
   geometry/textures/Z-buffer, sharpening, scanlines, a framerate stepper (`Original`, `30`, `60`,
@@ -198,7 +199,7 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
 - **Graphics & pacing:** `--renderer <gpu|soft>`, `--scale <auto|1..12>`,
   `--filter <nearest|pixelart|linear>`, `--wide` / `--no-wide`, `--aspect <4:3|16:10|16:9|21:9>`,
   `--ui-aspect <auto|4:3|16:10|16:9|21:9>`, `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`,
-  `--pgxp-zbuf` / `--no-pgxp-zbuf`, `--true-color` / `--no-true-color`, `--unlock-draw-distance` / `--no-unlock-draw-distance`,
+  `--pgxp-zbuf` / `--no-pgxp-zbuf`, `--true-color` / `--no-true-color`, `--msaa <off|2|4|8>`, `--unlock-draw-distance` / `--no-unlock-draw-distance`,
   `--hd-textures` / `--no-hd-textures`, `--dump-textures` / `--no-dump-textures`,
   `--sharpen <0..100>`, `--scanlines <0..3>`, `--fps <original|30|60|120|unlocked>`,
   `--ps1-slowdown` / `--no-ps1-slowdown`
