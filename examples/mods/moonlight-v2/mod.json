@@ -4,7 +4,7 @@
   "name": "LS-99-MOONLIGHT V2",
   "version": "1.0.0",
   "author": "Armored Core PC",
-  "description": "Awards LS-99-MOONLIGHTV2 via mail after completing the final mission. Fires a blade wave without Human Plus.",
+  "description": "Awards LS-99-MLv2 via mail after completing the final mission. Fires a blade wave without Human Plus.",
   "games": ["ac1"],
   "scope": "gameplay",
   "min_port_version": "0.5.1",

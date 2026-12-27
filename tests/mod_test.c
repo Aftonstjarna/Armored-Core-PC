@@ -517,7 +517,7 @@ static void test_sample_moonlight_v2_mod(void) {
     Host_ModApply();
 
     CHECK(Ac1_ModsLeftArmCount() == 5);
-    CHECK(strcmp((const char *)Ac1_ModsGetLeftArmRec(4, NULL), "LS-99-MOONLIGHTV2") == 0);
+    CHECK(strcmp((const char *)Ac1_ModsGetLeftArmRec(4, NULL), "LS-99-MLv2") == 0);
     CHECK(Ac1_ModsLeftArmOwnedCount(4) == 0);
     CHECK(Ac1_ModsLeftArmShopCount(4) == 0);
 

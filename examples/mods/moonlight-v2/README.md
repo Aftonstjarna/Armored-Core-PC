@@ -1,6 +1,6 @@
 # LS-99-MOONLIGHT V2 (Sample Mod)
 
-Adds a new left-arm laser blade entry, `LS-99-MOONLIGHTV2`, cloned from the vanilla `LS-99-MOONLIGHT`. It fires a blade wave without requiring Human Plus.
+Adds a new left-arm laser blade entry, `LS-99-MLv2`, cloned from the vanilla `LS-99-MOONLIGHT`. It fires a blade wave without requiring Human Plus.
 
 The blade is awarded through Raven's Nest Mail after completing either final mission (Murakumo or Chrome). Loading an already-completed save also triggers the mail notice.
 
