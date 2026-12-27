@@ -1,0 +1,49 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Armored Core PC",
+  "repo": "Aftonstjarna/Armored-Core-PC",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Armored Core (USA, SCUS-94182 / SLUS-01323, .chd/.cue/.bin)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["chd", "cue", "bin", "img", "iso"]
+        }
+      ],
+      "check": {
+        "ids": ["SCUS-94182", "SLUS-01323"]
+      }
+    }
+  ],
+  "start": {
+    "program": ["ac1.exe", "ac1"],
+    "args": [
+      "--disc",
+      "{input:game}",
+      "--save-dir",
+      "{data}",
+      "--log",
+      "{data}/ac1.log"
+    ],
+    "opens": "game"
+  },
+  "saves": [
+    "{data}/playthroughs",
+    "{data}/achievements",
+    "{data}/slot1",
+    "{data}/slot2",
+    "{data}/emblems",
+    "{data}/settings.ini"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
+  }
+}
