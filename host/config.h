@@ -113,6 +113,7 @@ typedef struct {
     int pgxp_zbuf;     /* 0/1: reversed-Z depth buffer for opaque 3D polygons to fix overlap flicker (default 1) */
     int mipmaps;       /* 0/1: generate Vulkan mipmaps for decoded 3D textures (default 0) */
     int anisotropy;    /* 1, 2, 4, 8, or 16: hardware anisotropic filtering level (default 1) */
+    int msaa;          /* 1 = Off, 2 = 2x, 4 = 4x, 8 = 8x: hardware MSAA (default 1) */
     int hd_textures;   /* 0/1: load hash-based HD replacement PNG packs (default 0) */
     int dump_textures; /* 0/1: dump seen VRAM textures to <textures_dir>/dumps/ (default 0) */
     int true_color;    /* 0 = PS1 15-bit (dithered), 1 = 24-bit true color (default 0) */

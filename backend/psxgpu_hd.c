@@ -77,10 +77,16 @@ static void free_surf(Surf *s) {
         PsxHw_Release(s->tex);
         s->tex = NULL;
     }
+    if (s->mstex != NULL) {
+        PsxHw_Release(s->mstex);
+        s->mstex = NULL;
+    }
     if (s->ztex != NULL) {
         PsxHw_Release(s->ztex);
         s->ztex = NULL;
     }
+    s->msaa_samples = 0;
+    s->msclear = 0;
     s->zclear = 0;
 }
 
@@ -125,14 +131,37 @@ static Cmd *push(int type, Surf *s, const PsxGpuState *st);
 static void gpu_fill(Surf *s, int x, int y, int w, int h, uint16_t c);
 static void gpu_copy(Surf *s, int x, int y, int w, int h);
 
+static int msaa = 1;
+
 static int ensure(Surf *s) {
     if (gpu) {
         if (s->tex == NULL) {
             for (;;) {
+                int eff;
                 s->m = PsxHd_Margin(s->w);
                 s->tex = PsxHw_Create(PITCH(s), s->h * scale);
                 if (s->tex != NULL) {
-                    break;
+                    eff = PsxHw_MsaaEffective(msaa);
+                    if (eff > 1) {
+                        s->mstex = PsxHw_CreateMsaa(PITCH(s), s->h * scale, eff);
+                        if (s->mstex != NULL) {
+                            s->msaa_samples = eff;
+                            s->msclear = 1;
+                            break;
+                        }
+                        if (scale > 1) {
+                            PsxHw_Release(s->tex);
+                            s->tex = NULL;
+                        } else {
+                            s->msaa_samples = 1;
+                            s->msclear = 0;
+                            break;
+                        }
+                    } else {
+                        s->msaa_samples = 1;
+                        s->msclear = 0;
+                        break;
+                    }
                 }
                 if (scale <= 1) {
                     printf("[gpu] HD surface %dx%d at %dx: no GPU texture\n", s->w, s->h, scale);
@@ -452,8 +481,22 @@ int PsxHd_Scale(void) {
     return scale;
 }
 
+void PsxHd_SetMsaa(int samples) {
+    int norm = samples >= 8 ? 8 : (samples >= 4 ? 4 : (samples >= 2 ? 2 : 1));
+    if (norm != msaa) {
+        flush();
+        release_all();
+        msaa = norm;
+        serial++;
+    }
+}
+
+int PsxHd_Msaa(void) {
+    return msaa;
+}
+
 int PsxHd_On(void) {
-    return scale > 1 || wide || pgxp || pgxp_tex || pgxp_zbuf;
+    return scale > 1 || wide || pgxp || pgxp_tex || pgxp_zbuf || msaa > 1;
 }
 
 void PsxHd_SetSharpen(int strength) {
@@ -577,7 +620,10 @@ void PsxHd_Register(int x, int y, int w, int h) {
     surf[nsurf].px = NULL;
     surf[nsurf].zbuf = NULL;
     surf[nsurf].tex = NULL;
+    surf[nsurf].mstex = NULL;
     surf[nsurf].ztex = NULL;
+    surf[nsurf].msaa_samples = 0;
+    surf[nsurf].msclear = 0;
     surf[nsurf].zclear = 1;
     nsurf++;
     serial++;

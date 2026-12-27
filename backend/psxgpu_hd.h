@@ -79,6 +79,8 @@ void PsxHd_SetMipmaps(int on);
 int PsxHd_Mipmaps(void);
 void PsxHd_SetAnisotropy(int level);
 int PsxHd_Anisotropy(void);
+void PsxHd_SetMsaa(int samples);
+int PsxHd_Msaa(void);
 void PsxHd_SetHdTextures(int on);
 int PsxHd_HdTextures(void);
 void PsxHd_SetDumpTextures(int on);

@@ -36153,7 +36153,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
-#define AC1_OPT_GFX_COUNT 21
+#define AC1_OPT_GFX_COUNT 22
 #define AC1_OPT_GAME_COUNT 17
 #define AC1_OPT_KBM_COUNT 19
 
@@ -36361,7 +36361,7 @@ static const char *ac1_opt_row_label(int row) {
         "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_sharpen", "opt_gfx_scanlines",
         "opt_gfx_fps", "opt_gfx_fullscreen", "opt_gfx_vsync", "opt_gfx_movie_flt", "opt_gfx_draw_dist",
         "opt_gfx_slowdown", "opt_gfx_mipmaps", "opt_gfx_aniso", "opt_gfx_hd_tex", "opt_gfx_dump_tex",
-        "opt_gfx_color_depth",
+        "opt_gfx_color_depth", "opt_gfx_msaa",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "RENDERER",
@@ -36385,6 +36385,7 @@ static const char *ac1_opt_row_label(int row) {
         "HD TEXTURES",
         "DUMP TEXTURES",
         "COLOR DEPTH",
+        "MSAA",
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
         "opt_text_msg", "opt_ui_lang", "opt_fmv_lang", "opt_camera", "opt_deadzone",
@@ -36488,7 +36489,7 @@ static const char *ac1_opt_row_desc(int row) {
         "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_sharpen", "opt_desc_gfx_scanlines",
         "opt_desc_gfx_fps", "opt_desc_gfx_fullscreen", "opt_desc_gfx_vsync", "opt_desc_gfx_movie_flt", "opt_desc_gfx_draw_dist",
         "opt_desc_gfx_slowdown", "opt_desc_gfx_mipmaps", "opt_desc_gfx_aniso", "opt_desc_gfx_hd_tex", "opt_desc_gfx_dump_tex",
-        "opt_desc_gfx_color_depth",
+        "opt_desc_gfx_color_depth", "opt_desc_gfx_msaa",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Vulkan GPU or CPU renderer.>",
@@ -36512,6 +36513,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Load PNG packs from textures/.>",
         "Save seen textures to dumps/.>",
         "PS1 15-bit dither or 24-bit.>",
+        "Vulkan MSAA (Off/2x/4x/8x).>",
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
         "opt_desc_text_msg", "opt_desc_ui_lang", "opt_desc_fmv_lang", "opt_desc_camera", "opt_desc_deadzone",
@@ -36814,6 +36816,14 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             ac1_opt_copy_str(out, out_sz, c->true_color
                 ? Host_LocaleStr("val_24bit", "24-BIT")
                 : Host_LocaleStr("val_ps1_15bit", "PS1 15-BIT"));
+            return;
+        case 21:
+            switch (c->msaa) {
+            case 2:  ac1_opt_copy_str(out, out_sz, "2X"); break;
+            case 4:  ac1_opt_copy_str(out, out_sz, "4X"); break;
+            case 8:  ac1_opt_copy_str(out, out_sz, "8X"); break;
+            default: ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF")); break;
+            }
             return;
         }
     } else if (s_opt_page_kind == AC1_OPT_PAGE_KBM) {
@@ -37182,6 +37192,15 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         case 18: c->hd_textures = !c->hd_textures; break;
         case 19: c->dump_textures = !c->dump_textures; break;
         case 20: c->true_color = !c->true_color; break;
+        case 21: {
+            static const int k_msaa[4] = { 1, 2, 4, 8 };
+            int i, idx = 0;
+            for (i = 0; i < 4; i++) {
+                if (c->msaa >= k_msaa[i]) idx = i;
+            }
+            c->msaa = k_msaa[(idx + delta + 4) % 4];
+            break;
+        }
         default: return 0;
         }
         s_opt_dirty = 1;

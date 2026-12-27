@@ -15,8 +15,8 @@
  *         13 24-bit true color without 5-bit quantization/dither (F_TRUECOLOR)
  * v_par.w u limits: min | max << 8 */
 
-layout(location = 0) in vec2 v_uv;
-layout(location = 1) noperspective in vec3 v_col;
+layout(location = 0) centroid in vec2 v_uv;
+layout(location = 1) noperspective centroid in vec3 v_col;
 layout(location = 2) flat in uvec4 v_par;
 
 layout(location = 0) out vec4 o_col;

@@ -13,8 +13,8 @@ layout(set = 1, binding = 0) uniform Target {
     vec2 size;
 } target;
 
-layout(location = 0) out vec2 v_uv;
-layout(location = 1) noperspective out vec3 v_col;
+layout(location = 0) centroid out vec2 v_uv;
+layout(location = 1) noperspective centroid out vec3 v_col;
 layout(location = 2) flat out uvec4 v_par;
 
 void main() {

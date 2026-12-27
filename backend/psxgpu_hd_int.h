@@ -21,7 +21,10 @@ typedef struct {
     uint16_t *px;   /* software: (w + 2m)*S x h*S, NULL until used */
     float *zbuf;    /* software reversed-Z buffer, NULL until used */
     void *tex;      /* GPU: the render texture, NULL until used */
+    void *mstex;    /* GPU: multisample color render target (NULL when MSAA off) */
     void *ztex;     /* GPU: the D32_FLOAT depth texture, NULL until used */
+    int msaa_samples; /* GPU: active sample count for mstex/ztex (0/1 = off, 2/4/8) */
+    int msclear;    /* 1 = clear mstex on next render pass */
     int zclear;     /* 1 = clear depth buffer on next render pass / flush */
     int shown_wide; /* 1 if the frame drawn on this surface used wide margins */
 } PsxHdSurf;
@@ -52,7 +55,9 @@ void PsxHd_CmdClipAt(const PsxHdCmd *c, int scale, int *x0, int *y0, int *x1, in
 /* backend/psxgpu_hw.c: the queue drawn on the GPU. PsxHw_Flush draws n commands in order
  * (uploading the VRAM rows marked dirty first); surfaces get their texture from PsxHw_Create.
  * PsxHw_Read downloads the surface pixels x, y, w, h (surface pixels) as 0x00RRGGBB. */
-void *PsxHw_CreateDepth(int w, int h);
+void *PsxHw_CreateMsaa(int w, int h, int samples);
+void *PsxHw_CreateDepth(int w, int h, int samples);
+int PsxHw_MsaaEffective(int samples);
 int PsxHw_Active(void);
 void PsxHw_MarkDirty(int y, int h);
 void PsxHw_Flush(const PsxHdCmd *q, int n, int scale);
