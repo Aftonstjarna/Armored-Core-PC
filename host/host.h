@@ -70,6 +70,26 @@ void Host_InputBeginRebind(void);
 int Host_InputIsRebinding(void);
 int Host_InputPollRebind(int *out_code);
 void Host_InputCancelRebind(void);
+
+#define HOST_TEXT_FLAG_CAPTURE_ESC 1
+
+#define HOST_TEXT_KEY_NONE      0
+#define HOST_TEXT_KEY_BACKSPACE 1
+#define HOST_TEXT_KEY_DELETE    2
+#define HOST_TEXT_KEY_ENTER     3
+#define HOST_TEXT_KEY_ESCAPE    4
+
+typedef struct {
+    int key;
+    char ch;
+} HostTextEvent;
+
+void Host_TextInputStart(int flags);
+void Host_TextInputKeepAlive(int flags);
+void Host_TextInputStop(void);
+int Host_TextInputIsActive(void);
+int Host_TextInputCapturesEscape(void);
+int Host_TextInputPoll(HostTextEvent *out);
 void Host_MouseAimReset(void);
 void Host_MouseAimTick(int active, int cockpit, int current_ac_pitch);
 void Host_MouseAimGetCameraOffset(int *out_yaw_off, int *out_pitch_off);

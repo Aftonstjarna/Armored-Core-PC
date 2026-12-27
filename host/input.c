@@ -84,6 +84,13 @@ static int g_rebind_ready;
 static int g_rebind_result;        /* 0 = waiting, 1 = captured, 2 = cleared, -1 = cancelled */
 static int g_rebind_code;
 static int g_rebind_suppress_ticks;
+#define HOST_TEXT_QUEUE_CAP 128
+static HostTextEvent g_text_queue[HOST_TEXT_QUEUE_CAP];
+static int g_text_head;
+static int g_text_tail;
+static int g_text_ttl;
+static int g_text_flags;
+static int g_text_wait_release;
 static int g_ma_active;
 static int g_ma_cockpit;
 static float g_ma_yaw_off;
@@ -202,6 +209,63 @@ void Host_InputCancelRebind(void) {
     g_rebind_ready = 0;
     g_rebind_result = 0;
     g_rebind_code = AC_BIND_NONE;
+}
+
+static void text_queue_clear(void) {
+    g_text_head = 0;
+    g_text_tail = 0;
+}
+
+static void text_queue_push(int key, char ch) {
+    int next = (g_text_tail + 1) % HOST_TEXT_QUEUE_CAP;
+    if (next == g_text_head) {
+        return;
+    }
+    g_text_queue[g_text_tail].key = key;
+    g_text_queue[g_text_tail].ch = ch;
+    g_text_tail = next;
+}
+
+void Host_TextInputStart(int flags) {
+    text_queue_clear();
+    g_text_ttl = 3;
+    g_text_flags = flags;
+    g_text_wait_release = 0;
+}
+
+void Host_TextInputKeepAlive(int flags) {
+    if (g_text_ttl <= 0) {
+        text_queue_clear();
+        g_text_wait_release = 0;
+    }
+    g_text_ttl = 3;
+    g_text_flags = flags;
+}
+
+void Host_TextInputStop(void) {
+    if (g_text_ttl > 0) {
+        g_text_wait_release = 20;
+    }
+    g_text_ttl = 0;
+    g_text_flags = 0;
+    text_queue_clear();
+}
+
+int Host_TextInputIsActive(void) {
+    return g_text_ttl > 0 ? 1 : 0;
+}
+
+int Host_TextInputCapturesEscape(void) {
+    return (g_text_ttl > 0 && (g_text_flags & HOST_TEXT_FLAG_CAPTURE_ESC)) ? 1 : 0;
+}
+
+int Host_TextInputPoll(HostTextEvent *out) {
+    if (!out || g_text_head == g_text_tail) {
+        return 0;
+    }
+    *out = g_text_queue[g_text_head];
+    g_text_head = (g_text_head + 1) % HOST_TEXT_QUEUE_CAP;
+    return 1;
 }
 
 void Host_MouseAimReset(void) {
@@ -820,6 +884,7 @@ void Host_InputOnFocusLost(void) {
     g_mouse_dx = 0.0f;
     g_mouse_dy = 0.0f;
     g_kbm_action_mask = 0;
+    text_queue_clear();
     SDL_ResetKeyboard();
     Host_Log("[input] window focus lost\n");
 }
@@ -997,6 +1062,51 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
             }
         }
     }
+    if (!g_rebinding && g_text_ttl > 0 && g_window_focused) {
+        if (ev->type == SDL_EVENT_TEXT_INPUT && ev->text.text) {
+            const unsigned char *s = (const unsigned char *)ev->text.text;
+            while (*s) {
+                if (*s >= 0x20 && *s <= 0x7E) {
+                    text_queue_push(HOST_TEXT_KEY_NONE, (char)*s);
+                }
+                s++;
+            }
+            return;
+        }
+        if (ev->type == SDL_EVENT_KEY_DOWN) {
+            SDL_Scancode sc = ev->key.scancode;
+            if ((ev->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+                sc == SDL_SCANCODE_V && !ev->key.repeat) {
+                char *clip = SDL_GetClipboardText();
+                if (clip) {
+                    int n = 0;
+                    const unsigned char *s = (const unsigned char *)clip;
+                    while (*s && n < 64) {
+                        if (*s >= 0x20 && *s <= 0x7E) {
+                            text_queue_push(HOST_TEXT_KEY_NONE, (char)*s);
+                            n++;
+                        }
+                        s++;
+                    }
+                    SDL_free(clip);
+                }
+                return;
+            } else if (sc == SDL_SCANCODE_BACKSPACE) {
+                text_queue_push(HOST_TEXT_KEY_BACKSPACE, 0);
+                return;
+            } else if (sc == SDL_SCANCODE_DELETE) {
+                text_queue_push(HOST_TEXT_KEY_DELETE, 0);
+                return;
+            } else if ((sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) && !ev->key.repeat) {
+                text_queue_push(HOST_TEXT_KEY_ENTER, 0);
+                return;
+            } else if (sc == SDL_SCANCODE_ESCAPE && !ev->key.repeat &&
+                       (g_text_flags & HOST_TEXT_FLAG_CAPTURE_ESC)) {
+                text_queue_push(HOST_TEXT_KEY_ESCAPE, 0);
+                return;
+            }
+        }
+    }
     switch (ev->type) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (ev->button.button >= 1 && ev->button.button <= 5) {
@@ -1152,6 +1262,18 @@ static unsigned short poll_keyboard(void) {
     const bool *keys = SDL_GetKeyboardState(NULL);
     if (!keys || Host_EmblemHoldsKeyboard(keys) || g_rebinding || g_rebind_suppress_ticks > 0 || g_combat_mode != 0) {
         return 0;
+    }
+    if (g_text_ttl > 0) {
+        return 0;
+    }
+    if (g_text_wait_release > 0) {
+        if (!keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_KP_ENTER] &&
+            !keys[SDL_SCANCODE_ESCAPE] && !keys[SDL_SCANCODE_BACKSPACE]) {
+            g_text_wait_release = 0;
+        } else {
+            g_text_wait_release--;
+            return 0;
+        }
     }
     if (g_kbm_binds_init) {
         return Host_InputMapKbmMenu(g_kbm_binds, g_mouse_aim_enabled, keys,
@@ -1430,6 +1552,14 @@ void Host_InputPoll(int no_window) {
                  sx[0][0], sy[0][0], sx[0][1], sy[0][1],
                  raw_axes[0], raw_axes[1], raw_axes[2], raw_axes[3], raw_axes[4], raw_axes[5],
                  g_gamepad_count, g_joystick_count);
+    }
+    if (g_text_ttl > 0) {
+        g_text_ttl--;
+        if (g_text_ttl == 0) {
+            g_text_flags = 0;
+            text_queue_clear();
+            g_text_wait_release = 20;
+        }
     }
 }
 

@@ -101,6 +101,7 @@ static int g_win_hidden;
 static int g_win_occluded;
 static int g_win_focused = 1;
 static int g_rel_mouse_active;
+static int g_sdl_text_active;
 static SDL_Texture *g_texture;
 static int g_tex_w, g_tex_h;
 static SDL_Texture *g_cutscene_tex;
@@ -698,6 +699,10 @@ void Host_Quit(const char *why) {
         g_rel_mouse_active = 0;
         Host_InputSetMouseCaptured(0);
     }
+    if (g_window && g_sdl_text_active) {
+        SDL_StopTextInput(g_window);
+        g_sdl_text_active = 0;
+    }
     Host_InputShutdown();
     Host_SioShutdown();
     Host_MusicShutdown();
@@ -867,7 +872,8 @@ static void pump_events(void) {
         default:
             break;
         }
-        if (!Host_InputIsRebinding() && ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (!Host_InputIsRebinding() && !Host_TextInputCapturesEscape() &&
+            ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_ESCAPE) {
             Host_OverlayToggle();
             continue;
         }
@@ -909,6 +915,22 @@ static void pump_events(void) {
             }
             g_rel_mouse_active = want_capture;
             Host_InputSetMouseCaptured(g_rel_mouse_active);
+        }
+        {
+            int want_text = (!g_no_window && g_window && g_win_focused &&
+                             !g_win_minimized && !g_win_hidden &&
+                             !Host_OverlayIsOpen() && !Host_InputIsRebinding() &&
+                             Host_TextInputIsActive());
+            if (want_text != g_sdl_text_active) {
+                if (g_window) {
+                    if (want_text) {
+                        SDL_StartTextInput(g_window);
+                    } else {
+                        SDL_StopTextInput(g_window);
+                    }
+                }
+                g_sdl_text_active = want_text;
+            }
         }
     }
     if (!Host_OverlayIsOpen()) {
