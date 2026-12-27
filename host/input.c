@@ -278,6 +278,14 @@ int Host_MouseAimIsActive(void) {
     return g_ma_active;
 }
 
+int Host_MouseAimOwnsCamera(void) {
+    if (!g_ma_active) {
+        return 0;
+    }
+    return (g_ma_yaw_owner || g_ma_pitch_owner ||
+            fabsf(g_ma_yaw_off) >= 0.5f || fabsf(g_ma_pitch_off) >= 0.5f) ? 1 : 0;
+}
+
 static int discrete_stop_dist(int v, int a) {
     int q;
     if (v <= 0) {
@@ -337,6 +345,7 @@ int Host_MouseAimSteerYaw(int max_accel, int max_vel, int cur_vel, int manual_ya
     }
     if (manual_yaw != 0) {
         g_ma_yaw_owner = 0;
+        g_ma_pitch_owner = 0;
         return Host_MouseAimStepAxis(&g_ma_yaw_off, max_accel, max_vel, cur_vel, manual_yaw);
     }
     if (!g_ma_yaw_owner) {
@@ -365,6 +374,7 @@ int Host_MouseAimSteerPitch(int max_accel, int max_vel, int cur_vel, int manual_
     }
     if (manual_pitch != 0) {
         g_ma_pitch_owner = 0;
+        g_ma_yaw_owner = 0;
         return Host_MouseAimStepAxis(&g_ma_pitch_off, max_accel, max_vel, cur_vel, manual_pitch);
     }
     if (!g_ma_pitch_owner) {

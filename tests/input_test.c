@@ -451,6 +451,8 @@ static void test_mouse_aim_controller_no_drift(void) {
     /* 1. Controller yaw turn + release coast-down must never create offset or reverse drift. */
     Host_MouseAimReset();
     Host_MouseAimTick(1, 0, 0);
+    CHECK(Host_MouseAimIsActive() == 1);
+    CHECK(Host_MouseAimOwnsCamera() == 0);
     vel = 0;
     for (tick = 0; tick < 20; tick++) {
         int target = Host_MouseAimSteerYaw(12, 60, vel, 4096);
@@ -458,6 +460,7 @@ static void test_mouse_aim_controller_no_drift(void) {
         Host_MouseAimOnAcTurned(vel);
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(yoff == 0);
+        CHECK(Host_MouseAimOwnsCamera() == 0);
     }
     CHECK(vel == 60);
     for (tick = 0; tick < 40; tick++) {
@@ -467,6 +470,7 @@ static void test_mouse_aim_controller_no_drift(void) {
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(yoff == 0);
         CHECK(vel >= 0);
+        CHECK(Host_MouseAimOwnsCamera() == 0);
     }
     CHECK(vel == 0);
 
@@ -486,6 +490,7 @@ static void test_mouse_aim_controller_no_drift(void) {
         Host_MouseAimOnAcPitched(pitch - old_p);
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(poff == 0);
+        CHECK(Host_MouseAimOwnsCamera() == 0);
     }
     CHECK(pitch > 400);
     /* Releasing from cockpit pitch > 400 with non-zero velocity coasts down with poff == 0. */
@@ -504,40 +509,60 @@ static void test_mouse_aim_controller_no_drift(void) {
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(poff == 0);
         CHECK(pvel >= 0);
+        CHECK(Host_MouseAimOwnsCamera() == 0);
     }
     CHECK(pvel == 0);
 
-    /* 3. Mouse-to-controller handoff mid-offset decays cleanly without negative overshoot. */
+    /* 3. Mouse-to-controller handoff mid-offset decays both axes and releases camera ownership. */
     Host_MouseAimReset();
     Host_MouseAimTick(1, 0, 0);
-    feed_mouse_motion(-200.0f, 0.0f);
+    feed_mouse_motion(-200.0f, 100.0f);
     Host_MouseAimTick(1, 0, 0);
     Host_MouseAimGetCameraOffset(&yoff, &poff);
     CHECK(yoff == 400);
+    CHECK(poff == 200);
+    CHECK(Host_MouseAimOwnsCamera() == 1);
     vel = 0;
+    pvel = 0;
     for (tick = 0; tick < 2; tick++) {
         int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        int pt = Host_MouseAimSteerPitch(8, 0x30, pvel, 0);
         vel = step_yaw_vel(vel, target, 12, 60);
+        pvel = step_pitch_vel(pvel, pt);
         Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimOnAcPitched(pvel);
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(yoff >= 0);
+        CHECK(poff >= 0);
     }
+    /* Horizontal-only controller turn clears both yaw and pitch camera ownership. */
     for (tick = 0; tick < 2; tick++) {
         int target = Host_MouseAimSteerYaw(12, 60, vel, 4096);
+        int pt = Host_MouseAimSteerPitch(8, 0x30, pvel, 0);
         vel = step_yaw_vel(vel, target, 12, 60);
+        pvel = step_pitch_vel(pvel, pt);
         Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimOnAcPitched(pvel);
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(yoff >= 0);
+        CHECK(poff >= 0);
     }
     for (tick = 0; tick < 40; tick++) {
         int target = Host_MouseAimSteerYaw(12, 60, vel, 0);
+        int pt = Host_MouseAimSteerPitch(8, 0x30, pvel, 0);
         vel = step_yaw_vel(vel, target, 12, 60);
+        pvel = step_pitch_vel(pvel, pt);
         Host_MouseAimOnAcTurned(vel);
+        Host_MouseAimOnAcPitched(pvel);
         Host_MouseAimGetCameraOffset(&yoff, &poff);
         CHECK(yoff >= 0);
+        CHECK(poff >= 0);
     }
     CHECK(yoff == 0);
+    CHECK(poff == 0);
     CHECK(vel == 0);
+    CHECK(pvel == 0);
+    CHECK(Host_MouseAimOwnsCamera() == 0);
 
     /* 4. Controller-to-mouse handoff converges accurately, and ClearPitch resets pitch offset. */
     Host_MouseAimReset();
@@ -561,6 +586,7 @@ static void test_mouse_aim_controller_no_drift(void) {
     Host_MouseAimTick(1, 0, 0);
     Host_MouseAimGetCameraOffset(&yoff, &poff);
     CHECK(yoff == 200);
+    CHECK(Host_MouseAimOwnsCamera() == 1);
     world_cam_start = ac_yaw + yoff;
     settled = 0;
     for (tick = 0; tick < 200; tick++) {

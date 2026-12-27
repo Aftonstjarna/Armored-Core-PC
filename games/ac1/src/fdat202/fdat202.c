@@ -23076,7 +23076,7 @@ void func_80082E7C(SVECTOR *pos, SVECTOR *rot, s32 *seg, SVECTOR *dir) {
     *(s32 *)((u8 *)seg + 4) = pos->vy;
     *(s32 *)((u8 *)seg + 8) = pos->vz;
 #ifdef AC_NATIVE
-    if (Host_MouseAimIsActive()) {
+    if (Host_MouseAimOwnsCamera()) {
         D_801987FC = 0;
         D_801987FE = 0;
     } else
@@ -23142,7 +23142,7 @@ void func_80083038(s16 *out) {
         func_80055E20((Obj80055E20 *)((Actor *)D_801A26B8)->model, (u8 *)D_801987D4);
         func_800745D0((void *)D_801A26B8, (uptr)&b, (u8)D_801987D1, (u8)D_801987D2, 1, 0);
 #ifdef AC_NATIVE
-        if (Host_MouseAimIsActive()) {
+        if (Host_MouseAimOwnsCamera()) {
             int ma_yaw = 0, ma_pitch = 0;
             Host_MouseAimGetCameraOffset(&ma_yaw, &ma_pitch);
             D_801987FC = 0;
@@ -23228,7 +23228,7 @@ void func_80083038(s16 *out) {
             goto clear;
         }
 #ifdef AC_NATIVE
-        if (Host_MouseAimIsActive()) {
+        if (Host_MouseAimOwnsCamera()) {
             goto walk;
         }
 #endif
