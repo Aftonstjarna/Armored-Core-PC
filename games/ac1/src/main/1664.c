@@ -138,7 +138,9 @@ void func_800121AC(void) {
     SetDefDrawEnv(&draw, 0, 0xF0, 0x140, 0xF0);
     PutDispEnv(&disp);
     PutDrawEnv(&draw);
-#ifdef AC_NATIVE
+#ifdef AC_PIE
+    D_80049F98 = Ac_FnTo32((const void *)func_80012048);
+#elif defined(AC_NATIVE)
     D_80049F98 = (u32)(uptr)func_80012048;
 #else
     D_80049F98 = (s32)func_80012048;
@@ -1763,12 +1765,20 @@ s32 func_80015710(void) {
                     break;
                 }
                 if (e->cb != 0) {
+#ifdef AC_PIE
+                    ((void (*)(void *))Ac_FnFrom32((u32)e->cb))(Ps1_PtrFrom32((u32)e->dst));
+#else
                     ((void (*)(s32))e->cb)(e->dst);
+#endif
                 }
             next:
                 func_80015580((Elem80015580 *)e);
             } else if (e->cb != 0) {
+#ifdef AC_PIE
+                ((void (*)(CdReq *))Ac_FnFrom32((u32)e->cb))(e);
+#else
                 ((void (*)(CdReq *))e->cb)(e);
+#endif
             }
             break;
         }
@@ -1876,7 +1886,11 @@ s32 func_80015B24(u32 *arg0, s32 arg1) {
    callback arg4; the cursor wraps after 16 entries. When the queue was empty (the read cursor at this entry) the request
    is started at once with CdControl command 0x16 (seek) to arg1. The cursor is reached through a pointer to it (its
    address held across the call) and the advanced entry is a block-local. */
+#ifdef AC_PIE
+Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, uptr arg4) {
+#else
 Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4) {
+#endif
     Elem80015580 *e;
 #ifdef AC_NATIVE
     Elem80015580 * __ptr32 *cur;
@@ -1893,7 +1907,11 @@ Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4) {
     *(Blk4 *)((u8 *)e + 6) = *(Blk4 *)e->unk2;
     *(s32 *)((u8 *)e + 0xC) = arg3;
     *(u32 *)((u8 *)e + 0x10) = (u32)(arg2 + 0x7FF) >> 11;
+#ifdef AC_PIE
+    *(u32 *)((u8 *)e + 0x14) = Ac_FnTo32((const void *)arg4);
+#else
     *(s32 *)((u8 *)e + 0x14) = arg4;
+#endif
     {
         Elem80015580 *n;
 
@@ -2137,7 +2155,9 @@ void func_80016220(void) {
     Host_SioResetSpinTick();
 #endif
     if (D_80049F98 != 0) {
-#ifdef AC_NATIVE
+#ifdef AC_PIE
+        ((void (*)(void))Ac_FnFrom32(D_80049F98))();
+#elif defined(AC_NATIVE)
         ((void (*)(void))(uptr)D_80049F98)();
 #else
         ((void (*)(void))D_80049F98)();
@@ -2466,7 +2486,9 @@ void func_80016ACC(void) {
     func_800162E8(&D_80031784[20].loc, "\\GG\\BGM\\CPU23.XA;1");
 #ifdef AC_NATIVE
     {
+#ifndef AC_PIE
         extern u16 D_80031764[][18];
+#endif
         Host_PakBindXaTable(D_80031764);
     }
 #endif
@@ -3951,8 +3973,13 @@ s32 func_800309A8(u32 arg0, u32 arg1, u32 arg2) {
         break;
     case 4:
         if (arg1 == 0) {
+#ifdef AC_PIE
+            r = (intptr_t)Ac_FnFrom32((u32)D_80040808_a[0]);
+            D_80040808_a[0] = (s32)Ac_FnTo32((const void *)arg2);
+#else
             r = D_80040808_a[0];
             D_80040808_a[0] = arg2;
+#endif
         }
         break;
     case 5:

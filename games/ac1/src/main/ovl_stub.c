@@ -13,9 +13,14 @@
 #include "ac1_pgxp_vtx.h"
 #include "psyq/libapi.h"
 #include "psyq/ps1mem.h"
+#ifdef AC_PIE
+#include "ac1_ram_syms.h"
+#endif
 
-/* 1 KB PS1 Scratchpad RAM (0x1F800000..0x1F8003FF) backed by low BSS. */
+/* 1 KB PS1 Scratchpad RAM (0x1F800000..0x1F8003FF) backed by low BSS (or Ps1_Scratchpad under AC_PIE). */
+#ifndef AC_PIE
 u8 Ac1_Scratchpad[0x400] __attribute__((aligned(16)));
+#endif
 Ac1PgxpVtx g_ac1_vtx_pgxp[AC1_PGXP_VTX_MAX];
 Ac1PgxpVtx g_ac1_div_pgxp[AC1_PGXP_DIV_MAX];
 s8 g_ac1_div_zbias;

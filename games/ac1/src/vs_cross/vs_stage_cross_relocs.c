@@ -6,6 +6,9 @@
 #include <stdio.h>
 
 #include "psyq/ps1mem.h"
+#ifdef AC_PIE
+#include "psyq/ac_fn_tbl.h"
+#endif
 
 typedef struct {
     uint32_t slot;
@@ -27,7 +30,11 @@ static void apply_cross_relocs(const char *name, const AcCrossFuncReloc *tbl, si
             bad_func++;
             continue;
         }
+#ifdef AC_PIE
+        *p = Ac_FnTo32(tbl[i].fn);
+#else
         *p = (uint32_t)(uintptr_t)tbl[i].fn;
+#endif
     }
     printf("[reloc] %s: data=0 (bad=0) func=%zu (bad=%zu)\n", name, n, bad_func);
     fflush(stdout);

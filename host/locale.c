@@ -11,6 +11,9 @@
 #endif
 
 #include "host/locale.h"
+#ifdef AC_PIE
+#include "psyq/ps1mem.h"
+#endif
 
 #define LOC_MAX_STRINGS      512
 #define LOC_MAX_TRANSLATIONS 256
@@ -26,7 +29,11 @@ static int g_locale_count;
 static int g_locale_inited;
 
 static char g_ui_code[16] = "en";
+#ifdef AC_PIE
+static char *g_ui_str_pool;
+#else
 static char g_ui_str_pool[LOC_STR_POOL_SIZE];
+#endif
 static size_t g_ui_str_used;
 static LocaleStrEntry g_ui_strings[LOC_MAX_STRINGS];
 static int g_ui_string_count;
@@ -215,6 +222,14 @@ static int hex_nibble(unsigned char ch) {
 
 static const char *pool_store_bytes(const char *src, size_t len) {
     char *dst;
+#ifdef AC_PIE
+    if (!g_ui_str_pool) {
+        g_ui_str_pool = (char *)Ps1_LowAlloc(LOC_STR_POOL_SIZE, 16);
+        if (!g_ui_str_pool) {
+            return NULL;
+        }
+    }
+#endif
     if (g_ui_str_used + len + 1 > LOC_STR_POOL_SIZE) {
         return NULL;
     }

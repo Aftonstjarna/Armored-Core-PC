@@ -579,7 +579,13 @@ typedef struct RenderScratch {
 } RenderScratch;
 
 #ifdef AC_NATIVE
+#ifdef AC_PIE
+#ifndef Ac1_Scratchpad
+#define Ac1_Scratchpad (*(u8 (*)[0x400])Ps1_Scratchpad)
+#endif
+#else
 extern u8 Ac1_Scratchpad[0x400];
+#endif
 #define RSCRATCH ((RenderScratch *)Ac1_Scratchpad)
 #else
 #define RSCRATCH ((RenderScratch *)0x1F800000)
@@ -859,7 +865,42 @@ typedef struct DivQuad {
 /* One midpoint: average position, project it, average colour and uv, store screen xy and depth.
    A plain block, not do-while(0): a loop wrapper changes flow's ref weights and with them the
    register allocation (retail's subdividers have no such loop). */
-#ifdef AC_NATIVE
+#ifdef AC_PIE
+#define DIV_MID(M_, A_, B_)                                        \
+    {                                                              \
+        DivVtx *_da = (DivVtx *)Ps1_PtrUnwrap(A_);                 \
+        DivVtx *_db = (DivVtx *)Ps1_PtrUnwrap(B_);                 \
+        (M_).x = (_da->x + _db->x) >> 1;                           \
+        (M_).y = (_da->y + _db->y) >> 1;                           \
+        (M_).z = (_da->z + _db->z) >> 1;                           \
+        gte_ldv0(&(M_));                                           \
+        gte_rtps();                                                \
+        AC1_DIV_STORE(&(M_));                                      \
+        (M_).r = (_da->r + _db->r) >> 1;                           \
+        (M_).g = (_da->g + _db->g) >> 1;                           \
+        (M_).b = (_da->b + _db->b) >> 1;                           \
+        (M_).u = (_da->u + _db->u) >> 1;                           \
+        (M_).v = (_da->v + _db->v) >> 1;                           \
+        gte_stsxy(&(M_).sxy);                                      \
+        gte_stszotz(&(M_).sz);                                     \
+    }
+
+#define DIV_MID_FLAT(M_, A_, B_)                                   \
+    {                                                              \
+        DivVtx *_da = (DivVtx *)Ps1_PtrUnwrap(A_);                 \
+        DivVtx *_db = (DivVtx *)Ps1_PtrUnwrap(B_);                 \
+        (M_).x = (_da->x + _db->x) >> 1;                           \
+        (M_).y = (_da->y + _db->y) >> 1;                           \
+        (M_).z = (_da->z + _db->z) >> 1;                           \
+        gte_ldv0(&(M_));                                           \
+        gte_rtps();                                                \
+        AC1_DIV_STORE(&(M_));                                      \
+        (M_).u = (_da->u + _db->u) >> 1;                           \
+        (M_).v = (_da->v + _db->v) >> 1;                           \
+        gte_stsxy(&(M_).sxy);                                      \
+        gte_stszotz(&(M_).sz);                                     \
+    }
+#elif defined(AC_NATIVE)
 #define DIV_MID(M_, A_, B_)                    \
     {                                       \
         (M_).x = ((A_)->x + (B_)->x) >> 1;     \
@@ -974,6 +1015,20 @@ typedef struct DivScratch {
 #endif
 
 /* func_80068D18: queues the current packet for subdivision n levels deep in list k. */
+#ifdef AC_PIE
+#define DIV_QUEUE(k, n)                                                                             \
+    do {                                                                                            \
+        DivEntry *_dq = (DivEntry *)Ps1_PtrUnwrap(sp->q[k]);                                        \
+        _dq->pkt = Ps1_PtrWrap(pkt);                                                                \
+        sp->hdr.b.flag = (n);                                                                       \
+        ((u32 *)_dq)[1] = sp->hdr.word;                                                             \
+        sp->q[k] = Ps1_PtrWrap(_dq + 1);                                                            \
+    } while (0)
+
+/* func_80068D18: the palette colour of a corner: its source vertex's pad indexes the colour table. */
+#define DIV_PALCOL(voff) \
+    (CVECTOR *)((u8 *)Ps1_PtrUnwrap(sp->coltab) + ((SVECTOR *)((u8 *)Ps1_PtrUnwrap(sp->vsrc) + ((voff) >> 1)))->pad)
+#else
 #define DIV_QUEUE(k, n)                                                                             \
     sp->q[k]->pkt = (struct PktFT3 *)pkt;                                                          \
     sp->hdr.b.flag = (n);                                                                          \
@@ -982,6 +1037,7 @@ typedef struct DivScratch {
 
 /* func_80068D18: the palette colour of a corner: its source vertex's pad indexes the colour table. */
 #define DIV_PALCOL(voff) (CVECTOR *)(sp->coltab + ((SVECTOR *)(sp->vsrc + ((voff) >> 1)))->pad)
+#endif
 
 /* The same scratchpad as the quad drivers lay it out: four corners, then a DivQuad root. */
 typedef struct DivScratchQ {

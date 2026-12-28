@@ -189,11 +189,22 @@ void func_801C8DC4(void) {
 
 void func_801C8DCC(void) {
 #ifdef AC1_STAGE_FOR_FDAT203
+#ifndef AC_PIE
     extern MsnGame * __ptr32 D_80039D30;
     extern u16 D_80194740;
+#endif
+#ifdef AC_PIE
+    {
+        MsnGame *_g = (MsnGame *)Ps1_PtrUnwrap(D_80039D30);
+        if (_g != NULL && (_g->unk10 & 7) == 1) {
+            D_80194740 |= 1;
+        }
+    }
+#else
     if (D_80039D30 != NULL && (D_80039D30->unk10 & 7) == 1) {
         D_80194740 |= 1;
     }
+#endif
 #else
     if ((D_80040FB0 & 7) == 1) {
         D_80041338->unk8 |= 1;

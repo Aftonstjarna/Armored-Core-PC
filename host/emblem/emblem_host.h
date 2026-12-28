@@ -8,10 +8,11 @@
 #include <stdint.h>
 
 #include "host/host.h"
+#include "psyq/ps1mem.h"
 
-/* ---- the game's memory: the PS1 arena is linked below 2 GB (psyq/ps1mem.h), so an address is its own pointer -------- */
-#define PSX_PTR(addr) ((void *)(uintptr_t)(uint32_t)(addr))
-#define PSX_ADDR(ptr) ((uint32_t)(uintptr_t)(ptr))
+/* ---- the game's memory: encoded 32-bit addresses (Ps1_PtrTo32 / Ps1_PtrFrom32) under AC_PIE, raw pointers otherwise -- */
+#define PSX_PTR(addr) Ps1_PtrFrom32((uint32_t)(addr))
+#define PSX_ADDR(ptr) Ps1_PtrTo32(ptr)
 int Emblem_MemValid(uint32_t addr, uint32_t size);   /* inside Ps1_Ram, Ps1_Heap or the scratchpad */
 
 void Emblem_Log(const char *fmt, ...);               /* a line of the diagnostic log (the newline added) */

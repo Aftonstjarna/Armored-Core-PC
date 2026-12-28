@@ -422,7 +422,13 @@ typedef struct MaskScratch {
 } MaskScratch;
 
 #ifdef AC_NATIVE
+#ifdef AC_PIE
+#ifndef Ac1_Scratchpad
+#define Ac1_Scratchpad (*(u8 (*)[0x400])Ps1_Scratchpad)
+#endif
+#else
 extern u8 Ac1_Scratchpad[0x400];
+#endif
 #define MSCRATCH ((MaskScratch *)Ac1_Scratchpad)
 #else
 #define MSCRATCH ((MaskScratch *)0x1F800000)
