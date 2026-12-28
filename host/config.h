@@ -122,6 +122,8 @@ typedef struct {
     int unlock_draw_distance; /* 0 = Default, 1 = Unlocked (default 0) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
+    char filter_preset[256]; /* relative or absolute .slangp preset path (empty = Off) */
+    char filters_dir[512];   /* empty = companion <exe_dir>/filters/ or <data_dir>/filters/ */
     int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */
     int ps1_slowdown;  /* 0 = Off, 1 = PS1 hardware-budget slowdown at Original FPS (default 0) */
     int fullscreen;    /* 0/1 (default 0) */

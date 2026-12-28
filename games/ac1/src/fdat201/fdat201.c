@@ -5,6 +5,7 @@
 #ifdef AC_NATIVE
 #include "ac1_mods.h"
 #include "ac1_missions.h"
+#include "backend/psxgpu_filter.h"
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
 #include "host/audio.h"
@@ -38357,7 +38358,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
-#define AC1_OPT_GFX_COUNT 22
+#define AC1_OPT_GFX_COUNT 23
 #define AC1_OPT_GAME_COUNT 18
 #define AC1_OPT_KBM_COUNT 19
 
@@ -38421,7 +38422,8 @@ enum {
     AC1_GFX_COLOR_DEPTH = 18,
     AC1_GFX_SHARPEN = 19,
     AC1_GFX_SCANLINES = 20,
-    AC1_GFX_DUMP_TEX = 21,
+    AC1_GFX_SHADER = 21,
+    AC1_GFX_DUMP_TEX = 22,
 };
 
 enum {
@@ -38457,6 +38459,7 @@ static int s_prev_music_active = -1;
 static char s_np_desc_buf[64];
 static char s_dump_desc_buf[64];
 static char s_mod_desc_buf[96];
+static char s_shader_desc_buf[96];
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][36];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][36];
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
@@ -38594,7 +38597,7 @@ static const char *ac1_opt_row_label(int row) {
         "opt_gfx_vsync", "opt_gfx_renderer", "opt_gfx_res", "opt_gfx_msaa", "opt_gfx_draw_dist",
         "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_hd_tex", "opt_gfx_mipmaps",
         "opt_gfx_aniso", "opt_gfx_filter", "opt_gfx_movie_flt", "opt_gfx_color_depth", "opt_gfx_sharpen",
-        "opt_gfx_scanlines", "opt_gfx_dump_tex",
+        "opt_gfx_scanlines", "opt_gfx_shader", "opt_gfx_dump_tex",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "FULLSCREEN",
@@ -38618,6 +38621,7 @@ static const char *ac1_opt_row_label(int row) {
         "COLOR DEPTH",
         "SHARPENING",
         "SCANLINES",
+        "SHADER PRESET",
         "DUMP TEXTURES",
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
@@ -38730,7 +38734,7 @@ static const char *ac1_opt_row_desc(int row) {
         "opt_desc_gfx_vsync", "opt_desc_gfx_renderer", "opt_desc_gfx_res", "opt_desc_gfx_msaa", "opt_desc_gfx_draw_dist",
         "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_hd_tex", "opt_desc_gfx_mipmaps",
         "opt_desc_gfx_aniso", "opt_desc_gfx_filter", "opt_desc_gfx_movie_flt", "opt_desc_gfx_color_depth", "opt_desc_gfx_sharpen",
-        "opt_desc_gfx_scanlines", "opt_desc_gfx_dump_tex",
+        "opt_desc_gfx_scanlines", "opt_desc_gfx_shader", "opt_desc_gfx_dump_tex",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Toggle fullscreen window.>",
@@ -38754,6 +38758,7 @@ static const char *ac1_opt_row_desc(int row) {
         "PS1 15-bit dither or 24-bit.>",
         "3D unsharp mask strength.>",
         "CRT scanline darkening filter.>",
+        "RetroArch .slangp preset.>",
         "Save seen textures to dumps/.>",
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
@@ -38808,6 +38813,19 @@ static const char *ac1_opt_row_desc(int row) {
     case AC1_OPT_PAGE_VS:
         return (row >= 0 && row < AC1_OPT_VS_COUNT) ? Host_LocaleStr(k_vs_dkey[row], k_vs_desc[row]) : ">";
     case AC1_OPT_PAGE_GRAPHICS:
+        if (row == AC1_GFX_SHADER) {
+            AcConfig *c = Host_Config();
+            if (!PsxHd_Gpu()) {
+                return "Requires Vulkan GPU renderer.>";
+            }
+            if (PsxFilter_PresetCount() <= 0 && !c->filter_preset[0]) {
+                return "Add .slangp presets to filters/.>";
+            }
+            if (c->filter_preset[0]) {
+                snprintf(s_shader_desc_buf, sizeof(s_shader_desc_buf), "%.38s>", c->filter_preset);
+                return s_shader_desc_buf;
+            }
+        }
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_dkey[row], k_gfx_desc[row]) : ">";
     case AC1_OPT_PAGE_KBM:
         switch (row) {
@@ -39093,6 +39111,30 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
         case AC1_GFX_SCANLINES:
             ac1_opt_copy_str(out, out_sz, Host_LocaleStr(k_scan_key[c->scanlines & 3], k_scan[c->scanlines & 3]));
             return;
+        case AC1_GFX_SHADER: {
+            int cnt = PsxFilter_PresetCount();
+            if (!c->filter_preset[0]) {
+                ac1_opt_copy_str(out, out_sz, cnt > 0 ? Host_LocaleStr("val_off", "OFF") : "NONE");
+            } else {
+                int i, found = -1;
+                for (i = 0; i < cnt; i++) {
+                    if (strcmp(PsxFilter_PresetRelPath(i), c->filter_preset) == 0) {
+                        found = i;
+                        break;
+                    }
+                }
+                if (found >= 0) {
+                    ac1_opt_copy_str(out, out_sz, PsxFilter_PresetLabel(found));
+                } else {
+                    const char *slash = strrchr(c->filter_preset, '/');
+                    const char *bslash = strrchr(c->filter_preset, '\\');
+                    const char *base = slash ? slash + 1 : c->filter_preset;
+                    if (bslash && bslash + 1 > base) base = bslash + 1;
+                    ac1_opt_copy_str(out, out_sz, base);
+                }
+            }
+            return;
+        }
         case AC1_GFX_DUMP_TEX:
             ac1_opt_copy_str(out, out_sz, c->dump_textures ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
@@ -39484,6 +39526,37 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             if (c->sharpen > 100) c->sharpen = 100;
             break;
         case AC1_GFX_SCANLINES: c->scanlines = (c->scanlines + delta + 4) % 4; break;
+        case AC1_GFX_SHADER: {
+            int cnt = PsxFilter_RefreshList();
+            if (cnt <= 0) {
+                if (!c->filter_preset[0]) {
+                    return 0;
+                }
+                c->filter_preset[0] = '\0';
+                break;
+            }
+            {
+                int cur = -1, i, next;
+                if (c->filter_preset[0]) {
+                    for (i = 0; i < cnt; i++) {
+                        if (strcmp(PsxFilter_PresetRelPath(i), c->filter_preset) == 0) {
+                            cur = i;
+                            break;
+                        }
+                    }
+                }
+                /* Index space: -1 = OFF, 0..cnt-1 = preset */
+                next = cur + (delta >= 0 ? 1 : -1);
+                if (next < -1) next = cnt - 1;
+                if (next >= cnt) next = -1;
+                if (next < 0) {
+                    c->filter_preset[0] = '\0';
+                } else {
+                    snprintf(c->filter_preset, sizeof(c->filter_preset), "%s", PsxFilter_PresetRelPath(next));
+                }
+            }
+            break;
+        }
         case AC1_GFX_DUMP_TEX: c->dump_textures = !c->dump_textures; break;
         default: return 0;
         }
@@ -39685,6 +39758,9 @@ static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
         s_opt_rebinding = 0;
         s_opt_rebind_row = 0;
         s_prev_music_active = -1;
+        if (s_opt_page_kind == AC1_OPT_PAGE_GRAPHICS) {
+            PsxFilter_RefreshList();
+        }
         ac1_opt_page_rect(&box_y, &box_h);
         func_8005BA2C(0x20, box_y, 0x100, box_h, 7, 0, 0);
         func_8005BA2C(AC1_OPT_HELP_X, AC1_OPT_HELP_Y, AC1_OPT_HELP_W, AC1_OPT_HELP_H, 5, 1, 0);

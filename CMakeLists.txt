@@ -126,6 +126,7 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 
 # SDL3 + headless host runtime.
 add_library(ac_host STATIC
+    backend/psxgpu_filter.c
     host/achievements.c
     host/audio.c
     host/card.c
@@ -407,6 +408,7 @@ if(AC_EMBED_INSTALLER)
                 ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/mods.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/slang.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/undub.rs
                 ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
@@ -427,6 +429,7 @@ target_compile_options(ac1 PRIVATE
 target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
 if(AC_EMBED_INSTALLER)
     add_dependencies(ac1 ac_installer_build)
+    set_target_properties(ac1 PROPERTIES LINKER_LANGUAGE CXX)
     if(WIN32)
         target_link_libraries(ac1 PRIVATE
             ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET}
