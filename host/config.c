@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "backend/pgxp.h"
+#include "backend/psxgpu_filter.h"
 #include "backend/psxgpu_hd.h"
 #include "backend/psxspu.h"
 #include "host/audio.h"
@@ -50,6 +51,9 @@ enum {
     CFG_KEY_UNLOCK_DRAW_DISTANCE,
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
+    CFG_KEY_FILTER_PRESET,
+    CFG_KEY_FILTER_RES,
+    CFG_KEY_FILTERS_DIR,
     CFG_KEY_FRAMERATE,
     CFG_KEY_PS1_SLOWDOWN,
     CFG_KEY_FULLSCREEN,
@@ -833,6 +837,15 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "scanlines") == 0) {
             c->scanlines = clamp_int(atoi(val), 0, 3);
             seen[CFG_KEY_SCANLINES] = 1;
+        } else if (strcmp(key, "filter_preset") == 0) {
+            snprintf(c->filter_preset, sizeof(c->filter_preset), "%s", val);
+            seen[CFG_KEY_FILTER_PRESET] = 1;
+        } else if (strcmp(key, "filter_res") == 0) {
+            c->filter_res = clamp_int(atoi(val), 0, AC_FILTER_RES_COUNT - 1);
+            seen[CFG_KEY_FILTER_RES] = 1;
+        } else if (strcmp(key, "filters_dir") == 0) {
+            snprintf(c->filters_dir, sizeof(c->filters_dir), "%s", val);
+            seen[CFG_KEY_FILTERS_DIR] = 1;
         } else if (strcmp(key, "framerate") == 0) {
             c->framerate = clamp_int(atoi(val), 0, AC_FPS_COUNT - 1);
             seen[CFG_KEY_FRAMERATE] = 1;
@@ -1150,6 +1163,12 @@ int Host_ConfigSave(void) {
     fprintf(fp, "sharpen=%d\n", clamp_int(c->sharpen, 0, 100));
     fprintf(fp, "# Scanlines: 0 = Off, 1 = Light, 2 = Medium, 3 = Strong\n");
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
+    fprintf(fp, "# RetroArch .slangp shader preset (relative to filters_dir or full path; empty = Off)\n");
+    fprintf(fp, "filter_preset=%s\n", c->filter_preset);
+    fprintf(fp, "# Shader input resolution: 0 = Native 1x (240p CRT), 1 = 2x (480p), 2 = Viewport\n");
+    fprintf(fp, "filter_res=%d\n", clamp_int(c->filter_res, 0, AC_FILTER_RES_COUNT - 1));
+    fprintf(fp, "# Optional override folder for .slangp shader presets (empty = companion filters/ or data dir)\n");
+    fprintf(fp, "filters_dir=%s\n", c->filters_dir);
     fprintf(fp, "# Frame rate: 0 = Original, 1 = 30 FPS, 2 = 60 FPS, 3 = 120 FPS, 4 = Unlocked\n");
     fprintf(fp, "framerate=%d\n", clamp_int(c->framerate, 0, AC_FPS_COUNT - 1));
     fprintf(fp, "# Emulate PS1 hardware slowdown in Original framerate mode (0/1)\n");
@@ -1331,6 +1350,23 @@ void Host_ConfigApply(void) {
     }
     Gte_PreciseHook = ((c->pgxp || c->pgxp_tex || c->pgxp_zbuf) && PsxHd_On()) ? Pgxp_Record : NULL;
     PsxHd_SetSharpen(c->sharpen);
+    if (c->filters_dir[0]) {
+        PsxFilter_SetDir(c->filters_dir);
+    } else {
+        char exe_flt[1024];
+        SDL_PathInfo pi;
+        const char *exe_dir = Host_ExeDir();
+        const char *data_dir = Host_DataDir();
+        snprintf(exe_flt, sizeof(exe_flt), "%sfilters", exe_dir ? exe_dir : "");
+        if (Host_IsPortable() || (SDL_GetPathInfo(exe_flt, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY)) {
+            PsxFilter_SetDir(exe_flt);
+        } else {
+            char data_flt[1024];
+            snprintf(data_flt, sizeof(data_flt), "%sfilters", data_dir ? data_dir : "");
+            PsxFilter_SetDir(data_flt);
+        }
+    }
+    PsxFilter_SetPreset(c->filter_preset);
     PsxSpu_SetHqAudio(c->hq_spu_audio);
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);

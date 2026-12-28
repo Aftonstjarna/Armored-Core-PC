@@ -35,6 +35,8 @@ void PsxHd_SetDumpTextures(int on) { (void)on; }
 void PsxHd_SetTrueColor(int on) { (void)on; }
 void PsxHd_SetTexturesDir(const char *dir) { (void)dir; }
 void PsxHd_SetSharpen(int pct) { (void)pct; }
+void PsxFilter_SetDir(const char *dir) { (void)dir; }
+void PsxFilter_SetPreset(const char *rel_or_abs) { (void)rel_or_abs; }
 int PsxHd_On(void) { return 0; }
 void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
     (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
@@ -88,6 +90,9 @@ static void init_custom_sentinel(AcConfig *c) {
     c->lan_port = 9999;
     snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "10.0.0.5");
     c->post_ending_hplus = 1;
+    snprintf(c->filter_preset, sizeof(c->filter_preset), "crt/test.slangp");
+    c->filter_res = AC_FILTER_RES_2X;
+    snprintf(c->filters_dir, sizeof(c->filters_dir), "/shaders/filters");
 }
 
 static void check_untouched_fields(const AcConfig *c, const char *label) {
@@ -108,6 +113,12 @@ static void check_untouched_fields(const AcConfig *c, const char *label) {
     check(strcmp(c->lan_host_ip, "10.0.0.5") == 0, msg);
     snprintf(msg, sizeof(msg), "%s: post_ending_hplus untouched", label);
     check(c->post_ending_hplus == 1, msg);
+    snprintf(msg, sizeof(msg), "%s: filter_preset untouched", label);
+    check(strcmp(c->filter_preset, "crt/test.slangp") == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: filter_res untouched", label);
+    check(c->filter_res == AC_FILTER_RES_2X, msg);
+    snprintf(msg, sizeof(msg), "%s: filters_dir untouched", label);
+    check(strcmp(c->filters_dir, "/shaders/filters") == 0, msg);
 }
 
 int main(void) {
@@ -568,6 +579,24 @@ int main(void) {
             Host_ConfigDefaults(Host_Config());
             Host_ConfigLoad();
             check(Host_Config()->post_ending_hplus == 1, "post_ending_hplus ini roundtrip: 1");
+
+            /* filter_preset, filter_res, and filters_dir defaults and round-trip through settings.ini. */
+            Host_ConfigDefaults(Host_Config());
+            check(Host_Config()->filter_preset[0] == '\0', "filter_preset default empty");
+            check(Host_Config()->filter_res == AC_FILTER_RES_NATIVE, "filter_res default native");
+            check(Host_Config()->filters_dir[0] == '\0', "filters_dir default empty");
+            snprintf(Host_Config()->filter_preset, sizeof(Host_Config()->filter_preset), "crt/crt-guest-advanced-ntsc.slangp");
+            Host_Config()->filter_res = AC_FILTER_RES_VIEWPORT;
+            snprintf(Host_Config()->filters_dir, sizeof(Host_Config()->filters_dir), "/opt/shaders");
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(strcmp(Host_Config()->filter_preset, "crt/crt-guest-advanced-ntsc.slangp") == 0,
+                  "filter_preset ini roundtrip");
+            check(Host_Config()->filter_res == AC_FILTER_RES_VIEWPORT,
+                  "filter_res ini roundtrip");
+            check(strcmp(Host_Config()->filters_dir, "/opt/shaders") == 0,
+                  "filters_dir ini roundtrip");
         }
 
         remove(ini);
