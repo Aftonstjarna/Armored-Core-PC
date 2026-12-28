@@ -1444,7 +1444,10 @@ static int load_boot_exe(void) {
     memcpy(Ps1_Ram + (taddr & 0x1FFFFFu), buf + 0x800, tsize);
     free(buf);
 
-    /* Ensure the low-window assumption holds so 32-bit pointer relocations and 24-bit OT links stay exact. */
+    /* Ensure the 16 MB OT window assumption holds so 24-bit OT links stay exact.
+     * Under AC_PIE, Ps1_PtrTo32() encodes arena pointers relative to Ps1_Ram, so
+     * Ps1_Ram may be mapped anywhere in 64-bit space (including > 4 GB on macOS ARM64). */
+#ifndef AC_PIE
     if ((uintptr_t)Ps1_Ram >= 0x80000000ULL || (uintptr_t)Ps1_Heap >= 0x80000000ULL ||
         (uintptr_t)g_sio_mmio >= 0x80000000ULL || (uintptr_t)&g_sio_word_mmio >= 0x80000000ULL ||
         (uintptr_t)g_irq_mmio >= 0x80000000ULL) {
@@ -1452,6 +1455,7 @@ static int load_boot_exe(void) {
                 (void *)Ps1_Ram, (void *)Ps1_Heap);
         return -1;
     }
+#endif
     {
         uintptr_t ot_win = (uintptr_t)Ps1_Ram & ~(uintptr_t)0xFFFFFFULL;
         if ((((uintptr_t)Ps1_Ram + PS1_RAM_SIZE - 1u) & ~(uintptr_t)0xFFFFFFULL) != ot_win ||
@@ -1467,10 +1471,17 @@ static int load_boot_exe(void) {
      * D_800112C8 holds the overlay load address (0x8004ADA0), and D_80039BD4/BD8/BEC point to MMIO. */
     ram_words = (uint32_t *)Ps1_Ram;
     off = (0x800112C8u & 0x1FFFFFu) / 4u;
+#ifdef AC_PIE
+    ram_words[off] = Ps1_PtrTo32(PS1_RAM(ram_words[off]));
+    ram_words[(0x80039BD4u & 0x1FFFFFu) / 4u] = Ps1_PtrTo32(Ps1_MmioSio());
+    ram_words[(0x80039BD8u & 0x1FFFFFu) / 4u] = Ps1_PtrTo32(Ps1_MmioSioWord());
+    ram_words[(0x80039BECu & 0x1FFFFFu) / 4u] = Ps1_PtrTo32(Ps1_MmioIrq());
+#else
     ram_words[off] = (uint32_t)(uintptr_t)PS1_RAM(ram_words[off]);
     ram_words[(0x80039BD4u & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_sio_mmio;
     ram_words[(0x80039BD8u & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)&g_sio_word_mmio;
     ram_words[(0x80039BECu & 0x1FFFFFu) / 4u] = (uint32_t)(uintptr_t)g_irq_mmio;
+#endif
 
     Host_Log("[host] loaded %s -> Ps1_Ram+0x%X (size=0x%X, Ps1_Ram=%p)\n",
              found_name, taddr & 0x1FFFFFu, tsize, (void *)Ps1_Ram);
@@ -1666,10 +1677,26 @@ int main(int argc, char **argv) {
     int split_pads = 0;
     int i, nfiles;
 
-    /* Verify Ps1_Ram and Ps1_Heap stay below 2 GB in a single 16 MB OT link window. */
+    /* Verify Ps1_Ram and Ps1_Heap share a single 16 MB OT link window (< 2 GB unless AC_PIE). */
+#ifdef AC_PIE
+    if (Ps1_ArenaInit() != 0) {
+        fprintf(stderr, "[host] FATAL: Ps1_ArenaInit failed\n");
+        return 1;
+    }
+#endif
     {
         uintptr_t ram_addr = (uintptr_t)Ps1_Ram;
         uintptr_t heap_end = (uintptr_t)Ps1_Heap + PS1_HEAP_SIZE;
+#ifdef AC_PIE
+        if (ram_addr == 0u ||
+            (ram_addr & ~(uintptr_t)0xFFFFFFu) != ((heap_end - 1u) & ~(uintptr_t)0xFFFFFFu)) {
+            fprintf(stderr,
+                    "[host] invalid PS1 arena layout: Ps1_Ram=%p Ps1_Heap=%p heap_end=0x%llX "
+                    "(must share one 16 MB window)\n",
+                    (void *)Ps1_Ram, (void *)Ps1_Heap, (unsigned long long)heap_end);
+            return 1;
+        }
+#else
         if (ram_addr >= 0x80000000ULL || heap_end > 0x80000000ULL ||
             (ram_addr & ~(uintptr_t)0xFFFFFFu) != ((heap_end - 1u) & ~(uintptr_t)0xFFFFFFu)) {
             fprintf(stderr,
@@ -1678,6 +1705,7 @@ int main(int argc, char **argv) {
                     (void *)Ps1_Ram, (void *)Ps1_Heap, (unsigned long long)heap_end);
             return 1;
         }
+#endif
     }
 
     init_exe_dir(argc > 0 ? argv[0] : NULL);

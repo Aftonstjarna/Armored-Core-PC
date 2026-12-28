@@ -860,10 +860,18 @@ void func_8006DBE4(u32 *arg0, s32 arg1, s32 arg2, s32 arg3);
 void func_8006F04C(Sub8006F234 *arg0, s16 *arg1, s32 *arg2);
 extern s32 D_801A5DCC;
 extern s32 D_801A5DD0;
+#ifdef AC_PIE
+void func_80076548(Obj8007618C *arg0, s32 arg1, uptr arg2);
+#else
 void func_80076548(Obj8007618C *arg0, s32 arg1, s32 arg2);
+#endif
 void func_8004E98C(Sub8007618C *arg0, s32 arg1, s32 arg2, s32 arg3);
 void func_8004EA98(Sub8007618C *arg0, s32 arg1, s32 arg2, s32 arg3);
+#ifdef AC_PIE
+void func_8004EA3C(Sub8007618C *arg0, s32 arg1, uptr arg2);
+#else
 void func_8004EA3C(Sub8007618C *arg0, s32 arg1, s32 arg2);
+#endif
 void func_80075108(Obj8007618C *arg0, Sub8004DE88 *arg1);
 s32 func_800749A0(Obj8007618C *arg0, Sub8004DE88 *arg1, Sub8004DE88 *arg2, Sub8004DE88 *arg3);
 void func_8004DE88(Sub8007618C *arg0, Sub8004DE88 *arg1);
@@ -1604,6 +1612,8 @@ s32 func_800537FC(Obj80053908 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4);
 void *func_8006D5BC(Elem80074728 *arg0, uptr arg1, s32 arg2, s32 arg3);
 s32 func_8006F7A0(s32 *arg0, s32 arg1, s32 arg2, s32 arg3);
 s32 func_800745D0(Obj8007618C *arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, ...);
+extern u8 D_80041214;
+extern u8 D_80041215;
 #endif
 
 #endif /* FDAT202_H */

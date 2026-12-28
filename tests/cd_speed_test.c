@@ -65,7 +65,12 @@ int Host_SioPoll(int blocking) { (void)blocking; return 0; }
 int Host_PadConnected(int port) { (void)port; return 0; }
 unsigned short Host_PadButtons(int port) { (void)port; return 0xFFFFu; }
 void DecDCToutCallback(void (*func)(void)) { (void)func; }
+#ifdef AC_PIE
+static unsigned char g_test_heap[1024];
+unsigned char *Ps1_Heap = g_test_heap;
+#else
 unsigned char Ps1_Heap[1024];
+#endif
 
 /* Async CD state machine mirroring func_80015710 in games/ac1/src/main/1664.c. */
 static int g_ev_phase;

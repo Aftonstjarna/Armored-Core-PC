@@ -3,6 +3,11 @@
 #include "psyq_gte.h"
 #include "gte.h"
 #include "render.h"
+#ifdef AC_PIE
+#define AC1_DSCRATCH_OT ((u32 *)Ps1_PtrUnwrap(DSCRATCH->ot))
+#else
+#define AC1_DSCRATCH_OT (DSCRATCH->ot)
+#endif
 #ifdef AC_NATIVE
 #include <stdarg.h>
 #include "host/config.h"
@@ -60,7 +65,13 @@ static s32 g_fdat203_walk_speed_q8[2];
 static u8 g_fdat203_walk_analog[2];
 static void fdat203_reset_interp(void);
 static void fdat203_resim_render_bookkeeping(CamPose *cam, int commit_interp);
+#ifdef AC_PIE
+#ifndef Ac1_Scratchpad
+#define Ac1_Scratchpad (*(u8 (*)[0x400])Ps1_Scratchpad)
+#endif
+#else
 extern u8 Ac1_Scratchpad[];
+#endif
 void Ac1_RelocateLinkStage(u8 stage_id);
 u16 Ac1_TranslatePad(int player, u16 raw_btns);
 s32 Ac1_ActionAxis(int player, int pos_slot, int neg_slot, u16 active_btns);
@@ -202,7 +213,11 @@ void func_8004BF6C(s32 arg0) {
 #define PL_PADOLD(i) (((s32 *)&D_80040FA0[i])[1])
 #define P_FLAGS(p) (((u16 *)(p))[8])
 #define P_ROUNDS(p) (((u8 *)(p))[0x390])
+#ifdef AC_PIE
+#define P_AC(p) ((Actor *)Ps1_PtrUnwrap(((Obj800781F0 *)(p))->unk394))
+#else
 #define P_AC(p) ((Actor *)((Obj800781F0 *)(p))->unk394)
+#endif
 #define P1 ((Obj800781F0 *)D_80039D30)
 #define P2 ((Obj800781F0 *)D_80039D34)
 
@@ -1974,9 +1989,17 @@ void func_8004EBA8(Obj8004EE14 *arg0, s32 arg1, s32 arg2, s32 arg3) {
     }
 }
 
+#ifdef AC_PIE
+void func_8004EC58(Obj8004EE14 *arg0, s32 arg1, uptr arg2) {
+#else
 void func_8004EC58(Obj8004EE14 *arg0, s32 arg1, s32 arg2) {
+#endif
     MotionKey *dst = ((MotionCh *)arg0)->keys;
+#ifdef AC_PIE
+    MotionKey *src = (MotionKey *)Ps1_PtrFromUptr(arg2);
+#else
     MotionKey *src = (MotionKey *)arg2;
+#endif
 
     ((MotionCh *)arg0)->nkeys = arg1;
     ((MotionCh *)arg0)->key = 0;
@@ -2760,7 +2783,11 @@ void func_80050858(s32 x0, s32 z0, s32 x1, s32 z1, s32 *col) {
         setcode(p, 0x40);
         setlen(p, 3);
         setcode(p, 0x40);
+#ifdef AC_PIE
+        addPrim((u32 *)Ps1_PtrUnwrap(gRenderGlobal.ot) + 10, p);
+#else
         addPrim(gRenderGlobal.ot + 10, p);
+#endif
     }
 }
 
@@ -2852,7 +2879,11 @@ void func_80050AF0(SVECTOR *pos, u8 *up, u8 *base, u8 *down, s32 sn, s32 cs) {
     setlen(p, 5);
     setcode(p, 0x48);
     p->pad = 0x55555555;
+#ifdef AC_PIE
+    addPrim((u32 *)Ps1_PtrUnwrap(gRenderGlobal.ot) + 10, p);
+#else
     addPrim(gRenderGlobal.ot + 10, p);
+#endif
 }
 
 INCLUDE_RODATA("asm/USA/fdat203/nonmatchings/fdat203", D_8004ADA0);
@@ -3360,7 +3391,11 @@ s32 func_80051E1C(s32 x, s32 y, s32 depth, s32 font, s32 col, char *str) {
                 p->v3 = e->v + e->h;
                 setlen(p, 9);
                 setcode(p, 0x2C);
+#ifdef AC_PIE
+                addPrim((u32 *)Ps1_PtrUnwrap(gRenderGlobal.ot) + depth, p);
+#else
                 addPrim(gRenderGlobal.ot + depth, p);
+#endif
                 x += e->w + 1;
                 w += e->w + 1;
             }
@@ -11993,8 +12028,23 @@ void func_80067344(CVECTOR *rgb) {
  * colour (ProjVtx.col.cd set). A face is drawn flat-lit, or Gouraud from its corners' colours when
  * any has one; near faces queue for the FT / GT subdividers the same way.
  */
+#ifdef AC_PIE
+static DivEntry *ac_div_qbuf(DivEntry **slot) {
+    if (!*slot) {
+        *slot = (DivEntry *)Ps1_LowAlloc(4 * 0x100 * sizeof(DivEntry), 16);
+    }
+    return *slot;
+}
+#endif
+
 void func_8006735C(u16 idx) {
-#ifdef AC_NATIVE
+#if defined(AC_PIE)
+    static DivEntry *qbuf;
+    DivEntry *q0 = ac_div_qbuf(&qbuf);
+    DivEntry *q1 = q0 + 0x100;
+    DivEntry *q2 = q0 + 0x200;
+    DivEntry *q3 = q0 + 0x300;
+#elif defined(AC_NATIVE)
     static DivEntry q0[0x100];
     static DivEntry q1[0x100];
     static DivEntry q2[0x100];
@@ -12393,7 +12443,13 @@ void func_800681A0(CVECTOR *rgb) {
  * GT4 through func_80069C8C / func_8006B0D0.
  */
 void func_800681B8(u16 idx, s32 palette) {
-#ifdef AC_NATIVE
+#if defined(AC_PIE)
+    static DivEntry *qbuf;
+    DivEntry *q0 = ac_div_qbuf(&qbuf);
+    DivEntry *q1 = q0 + 0x100;
+    DivEntry *q2 = q0 + 0x200;
+    DivEntry *q3 = q0 + 0x300;
+#elif defined(AC_NATIVE)
     static DivEntry q0[0x100];
     static DivEntry q1[0x100];
     static DivEntry q2[0x100];
@@ -12701,8 +12757,8 @@ void func_80068EFC(DivTri *t, s32 depth) {
         *(u32 *)&prim->r0 = *(u32 *)&DSCRATCH->r;
         setlen(prim, 7);
         prim->code = DSCRATCH->code2;
-        addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
-        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
+        addPrim(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -12823,9 +12879,9 @@ void func_800695DC(DivQuad *t, s32 depth) {
         *(u32 *)&prim->r0 = *(u32 *)&DSCRATCH->r;
         setlen(prim, 9);
         prim->code = DSCRATCH->code2;
-        addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        addPrim(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
-        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        AC1_DIV_TAG4(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                      prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
@@ -12954,8 +13010,8 @@ void func_80069F68(DivTri *t, s32 depth) {
         *(u32 *)&prim->r2 = *(u32 *)&t->v[2]->r;
         setlen(prim, 9);
         prim->code = DSCRATCH->code;
-        addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
-        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
+        addPrim(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -13107,9 +13163,9 @@ void func_8006A824(DivQuad *t, s32 depth) {
         *(u32 *)&prim->r3 = *(u32 *)&t->v[3]->r;
         setlen(prim, 12);
         prim->code = DSCRATCH->code;
-        addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        addPrim(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
-        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        AC1_DIV_TAG4(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                      prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
@@ -13253,8 +13309,8 @@ void func_8006B42C(DivTri *t, s32 depth) {
         *(u32 *)&prim->r2 = *(u32 *)&t->v[2]->r;
         setlen(prim, 9);
         prim->code = DSCRATCH->code;
-        addPrim(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim);
-        AC1_DIV_TAG3(DSCRATCH->ot + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
+        addPrim(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim);
+        AC1_DIV_TAG3(AC1_DSCRATCH_OT + (t->v[0]->sz >> DSCRATCH->shift), prim, t->v[0], t->v[1], t->v[2]);
         return;
     }
     t->mid[0].x = (t->v[0]->x + t->v[1]->x) >> 1;
@@ -13400,9 +13456,9 @@ void func_8006BCB4(DivQuad *t, s32 depth) {
         *(u32 *)&prim->r3 = *(u32 *)&t->v[3]->r;
         setlen(prim, 12);
         prim->code = DSCRATCH->code;
-        addPrim(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        addPrim(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                 prim);
-        AC1_DIV_TAG4(DSCRATCH->ot + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
+        AC1_DIV_TAG4(AC1_DSCRATCH_OT + ((t->v[0]->sz + t->v[1]->sz + t->v[2]->sz + t->v[3]->sz) >> DSCRATCH->shift4),
                      prim, t->v[0], t->v[1], t->v[2], t->v[3]);
         return;
     }
@@ -17055,13 +17111,25 @@ void func_80075244(Obj800732FC *arg0) {
     }
 }
 
+#ifdef AC_PIE
+void func_800752C8(Obj8007618C_fdat202 *arg0, s32 arg1, uptr arg2) {
+    arg0->unk3D = arg1;
+    arg0->unk4C = (s32)Ac_FnTo32((const void *)arg2);
+    arg0->unkDC = arg0->unkEC;
+}
+#else
 void func_800752C8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2) {
     arg0->unk3D = arg1;
     arg0->unk4C = arg2;
     arg0->unkDC = arg0->unkEC;
 }
+#endif
 
+#ifdef AC_PIE
+void func_800752F8(Obj800732FC *arg0, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_800752F8(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     arg0->unk64.unk20[2].unk0 = 0;
     arg0->unk64.unk20[1].unk0 = 0;
     arg0->unk64.unk20[0].unk0 = 0;
@@ -17074,7 +17142,11 @@ void func_800752F8(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
 #endif
 }
 
+#ifdef AC_PIE
+void func_80075368(Obj800732FC *arg0, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_80075368(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     arg0->unk64.unk20[2].unk0 = 0;
     arg0->unk64.unk20[1].unk0 = 0;
     arg0->unk64.unk20[0].unk0 = 0;
@@ -17083,7 +17155,11 @@ void func_80075368(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
     arg0->unk64.unk2 = 2;
 }
 
+#ifdef AC_PIE
+void func_800753D8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, uptr arg6) {
+#else
 void func_800753D8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
+#endif
     func_800752C8(arg0, arg3, arg6);
     func_8004EBA8(&arg0->unk64, arg1, arg2, 0x200);
     ((Actor *)arg0)->unkCC[0] = 0;
@@ -17096,7 +17172,11 @@ void func_800753D8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2, s32 arg3, s32 
 #endif
 }
 
+#ifdef AC_PIE
+void func_80075460(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, uptr arg5, uptr arg6) {
+#else
 void func_80075460(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
+#endif
     Sub8004DE88 sp18;
     Sub8004DE88 sp20;
     s32 ret;
@@ -17158,7 +17238,11 @@ void func_80075460(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
     func_8004E0C8(&arg0->unk64, ret, &sp18, &sp20);
 }
 
+#ifdef AC_PIE
+void func_80075558(Actor *a, s32 arg1, s32 arg2, s32 arg3, s32 arg4, uptr arg5, uptr arg6) {
+#else
 void func_80075558(Actor *a, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5, s32 arg6) {
+#endif
     SVECTOR v;
     SVECTOR x;
     SVECTOR w;
@@ -17203,7 +17287,11 @@ tick:
     }
 }
 
+#ifdef AC_PIE
+void func_80075804(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, uptr arg4, uptr arg5) {
+#else
 void func_80075804(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s32 arg5) {
+#endif
     Sub8004DE88 sp18;
     Sub8004DE88 sp20;
     Sub8004DE88 sp28;
@@ -17228,7 +17316,11 @@ void func_80075804(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
     }
 }
 
+#ifdef AC_PIE
+void func_80075914(Obj800732FC *arg0, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_80075914(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     Sub8004DE88 sp18;
     Sub8004DE88 sp20;
 
@@ -17242,7 +17334,11 @@ void func_80075914(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
     func_8004E0C8(&arg0->unk64, func_8004E448(&arg0->unk64, &arg0->unk10, &arg0->unk10, &sp18, &sp20), &sp18, &sp20);
 }
 
+#ifdef AC_PIE
+void func_800759C8(Actor *a, s32 mode, s32 step, uptr arg3) {
+#else
 void func_800759C8(Actor *a, s32 mode, s32 step, s32 arg3) {
+#endif
     SVECTOR v0;
     SVECTOR v1;
     s32 r;
@@ -17257,7 +17353,11 @@ void func_800759C8(Actor *a, s32 mode, s32 step, s32 arg3) {
     func_8004E0C8((void *)&a->motion, r, (void *)&v0, (void *)&v1);
 }
 
+#ifdef AC_PIE
+void func_80075AA0(Obj800732FC *arg0, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_80075AA0(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     if (arg0->unk3D != 0x12) {
         func_8004E0A4((Obj8004DE88 *)&arg0->unk64, &arg0->unkCC);
         arg0->unkCC.unk2 = 0;
@@ -17278,7 +17378,11 @@ void func_80075AA0(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3) {
     func_8004EBA8(&arg0->unk64, arg1, arg2, 0);
 }
 
+#ifdef AC_PIE
+void func_80075BA0(Actor *a, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_80075BA0(Actor *a, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     SVECTOR v;
     SVECTOR w;
     SVECTOR u;
@@ -17298,7 +17402,11 @@ void func_80075BA0(Actor *a, s32 arg1, s32 arg2, s32 arg3) {
     func_8004E214(&a->motion, r, &w);
 }
 
+#ifdef AC_PIE
+void func_80075CE0(Actor *a, s32 arg1, s32 arg2, uptr arg3) {
+#else
 void func_80075CE0(Actor *a, s32 arg1, s32 arg2, s32 arg3) {
+#endif
     SVECTOR v;
     SVECTOR w;
     SVECTOR u;
@@ -17331,7 +17439,11 @@ void func_80075CE0(Actor *a, s32 arg1, s32 arg2, s32 arg3) {
     func_8004E214(&a->motion, 2, &D_80039C78);
 }
 
+#ifdef AC_PIE
+void func_80075EF0(Actor *a, s32 arg1, s32 arg2, SVECTOR *vel, uptr arg4) {
+#else
 void func_80075EF0(Actor *a, s32 arg1, s32 arg2, SVECTOR *vel, s32 arg4) {
+#endif
     SVECTOR v;
     SVECTOR w;
     SVECTOR u;
@@ -17460,7 +17572,11 @@ void func_80076638(Obj800732FC *arg0, s32 arg1, s32 arg2, Sub8004DE88 *arg3, s32
     }
 }
 
+#ifdef AC_PIE
+void func_8007668C(Actor *a, s32 mode, s32 arg2, s32 arg3, SVECTOR *vel, s32 t, uptr arg6) {
+#else
 void func_8007668C(Actor *a, s32 mode, s32 arg2, s32 arg3, SVECTOR *vel, s32 t, s32 arg6) {
+#endif
     SVECTOR v;
     SVECTOR w;
     SVECTOR u;
@@ -18668,7 +18784,11 @@ void func_80078C8C(Obj800732FC *arg0) {
     func_8004CE38(0xB, D_8019D838 + 0x1000, &arg0->unk8, 0x50, 0x1F40, 0x2710, -0x30);
 }
 
+#ifdef AC_PIE
+void func_80078D08(Actor *a, s32 mode, uptr arg2) {
+#else
 void func_80078D08(Actor *a, s32 mode, s32 arg2) {
+#endif
     SVECTOR v;
     SVECTOR w;
     SVECTOR u;

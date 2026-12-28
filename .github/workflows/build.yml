@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Create a GitHub Release from main with Linux and Windows archives"
+        description: "Create a GitHub Release from main with Linux (x86_64/ARM64) and Windows archives"
         type: boolean
         required: false
         default: false
@@ -137,6 +137,9 @@ jobs:
           ./build/linux64/emblem_history_test
           ./build/linux64/emblem_mirror_test
           ./build/linux64/emblem_png_test
+          ./build/linux64/arena_pie_test
+          ./build/linux64/fn_tbl_test
+          ./build/linux64/mod_test
 
       - name: Verify ELF dependencies and CLI startup
         run: |
@@ -267,6 +270,9 @@ jobs:
           ./build/win64/emblem_history_test.exe
           ./build/win64/emblem_mirror_test.exe
           ./build/win64/emblem_png_test.exe
+          ./build/win64/arena_pie_test.exe
+          ./build/win64/fn_tbl_test.exe
+          ./build/win64/mod_test.exe
 
       - name: Verify PE layout, DLL imports, and CLI startup
         run: |
@@ -304,10 +310,119 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  build-linux-arm64:
+    name: Linux ARM64
+    needs: version
+    if: needs.version.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Linux ARM64 build dependencies
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/llvm.gpg
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang-22 lld-22 llvm-22 cmake ninja-build pkg-config python3 \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libdbus-1-dev libudev-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxext-dev libxfixes-dev \
+            libxi-dev libxrandr-dev libxss-dev libxtst-dev \
+            libdrm-dev libgbm-dev libgl-dev libegl-dev libvulkan-dev
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-arm64-cargo-${{ hashFiles('installer/Cargo.lock') }}
+          restore-keys: linux-arm64-cargo-
+
+      - name: Run embedded Rust installer tests
+        run: cargo test --manifest-path installer/Cargo.toml --locked
+
+      - name: Configure CMake (Linux ARM64)
+        run: |
+          cmake -S . -B build/linux-arm64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-22 \
+            -DCMAKE_CXX_COMPILER=clang++-22 \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=/usr/bin/ld.lld-22 \
+            -DAC_FETCH_SDL3=ON
+
+      - name: Build ac1 and test suites
+        run: cmake --build build/linux-arm64 -j"$(nproc)"
+
+      - name: Run Linux ARM64 unit tests
+        run: |
+          ./build/linux-arm64/gte_test
+          ./build/linux-arm64/disc_fs_test
+          ./build/linux-arm64/pacer_test
+          ./build/linux-arm64/save_test
+          ./build/linux-arm64/audio_vol_test
+          ./build/linux-arm64/rollback_test
+          ./build/linux-arm64/input_test
+          ./build/linux-arm64/cd_speed_test
+          ./build/linux-arm64/locale_test
+          ./build/linux-arm64/config_preset_test
+          ./build/linux-arm64/tex_cache_test
+          ./build/linux-arm64/emblem_convert_test
+          ./build/linux-arm64/emblem_disc_test
+          ./build/linux-arm64/emblem_history_test
+          ./build/linux-arm64/emblem_mirror_test
+          ./build/linux-arm64/emblem_png_test
+          ./build/linux-arm64/arena_pie_test
+          ./build/linux-arm64/fn_tbl_test
+          ./build/linux-arm64/mod_test
+
+      - name: Verify ELF dependencies and CLI startup
+        run: |
+          ldd build/linux-arm64/ac1
+          ! ldd build/linux-arm64/ac1 | grep -qi libSDL3
+          readelf -V build/linux-arm64/ac1 | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
+          out="$(./build/linux-arm64/ac1 --help 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "Usage:"
+          ! echo "$out" | grep -q "invalid PS1 arena layout"
+
+      - name: Package Linux ARM64 archive
+        env:
+          VER: ${{ needs.version.outputs.version }}
+        run: |
+          PKG="ac1-v${VER}-linux-arm64"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          mkdir -p "build/release/${PKG}"
+          cp build/linux-arm64/ac1 "build/release/${PKG}/ac1"
+          llvm-strip-22 --strip-unneeded "build/release/${PKG}/ac1"
+          chmod +x "build/release/${PKG}/ac1"
+          cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
+          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: |
+            build/release/${{ env.PKG_NAME }}.tar.gz
+            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          retention-days: 14
+          if-no-files-found: error
+
   # Single required status check for main branch protection.
   all-builds:
     if: always()
-    needs: [version, build-linux, build-windows]
+    needs: [version, build-linux, build-windows, build-linux-arm64]
     runs-on: ubuntu-24.04
     steps:
       - env:
@@ -315,18 +430,19 @@ jobs:
           CODE: ${{ needs.version.outputs.code }}
           LINUX: ${{ needs.build-linux.result }}
           WINDOWS: ${{ needs.build-windows.result }}
+          LINUX_ARM64: ${{ needs.build-linux-arm64.result }}
         run: |
-          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS"
+          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS linux-arm64=$LINUX_ARM64"
           [ "$VERSION" = success ]
           if [ "$CODE" = false ]; then
-            [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ]
+            [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ] && [ "$LINUX_ARM64" = skipped ]
           else
-            [ "$LINUX" = success ] && [ "$WINDOWS" = success ]
+            [ "$LINUX" = success ] && [ "$WINDOWS" = success ] && [ "$LINUX_ARM64" = success ]
           fi
 
   publish:
     if: needs.version.outputs.publish == 'true'
-    needs: [version, build-linux, build-windows]
+    needs: [version, build-linux, build-windows, build-linux-arm64]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
