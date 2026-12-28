@@ -194,6 +194,7 @@ add_library(ac_host STATIC
     host/save.c
     host/shot.c
     host/sio_lan.c
+    host/touch_controls.c
     third_party/cjson/cJSON.c
 )
 target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
@@ -855,4 +856,11 @@ target_compile_options(mod_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(mod_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq ${CMAKE_SOURCE_DIR}/games/ac1/include)
 target_link_libraries(mod_test PRIVATE ac_disc_fs ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(mod_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless multi-touch controls and Android Back overlay test suite.
+add_executable(touch_controls_test tests/touch_controls_test.c host/touch_controls.c host/overlay.c host/config.c)
+target_compile_options(touch_controls_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(touch_controls_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(touch_controls_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(touch_controls_test PRIVATE ${AC_LOW_LINK_FLAGS})
 endif()

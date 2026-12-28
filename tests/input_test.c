@@ -1008,6 +1008,46 @@ static void test_text_input_queue(void) {
     printf("[PASS] text_input_queue\n");
 }
 
+static void test_touch_state_merge(void) {
+    int lx = 0, ly = 0, rx = 0, ry = 0;
+    unsigned short btns;
+    unsigned int bind_r;
+
+    Host_InputSetDeadzonePct(10);
+    Host_InputSetAnalogCurve(0);
+    Host_InputSetTouchState((1u << 14) | (1u << 15), 25000, -18000, 1500, -800);
+    Host_InputPoll(0);
+    btns = Host_PadRawButtons(0);
+    CHECK((btns & (1u << 14)) != 0);
+    CHECK((btns & (1u << 15)) != 0);
+    CHECK(Host_PadRawButtons(1) == 0);
+    Host_PadStickAxes(0, 0, &lx, &ly);
+    CHECK(lx > 2000 && ly < -1500);
+    Host_PadStickAxes(0, 1, &rx, &ry);
+    CHECK(rx == 1500 && ry == -800);
+    bind_r = Host_PadStickBindMask(0, 1);
+    CHECK((bind_r & AC_KEY_RS_RIGHT) != 0);
+    CHECK((bind_r & AC_KEY_RS_UP) == 0);
+    /* Left stick should also feed menu D-pad mask on Port 0. */
+    CHECK((Host_PadButtons(0) & (1u << 5)) != 0); /* RIGHT */
+    CHECK((Host_PadButtons(0) & (1u << 4)) != 0); /* UP */
+    /* Port 1 stays completely untouched. */
+    Host_PadStickAxes(1, 0, &lx, &ly);
+    CHECK(lx == 0 && ly == 0);
+    Host_PadStickAxes(1, 1, &rx, &ry);
+    CHECK(rx == 0 && ry == 0);
+    /* Focus loss clears touch state. */
+    Host_InputOnFocusLost();
+    Host_InputPoll(0);
+    CHECK(Host_PadRawButtons(0) == 0);
+    Host_PadStickAxes(0, 0, &lx, &ly);
+    CHECK(lx == 0 && ly == 0);
+    Host_PadStickAxes(0, 1, &rx, &ry);
+    CHECK(rx == 0 && ry == 0);
+    Host_InputOnFocusGained();
+    printf("[PASS] touch_state_merge\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -1024,6 +1064,7 @@ int main(void) {
     test_rebind_state_machine();
     test_kbm_menu_mapping();
     test_text_input_queue();
+    test_touch_state_merge();
     printf("All input unit tests passed.\n");
     return 0;
 }

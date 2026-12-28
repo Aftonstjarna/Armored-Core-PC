@@ -2,9 +2,14 @@ package io.github.aftonstjarna.ac1;
 
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
@@ -148,6 +153,36 @@ public class AcActivity extends SDLActivity {
         pendingResult.set(value != null ? value : "");
         pendingLatch.set(null);
         latch.countDown();
+    }
+
+    /**
+     * Trigger a short tactile click from native touch controls.
+     */
+    public void hapticTick(final int durationMs) {
+        try {
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vib = vm.getDefaultVibrator();
+                }
+            } else {
+                vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib == null || !vib.hasVibrator()) {
+                return;
+            }
+            int ms = Math.max(1, Math.min(durationMs, 80));
+            if (Build.VERSION.SDK_INT >= 29 && ms <= 12) {
+                vib.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vib.vibrate(ms);
+            }
+        } catch (Exception ex) {
+            Log.w(TAG, "hapticTick ignored", ex);
+        }
     }
 
     private String queryDisplayName(Uri uri) {

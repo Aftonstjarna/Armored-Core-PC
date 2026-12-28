@@ -50,6 +50,7 @@
 #include "host/rollback.h"
 #include "host/save.h"
 #include "host/sio_lan.h"
+#include "host/touch_controls.h"
 #include "psyq/gte_core.h"
 #include "psyq/libapi.h"
 #include "psyq/libcd.h"
@@ -480,10 +481,13 @@ int Host_PollCutsceneSkip(void) {
         }
         if (ev.type == SDL_EVENT_KEY_DOWN) {
             SDL_Scancode sc = ev.key.scancode;
-            if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_RETURN ||
+            if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_AC_BACK || sc == SDL_SCANCODE_RETURN ||
                 sc == SDL_SCANCODE_KP_ENTER || sc == SDL_SCANCODE_SPACE) {
                 return 1;
             }
+        }
+        if (ev.type == SDL_EVENT_FINGER_DOWN) {
+            return 1;
         }
         if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
             SDL_GamepadButton btn = (SDL_GamepadButton)ev.gbutton.button;
@@ -942,6 +946,8 @@ static bool SDLCALL android_lifecycle_watch(void *userdata, SDL_Event *ev) {
         g_win_minimized = 1;
         g_win_occluded = 1;
         Host_AudioSetPaused(1);
+        Host_TouchResetFingers();
+        Host_InputSetTouchState(0, 0, 0, 0, 0);
         Host_InputOnFocusLost();
         host_destroy_renderer_only();
         Host_Log("[host] android background: released renderer/surface\n");
@@ -1124,6 +1130,8 @@ static void handle_lifecycle_event(const SDL_Event *ev) {
         g_win_minimized = 1;
         g_win_occluded = 1;
         Host_AudioSetPaused(1);
+        Host_TouchResetFingers();
+        Host_InputSetTouchState(0, 0, 0, 0, 0);
         Host_InputOnFocusLost();
         break;
     case SDL_EVENT_WILL_ENTER_FOREGROUND:
@@ -1155,6 +1163,22 @@ static void host_wait_while_backgrounded(void) {
             }
             handle_lifecycle_event(&ev);
         }
+    }
+}
+
+static int host_is_overlay_paused(void) {
+    return (Host_OverlayIsOpen() || Host_TouchIsEditing()) ? 1 : 0;
+}
+
+static void host_render_touch_and_overlay(void) {
+    if (!g_renderer) {
+        return;
+    }
+    if (Host_TouchIsEditing() || (!Host_OverlayIsOpen() && Host_TouchIsVisible())) {
+        Host_TouchRender(g_renderer);
+    }
+    if (Host_OverlayIsOpen()) {
+        Host_OverlayRenderSdl(g_renderer);
     }
 }
 
@@ -1205,6 +1229,8 @@ static void pump_events(void) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             g_win_focused = 0;
+            Host_TouchResetFingers();
+            Host_InputSetTouchState(0, 0, 0, 0, 0);
             Host_InputOnFocusLost();
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -1219,14 +1245,37 @@ static void pump_events(void) {
         }
         if (!Host_InputIsRebinding() && !Host_TextInputCapturesEscape() &&
             ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
-            ev.key.scancode == SDL_SCANCODE_ESCAPE) {
-            Host_OverlayToggle();
+            (ev.key.scancode == SDL_SCANCODE_ESCAPE || ev.key.scancode == SDL_SCANCODE_AC_BACK)) {
+            if (Host_TouchIsEditing()) {
+                Host_TouchExitEdit(1);
+                Host_OverlayOpen();
+            } else {
+                Host_TouchResetFingers();
+                Host_InputSetTouchState(0, 0, 0, 0, 0);
+                Host_OverlayToggle();
+            }
             continue;
         }
-        if (!Host_InputIsRebinding() && !Host_OverlayIsOpen() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+        if (!Host_InputIsRebinding() && !host_is_overlay_paused() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.scancode == SDL_SCANCODE_F3) {
             AcConfig *c = Host_Config();
             c->lan_netgraph = (c->lan_netgraph + 1) % AC_NETGRAPH_COUNT;
+            continue;
+        }
+        if (Host_TouchIsEditing()) {
+            switch (ev.type) {
+            case SDL_EVENT_GAMEPAD_ADDED:
+            case SDL_EVENT_GAMEPAD_REMOVED:
+            case SDL_EVENT_GAMEPAD_REMAPPED:
+            case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_JOYSTICK_REMOVED:
+                Host_InputHandleEvent(&ev);
+                break;
+            default:
+                break;
+            }
+            Host_TouchHandleEditEvent(&ev);
             continue;
         }
         if (Host_OverlayIsOpen()) {
@@ -1245,6 +1294,12 @@ static void pump_events(void) {
             Host_OverlayHandleEvent(&ev);
             continue;
         }
+        if (!Host_InputIsRebinding() && !Host_TextInputIsActive() &&
+            (ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_FINGER_MOTION ||
+             ev.type == SDL_EVENT_FINGER_UP || ev.type == SDL_EVENT_FINGER_CANCELED) &&
+            Host_TouchHandleEvent(&ev)) {
+            continue;
+        }
         if (!Host_InputIsRebinding() && Host_EmblemHandleEvent(&ev)) {
             continue;
         }
@@ -1256,7 +1311,7 @@ static void pump_events(void) {
     {
         int want_capture = (!g_no_window && g_window && g_win_focused &&
                             !g_win_minimized && !g_win_hidden &&
-                            !Host_OverlayIsOpen() && !Host_InputIsRebinding() &&
+                            !host_is_overlay_paused() && !Host_InputIsRebinding() &&
                             Host_InputShouldCaptureMouse());
         if (want_capture != g_rel_mouse_active) {
             if (g_window) {
@@ -1268,7 +1323,7 @@ static void pump_events(void) {
         {
             int want_text = (!g_no_window && g_window && g_win_focused &&
                              !g_win_minimized && !g_win_hidden &&
-                             !Host_OverlayIsOpen() && !Host_InputIsRebinding() &&
+                             !host_is_overlay_paused() && !Host_InputIsRebinding() &&
                              Host_TextInputIsActive());
             if (want_text != g_sdl_text_active) {
                 if (g_window) {
@@ -1282,7 +1337,12 @@ static void pump_events(void) {
             }
         }
     }
-    if (!Host_OverlayIsOpen()) {
+    if (!host_is_overlay_paused()) {
+        unsigned short tbtns = 0;
+        int tlx = 0, tly = 0, trx = 0, try_ = 0;
+        Host_TouchTick();
+        Host_TouchGetState(&tbtns, &tlx, &tly, &trx, &try_);
+        Host_InputSetTouchState(tbtns, tlx, tly, trx, try_);
         Host_InputPoll(g_no_window);
         host_check_soft_reset();
     }
@@ -1401,7 +1461,7 @@ static void present_frame(void) {
                                          (Psyq_CdStreaming() == 2) ? (c->movie_filter ? 2 : 0) : c->scale_filter);
                 SDL_RenderTexture(g_renderer, g_gpu_wrap, NULL, &dst);
                 draw_scanlines(&dst, c->scanlines);
-                if (Host_OverlayIsVisible()) {
+                if (Host_OverlayIsHudVisible()) {
                     if (!g_ovl_tex) {
                         g_ovl_tex = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888,
                                                       SDL_TEXTUREACCESS_STREAMING, 640, 480);
@@ -1417,6 +1477,7 @@ static void present_frame(void) {
                         SDL_RenderTexture(g_renderer, g_ovl_tex, NULL, &dst);
                     }
                 }
+                host_render_touch_and_overlay();
                 SDL_RenderPresent(g_renderer);
                 return;
             }
@@ -1458,11 +1519,13 @@ static void present_frame(void) {
             SDL_RenderClear(g_renderer);
             SDL_RenderTexture(g_renderer, g_texture, NULL, &dst);
             draw_scanlines(&dst, c->scanlines);
+            host_render_touch_and_overlay();
             SDL_RenderPresent(g_renderer);
         }
     } else {
         SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
         SDL_RenderClear(g_renderer);
+        host_render_touch_and_overlay();
         SDL_RenderPresent(g_renderer);
     }
 }
@@ -1577,8 +1640,8 @@ void Host_CombatTickWait(void) {
     AcPacer_SubframeRecordPresent(&g_pacer, SDL_GetTicksNS());
     Host_RollbackPollRx();
 
-    if (!g_no_window && Host_OverlayIsOpen()) {
-        while (!g_no_window && Host_OverlayIsOpen()) {
+    if (!g_no_window && host_is_overlay_paused()) {
+        while (!g_no_window && host_is_overlay_paused()) {
             pump_events();
             Host_SioPoll(0);
             present_frame();
@@ -1628,8 +1691,8 @@ void Host_SubframeSync(void) {
     host_fire_vblanks(vbs);
     Host_AudioTopUp();
 
-    if (!g_no_window && Host_OverlayIsOpen()) {
-        while (!g_no_window && Host_OverlayIsOpen()) {
+    if (!g_no_window && host_is_overlay_paused()) {
+        while (!g_no_window && host_is_overlay_paused()) {
             pump_events();
             Host_SioPoll(0);
             present_frame();
@@ -1716,8 +1779,8 @@ void Host_VBlank(void) {
         Host_AudioTopUp();
     }
 
-    if (!g_no_window && Host_OverlayIsOpen()) {
-        while (!g_no_window && Host_OverlayIsOpen()) {
+    if (!g_no_window && host_is_overlay_paused()) {
+        while (!g_no_window && host_is_overlay_paused()) {
             pump_events();
             Host_SioPoll(0);
             present_frame();
@@ -2390,6 +2453,18 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--deadzone") == 0 && i + 1 < argc) {
             int dz = atoi(argv[++i]);
             cfg->deadzone_pct = dz < 0 ? 0 : (dz > 50 ? 50 : dz);
+        } else if (strcmp(argv[i], "--touch-controls") == 0 && i + 1 < argc) {
+            const char *tv = argv[++i];
+            if (SDL_strcasecmp(tv, "auto") == 0 || strcmp(tv, "0") == 0) {
+                cfg->touch_controls = AC_TOUCH_AUTO;
+            } else if (SDL_strcasecmp(tv, "on") == 0 || strcmp(tv, "1") == 0) {
+                cfg->touch_controls = AC_TOUCH_ON;
+            } else if (SDL_strcasecmp(tv, "off") == 0 || strcmp(tv, "2") == 0) {
+                cfg->touch_controls = AC_TOUCH_OFF;
+            } else {
+                fprintf(stderr, "[host] invalid --touch-controls mode (expected auto, on, or off): %s\n", tv);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
             int vol = atoi(argv[++i]);
             cfg->master_volume = vol < 0 ? 0 : (vol > 100 ? 100 : vol);
@@ -2459,7 +2534,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--no-mods] [--mods-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--touch-controls auto|on|off] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--no-mods] [--mods-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -2725,6 +2800,10 @@ int main(int argc, char **argv) {
         }
     } else {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifdef __ANDROID__
+        SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
             fprintf(stderr, "[host] SDL_Init failed: %s\n", SDL_GetError());
             host_log_close();
@@ -2792,6 +2871,7 @@ int main(int argc, char **argv) {
     PsxHd_SetThreads(0);
     Psyq_CdSetBypass(g_fast ? 1 : 0);
     Host_ConfigApply();
+    Host_TouchSyncConfig();
     Host_AchLoad();
     Host_MusicInit();
 

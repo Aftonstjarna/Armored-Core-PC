@@ -137,6 +137,39 @@ int Host_AndroidPickDisc(const char *default_out_dir, char *out_path, size_t out
     return rc;
 }
 
+void Host_AndroidHapticTick(int duration_ms) {
+    JNIEnv *env;
+    jobject act;
+    jclass cls;
+    jmethodID mid;
+
+    if (duration_ms <= 0) {
+        return;
+    }
+    env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, act);
+    if (!cls) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->DeleteLocalRef(env, act);
+        return;
+    }
+    mid = (*env)->GetMethodID(env, cls, "hapticTick", "(I)V");
+    if (mid) {
+        (*env)->CallVoidMethod(env, act, mid, (jint)duration_ms);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+}
+
 #else
 
 const char *Host_AndroidStorageRoot(void) {
@@ -150,6 +183,10 @@ int Host_AndroidPickDisc(const char *default_out_dir, char *out_path, size_t out
         out_path[0] = '\0';
     }
     return -1;
+}
+
+void Host_AndroidHapticTick(int duration_ms) {
+    (void)duration_ms;
 }
 
 #endif /* __ANDROID__ */

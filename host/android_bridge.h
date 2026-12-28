@@ -12,4 +12,7 @@ const char *Host_AndroidStorageRoot(void);
  * 0 when cancelled by the user, or -1 on error / non-Android platforms. */
 int Host_AndroidPickDisc(const char *default_out_dir, char *out_path, size_t out_path_len, int *out_preset);
 
+/* Triggers a short haptic tick on Android (duration in ms); no-op elsewhere. */
+void Host_AndroidHapticTick(int duration_ms);
+
 #endif /* HOST_ANDROID_BRIDGE_H */
