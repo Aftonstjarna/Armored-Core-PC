@@ -983,10 +983,18 @@ extern s32 D_8019D848;
 void func_8004E0C8(Sub8007618C_fdat202 *arg0, s32 arg1, Sub8004DE88 *arg2, Sub8004DE88 *arg3);
 s32 func_8004E448(Obj8004EE14 *arg0, Sub8004F1D4 *arg1, Sub8004F1D4 *arg2, Sub8004DE88 *arg3, Sub8004DE88 *arg4);
 void func_8004EBA8(Obj8004EE14 *arg0, s32 arg1, s32 arg2, s32 arg3);
+#ifdef AC_PIE
+void func_8004EC58(Obj8004EE14 *arg0, s32 arg1, uptr arg2);
+#else
 void func_8004EC58(Obj8004EE14 *arg0, s32 arg1, s32 arg2);
+#endif
 void func_8004ECB4(Obj8004EE14 *arg0, s32 arg1, s32 arg2, s32 arg3);
 void func_80073E34(Obj800732FC *arg0, Sub8004DE88 *arg1);
+#ifdef AC_PIE
+void func_800752C8(Obj8007618C_fdat202 *arg0, s32 arg1, uptr arg2);
+#else
 void func_800752C8(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2);
+#endif
 s32 func_800736CC(Obj800732FC *arg0, Sub8004F1D4 *arg1, Sub8004DE88 *arg2, Sub8004DE88 *arg3);
 extern s32 D_8019D838;
 /* fork: addition (the next line) */
@@ -1415,7 +1423,7 @@ void func_800587F4(ColorObj *o, u16 mask, s32 extra);
 extern u16 D_80031564[];
 extern s32 D_80194734;
 extern s16 D_80194740;
-extern u8 *gHeapTop;
+extern u8 * __ptr32 gHeapTop;
 extern s32 D_80039C70[];
 extern u8 D_8008A1C8[];
 /* What D_8019B4F8 holds in a two-player mission: each player's record, then the two actors. */

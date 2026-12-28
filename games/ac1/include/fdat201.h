@@ -1678,7 +1678,11 @@ void StSetStream(s32 arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4);
 #endif
 void func_800A4E38(u8 *arg0);
 void func_800B4E84(s32 arg0);
+#ifdef AC_NATIVE
+void func_800B5128(uptr arg0);
+#else
 void func_800B5128(s32 arg0);
+#endif
 #ifndef AC_NATIVE
 s32 CdControl(s32 arg0, u8 *arg1, s32 arg2);
 #endif
@@ -1890,7 +1894,11 @@ extern u16 D_800415CC_a[];
 void func_800AE184(void);
 void func_800AAC20(u8 slot, Obj8004DEB0 *arg1);
 void func_800AB938();
+#ifdef AC_PIE
+struct Obj800ADC4C *func_800ADC4C(uptr arg0, u8 *arg1, s16 arg2, u8 arg3, u8 arg4);
+#else
 struct Obj800ADC4C *func_800ADC4C(s32 arg0, u8 *arg1, s16 arg2, u8 arg3, u8 arg4);
+#endif
 void func_800AD868();
 void func_800AA520();
 void func_800AB584();
@@ -4911,7 +4919,11 @@ typedef struct HudDb201 {
     u8 unk458[0x19000];
 } HudDb201;
 void func_800A499C(DecEnv *dec, s16 x0, s16 y0, s16 x1, s32 y1);
+#ifdef AC_NATIVE
+void func_800A4A04(u8 *arg0, uptr arg1);
+#else
 void func_800A4A04(u8 *arg0, s32 arg1);
+#endif
 s32 func_800A4BE8(Obj800A4BE8 *arg0);
 void func_800A4DA0(DecEnv *dec);
 void func_800B4FF0(u32 *arg0, s32 arg1);
@@ -6373,5 +6385,6 @@ s32 func_800B6D84(s32 err, s32 arg);
 DW64 func_800B5D74(DW64 a, DW64 b);
 DW64S func_800B5E24(s32 right, DW64S v, s32 n);
 #ifdef AC_NATIVE
+extern const char D_8004DCB0[];
 void func_80012298(void);
 #endif

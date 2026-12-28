@@ -23,7 +23,13 @@ typedef struct {
 extern Ac1PgxpVtx g_ac1_vtx_pgxp[AC1_PGXP_VTX_MAX];
 extern Ac1PgxpVtx g_ac1_div_pgxp[AC1_PGXP_DIV_MAX];
 extern s8 g_ac1_div_zbias;
+#ifdef AC_PIE
+#ifndef Ac1_Scratchpad
+#define Ac1_Scratchpad (*(u8 (*)[0x400])Ps1_Scratchpad)
+#endif
+#else
 extern u8 Ac1_Scratchpad[0x400];
+#endif
 
 static inline void ac1_pgxp_capture_last(Ac1PgxpVtx *out) {
     Pgxp_GetLast(&out->x, &out->y, &out->z, &out->src, &out->valid);

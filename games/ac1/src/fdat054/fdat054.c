@@ -919,7 +919,11 @@ s32 func_801C75E8(MsnActor *arg0, s32 arg1, ...) {
         {
             va_list ap;
             va_start(ap, arg1);
+#ifdef AC_PIE
+            arg0->unk48 = Ps1_PtrWrap(va_arg(ap, MsnActor *));
+#else
             arg0->unk48 = va_arg(ap, MsnActor *);
+#endif
             va_end(ap);
         }
 #else

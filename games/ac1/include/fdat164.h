@@ -50,6 +50,10 @@ extern MsnGame D_80040FA0[];
 extern u16 D_801AB68A;
 
 #ifdef AC_NATIVE
+#ifdef AC1_STAGE_FOR_FDAT203
+extern MsnGame * __ptr32 D_80039D30;
+extern u16 D_80194740;
+#endif
 Sub801C5550 *func_800712E0(s32 arg0);
 void func_8004CECC(s32 arg0, MsnVec *arg1, s32 arg2, s32 arg3);
 #endif

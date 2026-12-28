@@ -16,6 +16,9 @@
 #endif
 
 #include "host/locale.h"
+#ifdef AC_PIE
+#include "psyq/ps1mem.h"
+#endif
 
 static int g_fails;
 
@@ -146,14 +149,32 @@ int main(void) {
     {
         const char *s = Host_LocaleStr("opt_audio", "AUDIO");
         check(strcmp(s, "SONIDO") == 0, "strings.ini resolves opt_audio");
+#ifdef AC_PIE
+        {
+            uint32_t v = Ps1_PtrTo32(s);
+            check(v >= PS1_VADDR_ARENA_BASE && v < PS1_VADDR_ARENA_BASE + (uint32_t)PS1_ARENA_TOTAL,
+                  "Host_LocaleStr ptr encodes into PS1 arena");
+            check(Ps1_PtrFrom32(v) == s, "Host_LocaleStr ptr roundtrips through AcPtr32");
+        }
+#else
         check(((unsigned long long)(size_t)s) < 0x100000000ULL, "Host_LocaleStr ptr fits in 32 bits");
+#endif
     }
     check(strcmp(Host_LocaleStr("quoted_ws", "X"), "   HOLA>") == 0, "quoted [ui] value preserves leading spaces");
     check(strcmp(Host_LocaleStr("missing_key", "FALLBACK"), "FALLBACK") == 0, "missing key returns fallback");
     {
         const char *t1 = Host_LocaleTranslate("Save data?>");
         check(strcmp(t1, "   \x94\\\x97\x70>") == 0, "translate decodes escaped SJIS trail 0x5C and preserves spaces");
+#ifdef AC_PIE
+        {
+            uint32_t v = Ps1_PtrTo32(t1);
+            check(v >= PS1_VADDR_ARENA_BASE && v < PS1_VADDR_ARENA_BASE + (uint32_t)PS1_ARENA_TOTAL,
+                  "Host_LocaleTranslate ptr encodes into PS1 arena");
+            check(Ps1_PtrFrom32(v) == t1, "Host_LocaleTranslate ptr roundtrips through AcPtr32");
+        }
+#else
         check(((unsigned long long)(size_t)t1) < 0x100000000ULL, "Host_LocaleTranslate ptr fits in 32 bits");
+#endif
         check(strcmp(Host_LocaleTranslate("Hex test>"), "\x8f\x6f\x8c\x82>") == 0, "translate decodes \\xHH escape");
         check(strcmp(Host_LocaleTranslate("Untranslated>"), "Untranslated>") == 0, "missing translate returns original");
     }

@@ -251,11 +251,93 @@ static u8 s_shop_summary_open;
 #define AC1_SHOP_COL_GOOD  0x100
 #define AC1_SHOP_COL_BAD   0x101
 #define AC1_SHOP_COL_MUTED 0x102
+#ifdef AC_PIE
+typedef struct Ac1F201LowState {
+    u8 gar_sell_ans;
+    u8 gar_opt_sell_ans;
+    u8 sys_exit_ans;
+    char gar_sell_prompt[64];
+    char ach_lbl_buf[8][24];
+    char ach_val_buf[8][12];
+    char ach_desc_buf[48];
+    char sav_page_buf[24];
+    char sav_no_buf[5][8];
+    u8 sav_title_buf[5][0x24];
+    char sav_sortie_buf[5][12];
+    char sav_cred_buf[5][16];
+    s8 sav_cur;
+    char shop_diff_hdr[24];
+    char shop_diff_eqname[24];
+    char shop_diff_buf[18][16];
+    char shop_sum_lbl[10][12];
+    char shop_sum_val[10][20];
+    char shop_sum_dif[10][12];
+    char shop_sum_hdr[28];
+    char shop_sum_eq[28];
+    char shop_sum_fit[28];
+    char shop_sum_extra[16];
+    SprDesc201 title_exit_desc;
+    char lan_lbl_buf[8][16];
+    char lan_val_buf[8][24];
+    char np_desc_buf[64];
+    char dump_desc_buf[64];
+    char mod_desc_buf[96];
+    char opt_lbl_buf[8][36];
+    char opt_val_buf[8][36];
+} Ac1F201LowState;
+
+static Ac1F201LowState *s_f201_low;
+static Ac1F201LowState *ac1_f201_low(void) {
+    if (!s_f201_low) {
+        s_f201_low = (Ac1F201LowState *)Ps1_LowAlloc(sizeof(*s_f201_low), 16);
+        memset(s_f201_low, 0, sizeof(*s_f201_low));
+        s_f201_low->gar_sell_ans = 2;
+        s_f201_low->gar_opt_sell_ans = 2;
+        s_f201_low->sys_exit_ans = 2;
+    }
+    return s_f201_low;
+}
+
+#define s_gar_sell_ans     (ac1_f201_low()->gar_sell_ans)
+#define s_gar_opt_sell_ans (ac1_f201_low()->gar_opt_sell_ans)
+#define s_sys_exit_ans     (ac1_f201_low()->sys_exit_ans)
+#define s_gar_sell_prompt  (ac1_f201_low()->gar_sell_prompt)
+#define s_ach_lbl_buf      (ac1_f201_low()->ach_lbl_buf)
+#define s_ach_val_buf      (ac1_f201_low()->ach_val_buf)
+#define s_ach_desc_buf     (ac1_f201_low()->ach_desc_buf)
+#define s_sav_page_buf     (ac1_f201_low()->sav_page_buf)
+#define s_sav_no_buf       (ac1_f201_low()->sav_no_buf)
+#define s_sav_title_buf    (ac1_f201_low()->sav_title_buf)
+#define s_sav_sortie_buf   (ac1_f201_low()->sav_sortie_buf)
+#define s_sav_cred_buf     (ac1_f201_low()->sav_cred_buf)
+#define s_sav_cur          (ac1_f201_low()->sav_cur)
+#define s_shop_diff_hdr    (ac1_f201_low()->shop_diff_hdr)
+#define s_shop_diff_eqname (ac1_f201_low()->shop_diff_eqname)
+#define s_shop_diff_buf    (ac1_f201_low()->shop_diff_buf)
+#define s_shop_sum_lbl     (ac1_f201_low()->shop_sum_lbl)
+#define s_shop_sum_val     (ac1_f201_low()->shop_sum_val)
+#define s_shop_sum_dif     (ac1_f201_low()->shop_sum_dif)
+#define s_shop_sum_hdr     (ac1_f201_low()->shop_sum_hdr)
+#define s_shop_sum_eq      (ac1_f201_low()->shop_sum_eq)
+#define s_shop_sum_fit     (ac1_f201_low()->shop_sum_fit)
+#define s_shop_sum_extra   (ac1_f201_low()->shop_sum_extra)
+#define s_title_exit_desc  (ac1_f201_low()->title_exit_desc)
+#define s_lan_lbl_buf      (ac1_f201_low()->lan_lbl_buf)
+#define s_lan_val_buf      (ac1_f201_low()->lan_val_buf)
+#define s_np_desc_buf      (ac1_f201_low()->np_desc_buf)
+#define s_dump_desc_buf    (ac1_f201_low()->dump_desc_buf)
+#define s_mod_desc_buf     (ac1_f201_low()->mod_desc_buf)
+#define s_opt_lbl_buf      (ac1_f201_low()->opt_lbl_buf)
+#define s_opt_val_buf      (ac1_f201_low()->opt_val_buf)
+static u8 s_gar_sell_sync_slot;
+static s32 s_gar_opt_sell_k = -1;
+#else
 static u8 s_gar_sell_ans = 2;
 static u8 s_gar_sell_sync_slot;
 static u8 s_gar_opt_sell_ans = 2;
 static s32 s_gar_opt_sell_k = -1;
 static char s_gar_sell_prompt[64];
+#endif
 
 static int ac1_gar_is_required_cat(u8 cat);
 static int ac1_gar_cat_owned_total(u8 cat);
@@ -1713,9 +1795,15 @@ void func_80050AF4(s32 arg0, s32 arg1) {
     func_80015B78(0x10, &sp18, id, obj, func_80050B9C);
 }
 
+#ifdef AC_PIE
+void func_80050B9C(u32 *arg0) {
+    func_800B597C((s32)Ps1_PtrTo32(arg0 + 1));
+}
+#else
 void func_80050B9C(s32 arg0) {
     func_800B597C(arg0 + 4);
 }
+#endif
 
 void func_80050BBC(void) {
     D_801A2318 = SsVabOpenHead(func_80051248(6, 0), -1);
@@ -2277,6 +2365,9 @@ void func_80051DCC(Obj80051C20 *arg0) {
 /* Starts a box task for arg0 with callback arg1 and text arg2: part arg3, the box (arg4, arg5, arg6, arg7) opened at once. */
 Obj80051DF0 *func_80051DF0(Obj8004DEB0 *arg0, void (*arg1)(), u8 *arg2, s16 arg3, s16 arg4, s16 arg5, s16 arg6, s16 arg7) {
     Obj80051DF0 *task;
+#ifdef AC_PIE
+    arg2 = (u8 *)Ps1_LowStr((const char *)arg2);
+#endif
 
     task = func_800501BC(0);
     task->unk70 = (void (*)())func_80051DF0;
@@ -2448,9 +2539,11 @@ static DrawEnv201 *s_sys_ov_pct = NULL;
 
 static u8 s_ach_sel = 0;
 static u8 s_ach_scroll = 0;
+#ifndef AC_PIE
 static char s_ach_lbl_buf[AC1_ACH_VIS_ROWS][24];
 static char s_ach_val_buf[AC1_ACH_VIS_ROWS][12];
 static char s_ach_desc_buf[48];
+#endif
 static DrawEnv201 *s_ach_lbl_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_val_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_cur_env = NULL;
@@ -2878,7 +2971,9 @@ void func_8005252C(Obj8004DEB0 *arg0) {
 }
 
 #ifdef AC_NATIVE
+#ifndef AC_PIE
 static u8 s_sys_exit_ans = 2;
+#endif
 static u8 s_sys_exit_mode = 0; /* 0 = Title Screen, 1 = Exit Game */
 
 static void ac1_sys_exit_confirm_wait(Obj8004DEB0 *arg0) {
@@ -3140,15 +3235,17 @@ static int s_sav_page;
 static int s_sav_page_count;
 static int s_sav_page_run_id;
 static int s_sav_scroll;
-static s8 s_sav_cur;
 static u8 s_sav_action; /* 0=none, 1=save, 2=load, 3=delete */
 static AcSaveSlotMeta s_sav_meta[AC_SAVE_ROWS_PER_PAGE];
 
+#ifndef AC_PIE
+static s8 s_sav_cur;
 static char s_sav_page_buf[24];
 static char s_sav_no_buf[5][8];
 static u8 s_sav_title_buf[5][0x24];
 static char s_sav_sortie_buf[5][12];
 static char s_sav_cred_buf[5][16];
+#endif
 static Obj8004DEB0 *s_sav_up_arrow;
 static Obj8004DEB0 *s_sav_dn_arrow;
 
@@ -6900,6 +6997,9 @@ void func_8005CA60(s16 arg0, s16 arg1, s16 arg2) {
 
 Obj80056EF4 *func_8005CAE0(u8 *arg0, s32 arg1, s32 arg2, s32 arg3) {
     Obj80056EF4 *obj;
+#ifdef AC_PIE
+    arg0 = (u8 *)Ps1_LowInternBytes(arg0, sizeof(SprDesc201));
+#endif
 
     obj = func_800501BC((s16)arg3);
     obj->unk70 = func_8005CAE0;
@@ -6923,6 +7023,9 @@ Obj80056EF4 *func_8005CB94(u8 *arg0, s32 arg1, s32 arg2, s32 arg3) {
     Obj80056EF4 *obj;
 #ifdef AC_NATIVE
     arg0 = (u8 *)Host_LocaleTranslate((const char *)arg0);
+#ifdef AC_PIE
+    arg0 = (u8 *)Ps1_LowStr((const char *)arg0);
+#endif
 #endif
 
     obj = func_800501BC((s16)arg3);
@@ -7191,6 +7294,9 @@ void func_8005D71C(void) {
 
 Obj80056EF4 *func_8005D754(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4) {
     Obj80056EF4 *obj;
+#ifdef AC_PIE
+    arg1 = (u8 *)Ps1_LowInternBytes(arg1, sizeof(SprDesc201));
+#endif
 
     obj = func_800501BC((s16)arg4);
     obj->unk70 = func_8005D754;
@@ -7214,6 +7320,9 @@ Obj8004DEB0 *func_8005D80C(s16 arg0, u8 *arg1, s8 arg2, s16 arg3, s32 arg4, s16 
     Obj80056EF4 *obj;
 #ifdef AC_NATIVE
     arg1 = (u8 *)Host_LocaleTranslate((const char *)arg1);
+#ifdef AC_PIE
+    arg1 = (u8 *)Ps1_LowStr((const char *)arg1);
+#endif
 #endif
 
     obj = func_800501BC(arg5);
@@ -7238,6 +7347,9 @@ Obj8004DEB0 *func_8005D80C(s16 arg0, u8 *arg1, s8 arg2, s16 arg3, s32 arg4, s16 
 /* Starts its task for the text arg0, reporting into *arg1 (set to 2), count arg2 and flag arg3, opens the box and plays key 0x3C. */
 Obj8005D8D4 *func_8005D8D4(u8 *arg0, u8 *arg1, s16 arg2, u8 arg3) {
     Obj8005D8D4 *task;
+#ifdef AC_PIE
+    arg0 = (u8 *)Ps1_LowStr((const char *)arg0);
+#endif
 
     task = func_800501BC(0);
     task->unk70 = (void (*)())func_8005D8D4;
@@ -7342,6 +7454,9 @@ void func_8005DE08(s16 arg0, s16 arg1, s16 arg2) {
 
 Obj8005E23C *func_8005DED8(Obj8004DEB0 *arg0, void (*arg1)(), u8 *arg2, s16 arg3) {
     Obj8005E23C *obj;
+#ifdef AC_PIE
+    arg2 = (u8 *)Ps1_LowStr((const char *)arg2);
+#endif
 
     obj = func_800501BC(0);
     obj->unk70 = func_8005DED8;
@@ -7414,6 +7529,9 @@ void func_8005E1E8(Obj8004DEB0 *arg0) {
 
 Obj8005E23C *func_8005E23C(Obj8004DEB0 *arg0, void (*arg1)(), u8 *arg2, s16 arg3) {
     Obj8005E23C *obj;
+#ifdef AC_PIE
+    arg2 = (u8 *)Ps1_LowStr((const char *)arg2);
+#endif
 
     obj = func_800501BC(0);
     obj->unk70 = func_8005E23C;
@@ -26532,6 +26650,7 @@ void func_80090D60(s32 arg0, u8 *arg1) {
 }
 
 #ifdef AC_NATIVE
+#ifndef AC_PIE
 static char s_shop_diff_hdr[24];
 static char s_shop_diff_eqname[24];
 static char s_shop_diff_buf[18][16];
@@ -26542,6 +26661,7 @@ static char s_shop_sum_hdr[28];
 static char s_shop_sum_eq[28];
 static char s_shop_sum_fit[28];
 static char s_shop_sum_extra[16];
+#endif
 
 static int ac1_head_comp_rank(u8 v) {
     return (v == 1) ? 2 : ((v == 0) ? 1 : 0);
@@ -30994,7 +31114,9 @@ static u8 s_title_opts_entered = 0;
    saves the screen's text block and waits for the card. */
 #ifdef AC_NATIVE
 static Obj80056EF4 *s_title_exit_lbl = NULL;
+#ifndef AC_PIE
 static SprDesc201 s_title_exit_desc;
+#endif
 static u16 s_title_exit_tex[16][18]; /* 72 px (9 chars * 8 px) * 16 rows, 4-bit = 18 halfwords/row */
 static u8 s_title_exit_tex_ready = 0;
 
@@ -33088,8 +33210,10 @@ static char s_lan_ip_buf[64];
 static u8 s_lan_port_edit;
 static u8 s_lan_port_pristine;
 static char s_lan_port_buf[8];
+#ifndef AC_PIE
 static char s_lan_lbl_buf[AC1_LAN_ROW_COUNT][16];
 static char s_lan_val_buf[AC1_LAN_ROW_COUNT][24];
+#endif
 static char s_lan_prev_status[24];
 static char s_lan_prev_ip[24];
 static DrawEnv201 *s_lan_lbl_env[AC1_LAN_ROW_COUNT];
@@ -34732,7 +34856,11 @@ s32 func_800A46AC(u8 *file, u8 arg1) {
         return 0;
     }
     func_800A499C(&D_8017F3FC, 0, 0, 0, 0xF0);
+#ifdef AC_NATIVE
+    func_800A4A04((u8 *)&cd, (uptr)func_800A4A74);
+#else
     func_800A4A04((u8 *)&cd, (s32)func_800A4A74);
+#endif
     while (func_800A4BE8((Obj800A4BE8 *)&D_8017F3FC) == -1) {
         loc = *(CdLoc4 *)cd.unk0;
         func_800A4E38(loc.b);
@@ -34797,7 +34925,11 @@ void func_800A499C(DecEnv *dec, s16 x0, s16 y0, s16 x1, s32 y1) {
     dec->isdone = 0;
 }
 
+#ifdef AC_NATIVE
+void func_800A4A04(u8 *arg0, uptr arg1) {
+#else
 void func_800A4A04(u8 *arg0, s32 arg1) {
+#endif
     func_800B4E84(0);
     func_800B5128(arg1);
     StSetRing(D_8017F434, 0x10);
@@ -36842,9 +36974,17 @@ void func_800A9AFC(ObjA9AFC *arg0) {
             break;
         case 4:
             if (D_801A2568 & 0x40) {
+#ifdef AC_PIE
+                func_800ADC4C((uptr)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 1);
+#else
                 func_800ADC4C((s32)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 1);
+#endif
             } else {
+#ifdef AC_PIE
+                func_800ADC4C((uptr)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 0);
+#else
                 func_800ADC4C((s32)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 0);
+#endif
             }
             arg0->unk74 = func_800AD868;
             break;
@@ -36853,9 +36993,17 @@ void func_800A9AFC(ObjA9AFC *arg0) {
         D_801A2550 |= D_801A2550_pad.press;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         if (D_801A2550_pad.press & 0x20) {
+#ifdef AC_PIE
+            func_800ADC4C((uptr)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 1);
+#else
             func_800ADC4C((s32)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 1);
+#endif
         } else {
+#ifdef AC_PIE
+            func_800ADC4C((uptr)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 0);
+#else
             func_800ADC4C((s32)"Exit VS Mode?>", &sub->unk2, 0xC, 1, 0);
+#endif
         }
         arg0->unk74 = func_800AD868;
     }
@@ -37957,7 +38105,11 @@ void func_800ADC20(Obj800702A8 *arg0) {
     arg0->unk4C = arg0->unk82 + *arg0->unk7C * 0x18;
 }
 
+#ifdef AC_PIE
+Obj800ADC4C *func_800ADC4C(uptr arg0, u8 *arg1, s16 arg2, u8 arg3, u8 arg4) {
+#else
 Obj800ADC4C *func_800ADC4C(s32 arg0, u8 *arg1, s16 arg2, u8 arg3, u8 arg4) {
+#endif
     Obj800ADC4C *obj;
 
     obj = func_800501BC(0);
@@ -37973,7 +38125,11 @@ Obj800ADC4C *func_800ADC4C(s32 arg0, u8 *arg1, s16 arg2, u8 arg3, u8 arg4) {
     } else {
         obj->unk88 = 1;
     }
+#ifdef AC_PIE
+    obj->unk8C = (s32)Ps1_PtrTo32(Ps1_LowStr((const char *)arg0));
+#else
     obj->unk8C = arg0;
+#endif
     obj->unk94 = arg2;
     obj->unk90 = arg1;
     obj->unk97 = arg4;
@@ -38457,12 +38613,14 @@ static u8 s_opt_rebinding;
 static u8 s_opt_rebind_row;
 static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
+#ifndef AC_PIE
 static char s_np_desc_buf[64];
 static char s_dump_desc_buf[64];
 static char s_mod_desc_buf[96];
 static char s_shader_desc_buf[96];
 static char s_opt_lbl_buf[AC1_OPT_VIS_ROWS][36];
 static char s_opt_val_buf[AC1_OPT_VIS_ROWS][36];
+#endif
 static DrawEnv201 *s_opt_lbl_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_val_env[AC1_OPT_VIS_ROWS];
 static DrawEnv201 *s_opt_cur_env;
@@ -43135,8 +43293,8 @@ void func_800B4FF0(u32 *arg0, s32 arg1) { DecDCTin(arg0, arg1); }
 void func_800B506C(u32 *arg0, s32 arg1) { DecDCTout(arg0, arg1); }
 s32 func_800B508C(s32 arg0) { (void)arg0; return 0; }
 s32 func_800B50C8(s32 arg0) { (void)arg0; return 0; }
-void func_800B5104(s32 arg0) { DMACallback(0, (void (*)(void))(uptr)arg0); }
-void func_800B5128(s32 arg0) { DMACallback(1, (void (*)(void))(uptr)arg0); }
+void func_800B5104(uptr arg0) { DMACallback(0, (void (*)(void))arg0); }
+void func_800B5128(uptr arg0) { DMACallback(1, (void (*)(void))arg0); }
 void func_800B514C(s32 arg0) { DecDCTReset(arg0); }
 void func_800B5248(u32 *arg0, u32 arg1) { (void)arg0; (void)arg1; }
 void func_800B52DC(u32 *arg0, u32 arg1) { DecDCTout(arg0, (int)arg1); }
@@ -43328,7 +43486,9 @@ u32 func_800B549C(void) {
     return *D_800BE350;
 }
 
+#ifndef AC_PIE
 extern const char D_8004DCB0[];
+#endif
 
 /* libpress's timeout report: prints the DMA and decoder state, then resets the decoder. */
 s32 func_800B54B4(char *s) {

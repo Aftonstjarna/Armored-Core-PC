@@ -963,8 +963,16 @@ s32 func_8004F124(Obj8004EDA8 *arg0, Obj8004F0B8 *arg1);
 void func_8004DFAC(Sub8007618C_fdat202 *arg0, s32 arg1, Sub8004DE88 *arg2, Sub8004DE88 *arg3);
 s32 func_8004E32C(Obj8004EDA8 *arg0, Obj8004F0B8 *arg1, Obj8004F0B8 *arg2, Obj8004F0B8 *arg3, Obj8004F0B8 *arg4);
 void func_8004EA8C(Obj8004EDA8 *arg0, s32 arg1, s32 arg2, s32 arg3);
+#ifdef AC_PIE
+void func_8004EB3C(Obj8004EDA8 *arg0, s32 arg1, uptr arg2);
+#else
 void func_8004EB3C(Obj8004EDA8 *arg0, s32 arg1, s32 arg2);
+#endif
+#ifdef AC_PIE
+void func_8007510C(Obj8007618C_fdat202 *arg0, s32 arg1, uptr arg2);
+#else
 void func_8007510C(Obj8007618C_fdat202 *arg0, s32 arg1, s32 arg2);
+#endif
 void func_8004EB98(Obj8004EDA8 *arg0, s32 arg1, s32 arg2, s32 arg3);
 void func_80073C70(Obj80073138 *arg0, Obj8004F0B8 *arg1);
 s32 func_80073508(Obj80073138 *arg0, Obj8004F0B8 *arg1, Obj8004F0B8 *arg2, Obj8004F0B8 *arg3);
@@ -1246,7 +1254,7 @@ typedef struct Sub8005218C {
 extern s32 D_80039C70[];
 extern u8 D_80089F44[];
 extern s32 D_800894E8[];
-extern u8 *gHeapTop;
+extern u8 * __ptr32 gHeapTop;
 extern u8 D_801C8460[];
 extern u8 D_80039D2A;
 extern u8 D_800411F8;
@@ -1485,7 +1493,13 @@ extern u16 D_80039D0E;
 extern void * __ptr32 volatile gCdSyncCb; /* D_800893D0, read twice */
 
 #ifdef AC_NATIVE
+#ifdef AC_PIE
+#ifndef Ac1_Scratchpad
+#define Ac1_Scratchpad (*(u8 (*)[0x400])Ps1_Scratchpad)
+#endif
+#else
 extern u8 Ac1_Scratchpad[0x400];
+#endif
 void Ac1_RelocateVsStage(u8 stage_id);
 s32 func_80073138(Obj80073138 *arg0, uptr arg1, s32 arg2, s32 arg3, s32 arg4, ...);
 void func_8007673C(Actor *a, s32 arg1, s32 arg2, s32 arg3, ShotSpec *s, s32 n, ...);

@@ -181,7 +181,11 @@ void EnterCriticalSection(void);
 void ExitCriticalSection(void);
 #endif
 void func_800161F8(void);
+#ifdef AC_PIE
+Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, uptr arg4);
+#else
 Elem80015580 *func_80015B78(s32 arg0, u8 *arg1, s32 arg2, s32 arg3, s32 arg4); /* fork: retail returns the entry */
+#endif
 s32 func_80015C9C(u16 arg0, u16 arg1, u8 *arg2);
 void func_80015E48(Obj80015E48 *arg0);
 #ifndef AC_NATIVE
@@ -634,6 +638,7 @@ extern volatile SioPort D_800407F8_s;
 extern s16 D_80039BF0[];
 extern s32 D_80040808_a[]; /* the link callback as a plain word array, via c_syms.main.txt */
 #ifdef AC_NATIVE
+extern u16 D_80031764[][18];
 #define JTBL_PAD()
 #else
 #define JTBL_PAD() __asm__(".section .rodata\n\t.word 0\n.section .text")

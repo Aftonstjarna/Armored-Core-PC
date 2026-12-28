@@ -17,6 +17,9 @@ void psyq_srand(unsigned int seed);
 #define srand psyq_srand
 #include "psyq/psyq.h"
 #include "psyq/gte_native.h"
+#ifdef AC_PIE
+#include "psyq/ac_fn_tbl.h"
+#endif
 #include "host/host.h"
 #ifdef _WIN32
 #ifdef __ptr32
@@ -51,11 +54,21 @@ typedef intptr_t sptr;
 typedef uintptr_t uptr;
 #if UINTPTR_MAX > 0xFFFFFFFFu
 #define AC_PTR64 1
+#if defined(AC_PIE) && !defined(AC_PIE_AST_PARSE)
+#define P32_ATTR
+#define PTR32(T) AcPtr32
+#define P32(T, x) ((T *)Ps1_PtrFrom32((uint32_t)(x)))
+#define P32_SET(x) Ps1_PtrTo32((const void *)(uptr)(x))
+_Static_assert(sizeof(AcPtr32) == 4, "AcPtr32 must be 4 bytes");
+#else
 #define P32_ATTR __ptr32
 #define PTR32(T) T * __ptr32
 #define P32(T, x) ((T *)(uptr)(x))
 #define P32_SET(x) ((u32)(uptr)(x))
+#ifndef AC_PIE_AST_PARSE
 _Static_assert(sizeof(void * __ptr32) == 4, "__ptr32 must be 4 bytes");
+#endif
+#endif
 #else
 #define P32_ATTR
 #define PTR32(T) T *

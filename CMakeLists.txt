@@ -7,34 +7,66 @@ set(CMAKE_C_EXTENSIONS ON)
 
 # Low-window 64-bit build matching DW2-PC's memory model so 24-bit GPU OT links
 # and 32-bit game pointers stay in one 16 MB window below 2 GB.
+# Under AC_PIE (default ON on macOS and non-x86_64 targets), Ps1_Ram and Ps1_Heap are mapped
+# in a dynamic 16 MB-aligned arena with base-plus-offset AcPtr32 pointers, and
+# __ptr32 function pointers are rewritten into 32-bit handle-table entries (psyq/ac_fn_tbl.h).
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "armored-core-pc Milestone 1A currently targets 64-bit hosts")
 endif()
 
+if(APPLE OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(AC_PIE_DEFAULT ON)
+else()
+    set(AC_PIE_DEFAULT OFF)
+endif()
+option(AC_PIE "Build PIE with dynamic 16 MB-aligned arena (AcPtr32) and 32-bit function handles" ${AC_PIE_DEFAULT})
+
 set(AC_INCLUDES ${CMAKE_SOURCE_DIR})
 
-if(WIN32)
-    set(AC_ARCH_FLAGS -m64 -fno-strict-aliasing -fwrapv -fno-common -Wall)
-    set(AC_MATH_LIB "")
-    set(AC_WIN_IMAGE_BASE "0x01000000" CACHE STRING "PE image base below 2 GB")
-    set(AC_WIN_ARENA_PAD "0x400000" CACHE STRING "Optional BSS pad bytes before Ps1_Ram to keep 16 MB OT window")
-    set(AC_LOW_LINK_FLAGS
-        -m64
-        -fuse-ld=lld
-        -static-libgcc
-        -static-libstdc++
-        -Wl,--image-base,${AC_WIN_IMAGE_BASE}
-        -Wl,--disable-dynamicbase
-        -Wl,--disable-high-entropy-va
-    )
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(AC_M64_FLAG -m64)
 else()
-    set(AC_ARCH_FLAGS -m64 -fno-pie -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_M64_FLAG "")
+endif()
+
+if(WIN32)
+    set(AC_ARCH_FLAGS ${AC_M64_FLAG} -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_MATH_LIB "")
+    if(AC_PIE)
+        set(AC_LOW_LINK_FLAGS ${AC_M64_FLAG} -fuse-ld=lld -static-libgcc -static-libstdc++)
+    else()
+        set(AC_WIN_IMAGE_BASE "0x01000000" CACHE STRING "PE image base below 2 GB")
+        set(AC_WIN_ARENA_PAD "0x400000" CACHE STRING "Optional BSS pad bytes before Ps1_Ram to keep 16 MB OT window")
+        set(AC_LOW_LINK_FLAGS
+            ${AC_M64_FLAG}
+            -fuse-ld=lld
+            -static-libgcc
+            -static-libstdc++
+            -Wl,--image-base,${AC_WIN_IMAGE_BASE}
+            -Wl,--disable-dynamicbase
+            -Wl,--disable-high-entropy-va
+        )
+    endif()
+elseif(APPLE)
+    set(AC_ARCH_FLAGS -fPIE -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_MATH_LIB m)
+    set(AC_LOW_LINK_FLAGS "")
+elseif(AC_PIE)
+    set(AC_ARCH_FLAGS ${AC_M64_FLAG} -fPIE -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_MATH_LIB m)
+    set(AC_LOW_LINK_FLAGS ${AC_M64_FLAG} -pie)
+else()
+    set(AC_ARCH_FLAGS ${AC_M64_FLAG} -fno-pie -fno-strict-aliasing -fwrapv -fno-common -Wall)
     set(AC_MATH_LIB m)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-        set(AC_LOW_LINK_FLAGS -m64 -no-pie -Wl,--image-base=0x01000000)
+        set(AC_LOW_LINK_FLAGS ${AC_M64_FLAG} -no-pie -Wl,--image-base=0x01000000)
     else()
-        set(AC_LOW_LINK_FLAGS -m64 -no-pie -Wl,-Ttext-segment=0x01000000)
+        set(AC_LOW_LINK_FLAGS ${AC_M64_FLAG} -no-pie -Wl,-Ttext-segment=0x01000000)
     endif()
+endif()
+
+if(AC_PIE)
+    add_compile_definitions(AC_PIE)
 endif()
 
 # SDL3: prefer static linking so binaries carry SDL3 inside with no libSDL3.so dependency.
@@ -76,6 +108,7 @@ endif()
 
 # Core GTE + libgte + PS1 memory arena (zero copyrighted binary tables).
 add_library(ac_gte STATIC
+    psyq/ac_fn_tbl.c
     psyq/gte.c
     psyq/libgte.c
     psyq/ps1mem.c
@@ -173,7 +206,10 @@ endif()
 
 # Auto-generated PS1 RAM symbol bindings for AC1 main + overlays.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-if(WIN32)
+if(AC_PIE)
+    set(AC1_RAM_SYMS_OUT ${CMAKE_BINARY_DIR}/ac1_ram_syms.h)
+    set(AC1_RAM_SYMS_FMT pie-header)
+elseif(WIN32)
     set(AC1_RAM_SYMS_OUT ${CMAKE_BINARY_DIR}/ac1_syms.S)
     set(AC1_RAM_SYMS_FMT coff-asm)
 else()
@@ -252,7 +288,7 @@ foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
     )
 endforeach()
 
-if(WIN32)
+if(WIN32 AND NOT AC_PIE)
     add_custom_command(
         OUTPUT ${AC1_RAM_SYMS_OUT}
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_ram_syms.py
@@ -280,6 +316,196 @@ else()
 endif()
 add_custom_target(ac1_ram_syms DEPENDS ${AC1_RAM_SYMS_OUT})
 
+if(AC_PIE)
+    set(AC1_PIE_GEN_DIR ${CMAKE_BINARY_DIR}/ac1_pie_gen)
+    set(AC1_PIE_MANIFEST ${AC1_PIE_GEN_DIR}/manifest.json)
+    set(AC1_PIE_BASE_ARGS
+        "-DAC_NATIVE" "-DAC_PIE_AST_PARSE" "-DVER_USA" "-D_LANGUAGE_C" "-std=gnu11"
+        "-fms-extensions" "-funsigned-char" "-w"
+        "-Wno-incompatible-pointer-types" "-Wno-int-conversion"
+        "-Wno-implicit-function-declaration" "-Wno-return-mismatch"
+        "-I${CMAKE_SOURCE_DIR}"
+        "-I${CMAKE_SOURCE_DIR}/psyq"
+        "-I${CMAKE_SOURCE_DIR}/games/ac1/include"
+    )
+    if(AC_M64_FLAG)
+        list(APPEND AC1_PIE_BASE_ARGS "${AC_M64_FLAG}")
+    endif()
+    if(CMAKE_C_COMPILER_TARGET)
+        list(APPEND AC1_PIE_BASE_ARGS "--target=${CMAKE_C_COMPILER_TARGET}")
+    endif()
+    if(CMAKE_SYSROOT)
+        list(APPEND AC1_PIE_BASE_ARGS "--sysroot=${CMAKE_SYSROOT}")
+    endif()
+    if(APPLE AND CMAKE_OSX_SYSROOT)
+        list(APPEND AC1_PIE_BASE_ARGS "-isysroot" "${CMAKE_OSX_SYSROOT}")
+    endif()
+    set(AC_SDL3_ALL_INCS "")
+    get_target_property(AC_SDL3_INCS ${AC_SDL3_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
+    if(AC_SDL3_INCS)
+        list(APPEND AC_SDL3_ALL_INCS ${AC_SDL3_INCS})
+    endif()
+    if(TARGET SDL3::Headers)
+        get_target_property(AC_SDL3_HDR_INCS SDL3::Headers INTERFACE_INCLUDE_DIRECTORIES)
+        if(AC_SDL3_HDR_INCS)
+            list(APPEND AC_SDL3_ALL_INCS ${AC_SDL3_HDR_INCS})
+        endif()
+    endif()
+    if(SDL3_INCLUDE_DIRS)
+        list(APPEND AC_SDL3_ALL_INCS ${SDL3_INCLUDE_DIRS})
+    endif()
+    if(DEFINED SDL3_SOURCE_DIR AND EXISTS "${SDL3_SOURCE_DIR}/include")
+        list(APPEND AC_SDL3_ALL_INCS "${SDL3_SOURCE_DIR}/include")
+    endif()
+    if(AC_SDL3_ALL_INCS)
+        set(AC_SDL3_CLEAN_INCS "")
+        foreach(INC_D ${AC_SDL3_ALL_INCS})
+            if(INC_D MATCHES "^\\$<BUILD_INTERFACE:(.+)>$")
+                set(INC_D "${CMAKE_MATCH_1}")
+            endif()
+            if(EXISTS "${INC_D}")
+                list(APPEND AC_SDL3_CLEAN_INCS "${INC_D}")
+            endif()
+        endforeach()
+        if(AC_SDL3_CLEAN_INCS)
+            list(REMOVE_DUPLICATES AC_SDL3_CLEAN_INCS)
+            foreach(INC_D ${AC_SDL3_CLEAN_INCS})
+                list(APPEND AC1_PIE_BASE_ARGS "-I${INC_D}")
+            endforeach()
+        endif()
+    endif()
+
+    set(AC1_PIE_MANIFEST_ITEMS "")
+    set(AC1_PIE_SRC_LIST "")
+    set(AC1_PIE_DEPS ${AC1_RAM_SYMS_OUT} ${CMAKE_SOURCE_DIR}/tools/ac1_pie_transform.py)
+    set(AC1_PIE_OUTPUTS "")
+
+    # Helper macro to emit one transformed source entry.
+    function(ac1_pie_add_src REL_SRC)
+        set(EXTRA_INCS ${ARGN})
+        set(SRC_ABS "${CMAKE_SOURCE_DIR}/${REL_SRC}")
+        string(REGEX REPLACE "^games/ac1/" "" SHORT_REL "${REL_SRC}")
+        set(DST_ABS "${AC1_PIE_GEN_DIR}/${SHORT_REL}")
+        set(ARGS_JSON "")
+        foreach(A ${AC1_PIE_BASE_ARGS})
+            if(ARGS_JSON)
+                string(APPEND ARGS_JSON ", ")
+            endif()
+            string(APPEND ARGS_JSON "\"${A}\"")
+        endforeach()
+        foreach(INC ${EXTRA_INCS})
+            string(APPEND ARGS_JSON ", \"-include\", \"${INC}\"")
+        endforeach()
+        set(ITEM "{\"src\": \"${SRC_ABS}\", \"dst\": \"${DST_ABS}\", \"args\": [${ARGS_JSON}]}")
+        if(AC1_PIE_MANIFEST_ITEMS)
+            set(AC1_PIE_MANIFEST_ITEMS "${AC1_PIE_MANIFEST_ITEMS},\n    ${ITEM}" PARENT_SCOPE)
+        else()
+            set(AC1_PIE_MANIFEST_ITEMS "    ${ITEM}" PARENT_SCOPE)
+        endif()
+        set(AC1_PIE_SRC_LIST ${AC1_PIE_SRC_LIST} "${DST_ABS}" PARENT_SCOPE)
+        set(AC1_PIE_DEPS ${AC1_PIE_DEPS} "${SRC_ABS}" PARENT_SCOPE)
+        set(AC1_PIE_OUTPUTS ${AC1_PIE_OUTPUTS} "${DST_ABS}" PARENT_SCOPE)
+        if(EXTRA_INCS)
+            set(PROP_OPTS "")
+            foreach(INC ${EXTRA_INCS})
+                list(APPEND PROP_OPTS "-include" "${INC}")
+            endforeach()
+            set_source_files_properties("${DST_ABS}" PROPERTIES COMPILE_OPTIONS "${PROP_OPTS}")
+        endif()
+    endfunction()
+
+    ac1_pie_add_src(games/ac1/src/main/1664.c)
+    ac1_pie_add_src(games/ac1/src/fdat201/fdat201.c)
+    ac1_pie_add_src(games/ac1/src/fdat202/fdat202.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat203/fdat203.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat203_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat204/fdat204.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat000/fdat000.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h")
+    foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
+        ac1_pie_add_src(games/ac1/src/${OVL}/${OVL}.c
+            "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat202_rename.h"
+            "${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h"
+        )
+    endforeach()
+    foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
+        ac1_pie_add_src(games/ac1/src/${OVL}/${OVL}.c
+            "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat203_rename.h"
+            "${CMAKE_SOURCE_DIR}/games/ac1/include/${OVL}_rename.h"
+        )
+    endforeach()
+    ac1_pie_add_src(games/ac1/src/fdat188/fdat188.c)
+    ac1_pie_add_src(games/ac1/src/fdat160/fdat160.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h" "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat160_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat162/fdat162.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h" "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat162_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat164/fdat164.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h" "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat164_rename.h")
+    ac1_pie_add_src(games/ac1/src/fdat166/fdat166.c "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat204_rename.h" "${CMAKE_SOURCE_DIR}/games/ac1/include/fdat166_rename.h")
+
+    # Copy vs_cross wrapper files into ac1_pie_gen/src/vs_cross/ so relative #include "../fdatXXX/..." picks up transformed files.
+    set(AC1_VS_CROSS_COPIES "")
+    foreach(VSF fdat160_203 fdat162_203 fdat164_203 fdat166_203 fdat180_204 fdat182_204 fdat184_204 fdat186_204)
+        configure_file(
+            "${CMAKE_SOURCE_DIR}/games/ac1/src/vs_cross/${VSF}.c"
+            "${AC1_PIE_GEN_DIR}/src/vs_cross/${VSF}.c"
+            COPYONLY
+        )
+        list(APPEND AC1_VS_CROSS_COPIES "${AC1_PIE_GEN_DIR}/src/vs_cross/${VSF}.c")
+    endforeach()
+
+    file(GLOB AC1_ORIG_HEADERS "${CMAKE_SOURCE_DIR}/games/ac1/include/*.h")
+    list(APPEND AC1_PIE_DEPS ${AC1_ORIG_HEADERS})
+
+    file(MAKE_DIRECTORY "${AC1_PIE_GEN_DIR}")
+    file(WRITE "${AC1_PIE_MANIFEST}"
+        "{\n"
+        "  \"src_include\": \"${CMAKE_SOURCE_DIR}/games/ac1/include\",\n"
+        "  \"dst_include\": \"${AC1_PIE_GEN_DIR}/include\",\n"
+        "  \"sources\": [\n${AC1_PIE_MANIFEST_ITEMS}\n  ]\n"
+        "}\n"
+    )
+
+    set(AC1_PIE_STAMP ${AC1_PIE_GEN_DIR}/.stamp)
+    add_custom_command(
+        OUTPUT ${AC1_PIE_OUTPUTS} ${AC1_PIE_STAMP}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ac1_pie_transform.py
+                --mode batch
+                --clang "${CMAKE_C_COMPILER}"
+                --manifest "${AC1_PIE_MANIFEST}"
+                --jobs 8
+        COMMAND ${CMAKE_COMMAND} -E touch ${AC1_PIE_STAMP}
+        DEPENDS ${AC1_PIE_DEPS}
+        COMMENT "Transforming AC1 headers & sources for AC_PIE (AcFn32 + base-pointer RAM)"
+    )
+    add_custom_target(ac1_pie_gen DEPENDS ${AC1_PIE_STAMP})
+
+    # Collect all *_relocs.c sources directly (already AC_PIE-aware).
+    set(AC1_RELOC_SRCS
+        games/ac1/src/fdat201/fdat201_relocs.c
+        games/ac1/src/fdat202/fdat202_relocs.c
+        games/ac1/src/fdat203/fdat203_relocs.c
+        games/ac1/src/fdat204/fdat204_relocs.c
+        games/ac1/src/fdat000/fdat000_relocs.c
+        games/ac1/src/fdat188/fdat188_relocs.c
+        games/ac1/src/fdat160/fdat160_relocs.c
+        games/ac1/src/fdat162/fdat162_relocs.c
+        games/ac1/src/fdat164/fdat164_relocs.c
+        games/ac1/src/fdat166/fdat166_relocs.c
+        games/ac1/src/vs_cross/vs_stage_cross_relocs.c
+    )
+    foreach(OVL ${AC1_RENAMED_MISSION_OVERLAYS})
+        list(APPEND AC1_RELOC_SRCS games/ac1/src/${OVL}/${OVL}_relocs.c)
+    endforeach()
+    foreach(OVL ${AC1_LINK_STAGE_OVERLAYS})
+        list(APPEND AC1_RELOC_SRCS games/ac1/src/${OVL}/${OVL}_relocs.c)
+    endforeach()
+
+    add_executable(ac1
+        games/ac1/src/main/ac1_mods.c
+        games/ac1/src/main/ac1_missions.c
+        games/ac1/src/main/ovl_stub.c
+        ${AC1_PIE_SRC_LIST}
+        ${AC1_VS_CROSS_COPIES}
+        ${AC1_RELOC_SRCS}
+    )
+    add_dependencies(ac1 ac1_pie_gen)
+else()
 # AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_204 + 49 mission overlays + FDAT_160..168 VS stages).
 add_executable(ac1
     ${AC1_RAM_SYMS_SRC}
@@ -319,6 +545,7 @@ add_executable(ac1
     games/ac1/src/vs_cross/fdat186_204.c
     games/ac1/src/vs_cross/vs_stage_cross_relocs.c
 )
+endif()
 set_source_files_properties(
     games/ac1/src/fdat202/fdat202.c
     games/ac1/src/fdat202/fdat202_relocs.c
@@ -426,7 +653,11 @@ target_compile_definitions(ac1 PRIVATE AC_NATIVE VER_USA _LANGUAGE_C)
 target_compile_options(ac1 PRIVATE
     ${AC_ARCH_FLAGS} -O0 -fms-extensions -funsigned-char -w -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-return-mismatch
 )
-target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
+if(AC_PIE)
+    target_include_directories(ac1 PRIVATE ${AC1_PIE_GEN_DIR}/include ${CMAKE_BINARY_DIR} ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
+else()
+    target_include_directories(ac1 PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
+endif()
 if(AC_EMBED_INSTALLER)
     add_dependencies(ac1 ac_installer_build)
     set_target_properties(ac1 PROPERTIES LINKER_LANGUAGE CXX)
@@ -437,6 +668,16 @@ if(AC_EMBED_INSTALLER)
             dwmapi uxtheme shlwapi propsys imm32 msimg32 winspool bcrypt ntdll userenv
             dbghelp synchronization uuid winmm version setupapi cfgmgr32 shcore
         )
+    elseif(APPLE)
+        target_link_libraries(ac1 PRIVATE
+            ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET}
+            "-framework AppKit" "-framework Cocoa" "-framework CoreFoundation"
+            "-framework CoreGraphics" "-framework CoreServices" "-framework CoreVideo"
+            "-framework Foundation" "-framework IOKit" "-framework Metal"
+            "-framework OpenGL" "-framework QuartzCore" "-framework Security"
+            "-framework UniformTypeIdentifiers"
+            pthread dl m
+        )
     else()
         target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} pthread dl m)
     endif()
@@ -444,7 +685,7 @@ else()
     target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 endif()
 
-if(WIN32)
+if(WIN32 AND NOT AC_PIE)
     target_compile_definitions(ac_psyq PRIVATE
         EnterCriticalSection=Psyq_EnterCriticalSection
         ExitCriticalSection=Psyq_ExitCriticalSection
@@ -460,6 +701,18 @@ if(WIN32)
                 --map ${CMAKE_BINARY_DIR}/ac1.map
         COMMENT "Checking Windows PE low-window layout and 16 MB OT arena"
     )
+elseif(AC_PIE)
+    if(WIN32)
+        target_compile_definitions(ac_psyq PRIVATE
+            EnterCriticalSection=Psyq_EnterCriticalSection
+            ExitCriticalSection=Psyq_ExitCriticalSection
+        )
+        target_compile_definitions(ac1 PRIVATE
+            EnterCriticalSection=Psyq_EnterCriticalSection
+            ExitCriticalSection=Psyq_ExitCriticalSection
+        )
+    endif()
+    target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS})
 else()
     target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS} -Wl,-T,${AC1_RAM_SYMS_OUT})
 endif()
@@ -492,9 +745,13 @@ target_link_options(audio_vol_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless emblem tool test suites: each tool alone, on synthetic pictures (docs/EMBLEM_TOOLS.md).
 foreach(EMBLEM_TOOL convert disc history mirror png)
-    add_executable(emblem_${EMBLEM_TOOL}_test tests/emblem_${EMBLEM_TOOL}_test.c host/emblem/emblem_${EMBLEM_TOOL}.c)
+    if(AC_PIE AND EMBLEM_TOOL STREQUAL "mirror")
+        add_executable(emblem_${EMBLEM_TOOL}_test tests/emblem_${EMBLEM_TOOL}_test.c host/emblem/emblem_${EMBLEM_TOOL}.c psyq/ps1mem.c psyq/ps1mem_arena.c psyq/ac_fn_tbl.c)
+    else()
+        add_executable(emblem_${EMBLEM_TOOL}_test tests/emblem_${EMBLEM_TOOL}_test.c host/emblem/emblem_${EMBLEM_TOOL}.c)
+    endif()
     target_compile_options(emblem_${EMBLEM_TOOL}_test PRIVATE ${AC_ARCH_FLAGS})
-    target_include_directories(emblem_${EMBLEM_TOOL}_test PRIVATE ${AC_INCLUDES})
+    target_include_directories(emblem_${EMBLEM_TOOL}_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
     target_link_libraries(emblem_${EMBLEM_TOOL}_test PRIVATE ${AC_MATH_LIB})
     target_link_options(emblem_${EMBLEM_TOOL}_test PRIVATE ${AC_LOW_LINK_FLAGS})
 endforeach()
@@ -531,9 +788,13 @@ target_link_libraries(cd_speed_test PRIVATE ${AC_MATH_LIB})
 target_link_options(cd_speed_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
 # Headless locale registry and strings.ini test suite.
-add_executable(locale_test tests/locale_test.c host/locale.c)
+if(AC_PIE)
+    add_executable(locale_test tests/locale_test.c host/locale.c psyq/ps1mem.c psyq/ps1mem_arena.c psyq/ac_fn_tbl.c)
+else()
+    add_executable(locale_test tests/locale_test.c host/locale.c)
+endif()
 target_compile_options(locale_test PRIVATE ${AC_ARCH_FLAGS})
-target_include_directories(locale_test PRIVATE ${AC_INCLUDES})
+target_include_directories(locale_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
 target_link_libraries(locale_test PRIVATE ${AC_MATH_LIB})
 target_link_options(locale_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
@@ -551,9 +812,31 @@ target_include_directories(tex_cache_test PRIVATE ${AC_INCLUDES})
 target_link_libraries(tex_cache_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(tex_cache_test PRIVATE ${AC_LOW_LINK_FLAGS})
 
+# Headless dynamic 16 MB-aligned arena and base-plus-offset pointer test suite.
+add_executable(arena_pie_test tests/arena_pie_test.c psyq/ps1mem.c psyq/ps1mem_arena.c psyq/ac_fn_tbl.c)
+target_compile_options(arena_pie_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
+target_include_directories(arena_pie_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(arena_pie_test PRIVATE ${AC_MATH_LIB})
+target_link_options(arena_pie_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless 32-bit function handle table test suite.
+if(AC_PIE)
+    add_executable(fn_tbl_test tests/fn_tbl_test.c psyq/ac_fn_tbl.c psyq/ps1mem.c psyq/ps1mem_arena.c)
+else()
+    add_executable(fn_tbl_test tests/fn_tbl_test.c psyq/ac_fn_tbl.c)
+endif()
+target_compile_options(fn_tbl_test PRIVATE ${AC_ARCH_FLAGS} -funsigned-char)
+target_include_directories(fn_tbl_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq)
+target_link_libraries(fn_tbl_test PRIVATE ${AC_MATH_LIB})
+target_link_options(fn_tbl_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
 # Headless game-agnostic JSON mod loader test suite.
-add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c games/ac1/src/main/ac1_mods.c games/ac1/src/main/ac1_missions.c)
+if(AC_PIE)
+    add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c games/ac1/src/main/ac1_mods.c games/ac1/src/main/ac1_missions.c psyq/ps1mem.c psyq/ps1mem_arena.c psyq/ac_fn_tbl.c)
+else()
+    add_executable(mod_test tests/mod_test.c host/mod.c third_party/cjson/cJSON.c host/locale.c backend/psxgpu_tex.c games/ac1/src/main/ac1_mods.c games/ac1/src/main/ac1_missions.c)
+endif()
 target_compile_options(mod_test PRIVATE ${AC_ARCH_FLAGS})
-target_include_directories(mod_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/games/ac1/include)
+target_include_directories(mod_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq ${CMAKE_SOURCE_DIR}/games/ac1/include)
 target_link_libraries(mod_test PRIVATE ac_disc_fs ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(mod_test PRIVATE ${AC_LOW_LINK_FLAGS})

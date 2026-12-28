@@ -3,6 +3,9 @@
 #include <stdio.h>
 
 #include "psyq/ps1mem.h"
+#ifdef AC_PIE
+#include "psyq/ac_fn_tbl.h"
+#endif
 
 typedef struct {
     uint32_t slot;
@@ -37,7 +40,11 @@ void Ac1_RelocateFdat188(void) {
             bad_func++;
             continue;
         }
+#ifdef AC_PIE
+        *p = Ac_FnTo32(g_func_relocs[i].fn);
+#else
         *p = (uint32_t)(uintptr_t)g_func_relocs[i].fn;
+#endif
     }
     printf("[reloc] Ac1_RelocateFdat188: data=0 (bad=0) func=%zu (bad=%zu)\n",
            sizeof(g_func_relocs) / sizeof(g_func_relocs[0]), bad_func);
