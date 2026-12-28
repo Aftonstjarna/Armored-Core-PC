@@ -22016,7 +22016,11 @@ s32 func_80085258(s16 arg0) {
     task->unk40 = 0;
     task->unk42 = 0;
     task->unk44 = 0;
+#ifdef AC_NATIVE
+    e = D_800BCB50[0] + arg0;
+#else
     e = (Ent800BCB50 *)(arg0 * sizeof(Ent800BCB50) + (s32)D_800BCB50[0]);
+#endif
     v = e->unkC;
     task->unk48 = 0;
     task->unk4C = 0;

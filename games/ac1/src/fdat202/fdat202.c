@@ -26203,7 +26203,11 @@ void func_8008AD80(s32 x, s32 y, s32 n) {
             x += 8;
             i--;
             pos.y = y;
+#ifdef AC_NATIVE
+            func_80060B54(q, t + *p++, 0, (s32 *)&D_80090920, 0, 0);
+#else
             func_80060B54(q, (SprTex *)(*p++ * sizeof(SprTex) + (u32)t), 0, (s32 *)&D_80090920, 0, 0);
+#endif
             q = &pos;
         } while (i > 0);
     }
