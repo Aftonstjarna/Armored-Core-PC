@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Create a GitHub Release from main with Linux (x86_64/ARM64) and Windows archives"
+        description: "Create a GitHub Release from main with Linux (x86_64/ARM64), Windows, and macOS (ARM64) archives"
         type: boolean
         required: false
         default: false
@@ -422,10 +422,135 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  build-macos-arm64:
+    name: macOS ARM64
+    needs: version
+    if: needs.version.outputs.code == 'true'
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install macOS build dependencies
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+          brew install llvm
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: macos-arm64-cargo-${{ hashFiles('installer/Cargo.lock') }}
+          restore-keys: macos-arm64-cargo-
+
+      - name: Compile-check Metal MSL shaders
+        run: |
+          python3 - <<'PY'
+          import ast, re, subprocess, sys
+          src = open("backend/psxgpu_hw_msl.h", "r", encoding="utf-8").read()
+          matches = re.findall(r'static\s+const\s+char\s+(msl_\w+)\[\]\s*=\s*((?:"(?:\\.|[^"\\])*"\s*)+);', src)
+          if len(matches) != 5:
+              sys.exit(f"expected 5 MSL shaders, found {len(matches)}")
+          for name, body in matches:
+              lits = re.findall(r'"(?:\\.|[^"\\])*"', body)
+              code = "".join(ast.literal_eval(s) for s in lits)
+              p = subprocess.run(
+                  ["xcrun", "-sdk", "macosx", "metal", "-x", "metal", "-c", "-", "-o", "/dev/null"],
+                  input=code, text=True, capture_output=True
+              )
+              if p.returncode != 0:
+                  print(p.stderr, file=sys.stderr)
+                  sys.exit(f"Metal shader failed: {name}")
+              print(f"OK {name}")
+          PY
+
+      - name: Run embedded Rust installer tests
+        run: cargo test --manifest-path installer/Cargo.toml --locked
+
+      - name: Configure CMake (macOS ARM64)
+        run: |
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          SDKROOT="$(xcrun --show-sdk-path)"
+          "${LLVM_PREFIX}/bin/clang" --version
+          cmake -S . -B build/macos-arm64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER="${LLVM_PREFIX}/bin/clang" \
+            -DCMAKE_CXX_COMPILER="${LLVM_PREFIX}/bin/clang++" \
+            -DCMAKE_OBJC_COMPILER=/usr/bin/clang \
+            -DCMAKE_OSX_SYSROOT="${SDKROOT}" \
+            -DAC_FETCH_SDL3=ON
+
+      - name: Build ac1 and test suites
+        run: cmake --build build/macos-arm64 -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run macOS ARM64 unit tests
+        run: |
+          ./build/macos-arm64/gte_test
+          ./build/macos-arm64/disc_fs_test
+          ./build/macos-arm64/pacer_test
+          ./build/macos-arm64/save_test
+          ./build/macos-arm64/audio_vol_test
+          ./build/macos-arm64/rollback_test
+          ./build/macos-arm64/input_test
+          ./build/macos-arm64/cd_speed_test
+          ./build/macos-arm64/locale_test
+          ./build/macos-arm64/config_preset_test
+          ./build/macos-arm64/tex_cache_test
+          ./build/macos-arm64/emblem_convert_test
+          ./build/macos-arm64/emblem_disc_test
+          ./build/macos-arm64/emblem_history_test
+          ./build/macos-arm64/emblem_mirror_test
+          ./build/macos-arm64/emblem_png_test
+          ./build/macos-arm64/arena_pie_test
+          ./build/macos-arm64/fn_tbl_test
+          ./build/macos-arm64/mod_test
+
+      - name: Verify Mach-O dependencies and CLI startup
+        run: |
+          otool -L build/macos-arm64/ac1
+          ! otool -L build/macos-arm64/ac1 | grep -qi libSDL3
+          out="$(./build/macos-arm64/ac1 --help 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "Usage:"
+          ! echo "$out" | grep -q "invalid PS1 arena layout"
+
+      - name: Package macOS ARM64 archive
+        env:
+          VER: ${{ needs.version.outputs.version }}
+        run: |
+          PKG="ac1-v${VER}-macos-arm64"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          mkdir -p "build/release/${PKG}"
+          cp build/macos-arm64/ac1 "build/release/${PKG}/ac1"
+          strip -x "build/release/${PKG}/ac1"
+          chmod +x "build/release/${PKG}/ac1"
+          cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && shasum -a 256 "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
+          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: |
+            build/release/${{ env.PKG_NAME }}.tar.gz
+            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          retention-days: 14
+          if-no-files-found: error
+
   # Single required status check for main branch protection.
   all-builds:
     if: always()
-    needs: [version, build-linux, build-windows, build-linux-arm64]
+    needs: [version, build-linux, build-windows, build-linux-arm64, build-macos-arm64]
     runs-on: ubuntu-24.04
     steps:
       - env:
@@ -434,18 +559,19 @@ jobs:
           LINUX: ${{ needs.build-linux.result }}
           WINDOWS: ${{ needs.build-windows.result }}
           LINUX_ARM64: ${{ needs.build-linux-arm64.result }}
+          MACOS_ARM64: ${{ needs.build-macos-arm64.result }}
         run: |
-          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS linux-arm64=$LINUX_ARM64"
+          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS linux-arm64=$LINUX_ARM64 macos-arm64=$MACOS_ARM64"
           [ "$VERSION" = success ]
           if [ "$CODE" = false ]; then
-            [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ] && [ "$LINUX_ARM64" = skipped ]
+            [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ] && [ "$LINUX_ARM64" = skipped ] && [ "$MACOS_ARM64" = skipped ]
           else
-            [ "$LINUX" = success ] && [ "$WINDOWS" = success ] && [ "$LINUX_ARM64" = success ]
+            [ "$LINUX" = success ] && [ "$WINDOWS" = success ] && [ "$LINUX_ARM64" = success ] && [ "$MACOS_ARM64" = success ]
           fi
 
   publish:
     if: needs.version.outputs.publish == 'true'
-    needs: [version, build-linux, build-windows, build-linux-arm64]
+    needs: [version, build-linux, build-windows, build-linux-arm64, build-macos-arm64]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

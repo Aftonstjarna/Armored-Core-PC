@@ -7,14 +7,14 @@ set(CMAKE_C_EXTENSIONS ON)
 
 # Low-window 64-bit build matching DW2-PC's memory model so 24-bit GPU OT links
 # and 32-bit game pointers stay in one 16 MB window below 2 GB.
-# Under AC_PIE (default ON on Android and non-x86_64 targets), Ps1_Ram and Ps1_Heap are mapped
+# Under AC_PIE (default ON on Android, macOS, and non-x86_64 targets), Ps1_Ram and Ps1_Heap are mapped
 # in a dynamic 16 MB-aligned arena with base-plus-offset AcPtr32 pointers, and
 # __ptr32 function pointers are rewritten into 32-bit handle-table entries (psyq/ac_fn_tbl.h).
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "armored-core-pc Milestone 1A currently targets 64-bit hosts")
 endif()
 
-if(ANDROID OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if(ANDROID OR APPLE OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     set(AC_PIE_DEFAULT ON)
 else()
     set(AC_PIE_DEFAULT OFF)
@@ -49,6 +49,10 @@ if(WIN32)
     endif()
 elseif(ANDROID)
     set(AC_ARCH_FLAGS -fPIC -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_MATH_LIB m)
+    set(AC_LOW_LINK_FLAGS "")
+elseif(APPLE)
+    set(AC_ARCH_FLAGS -fPIE -fno-strict-aliasing -fwrapv -fno-common -Wall)
     set(AC_MATH_LIB m)
     set(AC_LOW_LINK_FLAGS "")
 elseif(AC_PIE)
@@ -159,6 +163,7 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 
 # SDL3 + headless host runtime.
 add_library(ac_host STATIC
+    backend/psxgpu_filter.c
     host/achievements.c
     host/android_bridge.c
     host/audio.c
@@ -337,6 +342,9 @@ if(AC_PIE)
     endif()
     if(CMAKE_SYSROOT)
         list(APPEND AC1_PIE_BASE_ARGS "--sysroot=${CMAKE_SYSROOT}")
+    endif()
+    if(APPLE AND CMAKE_OSX_SYSROOT)
+        list(APPEND AC1_PIE_BASE_ARGS "-isysroot" "${CMAKE_OSX_SYSROOT}")
     endif()
     set(AC_SDL3_ALL_INCS "")
     get_target_property(AC_SDL3_INCS ${AC_SDL3_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
@@ -656,6 +664,7 @@ if(AC_EMBED_INSTALLER)
                 ${CMAKE_SOURCE_DIR}/installer/src/gui.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/manifest.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/mods.rs
+                ${CMAKE_SOURCE_DIR}/installer/src/slang.rs
                 ${CMAKE_SOURCE_DIR}/installer/src/undub.rs
                 ${CMAKE_SOURCE_DIR}/configs/ac1/manifest.txt
                 ${CMAKE_SOURCE_DIR}/configs/pp/manifest.txt
@@ -664,6 +673,9 @@ if(AC_EMBED_INSTALLER)
     )
     add_custom_target(ac_installer_build DEPENDS ${AC_INSTALLER_LIB})
     target_compile_definitions(ac_host PRIVATE AC_HAVE_INSTALLER)
+    if(AC_INSTALLER_GUI)
+        target_compile_definitions(ac_host PRIVATE AC_HAVE_SLANG)
+    endif()
 endif()
 
 add_dependencies(ac1 ac1_ram_syms)
@@ -680,6 +692,7 @@ else()
 endif()
 if(AC_EMBED_INSTALLER)
     add_dependencies(ac1 ac_installer_build)
+    set_target_properties(ac1 PROPERTIES LINKER_LANGUAGE CXX)
     if(WIN32)
         target_link_libraries(ac1 PRIVATE
             ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET}
@@ -689,6 +702,16 @@ if(AC_EMBED_INSTALLER)
         )
     elseif(ANDROID)
         target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} log android m)
+    elseif(APPLE)
+        target_link_libraries(ac1 PRIVATE
+            ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET}
+            "-framework AppKit" "-framework Cocoa" "-framework CoreFoundation"
+            "-framework CoreGraphics" "-framework CoreServices" "-framework CoreVideo"
+            "-framework Foundation" "-framework IOKit" "-framework Metal"
+            "-framework OpenGL" "-framework QuartzCore" "-framework Security"
+            "-framework UniformTypeIdentifiers"
+            pthread dl m
+        )
     else()
         target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} pthread dl m)
     endif()

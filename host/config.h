@@ -45,6 +45,13 @@ enum {
 };
 
 enum {
+    AC_FILTER_RES_NATIVE   = 0,
+    AC_FILTER_RES_2X       = 1,
+    AC_FILTER_RES_VIEWPORT = 2,
+    AC_FILTER_RES_COUNT    = 3
+};
+
+enum {
     AC_NETCODE_ORIGINAL = 0,
     AC_NETCODE_ROLLBACK = 1,
     AC_NETCODE_RB_FAST  = 2,
@@ -129,6 +136,9 @@ typedef struct {
     int unlock_draw_distance; /* 0 = Default, 1 = Unlocked (default 0) */
     int sharpen;       /* 0..100 (default 0) */
     int scanlines;     /* 0..3: Off/Light/Medium/Strong (default 0) */
+    char filter_preset[256]; /* relative or absolute .slangp preset path (empty = Off) */
+    int filter_res;          /* AC_FILTER_RES_*: 0 = Native 1x, 1 = 2x, 2 = Viewport (default 0) */
+    char filters_dir[512];   /* empty = companion <exe_dir>/filters/ or <data_dir>/filters/ */
     int framerate;     /* AC_FPS_*: 0=Original, 1=30, 2=60, 3=120, 4=Unlocked (default 2) */
     int ps1_slowdown;  /* 0 = Off, 1 = PS1 hardware-budget slowdown at Original FPS (default 0) */
     int fullscreen;    /* 0/1 (default 0) */

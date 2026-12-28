@@ -24,12 +24,17 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#endif
 #define ac_getcwd getcwd
 #define ac_getpid getpid
 #endif
 
 #include "backend/pgxp.h"
 #include "backend/psxgpu.h"
+#include "backend/psxgpu_filter.h"
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
 #include "host/audio.h"
@@ -130,6 +135,10 @@ static SDL_GPUDevice *g_gpu_dev;
 static void *g_gpu_pic;
 static int g_gpu_pic_w, g_gpu_pic_h;
 static SDL_Texture *g_gpu_wrap;
+static SDL_Texture *g_gpu_filter_wrap;
+static void *g_filter_wrap_src;
+static int g_filter_wrap_w, g_filter_wrap_h;
+static uint32_t g_filter_frame;
 static SDL_Texture *g_ovl_tex;
 static uint32_t g_ovl_buf[640 * 480];
 static int g_renderer_cli; /* 0 = auto/config, 1 = force soft, 2 = force gpu */
@@ -265,7 +274,23 @@ const char *Host_ExeDir(void) {
     return Host_AndroidStorageRoot();
 #else
     if (!g_exe_dir_ready) {
-#ifndef _WIN32
+#ifdef __APPLE__
+        char exe[PATH_MAX];
+        uint32_t sz = (uint32_t)sizeof(exe);
+        if (_NSGetExecutablePath(exe, &sz) == 0) {
+            char resolved[PATH_MAX];
+            const char *src = realpath(exe, resolved) ? resolved : exe;
+            char *slash = strrchr(src, '/');
+            if (slash) {
+                size_t dir_len = (size_t)(slash - src + 1);
+                if (dir_len >= sizeof(g_exe_dir)) {
+                    dir_len = sizeof(g_exe_dir) - 1;
+                }
+                memcpy(g_exe_dir, src, dir_len);
+                g_exe_dir[dir_len] = '\0';
+            }
+        }
+#elif !defined(_WIN32)
         char exe[1024];
         ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
         if (len > 0) {
@@ -894,6 +919,13 @@ void Host_LogSyncConfig(void) {
 }
 
 static void host_destroy_renderer_only(void) {
+    if (g_gpu_filter_wrap) {
+        SDL_DestroyTexture(g_gpu_filter_wrap);
+        g_gpu_filter_wrap = NULL;
+        g_filter_wrap_src = NULL;
+        g_filter_wrap_w = 0;
+        g_filter_wrap_h = 0;
+    }
     if (g_gpu_wrap) {
         SDL_DestroyTexture(g_gpu_wrap);
         g_gpu_wrap = NULL;
@@ -1007,6 +1039,7 @@ void Host_Quit(const char *why) {
     }
     if (g_gpu_dev) {
         PsxHd_SetGpu(0);
+        PsxFilter_Shutdown();
         PsxHw_Shutdown();
     }
     if (g_gpu_dev) {
@@ -1426,11 +1459,76 @@ static void present_frame(void) {
                 }
                 wide_mode = (PsxHd_LastMargin() > 0) ? PsxHd_Wide() : PSXHD_ASPECT_4_3;
                 compute_dst_rect(sw, sh, wide_mode, &dst);
-                SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
-                SDL_RenderClear(g_renderer);
-                apply_texture_scale_mode(g_gpu_wrap,
-                                         (Psyq_CdStreaming() == 2) ? (c->movie_filter ? 2 : 0) : c->scale_filter);
-                SDL_RenderTexture(g_renderer, g_gpu_wrap, NULL, &dst);
+                {
+                    SDL_Texture *draw_tex = g_gpu_wrap;
+                    if (PsxFilter_IsActive() && dst.w >= 1.0f && dst.h >= 1.0f) {
+                        int dw = (int)dst.w;
+                        int dh = (int)dst.h;
+                        int scale = PsxHd_Scale();
+                        int nat_w, nat_h, in_w, in_h;
+                        void *ftex;
+                        if (scale < 1) scale = 1;
+                        nat_w = (sw + scale / 2) / scale;
+                        nat_h = (sh + scale / 2) / scale;
+                        if (nat_w < 1) nat_w = 1;
+                        if (nat_h < 1) nat_h = 1;
+                        if (c->filter_res == AC_FILTER_RES_NATIVE) {
+                            in_w = nat_w;
+                            in_h = nat_h;
+                        } else if (c->filter_res == AC_FILTER_RES_2X) {
+                            in_w = nat_w * 2;
+                            in_h = nat_h * 2;
+                        } else {
+                            in_w = sw > dw ? dw : sw;
+                            in_h = sh > dh ? dh : sh;
+                        }
+                        if (in_w > sw) in_w = sw;
+                        if (in_h > sh) in_h = sh;
+                        if (g_gpu_filter_wrap && (g_filter_wrap_w != dw || g_filter_wrap_h != dh)) {
+                            SDL_DestroyTexture(g_gpu_filter_wrap);
+                            g_gpu_filter_wrap = NULL;
+                            g_filter_wrap_src = NULL;
+                            g_filter_wrap_w = 0;
+                            g_filter_wrap_h = 0;
+                        }
+                        ftex = PsxFilter_Apply(g_gpu_pic, sw, sh, in_w, in_h, dw, dh, g_filter_frame++);
+                        if (ftex) {
+                            if (!g_gpu_filter_wrap || g_filter_wrap_src != ftex ||
+                                g_filter_wrap_w != dw || g_filter_wrap_h != dh) {
+                                SDL_PropertiesID props;
+                                if (g_gpu_filter_wrap) {
+                                    SDL_DestroyTexture(g_gpu_filter_wrap);
+                                    g_gpu_filter_wrap = NULL;
+                                }
+                                props = SDL_CreateProperties();
+                                SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, ftex);
+                                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);
+                                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_TARGET);
+                                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, dw);
+                                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, dh);
+                                g_gpu_filter_wrap = SDL_CreateTextureWithProperties(g_renderer, props);
+                                SDL_DestroyProperties(props);
+                                if (g_gpu_filter_wrap) {
+                                    SDL_SetTextureBlendMode(g_gpu_filter_wrap, SDL_BLENDMODE_NONE);
+                                    SDL_SetTextureScaleMode(g_gpu_filter_wrap, SDL_SCALEMODE_NEAREST);
+                                    g_filter_wrap_src = ftex;
+                                    g_filter_wrap_w = dw;
+                                    g_filter_wrap_h = dh;
+                                }
+                            }
+                            if (g_gpu_filter_wrap) {
+                                draw_tex = g_gpu_filter_wrap;
+                            }
+                        }
+                    }
+                    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
+                    SDL_RenderClear(g_renderer);
+                    if (draw_tex == g_gpu_wrap) {
+                        apply_texture_scale_mode(g_gpu_wrap,
+                                                 (Psyq_CdStreaming() == 2) ? (c->movie_filter ? 2 : 0) : c->scale_filter);
+                    }
+                    SDL_RenderTexture(g_renderer, draw_tex, NULL, &dst);
+                }
                 draw_scanlines(&dst, c->scanlines);
                 if (Host_OverlayIsHudVisible()) {
                     if (!g_ovl_tex) {
@@ -2372,6 +2470,23 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--scanlines") == 0 && i + 1 < argc) {
             int sl = atoi(argv[++i]);
             cfg->scanlines = sl < 0 ? 0 : (sl > 3 ? 3 : sl);
+        } else if (strcmp(argv[i], "--filter-preset") == 0 && i + 1 < argc) {
+            snprintf(cfg->filter_preset, sizeof(cfg->filter_preset), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--filters-dir") == 0 && i + 1 < argc) {
+            snprintf(cfg->filters_dir, sizeof(cfg->filters_dir), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--filter-res") == 0 && i + 1 < argc) {
+            const char *rv = argv[++i];
+            if (strcmp(rv, "native") == 0 || strcmp(rv, "1x") == 0 || strcmp(rv, "0") == 0) {
+                cfg->filter_res = AC_FILTER_RES_NATIVE;
+            } else if (strcmp(rv, "2x") == 0 || strcmp(rv, "1") == 0) {
+                cfg->filter_res = AC_FILTER_RES_2X;
+            } else if (strcmp(rv, "viewport") == 0 || strcmp(rv, "2") == 0) {
+                cfg->filter_res = AC_FILTER_RES_VIEWPORT;
+            } else {
+                fprintf(stderr, "[host] invalid --filter-res value (expected native, 2x, or viewport): %s\n", rv);
+                host_log_close();
+                return 1;
+            }
         } else if (strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
             const char *fv = argv[++i];
             if (strcmp(fv, "original") == 0 || strcmp(fv, "0") == 0) {
@@ -2505,7 +2620,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--shot-at") == 0 && i + 1 < argc && g_shot_count < MAX_SHOTS) {
             g_shot_at[g_shot_count++] = strtoull(argv[++i], NULL, 10);
         } else {
-            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--touch-controls auto|on|off] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--no-mods] [--mods-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--assets DIR] [--disc IMAGE] [--installer] [--install DISC] [--install-locale PATCH_OR_DISC] [--install-undub PATCH_OR_DISC] [--verify-disc DISC] [--extract-cd CHD] [--out PATH] [--save-dir DIR] [--clone-saves] [--log PATH] [--diag] [--diag-log] [--diag-input] [--diag-collision] [--portable] [--no-window] [--renderer gpu|soft] [--movies] [--skip-startup-movies] [--skip-startup-all] [--skip-movies] [--dump-fmvs|--dump-fmvs-raw] [--scale auto|1..12] [--filter nearest|pixelart|linear] [--wide|--no-wide] [--aspect 4:3|16:10|16:9|21:9] [--ui-aspect auto|4:3|16:10|16:9|21:9] [--pgxp|--no-pgxp] [--pgxp-tex|--no-pgxp-tex] [--pgxp-zbuf|--no-pgxp-zbuf] [--true-color|--no-true-color] [--msaa off|2|4|8] [--unlock-draw-distance|--no-unlock-draw-distance] [--sharpen 0..100] [--scanlines 0..3] [--filter-preset PATH] [--filters-dir DIR] [--filter-res native|2x|viewport] [--fps original|30|60|120|unlocked] [--lock-30fps] [--smooth-60|--no-smooth-60] [--ps1-slowdown|--no-ps1-slowdown] [--camera-dist 100..200] [--deadzone 0..50] [--touch-controls auto|on|off] [--volume 0..100] [--ui-lang CODE] [--fmv-lang auto|CODE] [--voice-lang CODE] [--subtitles off|CODE] [--custom-music] [--music-dir DIR] [--custom-cutscenes] [--cutscenes-dir DIR] [--no-mods] [--mods-dir DIR] [--press V:BTN:L] [--fast] [--split-pads] [--lan-host [PORT]] [--lan-join HOST[:PORT]] [--lan-rollback|--lan-rollback-fast|--lan-lockstep] [--lan-delay auto|0..4] [--lan-netgraph off|compact|graph|0..2] [--vs-auto-p2|--no-vs-auto-p2] [--vs-all-maps|--no-vs-all-maps] [--vs-autoload-save|--no-vs-autoload-save] [--vblanks N] [--shot-dir DIR] [--shot-at N]\n", argv[0]);
             host_log_close();
             return 1;
         }
@@ -2760,10 +2875,12 @@ int main(int argc, char **argv) {
             return 1;
         }
         if (g_renderer_cli == 2) {
-            g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+            g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
             if (g_gpu_dev && !PsxHw_Init(g_gpu_dev)) {
                 SDL_DestroyGPUDevice(g_gpu_dev);
                 g_gpu_dev = NULL;
+            } else if (g_gpu_dev) {
+                PsxFilter_Init(g_gpu_dev);
             }
             if (!g_gpu_dev) {
                 Host_Log("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
@@ -2792,16 +2909,18 @@ int main(int argc, char **argv) {
 #endif
         if (g_window) {
             if (g_renderer_cli != 1) {
-                g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+                g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
                 if (!g_gpu_dev) {
                     Host_Log("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
                 } else if (!PsxHw_Init(g_gpu_dev)) {
                     SDL_DestroyGPUDevice(g_gpu_dev);
                     g_gpu_dev = NULL;
                 } else {
+                    PsxFilter_Init(g_gpu_dev);
                     g_renderer = SDL_CreateGPURenderer(g_gpu_dev, g_window);
                     if (!g_renderer) {
                         Host_Log("[host] SDL_CreateGPURenderer failed (%s), falling back to software\n", SDL_GetError());
+                        PsxFilter_Shutdown();
                         PsxHw_Shutdown();
                         SDL_DestroyGPUDevice(g_gpu_dev);
                         g_gpu_dev = NULL;

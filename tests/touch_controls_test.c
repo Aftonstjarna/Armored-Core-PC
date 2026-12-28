@@ -63,6 +63,8 @@ void PsxHd_SetDumpTextures(int on) { (void)on; }
 void PsxHd_SetTrueColor(int on) { (void)on; }
 void PsxHd_SetTexturesDir(const char *dir) { (void)dir; }
 void PsxHd_SetSharpen(int pct) { (void)pct; }
+void PsxFilter_SetDir(const char *dir) { (void)dir; }
+void PsxFilter_SetPreset(const char *rel_or_abs) { (void)rel_or_abs; }
 int PsxHd_On(void) { return 0; }
 void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
     (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;

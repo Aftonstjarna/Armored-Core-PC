@@ -5,4 +5,6 @@ pub mod ffi;
 pub mod gui;
 pub mod manifest;
 pub mod mods;
+#[cfg(feature = "slang")]
+pub mod slang;
 pub mod undub;
