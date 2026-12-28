@@ -4,7 +4,7 @@ Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94
 decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.6.0`** (early release — playtesting ongoing).
+Current version: **`v0.6.1`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,7 +18,7 @@ Current version: **`v0.6.0`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.6.0-linux-x86_64.tar.gz` (Linux) or `ac1-v0.6.0-windows-x86_64.zip` (Windows)
+1. Download `ac1-v0.6.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.6.1-windows-x86_64.zip` (Windows)
    from the Releases page and extract it to a folder of your choice.
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
@@ -75,7 +75,7 @@ Current version: **`v0.6.0`** (early release — playtesting ongoing).
   currently equipped part (including `±N` feature diffs), Garage Square-sell with confirmation,
   configurable CD/menu loading speed for the Nest loading animation, per-playthrough Achievements
   viewer tied to `Overall %` (including `Organic`, `Veteran Raven`, and `Kill a Pair`, with native-styled unlock
-  toasts), per-save Human+ toggle, autosave toggle, startup FMV skip options, and a native-styled
+  toasts), per-save Human+ toggle, opt-in **POST-GAME H+** reset toggle, autosave toggle, startup FMV skip options, and a native-styled
   `Esc` exit confirmation dialog. Cheats are configured in `settings.ini`.
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
   saved emblems in the garage's emblem editor (see [docs/EMBLEM_TOOLS.md](docs/EMBLEM_TOOLS.md);
