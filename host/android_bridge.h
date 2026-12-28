@@ -15,4 +15,11 @@ int Host_AndroidPickDisc(const char *default_out_dir, char *out_path, size_t out
 /* Triggers a short haptic tick on Android (duration in ms); no-op elsewhere. */
 void Host_AndroidHapticTick(int duration_ms);
 
+/* RetroTouch overlay control hooks (no-op on non-Android platforms). */
+void Host_AndroidTouchSetMode(int mode);      /* 0 = OFF, 1 = GAMEPLAY */
+void Host_AndroidTouchSetHaptics(int enabled);
+void Host_AndroidTouchResetInput(void);
+void Host_AndroidTouchResetLayout(void);
+void Host_AndroidTouchOpenEditor(void);
+
 #endif /* HOST_ANDROID_BRIDGE_H */

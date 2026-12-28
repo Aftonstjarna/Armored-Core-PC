@@ -114,9 +114,6 @@ static const uint8_t k_font8x8[95][8] = {
 typedef enum {
     ROW_RESUME = 0,
     ROW_TOUCH_CONTROLS,
-    ROW_TOUCH_LEFT_MODE,
-    ROW_TOUCH_OPACITY,
-    ROW_TOUCH_SCALE,
     ROW_TOUCH_LOOK,
     ROW_TOUCH_HAPTICS,
     ROW_EDIT_LAYOUT,
@@ -144,16 +141,13 @@ static char g_toast_desc[64];
 static int g_toast_timer;
 
 static int is_touch_menu_active(void) {
-    return (g_touch_menu || Host_TouchIsVisible()) ? 1 : 0;
+    return g_touch_menu ? 1 : 0;
 }
 
 static int build_touch_rows(TouchMenuRowId out[OVL_MAX_ROWS]) {
     int n = 0;
     out[n++] = ROW_RESUME;
     out[n++] = ROW_TOUCH_CONTROLS;
-    out[n++] = ROW_TOUCH_LEFT_MODE;
-    out[n++] = ROW_TOUCH_OPACITY;
-    out[n++] = ROW_TOUCH_SCALE;
     out[n++] = ROW_TOUCH_LOOK;
     out[n++] = ROW_TOUCH_HAPTICS;
     out[n++] = ROW_EDIT_LAYOUT;
@@ -243,30 +237,6 @@ static void step_touch_row(TouchMenuRowId id, int dir) {
         c->touch_controls = (c->touch_controls + dir + AC_TOUCH_MODE_COUNT) % AC_TOUCH_MODE_COUNT;
         changed = 1;
         break;
-    case ROW_TOUCH_LEFT_MODE:
-        c->touch_left_mode = (c->touch_left_mode + dir + AC_TOUCH_LEFT_COUNT) % AC_TOUCH_LEFT_COUNT;
-        changed = 1;
-        break;
-    case ROW_TOUCH_OPACITY: {
-        int next = c->touch_opacity + dir * 10;
-        if (next < 20) next = 20;
-        if (next > 100) next = 100;
-        if (next != c->touch_opacity) {
-            c->touch_opacity = next;
-            changed = 1;
-        }
-        break;
-    }
-    case ROW_TOUCH_SCALE: {
-        int next = c->touch_scale + dir * 5;
-        if (next < 75) next = 75;
-        if (next > 150) next = 150;
-        if (next != c->touch_scale) {
-            c->touch_scale = next;
-            changed = 1;
-        }
-        break;
-    }
     case ROW_TOUCH_LOOK:
         c->touch_look = c->touch_look ? 0 : 1;
         changed = 1;
@@ -280,7 +250,7 @@ static void step_touch_row(TouchMenuRowId id, int dir) {
     }
 
     if (changed) {
-        Host_TouchSyncConfig();
+        Host_TouchSyncOverlay(Host_OverlayIsOpen(), 0);
         Host_ConfigSave();
     }
 }
@@ -299,16 +269,13 @@ static void overlay_confirm(void) {
             g_exit_open = 0;
             break;
         case ROW_TOUCH_CONTROLS:
-        case ROW_TOUCH_LEFT_MODE:
-        case ROW_TOUCH_OPACITY:
-        case ROW_TOUCH_SCALE:
         case ROW_TOUCH_LOOK:
         case ROW_TOUCH_HAPTICS:
             step_touch_row(id, 1);
             break;
         case ROW_EDIT_LAYOUT:
             g_exit_open = 0;
-            Host_TouchEnterEdit();
+            Host_TouchOpenEditor();
             break;
         case ROW_RESET_LAYOUT:
             Host_TouchResetLayout();
@@ -917,20 +884,6 @@ static void format_touch_row(TouchMenuRowId id, char *label_out, size_t label_sz
         snprintf(val_out, val_sz, "%s",
                  c->touch_controls == AC_TOUCH_ON ? "ON" :
                  (c->touch_controls == AC_TOUCH_OFF ? "OFF" : "AUTO"));
-        break;
-    case ROW_TOUCH_LEFT_MODE:
-        snprintf(label_out, label_sz, "LEFT PAD");
-        snprintf(val_out, val_sz, "%s",
-                 c->touch_left_mode == AC_TOUCH_LEFT_DPAD ? "D-PAD" :
-                 (c->touch_left_mode == AC_TOUCH_LEFT_BOTH ? "BOTH" : "STICK"));
-        break;
-    case ROW_TOUCH_OPACITY:
-        snprintf(label_out, label_sz, "TOUCH OPACITY");
-        snprintf(val_out, val_sz, "%d%%", c->touch_opacity);
-        break;
-    case ROW_TOUCH_SCALE:
-        snprintf(label_out, label_sz, "TOUCH SCALE");
-        snprintf(val_out, val_sz, "%d%%", c->touch_scale);
         break;
     case ROW_TOUCH_LOOK:
         snprintf(label_out, label_sz, "TOUCH LOOK");

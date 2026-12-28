@@ -117,6 +117,10 @@ android {
     }
 }
 
+dependencies {
+    implementation files('libs/retrotouch.aar')
+}
+
 def localProps = new java.util.Properties()
 def localPropsFile = rootProject.file('local.properties')
 if (localPropsFile.exists()) {

@@ -39,3 +39,9 @@ adb logcat -s AC1
 
 - On first launch with no disc image or extracted assets, `AcActivity` asks you to pick **Modern (Recommended)** or **Original** settings and select a single-file `.chd` (recommended), `.iso`, or `.bin` image through the system file picker.
 - Saves, `settings.ini`, `ac1.log`, imported discs (`disc/`), and optional `assets/ac1/`, `music/`, and `emblems/` folders are stored in the app's external files directory (`Android/data/io.github.aftonstjarna.ac1/files/`).
+
+## Touch Controls & Back Menu
+
+- On-screen controls use the vendored [RetroTouch](https://github.com/Andiweli/RetroTouch) `1.0.0-beta.14` library (`app/libs/retrotouch.aar`, MIT license; see `app/libs/RETROTOUCH_NOTICES.txt`), mounted above SDL's surface.
+- Tap the on-screen gear icon (or choose **Edit Touch Layout** from the Back menu) to move, resize, add, remove, adjust opacity, or switch between the `PS1` icon skin and `LABELS` skin. Layouts persist across launches.
+- Press Android Back (or back-swipe) to open the pause/settings overlay (`Touch Controls`: `Auto`/`On`/`Off`, `Right-Screen Look`, `Touch Haptics`, `Edit Touch Layout`, `Reset Touch Layout`, `Disconnect LAN`, and `Exit Game`).

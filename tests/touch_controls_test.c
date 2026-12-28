@@ -1,4 +1,3 @@
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +39,13 @@ static int g_mock_ctrl_count;
 static int g_mock_lan_enabled;
 static int g_quit_count;
 static int g_lan_disc_count;
-static int g_haptic_count;
+static int g_android_mode_calls;
+static int g_android_last_mode = -1;
+static int g_android_haptics_calls;
+static int g_android_last_haptics = -1;
+static int g_android_reset_input_calls;
+static int g_android_reset_layout_calls;
+static int g_android_open_editor_calls;
 static char g_test_data_dir[384];
 
 void (*Gte_PreciseHook)(int, int, int, int, int, int) = NULL;
@@ -98,19 +103,12 @@ int Host_SioIsEnabled(void) { return g_mock_lan_enabled; }
 void Host_RequestLanDisconnect(void) { g_lan_disc_count++; }
 void Host_Quit(const char *why) { (void)why; g_quit_count++; }
 void Host_NetGetTelemetry(HostNetTelemetry *out) { memset(out, 0, sizeof(*out)); }
-void Host_AndroidHapticTick(int duration_ms) { (void)duration_ms; g_haptic_count++; }
-
-static SDL_Event make_finger(Uint32 type, SDL_FingerID fid, float x, float y, float dx, float dy) {
-    SDL_Event ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.type = type;
-    ev.tfinger.fingerID = fid;
-    ev.tfinger.x = x;
-    ev.tfinger.y = y;
-    ev.tfinger.dx = dx;
-    ev.tfinger.dy = dy;
-    return ev;
-}
+void Host_AndroidHapticTick(int duration_ms) { (void)duration_ms; }
+void Host_AndroidTouchSetMode(int mode) { g_android_mode_calls++; g_android_last_mode = mode; }
+void Host_AndroidTouchSetHaptics(int enabled) { g_android_haptics_calls++; g_android_last_haptics = enabled; }
+void Host_AndroidTouchResetInput(void) { g_android_reset_input_calls++; }
+void Host_AndroidTouchResetLayout(void) { g_android_reset_layout_calls++; }
+void Host_AndroidTouchOpenEditor(void) { g_android_open_editor_calls++; }
 
 static SDL_Event make_key(SDL_Scancode sc) {
     SDL_Event ev;
@@ -120,246 +118,258 @@ static SDL_Event make_key(SDL_Scancode sc) {
     return ev;
 }
 
-static void reset_all(void) {
+static void init_temp_dir(void) {
+    const char *base = getenv("TMPDIR");
+#ifdef _WIN32
+    if (!base || !base[0]) base = getenv("TEMP");
+    if (!base || !base[0]) base = getenv("TMP");
+#endif
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(g_test_data_dir, sizeof(g_test_data_dir), "%s/ac1_tc_test_%d", base, test_pid());
+    test_mkdir(g_test_data_dir);
+}
+
+static void cleanup_temp_dir(void) {
+    char ini[512];
+    snprintf(ini, sizeof(ini), "%s/settings.ini", g_test_data_dir);
+    remove(ini);
+    test_rmdir(g_test_data_dir);
+}
+
+static void test_action_bits(void) {
+    CHECK(Host_TouchActionBit("select") == (1u << 0));
+    CHECK(Host_TouchActionBit("l3") == (1u << 1));
+    CHECK(Host_TouchActionBit("r3") == (1u << 2));
+    CHECK(Host_TouchActionBit("start") == (1u << 3));
+    CHECK(Host_TouchActionBit("up") == (1u << 4));
+    CHECK(Host_TouchActionBit("nav_up") == (1u << 4));
+    CHECK(Host_TouchActionBit("right") == (1u << 5));
+    CHECK(Host_TouchActionBit("nav_right") == (1u << 5));
+    CHECK(Host_TouchActionBit("down") == (1u << 6));
+    CHECK(Host_TouchActionBit("nav_down") == (1u << 6));
+    CHECK(Host_TouchActionBit("left") == (1u << 7));
+    CHECK(Host_TouchActionBit("nav_left") == (1u << 7));
+    CHECK(Host_TouchActionBit("l2") == (1u << 8));
+    CHECK(Host_TouchActionBit("r2") == (1u << 9));
+    CHECK(Host_TouchActionBit("l1") == (1u << 10));
+    CHECK(Host_TouchActionBit("r1") == (1u << 11));
+    CHECK(Host_TouchActionBit("triangle") == (1u << 12));
+    CHECK(Host_TouchActionBit("circle") == (1u << 13));
+    CHECK(Host_TouchActionBit("cross") == (1u << 14));
+    CHECK(Host_TouchActionBit("square") == (1u << 15));
+    CHECK(Host_TouchActionBit("unknown") == 0);
+    CHECK(Host_TouchActionBit(NULL) == 0);
+}
+
+static void test_inputs_and_look(void) {
+    unsigned short btns = 0;
+    int lx = 0, ly = 0, rx = 0, ry = 0;
+    int prev_rx, prev_ry;
+
     Host_ConfigDefaults(Host_Config());
-    Host_Config()->touch_controls = AC_TOUCH_AUTO;
-    Host_Config()->touch_left_mode = AC_TOUCH_LEFT_STICK;
-    Host_TouchSetPlatformDefault(1);
-    Host_TouchSetViewport(1280, 720);
-    Host_TouchResetLayout();
-    Host_TouchResetFingers();
-    Host_TouchExitEdit(0);
-    Host_OverlaySetTouchMenu(1);
-    Host_OverlaySetViewport(1280, 720);
-    Host_OverlayClose();
-    g_mock_ctrl_count = 0;
-    g_mock_lan_enabled = 0;
-    g_quit_count = 0;
-    g_lan_disc_count = 0;
-    g_haptic_count = 0;
-}
+    Host_TouchResetState();
+    CHECK(g_android_reset_input_calls == 1);
 
-static void test_visibility_modes(void) {
-    reset_all();
-    Host_TouchSetPlatformDefault(1);
-    Host_Config()->touch_controls = AC_TOUCH_AUTO;
-    g_mock_ctrl_count = 0;
-    CHECK(Host_TouchIsVisible() == 1);
-    g_mock_ctrl_count = 1;
-    CHECK(Host_TouchIsVisible() == 0);
-    Host_Config()->touch_controls = AC_TOUCH_ON;
-    CHECK(Host_TouchIsVisible() == 1);
-    Host_Config()->touch_controls = AC_TOUCH_OFF;
-    g_mock_ctrl_count = 0;
-    CHECK(Host_TouchIsVisible() == 0);
-
-    Host_TouchSetPlatformDefault(0);
-    Host_Config()->touch_controls = AC_TOUCH_AUTO;
-    CHECK(Host_TouchIsVisible() == 0);
-    Host_Config()->touch_controls = AC_TOUCH_ON;
-    CHECK(Host_TouchIsVisible() == 1);
-    printf("[PASS] visibility_modes\n");
-}
-
-static void test_multitouch_stick_and_face(void) {
-    float sx, sy, fx, fy;
-    unsigned short btns = 0;
-    int lx = 0, ly = 0, rx = 0, ry = 0;
-    SDL_Event ev;
-
-    reset_all();
-    Host_TouchGetElemPos(AC_TC_LSTICK, &sx, &sy);
-    Host_TouchGetElemPos(AC_TC_FACE, &fx, &fy);
-
-    /* Finger 1 grabs left stick and pulls right + up. */
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 1, sx, sy, 0.0f, 0.0f);
-    CHECK(Host_TouchHandleEvent(&ev) == 1);
-    ev = make_finger(SDL_EVENT_FINGER_MOTION, 1, sx + 0.08f, sy - 0.06f, 0.08f, -0.06f);
-    CHECK(Host_TouchHandleEvent(&ev) == 1);
+    Host_TouchOnAction("square", 1);
+    Host_TouchOnAction("nav_up", 1);
+    Host_TouchOnAction("l1", 1);
     Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK(lx > 20000 && ly < -10000);
-
-    /* Finger 2 simultaneously presses Cross (bottom of face cluster). */
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 2, fx, fy + 0.09f, 0.0f, 0.0f);
-    CHECK(Host_TouchHandleEvent(&ev) == 1);
-    /* Finger 3 simultaneously presses Square (left of face cluster). */
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 3, fx - 0.055f, fy, 0.0f, 0.0f);
-    CHECK(Host_TouchHandleEvent(&ev) == 1);
-
-    Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK((btns & (1u << 14)) != 0); /* CROSS */
-    CHECK((btns & (1u << 15)) != 0); /* SQUARE */
-    CHECK(lx > 20000 && ly < -10000);
-    CHECK(g_haptic_count >= 1);
-
-    /* Releasing finger 2 releases Cross while Square and stick stay active. */
-    ev = make_finger(SDL_EVENT_FINGER_UP, 2, fx, fy + 0.09f, 0.0f, 0.0f);
-    Host_TouchHandleEvent(&ev);
-    Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK((btns & (1u << 14)) == 0);
     CHECK((btns & (1u << 15)) != 0);
-    CHECK(lx > 20000);
+    CHECK((btns & (1u << 4)) != 0);
+    CHECK((btns & (1u << 10)) != 0);
 
-    /* Releasing finger 1 centers left stick. */
-    ev = make_finger(SDL_EVENT_FINGER_UP, 1, sx, sy, 0.0f, 0.0f);
-    Host_TouchHandleEvent(&ev);
+    Host_TouchOnAction("square", 0);
     Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK(lx == 0 && ly == 0);
-    printf("[PASS] multitouch_stick_and_face\n");
-}
+    CHECK((btns & (1u << 15)) == 0);
+    CHECK((btns & (1u << 4)) != 0);
 
-static void test_dpad_and_right_look(void) {
-    float dx, dy;
-    unsigned short btns = 0;
-    int lx = 0, ly = 0, rx = 0, ry = 0;
-    SDL_Event ev;
-
-    reset_all();
-    Host_Config()->touch_left_mode = AC_TOUCH_LEFT_DPAD;
-    Host_TouchGetElemPos(AC_TC_DPAD, &dx, &dy);
-
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 1, dx + 0.04f, dy - 0.07f, 0.0f, 0.0f);
-    Host_TouchHandleEvent(&ev);
+    Host_TouchOnMove(0.5f, -2.0f);
     Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK((btns & (1u << 4)) != 0); /* UP */
-    CHECK((btns & (1u << 5)) != 0); /* RIGHT */
+    CHECK(lx == 16384);
+    CHECK(ly == -32767);
 
-    /* Right-screen drag in open space drives right stick look. */
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 2, 0.65f, 0.50f, 0.0f, 0.0f);
-    Host_TouchHandleEvent(&ev);
-    ev = make_finger(SDL_EVENT_FINGER_MOTION, 2, 0.665f, 0.495f, 0.015f, -0.005f);
-    Host_TouchHandleEvent(&ev);
+    /* Right stick overrides look delta when active. */
+    Host_TouchOnStick("rstick", -0.5f, 0.25f);
+    Host_TouchOnLook(0.05f, -0.05f);
     Host_TouchTick();
     Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
-    CHECK(rx > 2000 && ry < -500);
+    CHECK(rx == -16384);
+    CHECK(ry == 8192);
 
-    /* Release snaps look cleanly to zero. */
-    ev = make_finger(SDL_EVENT_FINGER_UP, 2, 0.665f, 0.495f, 0.0f, 0.0f);
-    Host_TouchHandleEvent(&ev);
+    /* Releasing right stick lets look delta drive output and decay smoothly. */
+    Host_TouchOnStick("rstick", 0.0f, 0.0f);
+    Host_TouchOnLook(0.04f, -0.02f);
+    Host_TouchTick();
+    Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
+    CHECK(rx > 0);
+    CHECK(ry < 0);
+    prev_rx = rx;
+    prev_ry = ry;
+
+    Host_TouchTick();
+    Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
+    CHECK(rx > 0 && rx < prev_rx);
+    CHECK(ry < 0 && ry > prev_ry);
+
+    /* Disabling touch_look clears pending look deltas. */
+    Host_Config()->touch_look = 0;
+    Host_TouchOnLook(0.5f, 0.5f);
+    Host_TouchTick();
     Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
     CHECK(rx == 0 && ry == 0);
-    printf("[PASS] dpad_and_right_look\n");
-}
+    Host_Config()->touch_look = 1;
 
-static void test_menu_button_and_layout_roundtrip(void) {
-    float mx, my, sx, sy, nx, ny;
-    char buf[256];
-    SDL_Event ev;
-
-    reset_all();
-    Host_TouchGetElemPos(AC_TC_MENU, &mx, &my);
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 1, mx, my, 0.0f, 0.0f);
-    CHECK(Host_TouchHandleEvent(&ev) == 1);
-    CHECK(Host_OverlayIsOpen() == 1);
-
-    /* Navigate touch menu with AC_BACK closes it. */
-    ev = make_key(SDL_SCANCODE_AC_BACK);
-    CHECK(Host_OverlayHandleEvent(&ev) == 1);
-    CHECK(Host_OverlayIsOpen() == 0);
-
-    /* Custom layout drag + serialize + reload roundtrip. */
-    Host_TouchEnterEdit();
+    /* Editor state pauses gameplay and clears held inputs. */
+    Host_TouchOnAction("cross", 1);
+    Host_TouchOnMove(1.0f, 1.0f);
+    Host_TouchOnEditorChanged(1);
     CHECK(Host_TouchIsEditing() == 1);
-    Host_TouchGetElemPos(AC_TC_LSTICK, &sx, &sy);
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 1, sx, sy, 0.0f, 0.0f);
-    Host_TouchHandleEditEvent(&ev);
-    ev = make_finger(SDL_EVENT_FINGER_MOTION, 1, 0.22f, 0.64f, 0.0f, 0.0f);
-    Host_TouchHandleEditEvent(&ev);
-    ev = make_finger(SDL_EVENT_FINGER_UP, 1, 0.22f, 0.64f, 0.0f, 0.0f);
-    Host_TouchHandleEditEvent(&ev);
-    Host_TouchExitEdit(1);
-    Host_TouchSerializeLayout(buf, sizeof(buf));
-    CHECK(strstr(buf, "0:") != NULL);
+    Host_TouchGetState(&btns, &lx, &ly, &rx, &ry);
+    CHECK(btns == 0 && lx == 0 && ly == 0 && rx == 0 && ry == 0);
+    Host_TouchOnEditorChanged(0);
+    CHECK(Host_TouchIsEditing() == 0);
 
-    Host_TouchSetElemPos(AC_TC_LSTICK, 0.10f, 0.80f);
-    snprintf(Host_Config()->touch_layout, sizeof(Host_Config()->touch_layout), "%s", buf);
-    Host_TouchSyncConfig();
-    Host_TouchGetElemPos(AC_TC_LSTICK, &nx, &ny);
-    CHECK(fabsf(nx - 0.22f) < 0.01f);
-    CHECK(fabsf(ny - 0.64f) < 0.01f);
-
-    /* Tapping outside the open overlay panel closes it. */
-    Host_OverlayOpen();
-    ev = make_finger(SDL_EVENT_FINGER_DOWN, 1, 0.02f, 0.02f, 0.0f, 0.0f);
-    Host_OverlayHandleEvent(&ev);
-    CHECK(Host_OverlayIsOpen() == 0);
-
-    /* Reset layout restores defaults. */
-    Host_TouchResetLayout();
-    CHECK(Host_Config()->touch_layout[0] == '\0');
-    Host_TouchGetElemPos(AC_TC_LSTICK, &nx, &ny);
-    CHECK(fabsf(nx - 0.135f) < 0.005f);
-    printf("[PASS] menu_button_and_layout_roundtrip\n");
+    /* Menu button latches overlay open on next tick. */
+    Host_OverlayClose();
+    Host_TouchOnAction("menu", 1);
+    CHECK(!Host_OverlayIsOpen());
+    Host_TouchTick();
+    CHECK(Host_OverlayIsOpen());
+    Host_OverlayClose();
 }
 
-static void test_overlay_stepping_and_edit_entry(void) {
-    SDL_Event ev;
+static void test_overlay_mode_policy(void) {
+    AcConfig *c = Host_Config();
+    Host_ConfigDefaults(c);
 
-    reset_all();
+    c->touch_controls = AC_TOUCH_AUTO;
+    CHECK(Host_TouchWantOverlay(1, 0, 0, 0) == 1);
+    CHECK(Host_TouchWantOverlay(1, 1, 0, 0) == 0);
+    CHECK(Host_TouchWantOverlay(0, 0, 0, 0) == 0);
+    CHECK(Host_TouchWantOverlay(1, 0, 1, 0) == 0);
+    CHECK(Host_TouchWantOverlay(1, 0, 0, 1) == 0);
+
+    c->touch_controls = AC_TOUCH_ON;
+    CHECK(Host_TouchWantOverlay(0, 2, 0, 0) == 1);
+    CHECK(Host_TouchWantOverlay(0, 2, 1, 0) == 0);
+
+    c->touch_controls = AC_TOUCH_OFF;
+    CHECK(Host_TouchWantOverlay(1, 0, 0, 0) == 0);
+
+    /* Sync invokes JNI hooks only on change. */
+    c->touch_controls = AC_TOUCH_AUTO;
+    c->touch_haptics = 1;
+    g_mock_ctrl_count = 0;
+    g_android_mode_calls = 0;
+    g_android_haptics_calls = 0;
+    Host_TouchSetPlatformDefault(1);
+    Host_TouchSyncOverlay(0, 0);
+    CHECK(g_android_mode_calls == 1 && g_android_last_mode == 1);
+    CHECK(g_android_haptics_calls == 1 && g_android_last_haptics == 1);
+
+    Host_TouchSyncOverlay(0, 0);
+    CHECK(g_android_mode_calls == 1);
+    CHECK(g_android_haptics_calls == 1);
+
+    c->touch_haptics = 0;
+    Host_TouchSyncOverlay(1, 0);
+    CHECK(g_android_mode_calls == 2 && g_android_last_mode == 0);
+    CHECK(g_android_haptics_calls == 2 && g_android_last_haptics == 0);
+}
+
+static void test_back_overlay_menu(void) {
+    AcConfig *c = Host_Config();
+    SDL_Event ev;
+    int i;
+
+    Host_ConfigDefaults(c);
+    Host_OverlaySetTouchMenu(1);
+    Host_OverlaySetViewport(1280, 720);
+    g_quit_count = 0;
+    g_lan_disc_count = 0;
+    g_android_open_editor_calls = 0;
+    g_android_reset_layout_calls = 0;
+    g_mock_lan_enabled = 0;
+
+    /* Row 0: RESUME */
     Host_OverlayOpen();
-    /* Row 0 = RESUME, Row 1 = TOUCH CONTROLS, Row 2 = LEFT PAD, Row 3 = OPACITY, Row 4 = SCALE */
+    CHECK(Host_OverlayIsOpen());
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(!Host_OverlayIsOpen());
+
+    /* Row 1: TOUCH CONTROLS (AUTO -> ON -> OFF) */
+    Host_OverlayOpen();
     ev = make_key(SDL_SCANCODE_DOWN);
     Host_OverlayHandleEvent(&ev);
     ev = make_key(SDL_SCANCODE_RIGHT);
     Host_OverlayHandleEvent(&ev);
-    CHECK(Host_Config()->touch_controls == AC_TOUCH_ON);
+    CHECK(c->touch_controls == AC_TOUCH_ON);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(c->touch_controls == AC_TOUCH_OFF);
 
-    ev = make_key(SDL_SCANCODE_DOWN); /* LEFT PAD */
-    Host_OverlayHandleEvent(&ev);
-    ev = make_key(SDL_SCANCODE_RIGHT);
-    Host_OverlayHandleEvent(&ev);
-    CHECK(Host_Config()->touch_left_mode == AC_TOUCH_LEFT_DPAD);
-
-    ev = make_key(SDL_SCANCODE_DOWN); /* OPACITY */
-    Host_OverlayHandleEvent(&ev);
-    ev = make_key(SDL_SCANCODE_LEFT);
-    Host_OverlayHandleEvent(&ev);
-    CHECK(Host_Config()->touch_opacity == 55);
-
-    ev = make_key(SDL_SCANCODE_DOWN); /* SCALE */
-    Host_OverlayHandleEvent(&ev);
-    ev = make_key(SDL_SCANCODE_RIGHT);
-    Host_OverlayHandleEvent(&ev);
-    CHECK(Host_Config()->touch_scale == 105);
-
-    /* Jump to EDIT TOUCH LAYOUT (row 7). */
-    ev = make_key(SDL_SCANCODE_DOWN); /* LOOK */
-    Host_OverlayHandleEvent(&ev);
-    ev = make_key(SDL_SCANCODE_DOWN); /* HAPTICS */
-    Host_OverlayHandleEvent(&ev);
-    ev = make_key(SDL_SCANCODE_DOWN); /* EDIT */
+    /* Row 2: TOUCH LOOK (ON -> OFF) */
+    ev = make_key(SDL_SCANCODE_DOWN);
     Host_OverlayHandleEvent(&ev);
     ev = make_key(SDL_SCANCODE_RETURN);
     Host_OverlayHandleEvent(&ev);
-    CHECK(Host_OverlayIsOpen() == 0);
-    CHECK(Host_TouchIsEditing() == 1);
-    Host_TouchExitEdit(0);
-    printf("[PASS] overlay_stepping_and_edit_entry\n");
+    CHECK(c->touch_look == 0);
+
+    /* Row 3: TOUCH HAPTICS (ON -> OFF) */
+    ev = make_key(SDL_SCANCODE_DOWN);
+    Host_OverlayHandleEvent(&ev);
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(c->touch_haptics == 0);
+
+    /* Row 4: EDIT TOUCH LAYOUT */
+    ev = make_key(SDL_SCANCODE_DOWN);
+    Host_OverlayHandleEvent(&ev);
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(!Host_OverlayIsOpen());
+    CHECK(g_android_open_editor_calls == 1);
+
+    /* Row 5: RESET LAYOUT */
+    Host_OverlayOpen();
+    for (i = 0; i < 5; i++) {
+        ev = make_key(SDL_SCANCODE_DOWN);
+        Host_OverlayHandleEvent(&ev);
+    }
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(g_android_reset_layout_calls == 1);
+
+    /* LAN mode adds DISCONNECT LAN before EXIT GAME. */
+    g_mock_lan_enabled = 1;
+    Host_OverlayOpen();
+    for (i = 0; i < 6; i++) {
+        ev = make_key(SDL_SCANCODE_DOWN);
+        Host_OverlayHandleEvent(&ev);
+    }
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(g_lan_disc_count == 1);
+    CHECK(!Host_OverlayIsOpen());
+
+    /* Row 7 in LAN mode: EXIT GAME */
+    Host_OverlayOpen();
+    for (i = 0; i < 7; i++) {
+        ev = make_key(SDL_SCANCODE_DOWN);
+        Host_OverlayHandleEvent(&ev);
+    }
+    ev = make_key(SDL_SCANCODE_RETURN);
+    Host_OverlayHandleEvent(&ev);
+    CHECK(g_quit_count == 1);
 }
 
 int main(void) {
-    char tmp_dir[360];
-    char tmp_ini[420];
-    const char *env_tmp = getenv("TEMP");
-    if (!env_tmp || !env_tmp[0]) {
-        env_tmp = getenv("TMP");
-    }
-    if (!env_tmp || !env_tmp[0]) {
-        env_tmp = "/tmp";
-    }
-    snprintf(tmp_dir, sizeof(tmp_dir), "%s/ac_touch_test_%d", env_tmp, test_pid());
-    test_mkdir(tmp_dir);
-    snprintf(g_test_data_dir, sizeof(g_test_data_dir), "%s/", tmp_dir);
-
-    test_visibility_modes();
-    test_multitouch_stick_and_face();
-    test_dpad_and_right_look();
-    test_menu_button_and_layout_roundtrip();
-    test_overlay_stepping_and_edit_entry();
-
-    snprintf(tmp_ini, sizeof(tmp_ini), "%s/settings.ini", tmp_dir);
-    remove(tmp_ini);
-    test_rmdir(tmp_dir);
-    printf("All touch controls unit tests passed.\n");
+    init_temp_dir();
+    test_action_bits();
+    test_inputs_and_look();
+    test_overlay_mode_policy();
+    test_back_overlay_menu();
+    cleanup_temp_dir();
+    printf("touch_controls_test: all checks passed\n");
     return 0;
 }

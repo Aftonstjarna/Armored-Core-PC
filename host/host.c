@@ -946,7 +946,7 @@ static bool SDLCALL android_lifecycle_watch(void *userdata, SDL_Event *ev) {
         g_win_minimized = 1;
         g_win_occluded = 1;
         Host_AudioSetPaused(1);
-        Host_TouchResetFingers();
+        Host_TouchResetState();
         Host_InputSetTouchState(0, 0, 0, 0, 0);
         Host_InputOnFocusLost();
         host_destroy_renderer_only();
@@ -1130,7 +1130,7 @@ static void handle_lifecycle_event(const SDL_Event *ev) {
         g_win_minimized = 1;
         g_win_occluded = 1;
         Host_AudioSetPaused(1);
-        Host_TouchResetFingers();
+        Host_TouchResetState();
         Host_InputSetTouchState(0, 0, 0, 0, 0);
         Host_InputOnFocusLost();
         break;
@@ -1173,9 +1173,6 @@ static int host_is_overlay_paused(void) {
 static void host_render_touch_and_overlay(void) {
     if (!g_renderer) {
         return;
-    }
-    if (Host_TouchIsEditing() || (!Host_OverlayIsOpen() && Host_TouchIsVisible())) {
-        Host_TouchRender(g_renderer);
     }
     if (Host_OverlayIsOpen()) {
         Host_OverlayRenderSdl(g_renderer);
@@ -1229,7 +1226,7 @@ static void pump_events(void) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             g_win_focused = 0;
-            Host_TouchResetFingers();
+            Host_TouchResetState();
             Host_InputSetTouchState(0, 0, 0, 0, 0);
             Host_InputOnFocusLost();
             break;
@@ -1246,36 +1243,15 @@ static void pump_events(void) {
         if (!Host_InputIsRebinding() && !Host_TextInputCapturesEscape() &&
             ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             (ev.key.scancode == SDL_SCANCODE_ESCAPE || ev.key.scancode == SDL_SCANCODE_AC_BACK)) {
-            if (Host_TouchIsEditing()) {
-                Host_TouchExitEdit(1);
-                Host_OverlayOpen();
-            } else {
-                Host_TouchResetFingers();
-                Host_InputSetTouchState(0, 0, 0, 0, 0);
-                Host_OverlayToggle();
-            }
+            Host_TouchResetState();
+            Host_InputSetTouchState(0, 0, 0, 0, 0);
+            Host_OverlayToggle();
             continue;
         }
         if (!Host_InputIsRebinding() && !host_is_overlay_paused() && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
             ev.key.scancode == SDL_SCANCODE_F3) {
             AcConfig *c = Host_Config();
             c->lan_netgraph = (c->lan_netgraph + 1) % AC_NETGRAPH_COUNT;
-            continue;
-        }
-        if (Host_TouchIsEditing()) {
-            switch (ev.type) {
-            case SDL_EVENT_GAMEPAD_ADDED:
-            case SDL_EVENT_GAMEPAD_REMOVED:
-            case SDL_EVENT_GAMEPAD_REMAPPED:
-            case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
-            case SDL_EVENT_JOYSTICK_ADDED:
-            case SDL_EVENT_JOYSTICK_REMOVED:
-                Host_InputHandleEvent(&ev);
-                break;
-            default:
-                break;
-            }
-            Host_TouchHandleEditEvent(&ev);
             continue;
         }
         if (Host_OverlayIsOpen()) {
@@ -1292,12 +1268,6 @@ static void pump_events(void) {
                 break;
             }
             Host_OverlayHandleEvent(&ev);
-            continue;
-        }
-        if (!Host_InputIsRebinding() && !Host_TextInputIsActive() &&
-            (ev.type == SDL_EVENT_FINGER_DOWN || ev.type == SDL_EVENT_FINGER_MOTION ||
-             ev.type == SDL_EVENT_FINGER_UP || ev.type == SDL_EVENT_FINGER_CANCELED) &&
-            Host_TouchHandleEvent(&ev)) {
             continue;
         }
         if (!Host_InputIsRebinding() && Host_EmblemHandleEvent(&ev)) {
@@ -1337,6 +1307,7 @@ static void pump_events(void) {
             }
         }
     }
+    Host_TouchSyncOverlay(Host_OverlayIsOpen(), Host_TextInputIsActive());
     if (!host_is_overlay_paused()) {
         unsigned short tbtns = 0;
         int tlx = 0, tly = 0, trx = 0, try_ = 0;
@@ -2871,7 +2842,7 @@ int main(int argc, char **argv) {
     PsxHd_SetThreads(0);
     Psyq_CdSetBypass(g_fast ? 1 : 0);
     Host_ConfigApply();
-    Host_TouchSyncConfig();
+    Host_TouchSyncOverlay(Host_OverlayIsOpen(), Host_TextInputIsActive());
     Host_AchLoad();
     Host_MusicInit();
 

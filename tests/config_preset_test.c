@@ -569,49 +569,36 @@ int main(void) {
             Host_ConfigLoad();
             check(Host_Config()->post_ending_hplus == 1, "post_ending_hplus ini roundtrip: 1");
 
-            /* Touch defaults, preset non-overwrite, clamping, and roundtrip. */
+            /* Touch defaults, preset non-overwrite, and roundtrip. */
             Host_ConfigDefaults(Host_Config());
             check(Host_Config()->touch_controls == AC_TOUCH_AUTO, "touch default: auto");
-            check(Host_Config()->touch_left_mode == AC_TOUCH_LEFT_STICK, "touch default: stick");
-            check(Host_Config()->touch_opacity == 65, "touch default: opacity 65");
-            check(Host_Config()->touch_scale == 100, "touch default: scale 100");
             check(Host_Config()->touch_look == 1, "touch default: look on");
             check(Host_Config()->touch_haptics == 1, "touch default: haptics on");
-            check(Host_Config()->touch_layout[0] == '\0', "touch default: empty layout");
 
             Host_Config()->touch_controls = AC_TOUCH_ON;
-            Host_Config()->touch_left_mode = AC_TOUCH_LEFT_BOTH;
-            Host_Config()->touch_opacity = 40;
-            Host_Config()->touch_scale = 125;
             Host_Config()->touch_look = 0;
             Host_Config()->touch_haptics = 0;
-            snprintf(Host_Config()->touch_layout, sizeof(Host_Config()->touch_layout), "0:150,700;6:850,680;");
             Host_ConfigApplyPreset(Host_Config(), AC_PRESET_ORIGINAL);
             check(Host_Config()->touch_controls == AC_TOUCH_ON, "preset original leaves touch_controls untouched");
-            check(Host_Config()->touch_opacity == 40, "preset original leaves touch_opacity untouched");
-            check(Host_Config()->touch_scale == 125, "preset original leaves touch_scale untouched");
+            check(Host_Config()->touch_look == 0, "preset original leaves touch_look untouched");
+            check(Host_Config()->touch_haptics == 0, "preset original leaves touch_haptics untouched");
 
             Host_ConfigSave();
             Host_ConfigDefaults(Host_Config());
             Host_ConfigLoad();
             check(Host_Config()->touch_controls == AC_TOUCH_ON, "touch ini roundtrip: controls");
-            check(Host_Config()->touch_left_mode == AC_TOUCH_LEFT_BOTH, "touch ini roundtrip: left_mode");
-            check(Host_Config()->touch_opacity == 40, "touch ini roundtrip: opacity");
-            check(Host_Config()->touch_scale == 125, "touch ini roundtrip: scale");
             check(Host_Config()->touch_look == 0, "touch ini roundtrip: look");
             check(Host_Config()->touch_haptics == 0, "touch ini roundtrip: haptics");
-            check(strcmp(Host_Config()->touch_layout, "0:150,700;6:850,680;") == 0, "touch ini roundtrip: layout");
 
             fp = fopen(ini, "w");
             if (fp) {
-                fprintf(fp, "touch_controls=off\ntouch_left_mode=dpad\ntouch_opacity=5\ntouch_scale=300\n");
+                fprintf(fp, "touch_controls=off\ntouch_look=1\ntouch_haptics=0\n");
                 fclose(fp);
             }
             Host_ConfigLoad();
             check(Host_Config()->touch_controls == AC_TOUCH_OFF, "touch ini parse: off");
-            check(Host_Config()->touch_left_mode == AC_TOUCH_LEFT_DPAD, "touch ini parse: dpad");
-            check(Host_Config()->touch_opacity == 20, "touch ini clamp: opacity 5 -> 20");
-            check(Host_Config()->touch_scale == 150, "touch ini clamp: scale 300 -> 150");
+            check(Host_Config()->touch_look == 1, "touch ini parse: look 1");
+            check(Host_Config()->touch_haptics == 0, "touch ini parse: haptics 0");
         }
 
         remove(ini);
