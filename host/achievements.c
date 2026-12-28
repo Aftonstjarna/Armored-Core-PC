@@ -547,10 +547,17 @@ void Host_AchSetHumanPlusDisabled(int disabled) {
     }
 }
 
-void Host_AchOnHumanPlusReset(void) {
+void Host_AchOnHumanPlusReset(int is_original) {
     g_struggler_mask = 0;
     g_struggler_tainted = 0;
+    g_saved_struggler_mask = 0;
+    g_saved_struggler_tainted = 0;
     g_mission_hp_clean = 0;
+    g_veteran_eligible = is_original ? 1 : 0;
+    g_veteran_tainted = 0;
+    g_saved_veteran_eligible = g_veteran_eligible;
+    g_saved_veteran_tainted = 0;
+    Host_AchUnlock(AC_ACH_IN_THE_RED);
 }
 
 void Host_AchOnMissionStart(int human_plus, int hp_disabled) {

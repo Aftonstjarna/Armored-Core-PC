@@ -31370,13 +31370,22 @@ loop:
 s32 func_8009C5C0(arg0)
     s8 arg0;
 {
+#ifdef AC_NATIVE
+    if (D_80039D21 != 0 && !(Host_Config()->post_ending_hplus && D_80039CA4 <= -50000)) {
+        return arg0;
+    }
+#else
     if (D_80039D21 != 0) {
         return arg0;
     }
+#endif
     if (D_80039CA4 <= -50000) {
         func_8009C6DC();
 #ifdef AC_NATIVE
-        Host_AchOnHumanPlusReset();
+        D_80039D21 = 0;
+        Host_AchOnHumanPlusReset(
+            (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) == 0 &&
+             !Host_Config()->mouse_aim) ? 1 : 0);
 #endif
         D_80039CA4 = 0;
         D_80049E70 = 0;
@@ -38308,7 +38317,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 22
-#define AC1_OPT_GAME_COUNT 17
+#define AC1_OPT_GAME_COUNT 18
 #define AC1_OPT_KBM_COUNT 19
 
 enum {
@@ -38378,20 +38387,21 @@ enum {
     AC1_GAME_CAMERA = 0,
     AC1_GAME_TEXT_MSG = 1,
     AC1_GAME_HPLUS = 2,
-    AC1_GAME_AUTOSAVE = 3,
-    AC1_GAME_CD_SPEED = 4,
-    AC1_GAME_MOVEMENT = 5,
-    AC1_GAME_CURVE = 6,
-    AC1_GAME_DEADZONE = 7,
-    AC1_GAME_UI_LANG = 8,
-    AC1_GAME_FMV_LANG = 9,
-    AC1_GAME_SKIP_STARTUP = 10,
-    AC1_GAME_SKIP_INTRO = 11,
-    AC1_GAME_SKIP_ALL = 12,
-    AC1_GAME_CUSTOM_MOVIES = 13,
-    AC1_GAME_PORTABLE = 14,
-    AC1_GAME_DUMP_FMVS = 15,
-    AC1_GAME_DIAG_LOG = 16,
+    AC1_GAME_POST_HPLUS = 3,
+    AC1_GAME_AUTOSAVE = 4,
+    AC1_GAME_CD_SPEED = 5,
+    AC1_GAME_MOVEMENT = 6,
+    AC1_GAME_CURVE = 7,
+    AC1_GAME_DEADZONE = 8,
+    AC1_GAME_UI_LANG = 9,
+    AC1_GAME_FMV_LANG = 10,
+    AC1_GAME_SKIP_STARTUP = 11,
+    AC1_GAME_SKIP_INTRO = 12,
+    AC1_GAME_SKIP_ALL = 13,
+    AC1_GAME_CUSTOM_MOVIES = 14,
+    AC1_GAME_PORTABLE = 15,
+    AC1_GAME_DUMP_FMVS = 16,
+    AC1_GAME_DIAG_LOG = 17,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -38570,7 +38580,7 @@ static const char *ac1_opt_row_label(int row) {
         "DUMP TEXTURES",
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
-        "opt_camera", "opt_text_msg", "opt_hplus", "opt_autosave", "opt_cd_speed",
+        "opt_camera", "opt_text_msg", "opt_hplus", "opt_post_hplus", "opt_autosave", "opt_cd_speed",
         "opt_move", "opt_curve", "opt_deadzone", "opt_ui_lang", "opt_fmv_lang",
         "opt_skip_startup", "opt_skip_intro", "opt_skip_all", "opt_custom_movies", "opt_portable",
         "opt_dump_fmvs", "opt_diag_log",
@@ -38579,6 +38589,7 @@ static const char *ac1_opt_row_label(int row) {
         "CHASE CAMERA",
         "TEXT MESSAGE",
         "HUMAN PLUS FX",
+        "POST-GAME H+",
         "AUTOSAVE",
         "CD LOAD SPEED",
         "ANALOG MOVE",
@@ -38705,7 +38716,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Save seen textures to dumps/.>",
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
-        "opt_desc_camera", "opt_desc_text_msg", "opt_desc_hplus", "opt_desc_autosave", "opt_desc_cd_speed",
+        "opt_desc_camera", "opt_desc_text_msg", "opt_desc_hplus", "opt_desc_post_hplus", "opt_desc_autosave", "opt_desc_cd_speed",
         "opt_desc_move", "opt_desc_curve", "opt_desc_deadzone", "opt_desc_ui_lang", "opt_desc_fmv_lang",
         "opt_desc_skip_startup", "opt_desc_skip_intro", "opt_desc_skip_all", "opt_desc_custom_movies", "opt_desc_portable",
         "opt_desc_dump_fmvs", "opt_desc_diag_log",
@@ -38714,6 +38725,7 @@ static const char *ac1_opt_row_desc(int row) {
         "Camera follow distance.>",
         "Mission message display.>",
         "Human Plus perks for this save.>",
+        "Allow H+ debt reset after ending.>",
         "Autosave slot on hub return.>",
         "CD load speed (Nest animation).>",
         "360 analog or original 8-way.>",
@@ -39139,6 +39151,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             } else {
                 ac1_opt_copy_str(out, out_sz, Host_AchHumanPlusDisabled() ? Host_LocaleStr("val_off", "OFF") : Host_LocaleStr("val_on", "ON"));
             }
+            return;
+        case AC1_GAME_POST_HPLUS:
+            ac1_opt_copy_str(out, out_sz, c->post_ending_hplus ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_CD_SPEED:
             switch (c->cd_load_speed) {
@@ -39573,6 +39588,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (!Host_AchHasActiveSave()) return 0;
         Host_AchSetHumanPlusDisabled(!Host_AchHumanPlusDisabled());
         return 1;
+    case AC1_GAME_POST_HPLUS:
+        c->post_ending_hplus = !c->post_ending_hplus;
+        break;
     case AC1_GAME_CD_SPEED:
         c->cd_load_speed = (c->cd_load_speed + delta + AC_CD_SPEED_COUNT) % AC_CD_SPEED_COUNT;
         break;

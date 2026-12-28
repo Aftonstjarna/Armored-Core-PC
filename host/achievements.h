@@ -29,7 +29,7 @@ int Host_AchHasActiveSave(void);
 int Host_AchGetBoundSlot(int *slot_out, char *letter_out);
 int Host_AchHumanPlusDisabled(void);
 void Host_AchSetHumanPlusDisabled(int disabled);
-void Host_AchOnHumanPlusReset(void);
+void Host_AchOnHumanPlusReset(int is_original);
 void Host_AchOnMissionStart(int human_plus, int hp_disabled);
 void Host_AchOnCampaignMissionClear(int mission_id, int human_plus);
 void Host_AchOnNewGamePreset(int is_original);

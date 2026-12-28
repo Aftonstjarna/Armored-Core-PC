@@ -391,6 +391,49 @@ static void test_organic_and_veteran_achievements(void) {
     Host_AchInfo(27, NULL, NULL, &unlocked);
     check(unlocked == 0, "Kill a Pair stays locked on unrelated run");
 
+    /* Veteran: resetting H+ with non-Original keeps ineligible, unlocks Drowning in Debt;
+       resetting H+ on Original makes Veteran eligible across save/reload until controls change. */
+    {
+        int run_hp_vet = Host_SaveAllocRun();
+        build_test_save(wbuf, "HPVET", 10, 10000, 0xC6);
+        check(Host_SaveWriteSlot(run_hp_vet, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_hp_vet slot 1");
+        Host_AchStartNewGame();
+        Host_AchOnNewGamePreset(0);
+        Host_AchSaveToRun(run_hp_vet);
+        Host_AchOnHumanPlusReset(0);
+        Host_AchInfo(18, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Drowning in Debt unlocks on H+ reset");
+        Host_AchOnMissionWin(0x30, 100, 100, 10, 1);
+        Host_AchInfo(26, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Veteran stays locked after non-Original H+ reset");
+
+        Host_AchOnHumanPlusReset(1);
+        Host_AchSaveToRun(run_hp_vet);
+        Host_AchClearSlot();
+        Host_AchBindRun(run_hp_vet);
+        Host_AchOnMissionWin(0x30, 100, 100, 10, 6);
+        Host_AchInfo(26, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Veteran unlocks after Original H+ reset across save/reload");
+
+        /* Control change after Original H+ reset taints eligibility again. */
+        {
+            int run_hp_taint = Host_SaveAllocRun();
+            build_test_save(wbuf, "HPVTT", 10, 10000, 0xC7);
+            check(Host_SaveWriteSlot(run_hp_taint, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_hp_taint slot 1");
+            Host_AchStartNewGame();
+            Host_AchOnNewGamePreset(0);
+            Host_AchSaveToRun(run_hp_taint);
+            Host_AchOnHumanPlusReset(1);
+            Host_AchOnControlsChanged();
+            Host_AchSaveToRun(run_hp_taint);
+            Host_AchClearSlot();
+            Host_AchBindRun(run_hp_taint);
+            Host_AchOnMissionWin(0x30, 100, 100, 10, 6);
+            Host_AchInfo(26, NULL, NULL, &unlocked);
+            check(unlocked == 0, "Veteran stays locked if controls change after Original H+ reset");
+        }
+    }
+
     Host_SaveRefresh();
 }
 

@@ -87,6 +87,7 @@ static void init_custom_sentinel(AcConfig *c) {
     c->music_volume = 42;
     c->lan_port = 9999;
     snprintf(c->lan_host_ip, sizeof(c->lan_host_ip), "10.0.0.5");
+    c->post_ending_hplus = 1;
 }
 
 static void check_untouched_fields(const AcConfig *c, const char *label) {
@@ -105,6 +106,8 @@ static void check_untouched_fields(const AcConfig *c, const char *label) {
     check(c->lan_port == 9999, msg);
     snprintf(msg, sizeof(msg), "%s: lan_host_ip untouched", label);
     check(strcmp(c->lan_host_ip, "10.0.0.5") == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: post_ending_hplus untouched", label);
+    check(c->post_ending_hplus == 1, msg);
 }
 
 int main(void) {
@@ -556,6 +559,15 @@ int main(void) {
                     check(Host_Config()->msaa == k_exp[mi], "msaa ini clamp");
                 }
             }
+
+            /* post_ending_hplus default and save/load round-trip. */
+            Host_ConfigDefaults(Host_Config());
+            check(Host_Config()->post_ending_hplus == 0, "post_ending_hplus default == 0");
+            Host_Config()->post_ending_hplus = 1;
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->post_ending_hplus == 1, "post_ending_hplus ini roundtrip: 1");
         }
 
         remove(ini);
