@@ -282,6 +282,7 @@ typedef struct Ac1F201LowState {
     char np_desc_buf[64];
     char dump_desc_buf[64];
     char mod_desc_buf[96];
+    char shader_desc_buf[96];
     char opt_lbl_buf[8][36];
     char opt_val_buf[8][36];
 } Ac1F201LowState;
@@ -327,6 +328,7 @@ static Ac1F201LowState *ac1_f201_low(void) {
 #define s_np_desc_buf      (ac1_f201_low()->np_desc_buf)
 #define s_dump_desc_buf    (ac1_f201_low()->dump_desc_buf)
 #define s_mod_desc_buf     (ac1_f201_low()->mod_desc_buf)
+#define s_shader_desc_buf  (ac1_f201_low()->shader_desc_buf)
 #define s_opt_lbl_buf      (ac1_f201_low()->opt_lbl_buf)
 #define s_opt_val_buf      (ac1_f201_low()->opt_val_buf)
 static u8 s_gar_sell_sync_slot;
