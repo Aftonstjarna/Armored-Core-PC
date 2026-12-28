@@ -14,6 +14,10 @@
 #define ac_getpid _getpid
 #else
 #include <unistd.h>
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#endif
 #define ac_getcwd getcwd
 #define ac_getpid getpid
 #endif
@@ -246,7 +250,23 @@ void Host_ResetVBlankClock(void) {
 
 const char *Host_ExeDir(void) {
     if (!g_exe_dir_ready) {
-#ifndef _WIN32
+#ifdef __APPLE__
+        char exe[PATH_MAX];
+        uint32_t sz = (uint32_t)sizeof(exe);
+        if (_NSGetExecutablePath(exe, &sz) == 0) {
+            char resolved[PATH_MAX];
+            const char *src = realpath(exe, resolved) ? resolved : exe;
+            char *slash = strrchr(src, '/');
+            if (slash) {
+                size_t dir_len = (size_t)(slash - src + 1);
+                if (dir_len >= sizeof(g_exe_dir)) {
+                    dir_len = sizeof(g_exe_dir) - 1;
+                }
+                memcpy(g_exe_dir, src, dir_len);
+                g_exe_dir[dir_len] = '\0';
+            }
+        }
+#elif !defined(_WIN32)
         char exe[1024];
         ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
         if (len > 0) {
@@ -2319,7 +2339,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         if (g_renderer_cli == 2) {
-            g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+            g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
             if (g_gpu_dev && !PsxHw_Init(g_gpu_dev)) {
                 SDL_DestroyGPUDevice(g_gpu_dev);
                 g_gpu_dev = NULL;
@@ -2341,7 +2361,7 @@ int main(int argc, char **argv) {
         g_window = SDL_CreateWindow("Armored Core PC", 960, 720, SDL_WINDOW_RESIZABLE);
         if (g_window) {
             if (g_renderer_cli != 1) {
-                g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
+                g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
                 if (!g_gpu_dev) {
                     Host_Log("[host] GPU renderer unavailable (%s), software HD output\n", SDL_GetError());
                 } else if (!PsxHw_Init(g_gpu_dev)) {
