@@ -24650,6 +24650,18 @@ static void ac1_shop_list_arrows_init(Obj8008E70C *obj) {
     spr->unk16 = 0xB;
     obj->unk90->unk2 = 0;
 }
+
+static void ac1_shop_list_set_pal(u16 frame_pal, u16 text_pal) {
+    int i;
+    int rows = D_8019C090_s.rows;
+    if (rows < 0) rows = 0;
+    if (rows > 3) rows = 3;
+    for (i = 0; i < rows; i++) {
+        if (D_8019C090_s.frame[i]) D_8019C090_s.frame[i]->unk16 = frame_pal;
+        if (D_8019C090_s.name[i])  D_8019C090_s.name[i]->unk16  = text_pal;
+        if (D_8019C090_s.price[i]) D_8019C090_s.price[i]->unk16 = text_pal;
+    }
+}
 #endif
 
 void func_8008C1F8(void) {
@@ -24664,6 +24676,9 @@ void func_8008C1F8(void) {
     d = func_80050078(func_80093B58);
     c->unk74 = func_80093AE8;
     d->unk74 = func_80093E3C;
+#ifdef AC_NATIVE
+    ac1_shop_list_set_pal(0x15, 0x14);
+#else
     D_8019C164[0]->unk16 = 0x15;
     D_8019C168[0]->unk16 = 0x15;
     D_8019C16C[0]->unk16 = 0x15;
@@ -24673,6 +24688,7 @@ void func_8008C1F8(void) {
     D_8019C194[0]->unk16 = 0x14;
     D_8019C198[0]->unk16 = 0x14;
     D_8019C19C[0]->unk16 = 0x14;
+#endif
     b->unk74 = func_8008FA94;
 #ifdef AC_NATIVE
     ac1_shop_list_arrows_init((Obj8008E70C *)b);
@@ -25803,6 +25819,13 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
         return;
     }
     func_80095784();
+#ifdef AC_NATIVE
+    for (i = 0; i < 3; i++) {
+        D_8019C090_s.frame[i] = NULL;
+        D_8019C090_s.name[i] = NULL;
+        D_8019C090_s.price[i] = NULL;
+    }
+#endif
     for (i = D_8019C090_s.rows; --i != -1;) {
         D_8019C090_s.name[i] = (Obj8004DEB0 *)func_8005CAE0(D_800B8C2C[i], 8, (s16)(i * 0x18 + 5), 0xA);
         D_8019C090_s.name[i]->unk16 = 0x14;
@@ -25819,6 +25842,7 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
             if (D_8019C090_s.sel >= D_8019C090_s.total) {
                 D_8019C090_s.sel = D_8019C090_s.total - 1;
                 D_8019C090_s.top = D_8019C090_s.total - 3;
+                if (D_8019C090_s.top < 0) D_8019C090_s.top = 0;
             }
         } else {
             D_8019C090_s.sel = 0;
@@ -25861,6 +25885,7 @@ void func_8008F3B4(Obj8004DEB0 *arg0) {
             if (D_8019C090_s.sel >= s_shop_list.total) {
                 D_8019C090_s.sel = (s16)(s_shop_list.total - 1);
                 D_8019C090_s.top = (s16)(s_shop_list.total - 3);
+                if (D_8019C090_s.top < 0) D_8019C090_s.top = 0;
             }
         } else {
             D_8019C090_s.sel = 0;
@@ -25996,6 +26021,9 @@ void func_8008FA94(Obj8008E70C *arg0) {
         arg0->unk90->unk1 = 1;
         list->unk16 = 0x10;
         list->unk74 = func_800507FC;
+#ifdef AC_NATIVE
+        ac1_shop_list_set_pal(0x10, 0x10);
+#else
         D_8019C164[0]->unk16 = 0x10;
         D_8019C168[0]->unk16 = 0x10;
         D_8019C16C[0]->unk16 = 0x10;
@@ -26005,6 +26033,7 @@ void func_8008FA94(Obj8008E70C *arg0) {
         D_8019C194[0]->unk16 = 0x10;
         D_8019C198[0]->unk16 = 0x10;
         D_8019C19C[0]->unk16 = 0x10;
+#endif
         arg0->unk74 = func_800507FC;
         info->unk74 = func_800507FC;
         spec->unk74 = func_800507FC;
@@ -28265,6 +28294,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                 func_8005015C(0xD)->unk1 = 1;
                 func_8005C2D0(0x60, 0x64, 0x90, 0x30, 0xD);
                 arg0->unk74 = func_80094DC0;
+#ifdef AC_NATIVE
+                ac1_shop_list_set_pal(0x15, 0x14);
+#else
                 D_8019C164[0]->unk16 = 0x15;
                 D_8019C168[0]->unk16 = 0x15;
                 D_8019C16C[0]->unk16 = 0x15;
@@ -28274,6 +28306,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
                 D_8019C194[0]->unk16 = 0x14;
                 D_8019C198[0]->unk16 = 0x14;
                 D_8019C19C[0]->unk16 = 0x14;
+#endif
                 ctl->unk74 = func_8008FA94;
 #ifdef AC_NATIVE
                 ac1_shop_list_arrows_init((Obj8008E70C *)ctl);
@@ -28402,6 +28435,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             func_8005015C(0xD)->unk1 = 1;
             func_8005C2D0(0x60, 0x64, 0x90, 0x30, 0xD);
             arg0->unk74 = func_80094DC0;
+#ifdef AC_NATIVE
+            ac1_shop_list_set_pal(0x15, 0x14);
+#else
             D_8019C164[0]->unk16 = 0x15;
             D_8019C168[0]->unk16 = 0x15;
             D_8019C16C[0]->unk16 = 0x15;
@@ -28411,6 +28447,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
             D_8019C194[0]->unk16 = 0x14;
             D_8019C198[0]->unk16 = 0x14;
             D_8019C19C[0]->unk16 = 0x14;
+#endif
             ctl->unk74 = func_8008FA94;
 #ifdef AC_NATIVE
             ac1_shop_list_arrows_init((Obj8008E70C *)ctl);
@@ -28447,6 +28484,9 @@ void func_800940A4(Obj8004DEB0 *arg0) {
         func_8005015C(0xD)->unk1 = 1;
         func_8005C2D0(0x60, 0x64, 0x90, 0x30, 0xD);
         arg0->unk74 = func_80094DC0;
+#ifdef AC_NATIVE
+        ac1_shop_list_set_pal(0x15, 0x14);
+#else
         D_8019C164[0]->unk16 = 0x15;
         D_8019C168[0]->unk16 = 0x15;
         D_8019C16C[0]->unk16 = 0x15;
@@ -28456,6 +28496,7 @@ void func_800940A4(Obj8004DEB0 *arg0) {
         D_8019C194[0]->unk16 = 0x14;
         D_8019C198[0]->unk16 = 0x14;
         D_8019C19C[0]->unk16 = 0x14;
+#endif
         ctl->unk74 = func_8008FA94;
         list->unk16 = 0x15;
         list->unk74 = func_80095824;
