@@ -26,6 +26,7 @@ static int g_needs_write;
 enum {
     CFG_KEY_PORTABLE = 0,
     CFG_KEY_AUTOSAVE,
+    CFG_KEY_POST_ENDING_HPLUS,
     CFG_KEY_CD_LOAD_SPEED,
     CFG_KEY_DISC_IMAGE,
     CFG_KEY_UI_LANG,
@@ -517,6 +518,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     }
     memset(c, 0, sizeof(*c));
     c->autosave = 0;
+    c->post_ending_hplus = 0;
     c->cd_load_speed = AC_CD_SPEED_INSTANT;
     snprintf(c->ui_locale, sizeof(c->ui_locale), "en");
     snprintf(c->fmv_locale, sizeof(c->fmv_locale), "auto");
@@ -723,6 +725,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "autosave") == 0) {
             c->autosave = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_AUTOSAVE] = 1;
+        } else if (strcmp(key, "post_ending_hplus") == 0) {
+            c->post_ending_hplus = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_POST_ENDING_HPLUS] = 1;
         } else if (strcmp(key, "cd_load_speed") == 0) {
             if (SDL_strcasecmp(val, "instant") == 0) {
                 c->cd_load_speed = AC_CD_SPEED_INSTANT;
@@ -1095,6 +1100,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "portable=%d\n", Host_IsPortable() ? 1 : 0);
     fprintf(fp, "# Autosave active save slot when returning to the Nest from submenus or missions (0/1)\n");
     fprintf(fp, "autosave=%d\n", c->autosave ? 1 : 0);
+    fprintf(fp, "# Allow Human Plus -50,000 C debt resets after clearing the game (0/1)\n");
+    fprintf(fp, "post_ending_hplus=%d\n", c->post_ending_hplus ? 1 : 0);
     fprintf(fp, "# CD / menu loading speed: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x)\n");
     fprintf(fp, "cd_load_speed=%d\n", clamp_int(c->cd_load_speed, 0, AC_CD_SPEED_COUNT - 1));
     fprintf(fp, "# Optional direct disc image (.chd, .cue, or .bin) to read instead of extracted assets/ac1/\n");

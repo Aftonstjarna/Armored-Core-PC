@@ -96,6 +96,7 @@ enum {
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
+    int post_ending_hplus; /* 0/1: allow Human Plus debt resets after clearing the game (default 0) */
     int cd_load_speed; /* AC_CD_SPEED_*: 0 = Instant, 1 = Fast (4x), 2 = Medium (2x), 3 = PS1 (1x) (default 0) */
     char disc_image[1024]; /* optional direct .chd/.cue/.bin disc image path */
     char ui_locale[16];    /* menu/UI locale code: "en" (default) or installed locale code */
