@@ -25,6 +25,7 @@ static int g_master_vol = 100;
 static int g_chime_pos = -1;
 static int g_target_frames = AUDIO_MIN_TARGET_FRAMES;
 static int g_expect_empty = 1;
+static int g_paused;
 static uint32_t g_underrun_count;
 static const int k_chime_len = (AUDIO_RATE * 24) / 100; /* 240 ms */
 
@@ -156,6 +157,7 @@ void Host_AudioOpen(int no_window) {
     fmt_ok = SDL_GetAudioDeviceFormat(dev_id, &dev_spec, &dev_frames);
     g_target_frames = Host_AudioCalcTargetFrames(fmt_ok ? dev_spec.freq : 0, fmt_ok ? dev_frames : 0);
     g_expect_empty = 1;
+    g_paused = 0;
     g_underrun_count = 0;
     Host_AudioFeed();
     SDL_ResumeAudioStreamDevice(g_stream);
@@ -181,6 +183,9 @@ void Host_AudioFeed(void) {
             n++;
         }
         render(n);
+        return;
+    }
+    if (g_stream && g_paused) {
         return;
     }
     queued = SDL_GetAudioStreamQueued(g_stream);
@@ -241,6 +246,7 @@ void Host_AudioClose(void) {
     }
     g_target_frames = AUDIO_MIN_TARGET_FRAMES;
     g_expect_empty = 1;
+    g_paused = 0;
     g_underrun_count = 0;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
@@ -249,6 +255,22 @@ void Host_AudioClear(void) {
     if (g_stream) {
         SDL_ClearAudioStream(g_stream);
         g_expect_empty = 1;
+    }
+}
+
+void Host_AudioSetPaused(int paused) {
+    if (paused) {
+        g_paused = 1;
+        if (g_stream) {
+            SDL_PauseAudioStreamDevice(g_stream);
+        }
+    } else {
+        g_paused = 0;
+        if (g_stream) {
+            g_expect_empty = 1;
+            Host_AudioFeed();
+            SDL_ResumeAudioStreamDevice(g_stream);
+        }
     }
 }
 

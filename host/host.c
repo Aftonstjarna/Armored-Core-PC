@@ -1,4 +1,9 @@
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>
+#include <android/log.h>
+#include "host/android_bridge.h"
+#endif
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -109,6 +114,7 @@ static SDL_Renderer *g_renderer;
 static int g_win_minimized;
 static int g_win_hidden;
 static int g_win_occluded;
+static int g_app_backgrounded;
 static int g_win_focused = 1;
 static int g_rel_mouse_active;
 static int g_sdl_text_active;
@@ -254,6 +260,9 @@ void Host_ResetVBlankClock(void) {
 }
 
 const char *Host_ExeDir(void) {
+#ifdef __ANDROID__
+    return Host_AndroidStorageRoot();
+#else
     if (!g_exe_dir_ready) {
 #ifndef _WIN32
         char exe[1024];
@@ -289,10 +298,15 @@ const char *Host_ExeDir(void) {
         g_exe_dir_ready = 1;
     }
     return g_exe_dir;
+#endif
 }
 
 const char *Host_DataDir(void) {
+#ifdef __ANDROID__
+    return Host_AndroidStorageRoot();
+#else
     return g_portable ? Host_ExeDir() : Host_CardGetDir();
+#endif
 }
 
 int Host_IsPortable(void) {
@@ -354,7 +368,7 @@ static int host_window_can_present(void) {
     SDL_WindowFlags wf;
     int rw = 0, rh = 0;
 
-    if (g_no_window || !g_window || !g_renderer ||
+    if (g_no_window || !g_window || !g_renderer || g_app_backgrounded ||
         g_win_minimized || g_win_hidden || g_win_occluded) {
         return 0;
     }
@@ -484,9 +498,11 @@ int Host_PollCutsceneSkip(void) {
 
 void Host_ApplyWindowConfig(void) {
     AcConfig *c = Host_Config();
+#ifndef __ANDROID__
     if (g_window) {
         SDL_SetWindowFullscreen(g_window, c->fullscreen != 0);
     }
+#endif
     if (g_renderer) {
         SDL_SetRenderVSync(g_renderer, c->vsync ? 1 : 0);
     }
@@ -761,6 +777,13 @@ static void host_install_crash_handler(void) {}
 
 void Host_Log(const char *fmt, ...) {
     va_list ap;
+#ifdef __ANDROID__
+    char abuf[1024];
+    va_start(ap, fmt);
+    vsnprintf(abuf, sizeof(abuf), fmt, ap);
+    va_end(ap);
+    __android_log_write(ANDROID_LOG_INFO, "AC1", abuf);
+#endif
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
@@ -866,26 +889,7 @@ void Host_LogSyncConfig(void) {
     }
 }
 
-void Host_Quit(const char *why) {
-    Host_Log("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
-    if (Host_ConfigNeedsWrite()) {
-        Host_ConfigSave();
-    }
-    if (g_window && g_rel_mouse_active) {
-        SDL_SetWindowRelativeMouseMode(g_window, false);
-        g_rel_mouse_active = 0;
-        Host_InputSetMouseCaptured(0);
-    }
-    if (g_window && g_sdl_text_active) {
-        SDL_StopTextInput(g_window);
-        g_sdl_text_active = 0;
-    }
-    Host_ModShutdown();
-    Host_InputShutdown();
-    Host_SioShutdown();
-    Host_MusicShutdown();
-    Host_AudioClose();
-    Host_PakClose();
+static void host_destroy_renderer_only(void) {
     if (g_gpu_wrap) {
         SDL_DestroyTexture(g_gpu_wrap);
         g_gpu_wrap = NULL;
@@ -902,6 +906,95 @@ void Host_Quit(const char *why) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
     }
+    g_tex_w = 0;
+    g_tex_h = 0;
+    g_cutscene_w = 0;
+    g_cutscene_h = 0;
+    if (g_renderer) {
+        SDL_DestroyRenderer(g_renderer);
+        g_renderer = NULL;
+    }
+}
+
+#ifdef __ANDROID__
+static void host_create_renderer_for_window(void) {
+    if (!g_window || g_renderer) {
+        return;
+    }
+    if (g_gpu_dev) {
+        g_renderer = SDL_CreateGPURenderer(g_gpu_dev, g_window);
+    } else {
+        g_renderer = SDL_CreateRenderer(g_window, NULL);
+    }
+    if (g_renderer) {
+        SDL_SetRenderVSync(g_renderer, Host_Config()->vsync ? 1 : 0);
+    }
+}
+
+static bool SDLCALL android_lifecycle_watch(void *userdata, SDL_Event *ev) {
+    (void)userdata;
+    if (!ev) {
+        return true;
+    }
+    switch (ev->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        g_app_backgrounded = 1;
+        g_win_minimized = 1;
+        g_win_occluded = 1;
+        Host_AudioSetPaused(1);
+        Host_InputOnFocusLost();
+        host_destroy_renderer_only();
+        Host_Log("[host] android background: released renderer/surface\n");
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        if (g_window && !g_renderer) {
+            host_create_renderer_for_window();
+            Host_Log("[host] android foreground: recreated renderer (%s)\n",
+                     g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none");
+        }
+        g_app_backgrounded = 0;
+        g_win_minimized = 0;
+        g_win_hidden = 0;
+        g_win_occluded = 0;
+        Host_AudioSetPaused(0);
+        Host_InputOnFocusGained();
+        Host_ResetVBlankClock();
+        Host_UpdateAutoScale();
+        break;
+    case SDL_EVENT_TERMINATING:
+        host_destroy_renderer_only();
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+#endif
+
+void Host_Quit(const char *why) {
+    Host_Log("[host] quitting: %s (vblanks=%llu)\n", why ? why : "exit", g_vblank_count);
+    if (Host_ConfigNeedsWrite()) {
+        Host_ConfigSave();
+    }
+#ifdef __ANDROID__
+    SDL_RemoveEventWatch(android_lifecycle_watch, NULL);
+#endif
+    if (g_window && g_rel_mouse_active) {
+        SDL_SetWindowRelativeMouseMode(g_window, false);
+        g_rel_mouse_active = 0;
+        Host_InputSetMouseCaptured(0);
+    }
+    if (g_window && g_sdl_text_active) {
+        SDL_StopTextInput(g_window);
+        g_sdl_text_active = 0;
+    }
+    Host_ModShutdown();
+    Host_InputShutdown();
+    Host_SioShutdown();
+    Host_MusicShutdown();
+    Host_AudioClose();
+    Host_PakClose();
+    host_destroy_renderer_only();
     if (g_gpu_pic) {
         PsxHw_Release(g_gpu_pic);
         g_gpu_pic = NULL;
@@ -909,10 +1002,6 @@ void Host_Quit(const char *why) {
     if (g_gpu_dev) {
         PsxHd_SetGpu(0);
         PsxHw_Shutdown();
-    }
-    if (g_renderer) {
-        SDL_DestroyRenderer(g_renderer);
-        g_renderer = NULL;
     }
     if (g_gpu_dev) {
         SDL_DestroyGPUDevice(g_gpu_dev);
@@ -999,12 +1088,90 @@ int Host_CardStore(int port, const unsigned char *buf, int size) {
     return 1;
 }
 
+static void handle_lifecycle_event(const SDL_Event *ev) {
+    switch (ev->type) {
+    case SDL_EVENT_TERMINATING:
+        Host_Quit("app terminating");
+        break;
+#ifdef __ANDROID__
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        g_app_backgrounded = 1;
+        g_win_minimized = 1;
+        g_win_occluded = 1;
+        break;
+    case SDL_EVENT_WILL_ENTER_FOREGROUND:
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        if (g_window && !g_renderer) {
+            host_create_renderer_for_window();
+            Host_Log("[host] android foreground fallback: recreated renderer (%s)\n",
+                     g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none");
+        }
+        g_app_backgrounded = 0;
+        g_win_minimized = 0;
+        g_win_hidden = 0;
+        g_win_occluded = 0;
+        Host_ResetVBlankClock();
+        Host_UpdateAutoScale();
+        break;
+#else
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        if (!g_app_backgrounded) {
+            Host_Log("[host] entering background\n");
+        }
+        g_app_backgrounded = 1;
+        g_win_minimized = 1;
+        g_win_occluded = 1;
+        Host_AudioSetPaused(1);
+        Host_InputOnFocusLost();
+        break;
+    case SDL_EVENT_WILL_ENTER_FOREGROUND:
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        if (g_app_backgrounded) {
+            Host_Log("[host] returning to foreground\n");
+        }
+        g_app_backgrounded = 0;
+        g_win_minimized = 0;
+        g_win_hidden = 0;
+        g_win_occluded = 0;
+        Host_AudioSetPaused(0);
+        Host_InputOnFocusGained();
+        Host_ResetVBlankClock();
+        Host_UpdateAutoScale();
+        break;
+#endif
+    default:
+        break;
+    }
+}
+
+static void host_wait_while_backgrounded(void) {
+    SDL_Event ev;
+    while (g_app_backgrounded && !g_no_window) {
+        if (SDL_WaitEventTimeout(&ev, 50)) {
+            if (ev.type == SDL_EVENT_QUIT) {
+                Host_Quit("window closed");
+            }
+            handle_lifecycle_event(&ev);
+        }
+    }
+}
+
 static void pump_events(void) {
     SDL_Event ev;
 
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_EVENT_QUIT) {
             Host_Quit("window closed");
+        }
+        if (ev.type == SDL_EVENT_TERMINATING ||
+            ev.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+            ev.type == SDL_EVENT_DID_ENTER_BACKGROUND ||
+            ev.type == SDL_EVENT_WILL_ENTER_FOREGROUND ||
+            ev.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+            handle_lifecycle_event(&ev);
+            continue;
         }
         if (ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             Host_UpdateAutoScale();
@@ -1082,6 +1249,9 @@ static void pump_events(void) {
             continue;
         }
         Host_InputHandleEvent(&ev);
+    }
+    if (g_app_backgrounded && !g_no_window) {
+        host_wait_while_backgrounded();
     }
     {
         int want_capture = (!g_no_window && g_window && g_win_focused &&
@@ -1910,6 +2080,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+#ifndef __ANDROID__
     snprintf(portable_marker, sizeof(portable_marker), "%sportable.txt", exe_dir);
     snprintf(exe_settings, sizeof(exe_settings), "%ssettings.ini", exe_dir);
     snprintf(exe_saves, sizeof(exe_saves), "%ssaves", exe_dir);
@@ -1925,6 +2096,13 @@ int main(int argc, char **argv) {
         printf("[host] portable mode enabled (data=%s, saves=%s)\n", Host_DataDir(), Host_CardGetDir());
         fflush(stdout);
     }
+#else
+    (void)portable_marker;
+    (void)exe_settings;
+    (void)exe_saves;
+    (void)force_portable;
+    (void)has_save_dir;
+#endif
     Host_ConfigLoad();
     if (clone_saves) {
         setup_cloned_save_dir();
@@ -2291,6 +2469,11 @@ int main(int argc, char **argv) {
     host_install_crash_handler();
 
     snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
+#ifdef __ANDROID__
+    if (!assets_explicit) {
+        assets_dir = exe_assets;
+    }
+#else
     if (!assets_explicit) {
         snprintf(default_assets_idx, sizeof(default_assets_idx), "%s/disc_index.txt", assets_dir);
         snprintf(exe_assets_idx, sizeof(exe_assets_idx), "%s/disc_index.txt", exe_assets);
@@ -2300,6 +2483,7 @@ int main(int argc, char **argv) {
             assets_dir = exe_assets;
         }
     }
+#endif
 
     if (install_image || install_undub || verify_image || extract_chd_image) {
 #ifdef AC_HAVE_INSTALLER
@@ -2407,6 +2591,39 @@ int main(int argc, char **argv) {
 
 #ifdef AC_HAVE_INSTALLER
     if (nfiles <= 0 && !g_no_window && !assets_explicit) {
+#ifdef __ANDROID__
+        int android_preset = AC_INSTALLER_PRESET_MODERN;
+        int arc;
+        chosen_path[0] = '\0';
+        arc = Host_AndroidPickDisc(exe_assets, chosen_path, sizeof(chosen_path), &android_preset);
+        if (arc == 1 && chosen_path[0]) {
+            Host_ConfigApplyPreset(cfg,
+                android_preset == 2 ? AC_INSTALLER_PRESET_ORIGINAL : AC_INSTALLER_PRESET_MODERN);
+            nfiles = Host_PakOpenImage(chosen_path);
+            if (nfiles > 0) {
+                snprintf(cfg->disc_image, sizeof(cfg->disc_image), "%s", chosen_path);
+                direct_disc_mode = 1;
+                disc_source = cfg->disc_image;
+                Host_ConfigSave();
+            } else {
+                nfiles = Host_PakOpenDir(chosen_path);
+                if (nfiles > 0) {
+                    assets_dir = chosen_path;
+                    cfg->disc_image[0] = '\0';
+                    direct_disc_mode = 0;
+                    disc_source = assets_dir;
+                    Host_ConfigSave();
+                } else {
+                    Host_Log("[host] failed to open picked disc/directory: %s\n", chosen_path);
+                    return 1;
+                }
+            }
+        } else if (arc == 0) {
+            return 0;
+        } else {
+            return 1;
+        }
+#else
         AcInstallerOptions inst_opts;
         int irc;
         inst_opts.preset = AC_INSTALLER_PRESET_MODERN;
@@ -2438,6 +2655,7 @@ int main(int argc, char **argv) {
         } else {
             return 1;
         }
+#endif
     }
 #endif
     if (nfiles <= 0) {
@@ -2515,7 +2733,13 @@ int main(int argc, char **argv) {
     }
     Host_AudioOpen(g_no_window);
     if (!g_no_window) {
+#ifdef __ANDROID__
+        SDL_WindowFlags win_flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE |
+                                    (g_renderer_cli != 1 ? SDL_WINDOW_VULKAN : 0);
+        g_window = SDL_CreateWindow("Armored Core PC", 960, 720, win_flags);
+#else
         g_window = SDL_CreateWindow("Armored Core PC", 960, 720, SDL_WINDOW_RESIZABLE);
+#endif
         if (g_window) {
             if (g_renderer_cli != 1) {
                 g_gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
@@ -2535,8 +2759,20 @@ int main(int argc, char **argv) {
                 }
             }
             if (!g_renderer) {
-                g_renderer = SDL_CreateRenderer(g_window, NULL);
+#ifdef __ANDROID__
+                if (g_renderer_cli != 1) {
+                    SDL_DestroyWindow(g_window);
+                    g_window = SDL_CreateWindow("Armored Core PC", 960, 720,
+                                                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE);
+                }
+#endif
+                if (g_window) {
+                    g_renderer = SDL_CreateRenderer(g_window, NULL);
+                }
             }
+#ifdef __ANDROID__
+            SDL_AddEventWatch(android_lifecycle_watch, NULL);
+#endif
             Host_Log("[host] renderer: %s (gpu=%s, disp_hz=%.2f)\n",
                      g_renderer && SDL_GetRendererName(g_renderer) ? SDL_GetRendererName(g_renderer) : "none",
                      g_gpu_dev && SDL_GetGPUDeviceDriver(g_gpu_dev) ? SDL_GetGPUDeviceDriver(g_gpu_dev) : "software",
