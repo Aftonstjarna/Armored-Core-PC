@@ -37,7 +37,7 @@ s32 func_80073714(MsnActor *arg0, s32 arg1);
 void func_800759A4(MsnActor *arg0, s32 arg1, MsnVec *arg2);
 s32 func_801C51A8(MsnActor *arg0, s32 arg1, ...);
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
-s16 func_80075EB4(void);
+s16 func_80075EB4();
 extern u8 D_801C5800[];
 extern u8 D_801C5824[];
 extern u8 D_801C5844[];

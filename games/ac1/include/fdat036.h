@@ -316,7 +316,7 @@ void func_80078598(); /* fork: K&R: (actor) */
 void LoadAverageCol(u8 *arg0, u8 *arg1, s32 arg2, s32 arg3, u8 *arg4);
 #endif
 void func_80056B54(Obj801C52C0 *arg0, Sub8004DE88 *arg1, s32 arg2, s32 arg3, s32 arg4, u8 *arg5, s32 arg6);
-void func_801C6238(void);
+void func_801C6238(Obj801C52C0 *arg0);
 #ifndef AC_NATIVE
 s32 rsin(s32 arg0);
 #endif

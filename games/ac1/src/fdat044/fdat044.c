@@ -132,7 +132,7 @@ s32 func_801C575C(Obj801C52C0 *arg1) {
 }
 
 void func_801C5850(Obj801C52C0 *arg0) {
-    func_80078598();
+    func_80078598(arg0);
     arg0->unk148 = 0;
     arg0->unk15C = 0;
     if (arg0->unk40 != 0xFF) {

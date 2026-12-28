@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 #include "ac_fn_tbl.h"
 
@@ -102,6 +105,11 @@ uint32_t Ps1_PtrTo32Slow(const void *p) {
         if (sl->slot_plus_one == 0u) {
             uint32_t slot;
             if (g_ext_page_next >= PS1_EXT_PAGE_CAP) {
+#ifdef __ANDROID__
+                __android_log_print(ANDROID_LOG_FATAL, "AC1",
+                                    "[ps1mem] FATAL: external 1 MB pointer page table full (%u pages)",
+                                    g_ext_page_next);
+#endif
                 fprintf(stderr, "[ps1mem] FATAL: external 1 MB pointer page table full (%u pages)\n", g_ext_page_next);
                 abort();
             }
@@ -112,6 +120,9 @@ uint32_t Ps1_PtrTo32Slow(const void *p) {
             return PS1_VADDR_EXT_BASE | (slot << PS1_EXT_PAGE_SHIFT) | (uint32_t)(a & PS1_EXT_PAGE_MASK);
         }
     }
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_FATAL, "AC1", "[ps1mem] FATAL: external pointer hash table full");
+#endif
     fprintf(stderr, "[ps1mem] FATAL: external pointer hash table full\n");
     abort();
 }

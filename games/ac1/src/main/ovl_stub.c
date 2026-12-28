@@ -264,6 +264,7 @@ static const Ac1MissionEntry *ac1_find_mission_overlay(u8 mission_id) {
 /* Mission overlay relocations for all 49 compiled mission scripts. */
 void Ac1_RelocateMission(u8 mission_id) {
     const Ac1MissionEntry *entry = ac1_find_mission_overlay(mission_id);
+    Host_SetCrashContext("FDAT_202+mission", (int)mission_id);
     if (entry != NULL) {
         entry->relocate();
     } else {
@@ -702,10 +703,12 @@ s32 Ac1_RunModeOverlay(s32 mode) {
     if (mode == 0 && ac1_find_mission_overlay(mission_id) != NULL) {
         s32 r;
         Host_InputResetLogBudget();
+        Host_SetCrashContext("FDAT_202", (int)mission_id);
         Host_Log("[ac1] launching FDAT_202 (mission 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat202();
         r = func_8004C340();
+        Host_SetCrashContext("FDAT_201", -1);
         Host_InputSetCombatMode(0);
         Host_MouseAimReset();
         return r;
@@ -714,10 +717,12 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         s32 r;
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
+        Host_SetCrashContext("FDAT_203", (int)mission_id);
         Host_Log("[ac1] launching FDAT_203 (link VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat203();
         r = f203_func_8004BF94();
+        Host_SetCrashContext("FDAT_201", -1);
         Host_InputSetCombatMode(0);
         Host_MouseAimReset();
         return r;
@@ -726,10 +731,12 @@ s32 Ac1_RunModeOverlay(s32 mode) {
         s32 r;
         Host_AchOnVsStart();
         Host_InputResetLogBudget();
+        Host_SetCrashContext("FDAT_204", (int)mission_id);
         Host_Log("[ac1] launching FDAT_204 (split-screen VS stage 0x%02X, Ac1_Scratchpad=%p)\n",
                  (unsigned)mission_id, (void *)Ac1_Scratchpad);
         Ac1_RelocateFdat204();
         r = func_8004BF3C();
+        Host_SetCrashContext("FDAT_201", -1);
         Host_InputSetCombatMode(0);
         Host_MouseAimReset();
         return r;

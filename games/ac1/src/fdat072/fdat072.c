@@ -15,7 +15,7 @@ void func_801C4D28(Obj801C5560 *arg0) {
     s16 x;
 
     flip = 0;
-    angle = func_80075EB4();
+    angle = func_80075EB4(arg0);
     switch (arg0->unk3C) {
     case 1:
     turn:

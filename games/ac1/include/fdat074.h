@@ -39,7 +39,7 @@ typedef struct Obj801C5AF0 {
     u8 _pad43[0x1];
     s16 unk44;
     u8 _pad46[0x2];
-    s32 unk48;
+    void * __ptr32 unk48;
     u8 _pad4C[0x4];
     void (* __ptr32 unk50)();
     void (* __ptr32 unk54)();

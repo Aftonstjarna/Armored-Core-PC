@@ -13,7 +13,12 @@
 #define ac_getcwd _getcwd
 #define ac_getpid _getpid
 #else
+#include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #define ac_getcwd getcwd
 #define ac_getpid getpid
 #endif
@@ -81,8 +86,12 @@ static int g_portable;
 static char g_exe_dir[1024];
 static int g_exe_dir_ready;
 static FILE *g_log_fp;
+static volatile int g_log_fd = -1;
 static char g_log_path[1200];
 static char g_log_cli_path[1200];
+static char g_crash_log_path[1200];
+static const char * volatile g_crash_overlay = "boot";
+static volatile int g_crash_mission_id = -1;
 static char g_startup_disc_source[1200];
 static int g_startup_direct_disc;
 static int g_startup_nfiles;
@@ -555,6 +564,7 @@ static void host_log_open_in_dir(const char *dir, const char *name) {
     g_log_fp = fopen(cand, "w");
     if (g_log_fp) {
         setvbuf(g_log_fp, NULL, _IOLBF, 0);
+        g_log_fd = fileno(g_log_fp);
         snprintf(g_log_path, sizeof(g_log_path), "%s", cand);
     }
 }
@@ -567,6 +577,7 @@ static void host_log_open(const char *explicit_path, int no_window) {
         g_log_fp = fopen(explicit_path, "w");
         if (g_log_fp) {
             setvbuf(g_log_fp, NULL, _IOLBF, 0);
+            g_log_fd = fileno(g_log_fp);
             snprintf(g_log_path, sizeof(g_log_path), "%s", explicit_path);
         }
         return;
@@ -582,10 +593,171 @@ static void host_log_open(const char *explicit_path, int no_window) {
 
 static void host_log_close(void) {
     if (g_log_fp) {
+        g_log_fd = -1;
         fclose(g_log_fp);
         g_log_fp = NULL;
     }
 }
+
+void Host_SetCrashContext(const char *overlay, int mission_id) {
+    g_crash_overlay = (overlay && overlay[0]) ? overlay : "unknown";
+    g_crash_mission_id = mission_id;
+}
+
+#ifndef _WIN32
+static size_t crash_append_str(char *buf, size_t pos, size_t cap, const char *s) {
+    if (!s) {
+        s = "(null)";
+    }
+    while (*s && pos + 1 < cap) {
+        buf[pos++] = *s++;
+    }
+    return pos;
+}
+
+static size_t crash_append_u64_dec(char *buf, size_t pos, size_t cap, unsigned long long v) {
+    char tmp[32];
+    size_t n = 0;
+    if (v == 0) {
+        if (pos + 1 < cap) {
+            buf[pos++] = '0';
+        }
+        return pos;
+    }
+    while (v > 0 && n < sizeof(tmp)) {
+        tmp[n++] = (char)('0' + (v % 10ULL));
+        v /= 10ULL;
+    }
+    while (n > 0 && pos + 1 < cap) {
+        buf[pos++] = tmp[--n];
+    }
+    return pos;
+}
+
+static size_t crash_append_i64_dec(char *buf, size_t pos, size_t cap, long long v) {
+    unsigned long long uv;
+    if (v < 0) {
+        if (pos + 1 < cap) {
+            buf[pos++] = '-';
+        }
+        uv = (unsigned long long)(-(v + 1)) + 1ULL;
+    } else {
+        uv = (unsigned long long)v;
+    }
+    return crash_append_u64_dec(buf, pos, cap, uv);
+}
+
+static size_t crash_append_hex(char *buf, size_t pos, size_t cap, unsigned long long v) {
+    static const char k_hex[] = "0123456789abcdef";
+    char tmp[32];
+    size_t n = 0;
+    pos = crash_append_str(buf, pos, cap, "0x");
+    if (v == 0) {
+        if (pos + 1 < cap) {
+            buf[pos++] = '0';
+        }
+        return pos;
+    }
+    while (v > 0 && n < sizeof(tmp)) {
+        tmp[n++] = k_hex[v & 0xFu];
+        v >>= 4;
+    }
+    while (n > 0 && pos + 1 < cap) {
+        buf[pos++] = tmp[--n];
+    }
+    return pos;
+}
+
+static void crash_write_all(int fd, const char *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w <= 0) {
+            break;
+        }
+        off += (size_t)w;
+    }
+}
+
+static void host_crash_signal_handler(int sig, siginfo_t *info, void *ucontext) {
+    char buf[512];
+    size_t pos = 0;
+    int mid = g_crash_mission_id;
+    int fd = g_log_fd;
+    (void)ucontext;
+
+    pos = crash_append_str(buf, pos, sizeof(buf), "[crash] sig=");
+    pos = crash_append_i64_dec(buf, pos, sizeof(buf), (long long)sig);
+    pos = crash_append_str(buf, pos, sizeof(buf), " code=");
+    pos = crash_append_i64_dec(buf, pos, sizeof(buf), info ? (long long)info->si_code : 0LL);
+    pos = crash_append_str(buf, pos, sizeof(buf), " addr=");
+    pos = crash_append_hex(buf, pos, sizeof(buf), info ? (unsigned long long)(uintptr_t)info->si_addr : 0ULL);
+    pos = crash_append_str(buf, pos, sizeof(buf), " overlay=");
+    pos = crash_append_str(buf, pos, sizeof(buf), g_crash_overlay);
+    pos = crash_append_str(buf, pos, sizeof(buf), " mission=");
+    if (mid < 0) {
+        pos = crash_append_i64_dec(buf, pos, sizeof(buf), (long long)mid);
+    } else {
+        pos = crash_append_hex(buf, pos, sizeof(buf), (unsigned long long)(unsigned int)mid);
+    }
+    pos = crash_append_str(buf, pos, sizeof(buf), " vblanks=");
+    pos = crash_append_u64_dec(buf, pos, sizeof(buf), (unsigned long long)g_vblank_count);
+    pos = crash_append_str(buf, pos, sizeof(buf), " Ps1_Ram=");
+    pos = crash_append_hex(buf, pos, sizeof(buf), (unsigned long long)(uintptr_t)Ps1_Ram);
+    pos = crash_append_str(buf, pos, sizeof(buf), "\n");
+    buf[pos] = '\0';
+
+    crash_write_all(STDERR_FILENO, buf, pos);
+#ifdef __ANDROID__
+    __android_log_write(ANDROID_LOG_FATAL, "AC1", buf);
+#endif
+    if (fd >= 0) {
+        crash_write_all(fd, buf, pos);
+    } else if (g_crash_log_path[0]) {
+        int cfd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (cfd >= 0) {
+            crash_write_all(cfd, buf, pos);
+            close(cfd);
+        }
+    }
+    raise(sig);
+}
+
+static void host_crash_init_path(void) {
+    const char *dir = Host_DataDir();
+    size_t len;
+    if (!dir || !dir[0]) {
+        dir = Host_ExeDir();
+    }
+    if (!dir || !dir[0]) {
+        g_crash_log_path[0] = '\0';
+        return;
+    }
+    len = strlen(dir);
+    if (dir[len - 1] == '/' || dir[len - 1] == '\\') {
+        snprintf(g_crash_log_path, sizeof(g_crash_log_path), "%sac1.log", dir);
+    } else {
+        snprintf(g_crash_log_path, sizeof(g_crash_log_path), "%s/ac1.log", dir);
+    }
+}
+
+static void host_install_crash_handler(void) {
+    static const int k_sigs[] = { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE };
+    struct sigaction sa;
+    size_t i;
+
+    host_crash_init_path();
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = host_crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    for (i = 0; i < sizeof(k_sigs) / sizeof(k_sigs[0]); i++) {
+        sigaction(k_sigs[i], &sa, NULL);
+    }
+}
+#else
+static void host_install_crash_handler(void) {}
+#endif
 
 void Host_Log(const char *fmt, ...) {
     va_list ap;
@@ -626,6 +798,10 @@ static void host_log_startup_info(const char *disc_source, int direct_disc_mode,
     int sdl_ver = SDL_GetVersion();
 #ifdef _WIN32
     const char *plat = "win64";
+#elif defined(__ANDROID__)
+    const char *plat = "android-arm64";
+#elif defined(__APPLE__)
+    const char *plat = "macos-arm64";
 #else
     const char *plat = "linux64";
 #endif
@@ -2112,6 +2288,7 @@ int main(int argc, char **argv) {
     }
 
     Host_LogSyncConfig();
+    host_install_crash_handler();
 
     snprintf(exe_assets, sizeof(exe_assets), "%sassets/ac1", exe_dir);
     if (!assets_explicit) {

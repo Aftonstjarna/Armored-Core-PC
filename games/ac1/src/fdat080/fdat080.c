@@ -123,7 +123,7 @@ s32 func_801C5708(Obj801C4E64 *arg0) {
 }
 
 void func_801C582C(Obj801C4E64 *arg0) {
-    func_80078598();
+    func_80078598(arg0);
     arg0->unk148 = 0;
     arg0->unk15C = 0;
     if (arg0->unk40 != 0xFF) {
@@ -448,7 +448,7 @@ void func_801C639C(Obj801C5E2C *arg0) {
     if (arg0->unk38->unk0 == 1) {
         task = arg0->unk2C;
         if (task->unk10 == 0) {
-            if (func_8006D45C() != 0) {
+            if (func_8006D45C(arg0) != 0) {
                 func_8006D39C(arg0);
                 data = arg0->unk38;
                 func_8008A0B0(data->unk4, data->unk5, data->unk6, data->unk8, data->unk9);

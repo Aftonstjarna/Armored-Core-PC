@@ -325,7 +325,7 @@ void func_8004EA3C(MsnMotion *arg0, s32 arg1, u8 *arg2);
 s32 func_80074FA4(MsnActor *arg0, MsnVec *arg1);
 void func_800765E8(MsnActor *arg0, s32 arg1, s32 arg2, void *arg3);
 void func_80076A84(MsnActor *arg0, s32 arg1, s32 arg2, s32 arg3, u8 *arg4, void (*arg5)());
-s16 func_80075EB4(void);
+s16 func_80075EB4();
 void func_801C627C();
 s32 func_80073714(MsnBot *arg0, s32 arg1);
 s32 func_801C605C(MsnBot *arg0, s32 arg1, ...);

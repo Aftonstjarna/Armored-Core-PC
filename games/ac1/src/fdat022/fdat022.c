@@ -522,7 +522,7 @@ Obj801C53A0 *func_801C6044(u8 *arg0) {
     Obj801C53A0 *obj;
 
     if (arg0 >= D_8019FB68) {
-        obj = func_80078A2C();
+        obj = func_80078A2C(arg0);
         if (obj != NULL) {
             func_80078B14(obj, arg0);
             obj->unk36 = 2;
@@ -786,7 +786,7 @@ void func_801C6A5C(Obj801C53A0 *arg0) {
         task = arg0->unk2C;
         timer = task->unk10;
         if (timer == 0) {
-            if (func_8006D45C() != 0) {
+            if (func_8006D45C(arg0) != 0) {
                 func_8006D39C(arg0);
                 data = arg0->unk38;
                 func_8008A0B0(data->unk4, data->unk5, data->unk6, data->unk8, data->unk9);
