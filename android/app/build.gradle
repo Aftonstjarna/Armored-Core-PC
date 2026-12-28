@@ -1,0 +1,153 @@
+plugins {
+    id 'com.android.application'
+}
+
+def embedInstaller = project.hasProperty('acEmbedInstaller') ? project.property('acEmbedInstaller').toString() : 'ON'
+def cargoOffline = project.hasProperty('acCargoOffline') ? project.property('acCargoOffline').toString() : 'OFF'
+def overrideSdlSrc = project.hasProperty('acSdl3SrcDir') ? file(project.property('acSdl3SrcDir').toString()) : null
+def overrideSdlJava = project.hasProperty('acSdl3JavaDir') ? file(project.property('acSdl3JavaDir').toString()) : null
+def defaultLocalSdlSrc = file("${rootProject.projectDir}/../build/android-sdl3")
+
+def resolveSdl3SrcDir = {
+    if (overrideSdlSrc != null && overrideSdlSrc.exists()) {
+        return overrideSdlSrc
+    }
+    if (defaultLocalSdlSrc.exists()) {
+        return defaultLocalSdlSrc
+    }
+    return null
+}
+
+// Automatically locate SDL3's Java sources from an explicit/local checkout or app/.cxx FetchContent.
+def resolveSdl3JavaDir = {
+    if (overrideSdlJava != null && overrideSdlJava.exists()) {
+        return overrideSdlJava
+    }
+    def srcDir = resolveSdl3SrcDir()
+    if (srcDir != null) {
+        def javaDir = new File(srcDir, "android-project/app/src/main/java")
+        if (javaDir.exists()) {
+            return javaDir
+        }
+    }
+    def cxxDir = file("${projectDir}/.cxx")
+    if (cxxDir.exists()) {
+        def found = null
+        cxxDir.eachFileRecurse { f ->
+            if (found == null && f.isDirectory() && f.path.endsWith("_deps/sdl3-src/android-project/app/src/main/java")) {
+                found = f
+            }
+        }
+        if (found != null) {
+            return found
+        }
+    }
+    return null
+}
+
+def sdlSrcDir = resolveSdl3SrcDir()
+def acVersionName = {
+    def cmakeFile = file("${rootProject.projectDir}/../CMakeLists.txt")
+    def m = (cmakeFile.text =~ /project\(armored_core_pc VERSION ([0-9.]+)/)
+    return m.find() ? m.group(1) : "0.0.0"
+}()
+def cmakeArgs = [
+    "-DAC_PIE=ON",
+    "-DAC_FETCH_SDL3=ON",
+    "-DAC_INSTALLER_GUI=OFF",
+    "-DAC_EMBED_INSTALLER=${embedInstaller}",
+    "-DAC_CARGO_OFFLINE=${cargoOffline}"
+]
+if (sdlSrcDir != null) {
+    cmakeArgs.add("-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdlSrcDir.absolutePath}")
+}
+
+android {
+    namespace "io.github.aftonstjarna.ac1"
+    ndkVersion "29.0.14206865"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 0
+        }
+    }
+
+    defaultConfig {
+        applicationId "io.github.aftonstjarna.ac1"
+        minSdk 26
+        targetSdk 37
+        versionCode 1
+        versionName acVersionName
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments(*cmakeArgs)
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../../CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    sourceSets {
+        main {
+            def sdlJava = resolveSdl3JavaDir()
+            if (sdlJava != null) {
+                java.srcDirs += sdlJava
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation files('libs/retrotouch.aar')
+}
+
+def localProps = new java.util.Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def apkOutDirPath = project.hasProperty('acApkOutDir')
+    ? project.property('acApkOutDir').toString().trim()
+    : (localProps.getProperty('ac.apkOutDir') ?: '').trim()
+
+if (apkOutDirPath) {
+    def apkOutDir = new File(apkOutDirPath)
+    ['Debug', 'Release'].each { variant ->
+        def variantLower = variant.toLowerCase(java.util.Locale.ROOT)
+        def copyTask = tasks.register("copy${variant}Apk", Copy) {
+            from(layout.buildDirectory.dir("outputs/apk/${variantLower}")) {
+                include '*.apk'
+            }
+            into(apkOutDir)
+            doFirst {
+                apkOutDir.mkdirs()
+            }
+            doLast {
+                logger.lifecycle("Copied ${variantLower} APK(s) to ${apkOutDir.absolutePath}")
+            }
+        }
+        tasks.matching { it.name == "assemble${variant}" }.configureEach {
+            finalizedBy(copyTask)
+        }
+    }
+}

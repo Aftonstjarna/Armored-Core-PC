@@ -568,6 +568,37 @@ int main(void) {
             Host_ConfigDefaults(Host_Config());
             Host_ConfigLoad();
             check(Host_Config()->post_ending_hplus == 1, "post_ending_hplus ini roundtrip: 1");
+
+            /* Touch defaults, preset non-overwrite, and roundtrip. */
+            Host_ConfigDefaults(Host_Config());
+            check(Host_Config()->touch_controls == AC_TOUCH_AUTO, "touch default: auto");
+            check(Host_Config()->touch_look == 1, "touch default: look on");
+            check(Host_Config()->touch_haptics == 1, "touch default: haptics on");
+
+            Host_Config()->touch_controls = AC_TOUCH_ON;
+            Host_Config()->touch_look = 0;
+            Host_Config()->touch_haptics = 0;
+            Host_ConfigApplyPreset(Host_Config(), AC_PRESET_ORIGINAL);
+            check(Host_Config()->touch_controls == AC_TOUCH_ON, "preset original leaves touch_controls untouched");
+            check(Host_Config()->touch_look == 0, "preset original leaves touch_look untouched");
+            check(Host_Config()->touch_haptics == 0, "preset original leaves touch_haptics untouched");
+
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->touch_controls == AC_TOUCH_ON, "touch ini roundtrip: controls");
+            check(Host_Config()->touch_look == 0, "touch ini roundtrip: look");
+            check(Host_Config()->touch_haptics == 0, "touch ini roundtrip: haptics");
+
+            fp = fopen(ini, "w");
+            if (fp) {
+                fprintf(fp, "touch_controls=off\ntouch_look=1\ntouch_haptics=0\n");
+                fclose(fp);
+            }
+            Host_ConfigLoad();
+            check(Host_Config()->touch_controls == AC_TOUCH_OFF, "touch ini parse: off");
+            check(Host_Config()->touch_look == 1, "touch ini parse: look 1");
+            check(Host_Config()->touch_haptics == 0, "touch ini parse: haptics 0");
         }
 
         remove(ini);

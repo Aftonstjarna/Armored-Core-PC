@@ -23,5 +23,6 @@ unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool 
 unsigned short Host_InputMapTextNav(int flags, const bool *keys);
 void Host_InputResetLogBudget(void);
 int Host_InputControllerCount(void);
+void Host_InputSetTouchState(unsigned short buttons, int lx, int ly, int rx, int ry);
 
 #endif /* HOST_INPUT_H */

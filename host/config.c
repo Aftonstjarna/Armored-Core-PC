@@ -126,6 +126,9 @@ enum {
     CFG_KEY_EMBLEM_IMPORT,
     CFG_KEY_EMBLEM_LIBRARY,
     CFG_KEY_EMBLEM_FOLDER,
+    CFG_KEY_TOUCH_CONTROLS,
+    CFG_KEY_TOUCH_LOOK,
+    CFG_KEY_TOUCH_HAPTICS,
     CFG_KEY_DIAG_LOG,
     CFG_KEY_DIAG_INPUT,
     CFG_KEY_DIAG_COLLISION,
@@ -601,6 +604,10 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->emblem_import = 1;
     c->emblem_library = 1;
 
+    c->touch_controls = AC_TOUCH_AUTO;
+    c->touch_look = 1;
+    c->touch_haptics = 1;
+
     c->diag_log = 0;
     c->diag_input = 0;
     c->diag_collision = 0;
@@ -1049,6 +1056,23 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "emblem_folder") == 0) {
             snprintf(c->emblem_folder, sizeof(c->emblem_folder), "%s", val);
             seen[CFG_KEY_EMBLEM_FOLDER] = 1;
+        } else if (strcmp(key, "touch_controls") == 0) {
+            if (SDL_strcasecmp(val, "auto") == 0) {
+                c->touch_controls = AC_TOUCH_AUTO;
+            } else if (SDL_strcasecmp(val, "on") == 0) {
+                c->touch_controls = AC_TOUCH_ON;
+            } else if (SDL_strcasecmp(val, "off") == 0) {
+                c->touch_controls = AC_TOUCH_OFF;
+            } else {
+                c->touch_controls = clamp_int(atoi(val), 0, AC_TOUCH_MODE_COUNT - 1);
+            }
+            seen[CFG_KEY_TOUCH_CONTROLS] = 1;
+        } else if (strcmp(key, "touch_look") == 0) {
+            c->touch_look = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_TOUCH_LOOK] = 1;
+        } else if (strcmp(key, "touch_haptics") == 0) {
+            c->touch_haptics = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_TOUCH_HAPTICS] = 1;
         } else if (strcmp(key, "diag_log") == 0) {
             c->diag_log = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_DIAG_LOG] = 1;
@@ -1285,6 +1309,14 @@ int Host_ConfigSave(void) {
     fprintf(fp, "emblem_library=%d\n", c->emblem_library ? 1 : 0);
     fprintf(fp, "# Last folder used by emblem image browser, under Desktop or Downloads\n");
     fprintf(fp, "emblem_folder=%s\n", c->emblem_folder);
+
+    fprintf(fp, "\n[Touch]\n");
+    fprintf(fp, "# On-screen touch controls: 0 = Auto (hide when gamepad connected), 1 = On, 2 = Off\n");
+    fprintf(fp, "touch_controls=%d\n", clamp_int(c->touch_controls, 0, AC_TOUCH_MODE_COUNT - 1));
+    fprintf(fp, "# Drag open right half of screen to look/aim (0/1)\n");
+    fprintf(fp, "touch_look=%d\n", c->touch_look ? 1 : 0);
+    fprintf(fp, "# Haptic feedback on touch button press (0/1)\n");
+    fprintf(fp, "touch_haptics=%d\n", c->touch_haptics ? 1 : 0);
 
     fprintf(fp, "\n[Diagnostics]\n");
     fprintf(fp, "# Write diagnostic log file ac1.log next to the binary or data dir (0/1)\n");

@@ -7,14 +7,14 @@ set(CMAKE_C_EXTENSIONS ON)
 
 # Low-window 64-bit build matching DW2-PC's memory model so 24-bit GPU OT links
 # and 32-bit game pointers stay in one 16 MB window below 2 GB.
-# Under AC_PIE (default ON on non-x86_64 targets), Ps1_Ram and Ps1_Heap are mapped
+# Under AC_PIE (default ON on Android and non-x86_64 targets), Ps1_Ram and Ps1_Heap are mapped
 # in a dynamic 16 MB-aligned arena with base-plus-offset AcPtr32 pointers, and
 # __ptr32 function pointers are rewritten into 32-bit handle-table entries (psyq/ac_fn_tbl.h).
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "armored-core-pc Milestone 1A currently targets 64-bit hosts")
 endif()
 
-if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+if(ANDROID OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     set(AC_PIE_DEFAULT ON)
 else()
     set(AC_PIE_DEFAULT OFF)
@@ -47,6 +47,10 @@ if(WIN32)
             -Wl,--disable-high-entropy-va
         )
     endif()
+elseif(ANDROID)
+    set(AC_ARCH_FLAGS -fPIC -fno-strict-aliasing -fwrapv -fno-common -Wall)
+    set(AC_MATH_LIB m)
+    set(AC_LOW_LINK_FLAGS "")
 elseif(AC_PIE)
     set(AC_ARCH_FLAGS ${AC_M64_FLAG} -fPIE -fno-strict-aliasing -fwrapv -fno-common -Wall)
     set(AC_MATH_LIB m)
@@ -156,6 +160,7 @@ target_link_libraries(ac_psyq PUBLIC ac_backend ac_disc_fs ac_gte)
 # SDL3 + headless host runtime.
 add_library(ac_host STATIC
     host/achievements.c
+    host/android_bridge.c
     host/audio.c
     host/card.c
     host/cheats.c
@@ -189,6 +194,7 @@ add_library(ac_host STATIC
     host/save.c
     host/shot.c
     host/sio_lan.c
+    host/touch_controls.c
     third_party/cjson/cJSON.c
 )
 target_compile_options(ac_host PRIVATE ${AC_ARCH_FLAGS})
@@ -488,14 +494,26 @@ if(AC_PIE)
         list(APPEND AC1_RELOC_SRCS games/ac1/src/${OVL}/${OVL}_relocs.c)
     endforeach()
 
-    add_executable(ac1
-        games/ac1/src/main/ac1_mods.c
-        games/ac1/src/main/ac1_missions.c
-        games/ac1/src/main/ovl_stub.c
-        ${AC1_PIE_SRC_LIST}
-        ${AC1_VS_CROSS_COPIES}
-        ${AC1_RELOC_SRCS}
-    )
+    if(ANDROID)
+        add_library(ac1 SHARED
+            games/ac1/src/main/ac1_mods.c
+            games/ac1/src/main/ac1_missions.c
+            games/ac1/src/main/ovl_stub.c
+            ${AC1_PIE_SRC_LIST}
+            ${AC1_VS_CROSS_COPIES}
+            ${AC1_RELOC_SRCS}
+        )
+        set_target_properties(ac1 PROPERTIES OUTPUT_NAME "main")
+    else()
+        add_executable(ac1
+            games/ac1/src/main/ac1_mods.c
+            games/ac1/src/main/ac1_missions.c
+            games/ac1/src/main/ovl_stub.c
+            ${AC1_PIE_SRC_LIST}
+            ${AC1_VS_CROSS_COPIES}
+            ${AC1_RELOC_SRCS}
+        )
+    endif()
     add_dependencies(ac1 ac1_pie_gen)
 else()
 # AC1 executable (main + FDAT_201 + FDAT_202 + FDAT_204 + 49 mission overlays + FDAT_160..168 VS stages).
@@ -592,8 +610,16 @@ set_source_files_properties(
 # Embedded Rust disc installer (first-time setup GUI + CLI flags in ac1).
 option(AC_EMBED_INSTALLER "Embed the Rust disc installer into ac1" ON)
 option(AC_CARGO_OFFLINE "Pass --offline to Cargo when building the embedded installer" OFF)
+if(ANDROID)
+    set(AC_INSTALLER_GUI_DEFAULT OFF)
+else()
+    set(AC_INSTALLER_GUI_DEFAULT ON)
+endif()
+option(AC_INSTALLER_GUI "Include desktop egui installer GUI in libac_installer.a" ${AC_INSTALLER_GUI_DEFAULT})
 if(WIN32)
     set(AC_DEFAULT_CARGO_TARGET "x86_64-pc-windows-gnullvm")
+elseif(ANDROID)
+    set(AC_DEFAULT_CARGO_TARGET "aarch64-linux-android")
 else()
     set(AC_DEFAULT_CARGO_TARGET "")
 endif()
@@ -605,6 +631,9 @@ if(AC_EMBED_INSTALLER)
         message(FATAL_ERROR "cargo not found (install Rust/Cargo or configure with -DAC_EMBED_INSTALLER=OFF)")
     endif()
     set(AC_CARGO_FLAGS build --release --lib --locked)
+    if(NOT AC_INSTALLER_GUI)
+        list(APPEND AC_CARGO_FLAGS --no-default-features)
+    endif()
     if(AC_CARGO_TARGET)
         list(APPEND AC_CARGO_FLAGS --target ${AC_CARGO_TARGET})
         set(AC_INSTALLER_LIB ${CMAKE_SOURCE_DIR}/installer/target/${AC_CARGO_TARGET}/release/libac_installer.a)
@@ -658,11 +687,17 @@ if(AC_EMBED_INSTALLER)
             dwmapi uxtheme shlwapi propsys imm32 msimg32 winspool bcrypt ntdll userenv
             dbghelp synchronization uuid winmm version setupapi cfgmgr32 shcore
         )
+    elseif(ANDROID)
+        target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} log android m)
     else()
         target_link_libraries(ac1 PRIVATE ac_host ${AC_INSTALLER_LIB} ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} pthread dl m)
     endif()
 else()
-    target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+    if(ANDROID)
+        target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} log android m)
+    else()
+        target_link_libraries(ac1 PRIVATE ac_host ac_psyq ac_backend ac_disc_fs ac_gte ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+    endif()
 endif()
 
 if(WIN32 AND NOT AC_PIE)
@@ -697,6 +732,7 @@ else()
     target_link_options(ac1 PRIVATE ${AC_LOW_LINK_FLAGS} -Wl,-T,${AC1_RAM_SYMS_OUT})
 endif()
 
+if(NOT ANDROID)
 # Headless GTE model + AC1 macro test suite.
 add_executable(gte_test tests/gte_test.c)
 target_compile_options(gte_test PRIVATE ${AC_ARCH_FLAGS})
@@ -820,3 +856,11 @@ target_compile_options(mod_test PRIVATE ${AC_ARCH_FLAGS})
 target_include_directories(mod_test PRIVATE ${AC_INCLUDES} ${CMAKE_SOURCE_DIR}/psyq ${CMAKE_SOURCE_DIR}/games/ac1/include)
 target_link_libraries(mod_test PRIVATE ac_disc_fs ${AC_SDL3_TARGET} ${AC_MATH_LIB})
 target_link_options(mod_test PRIVATE ${AC_LOW_LINK_FLAGS})
+
+# Headless multi-touch controls and Android Back overlay test suite.
+add_executable(touch_controls_test tests/touch_controls_test.c host/touch_controls.c host/overlay.c host/config.c)
+target_compile_options(touch_controls_test PRIVATE ${AC_ARCH_FLAGS})
+target_include_directories(touch_controls_test PRIVATE ${AC_INCLUDES})
+target_link_libraries(touch_controls_test PRIVATE ${AC_SDL3_TARGET} ${AC_MATH_LIB})
+target_link_options(touch_controls_test PRIVATE ${AC_LOW_LINK_FLAGS})
+endif()

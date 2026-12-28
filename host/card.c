@@ -51,6 +51,25 @@ void Host_CardResetDir(void) {
 
 static const char *card_base_dir(void) {
     if (!g_card_base_ready) {
+#ifdef __ANDROID__
+        const char *root = NULL;
+        if ((SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) != 0) {
+            root = SDL_GetAndroidExternalStoragePath();
+        }
+        if (!root || !root[0]) {
+            root = SDL_GetAndroidInternalStoragePath();
+        }
+        if (root && root[0]) {
+            size_t len = strlen(root);
+            if (len > 0 && root[len - 1] == '/') {
+                snprintf(g_card_base, sizeof(g_card_base), "%ssaves/", root);
+            } else {
+                snprintf(g_card_base, sizeof(g_card_base), "%s/saves/", root);
+            }
+            g_card_base_ready = 1;
+            return g_card_base;
+        }
+#endif
         char *pref = SDL_GetPrefPath("", "armored-core-pc");
         if (pref) {
             snprintf(g_card_base, sizeof(g_card_base), "%ssaves/", pref);
