@@ -367,23 +367,25 @@ static const int16_t rev_fir[39] = {
 static int rreg(int r) { return (int16_t)regs[(0x1C0 + r * 2) >> 1]; }
 static uint32_t raddr(int r) { return (uint32_t)regs[(0x1C0 + r * 2) >> 1] << 3; }
 
-static uint32_t rev_wrap(uint32_t a) {
+static uint32_t rev_wrap(int32_t off) {
     uint32_t esa = (uint32_t)regs[0x1A2 >> 1] << 3;
-    uint32_t size = 0x80000 - esa;
-    if (size == 0) return esa;
-    a = rev_addr + a - esa;
-    return esa + (a % size);
+    int64_t size, rel;
+    if (esa >= 0x80000u) return 0x7FFFEu;
+    size = (int64_t)(0x80000u - esa);
+    rel = ((int64_t)rev_addr - (int64_t)esa + (int64_t)off) % size;
+    if (rel < 0) rel += size;
+    return esa + (uint32_t)rel;
 }
 
-static int rev_read(uint32_t off) {
-    uint32_t a = rev_wrap(off) & 0x7FFFE;
+static int rev_read(int32_t off) {
+    uint32_t a = rev_wrap(off) & 0x7FFFEu;
     return (int16_t)(PsxSpu_Ram[a] | PsxSpu_Ram[a + 1] << 8);
 }
 
-static void rev_write(uint32_t off, int v) {
+static void rev_write(int32_t off, int v) {
     uint32_t a;
     if (!(regs[0x1AA >> 1] & 0x80)) return;
-    a = rev_wrap(off) & 0x7FFFE;
+    a = rev_wrap(off) & 0x7FFFEu;
     v = clamp16(v);
     PsxSpu_Ram[a] = (uint8_t)v;
     PsxSpu_Ram[a + 1] = (uint8_t)(v >> 8);
@@ -403,44 +405,51 @@ static void reverb_step(int inl, int inr, int *outl, int *outr) {
     rev_in[1][rev_pos & 63] = (int16_t)clamp16(inr);
     rev_out[0][rev_pos & 63] = 0;
     rev_out[1][rev_pos & 63] = 0;
+    if (!(regs[0x1AA >> 1] & 0x80) && regs[0x184 >> 1] == 0 && regs[0x186 >> 1] == 0) {
+        *outl = 0;
+        *outr = 0;
+        rev_phase ^= 1;
+        rev_pos++;
+        return;
+    }
     if (rev_phase) {
         uint32_t esa = (uint32_t)regs[0x1A2 >> 1] << 3;
         int lin = mul(clamp16(fir(rev_in[0], rev_pos)), rreg(0x1E));
         int rin = mul(clamp16(fir(rev_in[1], rev_pos)), rreg(0x1F));
         int viir = rreg(2), vwall = rreg(7), vapf1 = rreg(8), vapf2 = rreg(9);
         int lo, ro, t;
-        uint32_t dapf1 = raddr(0), dapf2 = raddr(1);
+        int32_t dapf1 = (int32_t)raddr(0), dapf2 = (int32_t)raddr(1);
         /* same side reflection */
-        t = rev_read(raddr(0xA) - 2);
-        rev_write(raddr(0xA), mul(clamp16(lin + mul(rev_read(raddr(0x10)), vwall) - t), viir) + t);
-        t = rev_read(raddr(0xB) - 2);
-        rev_write(raddr(0xB), mul(clamp16(rin + mul(rev_read(raddr(0x11)), vwall) - t), viir) + t);
+        t = rev_read((int32_t)raddr(0xA) - 2);
+        rev_write((int32_t)raddr(0xA), mul(clamp16(lin + mul(rev_read((int32_t)raddr(0x10)), vwall) - t), viir) + t);
+        t = rev_read((int32_t)raddr(0xB) - 2);
+        rev_write((int32_t)raddr(0xB), mul(clamp16(rin + mul(rev_read((int32_t)raddr(0x11)), vwall) - t), viir) + t);
         /* different side reflection */
-        t = rev_read(raddr(0x12) - 2);
-        rev_write(raddr(0x12), mul(clamp16(lin + mul(rev_read(raddr(0x19)), vwall) - t), viir) + t);
-        t = rev_read(raddr(0x13) - 2);
-        rev_write(raddr(0x13), mul(clamp16(rin + mul(rev_read(raddr(0x18)), vwall) - t), viir) + t);
+        t = rev_read((int32_t)raddr(0x12) - 2);
+        rev_write((int32_t)raddr(0x12), mul(clamp16(lin + mul(rev_read((int32_t)raddr(0x19)), vwall) - t), viir) + t);
+        t = rev_read((int32_t)raddr(0x13) - 2);
+        rev_write((int32_t)raddr(0x13), mul(clamp16(rin + mul(rev_read((int32_t)raddr(0x18)), vwall) - t), viir) + t);
         /* early echo */
-        lo = clamp16(mul(rreg(3), rev_read(raddr(0xC))) + mul(rreg(4), rev_read(raddr(0xE))) +
-                     mul(rreg(5), rev_read(raddr(0x14))) + mul(rreg(6), rev_read(raddr(0x16))));
-        ro = clamp16(mul(rreg(3), rev_read(raddr(0xD))) + mul(rreg(4), rev_read(raddr(0xF))) +
-                     mul(rreg(5), rev_read(raddr(0x15))) + mul(rreg(6), rev_read(raddr(0x17))));
+        lo = clamp16(mul(rreg(3), rev_read((int32_t)raddr(0xC))) + mul(rreg(4), rev_read((int32_t)raddr(0xE))) +
+                     mul(rreg(5), rev_read((int32_t)raddr(0x14))) + mul(rreg(6), rev_read((int32_t)raddr(0x16))));
+        ro = clamp16(mul(rreg(3), rev_read((int32_t)raddr(0xD))) + mul(rreg(4), rev_read((int32_t)raddr(0xF))) +
+                     mul(rreg(5), rev_read((int32_t)raddr(0x15))) + mul(rreg(6), rev_read((int32_t)raddr(0x17))));
         /* late reverb APF1, APF2 */
-        t = rev_read(raddr(0x1A) - dapf1);
+        t = rev_read((int32_t)raddr(0x1A) - dapf1);
         lo = clamp16(lo - mul(vapf1, t));
-        rev_write(raddr(0x1A), lo);
+        rev_write((int32_t)raddr(0x1A), lo);
         lo = clamp16(mul(lo, vapf1) + t);
-        t = rev_read(raddr(0x1B) - dapf1);
+        t = rev_read((int32_t)raddr(0x1B) - dapf1);
         ro = clamp16(ro - mul(vapf1, t));
-        rev_write(raddr(0x1B), ro);
+        rev_write((int32_t)raddr(0x1B), ro);
         ro = clamp16(mul(ro, vapf1) + t);
-        t = rev_read(raddr(0x1C) - dapf2);
+        t = rev_read((int32_t)raddr(0x1C) - dapf2);
         lo = clamp16(lo - mul(vapf2, t));
-        rev_write(raddr(0x1C), lo);
+        rev_write((int32_t)raddr(0x1C), lo);
         lo = clamp16(mul(lo, vapf2) + t);
-        t = rev_read(raddr(0x1D) - dapf2);
+        t = rev_read((int32_t)raddr(0x1D) - dapf2);
         ro = clamp16(ro - mul(vapf2, t));
-        rev_write(raddr(0x1D), ro);
+        rev_write((int32_t)raddr(0x1D), ro);
         ro = clamp16(mul(ro, vapf2) + t);
         rev_out[0][rev_pos & 63] = (int16_t)lo;
         rev_out[1][rev_pos & 63] = (int16_t)ro;
