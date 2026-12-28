@@ -16,45 +16,72 @@ typedef struct {
     const char *desc;
 } AchDef;
 
-static const AchDef k_ach[AC_ACH_COUNT] = {
-    { "raven_certified",  "Raven Certified",    "Clear the Raven Test into the Nest" },
-    { "first_sortie",     "First Sortie",       "Complete your first mission" },
-    { "five_wins",        "Contract Regular",   "Complete 5 missions" },
-    { "ten_wins",         "Veteran Pilot",      "Complete 10 missions" },
-    { "twenty_five_wins", "Ace Raven",          "Complete 25 missions" },
-    { "all_missions",     "Full Roster",        "Clear every campaign mission" },
-    { "rank_top10",       "Top Ten",            "Reach Top 10 in Raven rankings" },
-    { "rank_top5",        "Elite Five",         "Reach Top 5 in Raven rankings" },
-    { "rank_1",           "Top of the Nest",    "Claim Rank 1 in Raven rankings" },
-    { "ranked_rival",     "Rival Down",         "Defeat a ranked Raven" },
-    { "all_rivals",       "Apex Predator",      "Defeat all 15 ranked Ravens" },
-    { "first_hidden",     "Field Salvage",      "Acquire a hidden part" },
-    { "five_hidden",      "Scavenger",          "Acquire 5 hidden parts" },
-    { "all_hidden",       "Relic Hunter",       "Acquire all 11 hidden parts" },
-    { "armory_25",        "Hangar Expansion",   "Own 25 AC parts" },
-    { "armory_75",        "Quartermaster",      "Own 75 AC parts" },
-    { "armory_all",       "Full Armory",        "Own all 138 AC parts" },
-    { "credits_100k",     "Mercenary Payday",   "Hold 100,000 C or more" },
-    { "credits_500k",     "Corporate Favorite", "Hold 500,000 C or more" },
-    { "in_the_red",       "Drowning in Debt",   "Drop to -50,000 C or lower" },
-    { "human_plus_max",   "Full Human Plus",    "Reach max Human Plus (level 6)" },
-    { "untouchable",      "Untouchable",        "Clear a mission with 95%+ AP" },
-    { "blade_master",     "Blade Master",       "Clear a mission using 0 ammo" },
-    { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
-    { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
-    { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
-    { "organic",          "Organic",            "Finish the playthrough without H+" },
-    { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
-    { "kill_a_pair",      "Kill a Pair",        "Kill all Nine-Balls in the finale" },
-    { "core_pride",       "Core Pride",         "Unlock all other achievements" },
+enum {
+    AC_ACH_RAVEN_CERTIFIED = 0,
+    AC_ACH_FIRST_SORTIE,
+    AC_ACH_FIVE_WINS,
+    AC_ACH_TEN_WINS,
+    AC_ACH_TWENTY_FIVE_WINS,
+    AC_ACH_ALL_MISSIONS,
+    AC_ACH_RANK_TOP10,
+    AC_ACH_RANK_TOP5,
+    AC_ACH_RANK_1,
+    AC_ACH_RANKED_RIVAL,
+    AC_ACH_FIRST_HIDDEN,
+    AC_ACH_FIVE_HIDDEN,
+    AC_ACH_ALL_HIDDEN,
+    AC_ACH_ARMORY_25,
+    AC_ACH_ARMORY_75,
+    AC_ACH_ARMORY_ALL,
+    AC_ACH_CREDITS_100K,
+    AC_ACH_CREDITS_500K,
+    AC_ACH_IN_THE_RED,
+    AC_ACH_HUMAN_PLUS_MAX,
+    AC_ACH_UNTOUCHABLE,
+    AC_ACH_BLADE_MASTER,
+    AC_ACH_FINAL_CLEAR,
+    AC_ACH_VS_IDX,
+    AC_ACH_STRUGGLER_IDX,
+    AC_ACH_ORGANIC_IDX,
+    AC_ACH_VETERAN_IDX,
+    AC_ACH_KILL_A_PAIR_IDX,
+    AC_ACH_ALL_IDX,
+    AC_ACH_ENUM_COUNT
 };
 
-#define AC_ACH_VS_IDX 24
-#define AC_ACH_STRUGGLER_IDX 25
-#define AC_ACH_ORGANIC_IDX 26
-#define AC_ACH_VETERAN_IDX 27
-#define AC_ACH_KILL_A_PAIR_IDX 28
-#define AC_ACH_ALL_IDX 29
+_Static_assert(AC_ACH_ENUM_COUNT == AC_ACH_COUNT, "AC_ACH_COUNT must match achievement enum");
+
+static const AchDef k_ach[AC_ACH_COUNT] = {
+    [AC_ACH_RAVEN_CERTIFIED]  = { "raven_certified",  "Raven Certified",    "Clear the Raven Test into the Nest" },
+    [AC_ACH_FIRST_SORTIE]     = { "first_sortie",     "First Sortie",       "Complete your first mission" },
+    [AC_ACH_FIVE_WINS]        = { "five_wins",        "Contract Regular",   "Complete 5 missions" },
+    [AC_ACH_TEN_WINS]         = { "ten_wins",         "Veteran Pilot",      "Complete 10 missions" },
+    [AC_ACH_TWENTY_FIVE_WINS] = { "twenty_five_wins", "Ace Raven",          "Complete 25 missions" },
+    [AC_ACH_ALL_MISSIONS]     = { "all_missions",     "Full Roster",        "Clear every campaign mission" },
+    [AC_ACH_RANK_TOP10]       = { "rank_top10",       "Top Ten",            "Reach Top 10 in Raven rankings" },
+    [AC_ACH_RANK_TOP5]        = { "rank_top5",        "Elite Five",         "Reach Top 5 in Raven rankings" },
+    [AC_ACH_RANK_1]           = { "rank_1",           "Bird of Prey",       "Claim Rank 1 in Raven rankings" },
+    [AC_ACH_RANKED_RIVAL]     = { "ranked_rival",     "Rival Down",         "Defeat a ranked Raven" },
+    [AC_ACH_FIRST_HIDDEN]     = { "first_hidden",     "Field Salvage",      "Acquire a hidden part" },
+    [AC_ACH_FIVE_HIDDEN]      = { "five_hidden",      "Scavenger",          "Acquire 5 hidden parts" },
+    [AC_ACH_ALL_HIDDEN]       = { "all_hidden",       "Relic Hunter",       "Acquire all 11 hidden parts" },
+    [AC_ACH_ARMORY_25]        = { "armory_25",        "Hangar Expansion",   "Own 25 AC parts" },
+    [AC_ACH_ARMORY_75]        = { "armory_75",        "Quartermaster",      "Own 75 AC parts" },
+    [AC_ACH_ARMORY_ALL]       = { "armory_all",       "Full Armory",        "Own all 138 AC parts" },
+    [AC_ACH_CREDITS_100K]     = { "credits_100k",     "Mercenary Payday",   "Hold 100,000 C or more" },
+    [AC_ACH_CREDITS_500K]     = { "credits_500k",     "Corporate Favorite", "Hold 500,000 C or more" },
+    [AC_ACH_IN_THE_RED]       = { "in_the_red",       "Drowning in Debt",   "Drop to -50,000 C or lower" },
+    [AC_ACH_HUMAN_PLUS_MAX]   = { "human_plus_max",   "Full Human Plus",    "Reach max Human Plus (level 6)" },
+    [AC_ACH_UNTOUCHABLE]      = { "untouchable",      "Untouchable",        "Clear a mission with 95%+ AP" },
+    [AC_ACH_BLADE_MASTER]     = { "blade_master",     "Blade Master",       "Clear a mission using 0 ammo" },
+    [AC_ACH_FINAL_CLEAR]      = { "final_clear",      "Nine-Ball Down",     "Clear the final campaign mission" },
+    [AC_ACH_VS_IDX]           = { "vs_contender",     "Arena Contender",    "Start a Split-Screen or LAN VS" },
+    [AC_ACH_STRUGGLER_IDX]    = { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
+    [AC_ACH_ORGANIC_IDX]      = { "organic",          "Organic",            "Finish the playthrough without H+" },
+    [AC_ACH_VETERAN_IDX]      = { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
+    [AC_ACH_KILL_A_PAIR_IDX]  = { "kill_a_pair",      "Kill a Pair",        "Kill all Nine-Balls in the finale" },
+    [AC_ACH_ALL_IDX]          = { "core_pride",       "Core Pride",         "Unlock all other achievements" },
+};
 
 enum {
     ACH_SLOT_NONE = 0,
@@ -698,28 +725,27 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     } \
 } while (0)
 
-    CHECK_ACH(in_nest, 0);
-    CHECK_ACH(wins >= 1, 1);
-    CHECK_ACH(wins >= 5, 2);
-    CHECK_ACH(wins >= 10, 3);
-    CHECK_ACH(wins >= 25, 4);
-    CHECK_ACH(all_missions, 5);
-    CHECK_ACH(rank > 0 && rank <= 10, 6);
-    CHECK_ACH(rank > 0 && rank <= 5, 7);
-    CHECK_ACH(rank == 1, 8);
-    CHECK_ACH(rivals_defeated >= 1, 9);
-    CHECK_ACH(rivals_defeated >= 15, 10);
-    CHECK_ACH(hidden_parts >= 1, 11);
-    CHECK_ACH(hidden_parts >= 5, 12);
-    CHECK_ACH(hidden_parts >= 11, 13);
-    CHECK_ACH(parts_owned >= 25, 14);
-    CHECK_ACH(parts_owned >= 75, 15);
-    CHECK_ACH(parts_owned >= AC_OBTAINABLE_PARTS, 16);
-    CHECK_ACH(credits >= 100000, 17);
-    CHECK_ACH(credits >= 500000, 18);
-    CHECK_ACH(credits <= -50000, 19);
-    CHECK_ACH(human_plus >= 6, 20);
-    CHECK_ACH(final_cleared, 23);
+    CHECK_ACH(in_nest, AC_ACH_RAVEN_CERTIFIED);
+    CHECK_ACH(wins >= 1, AC_ACH_FIRST_SORTIE);
+    CHECK_ACH(wins >= 5, AC_ACH_FIVE_WINS);
+    CHECK_ACH(wins >= 10, AC_ACH_TEN_WINS);
+    CHECK_ACH(wins >= 25, AC_ACH_TWENTY_FIVE_WINS);
+    CHECK_ACH(all_missions, AC_ACH_ALL_MISSIONS);
+    CHECK_ACH(rank > 0 && rank <= 10, AC_ACH_RANK_TOP10);
+    CHECK_ACH(rank > 0 && rank <= 5, AC_ACH_RANK_TOP5);
+    CHECK_ACH(rank == 1, AC_ACH_RANK_1);
+    CHECK_ACH(rivals_defeated >= 1, AC_ACH_RANKED_RIVAL);
+    CHECK_ACH(hidden_parts >= 1, AC_ACH_FIRST_HIDDEN);
+    CHECK_ACH(hidden_parts >= 5, AC_ACH_FIVE_HIDDEN);
+    CHECK_ACH(hidden_parts >= 11, AC_ACH_ALL_HIDDEN);
+    CHECK_ACH(parts_owned >= 25, AC_ACH_ARMORY_25);
+    CHECK_ACH(parts_owned >= 75, AC_ACH_ARMORY_75);
+    CHECK_ACH(parts_owned >= AC_OBTAINABLE_PARTS, AC_ACH_ARMORY_ALL);
+    CHECK_ACH(credits >= 100000, AC_ACH_CREDITS_100K);
+    CHECK_ACH(credits >= 500000, AC_ACH_CREDITS_500K);
+    CHECK_ACH(credits <= -50000, AC_ACH_IN_THE_RED);
+    CHECK_ACH(human_plus >= 6, AC_ACH_HUMAN_PLUS_MAX);
+    CHECK_ACH(final_cleared, AC_ACH_FINAL_CLEAR);
     CHECK_ACH(!g_struggler_tainted && human_plus >= 1 && all_missions &&
               cleared_mask != 0 && cleared_mask == g_struggler_mask,
               AC_ACH_STRUGGLER_IDX);
@@ -754,11 +780,11 @@ void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent, in
     } \
 } while (0)
 
-    CHECK_ACH(1, 1);
-    CHECK_ACH(max_hp > 0 && hp * 100 >= max_hp * 95, 21);
-    CHECK_ACH(ammo_spent == 0, 22);
+    CHECK_ACH(1, AC_ACH_FIRST_SORTIE);
+    CHECK_ACH(max_hp > 0 && hp * 100 >= max_hp * 95, AC_ACH_UNTOUCHABLE);
+    CHECK_ACH(ammo_spent == 0, AC_ACH_BLADE_MASTER);
     if (mission_id == 0x30 || mission_id == 0x31) {
-        CHECK_ACH(1, 23);
+        CHECK_ACH(1, AC_ACH_FINAL_CLEAR);
         CHECK_ACH(human_plus == 0, AC_ACH_ORGANIC_IDX);
         CHECK_ACH(g_veteran_eligible && !g_veteran_tainted, AC_ACH_VETERAN_IDX);
     }
