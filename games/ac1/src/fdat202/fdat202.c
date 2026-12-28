@@ -8046,7 +8046,11 @@ void func_8005DB10(s32 tmd, s32 part, SVECTOR *pos, SVECTOR *rot, s32 a4, s32 a5
     ang.vz = rot->vz;
     ang.vy = 0x800 - rot->vy;
     RotMatrixYXZ(&ang, &D_800B1228);
+#ifdef AC_NATIVE
+    func_8001462C(&D_800B1228, (SVECTOR *)a4);
+#else
     func_8001462C(&D_800B1228, a4);
+#endif
     MulMatrix2(&gRenderGlobal.viewQ, &D_800B1228);
     D_801987CC = 0;
     PGXP_SET_ZSCALE(1.0f);
@@ -23480,12 +23484,20 @@ void func_800835E8(s32 arg0, s32 arg1, s16 *arg2, s16 *arg3, Sub8004DE88 *arg4) 
     } else if ((u8 *)arg1 >= (u8 *)D_80198B08 && (u8 *)arg1 <= (u8 *)&D_80198B08[0x1FF]) {
         v = ((Elem800736AC *)arg1)->unk14;
         if (v != NULL && v->unk4 != NULL) {
+#ifdef AC_NATIVE
+            v->unk4((void *)arg1, arg2, arg3, arg4, (u16)arg2[1]);
+#else
             v->unk4(arg1, arg2, arg3, arg4, (u16)arg2[1]);
+#endif
         }
     } else if ((u8 *)arg1 >= (u8 *)D_801D0B68 && (u8 *)arg1 <= (u8 *)&D_801D0B68[D_801E8B6C - 1]) {
         v = ((Elem800730DC *)arg1)->unk2C;
         if (v != NULL && v->unk4 != NULL) {
+#ifdef AC_NATIVE
+            v->unk4((void *)arg1, 0x8000, 0, arg2, arg3, arg4);
+#else
             v->unk4(arg1, 0x8000, 0, arg2, arg3, arg4);
+#endif
         }
     }
 }

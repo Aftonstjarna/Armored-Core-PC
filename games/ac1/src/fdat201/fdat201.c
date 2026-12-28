@@ -23299,7 +23299,11 @@ void func_80088AC4(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
                             *(s32 *)((u8 *)D_801F5094[0] + 0x54) = (s32)func_8008B918();
                             break;
                         case 2:
+#ifdef AC_NATIVE
+                            *(s32 *)((u8 *)D_801F5094[0] + 0x58) = (s32)func_8008BAB8();
+#else
                             *(s32 *)((u8 *)D_801F5094[0] + 0x58) = ((s32 (*)())func_8008BAB8)();
+#endif
                             break;
                         }
                     }
@@ -29999,7 +30003,11 @@ void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
                         case 0:
                         case 1:
                         case 2:
+#ifdef AC_NATIVE
+                            *(s32 *)((u8 *)D_80180860[0] + 0x80) = (s32)func_8009A218();
+#else
                             *(s32 *)((u8 *)D_80180860[0] + 0x80) = ((s32 (*)())func_8009A218)();
+#endif
                             break;
                         }
                     }
