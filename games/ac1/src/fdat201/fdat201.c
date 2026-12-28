@@ -39117,6 +39117,8 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                 ac1_opt_copy_str(out, out_sz, cnt > 0 ? Host_LocaleStr("val_off", "OFF") : "NONE");
             } else {
                 int i, found = -1;
+                const char *name;
+                char base_buf[64];
                 for (i = 0; i < cnt; i++) {
                     if (strcmp(PsxFilter_PresetRelPath(i), c->filter_preset) == 0) {
                         found = i;
@@ -39124,13 +39126,42 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                     }
                 }
                 if (found >= 0) {
-                    ac1_opt_copy_str(out, out_sz, PsxFilter_PresetLabel(found));
+                    name = PsxFilter_PresetLabel(found);
                 } else {
                     const char *slash = strrchr(c->filter_preset, '/');
                     const char *bslash = strrchr(c->filter_preset, '\\');
                     const char *base = slash ? slash + 1 : c->filter_preset;
+                    size_t blen;
                     if (bslash && bslash + 1 > base) base = bslash + 1;
-                    ac1_opt_copy_str(out, out_sz, base);
+                    blen = strlen(base);
+                    if (blen > 7) {
+                        const char *ext = base + blen - 7;
+                        static const char k_ext[8] = ".slangp";
+                        int match = 1;
+                        int k;
+                        for (k = 0; k < 7; k++) {
+                            char ch = ext[k];
+                            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + ('a' - 'A'));
+                            if (ch != k_ext[k]) {
+                                match = 0;
+                                break;
+                            }
+                        }
+                        if (match) blen -= 7;
+                    }
+                    if (blen >= sizeof(base_buf)) {
+                        blen = sizeof(base_buf) - 1;
+                    }
+                    memcpy(base_buf, base, blen);
+                    base_buf[blen] = '\0';
+                    name = base_buf;
+                }
+                if (out_sz > 0) {
+                    if (strlen(name) > 14) {
+                        snprintf(out, (size_t)out_sz, "%.11s...", name);
+                    } else {
+                        ac1_opt_copy_str(out, out_sz, name);
+                    }
                 }
             }
             return;
