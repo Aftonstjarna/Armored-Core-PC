@@ -14,6 +14,8 @@
 #define FILTER_PATH_CAP 512
 #define FILTER_LABEL_CAP 64
 #define FILTER_SAMPLER_SLOTS 12 /* 2 filters * 3 wraps * 2 mipmaps */
+#define FILTER_MAX_PASS_DIM 8192u
+#define FILTER_DS_STAGES 4
 
 typedef struct {
     char rel[FILTER_PATH_CAP];
@@ -83,9 +85,14 @@ static int g_hist_count = 0;
 static int g_hist_head = 0;
 static uint32_t g_hist_w = 0;
 static uint32_t g_hist_h = 0;
-static SDL_GPUTexture *g_orig_mip_tex = NULL;
-static uint32_t g_orig_mip_w = 0;
-static uint32_t g_orig_mip_h = 0;
+static SDL_GPUTexture *g_orig_tex = NULL;
+static uint32_t g_orig_w = 0;
+static uint32_t g_orig_h = 0;
+static uint32_t g_orig_levels = 0;
+static SDL_GPUTexture *g_ds_tex[FILTER_DS_STAGES];
+static uint32_t g_ds_w[FILTER_DS_STAGES];
+static uint32_t g_ds_h[FILTER_DS_STAGES];
+static int g_alloc_err_logged = 0;
 static SDL_GPUTexture *g_final_tex = NULL;
 static uint32_t g_final_w = 0;
 static uint32_t g_final_h = 0;
@@ -190,9 +197,17 @@ static void release_chain_resources(void) {
                 if (g_hist[i]) SDL_ReleaseGPUTexture(g_dev, g_hist[i]);
             }
         }
-        if (g_orig_mip_tex) {
-            SDL_ReleaseGPUTexture(g_dev, g_orig_mip_tex);
-            g_orig_mip_tex = NULL;
+        if (g_orig_tex) {
+            SDL_ReleaseGPUTexture(g_dev, g_orig_tex);
+            g_orig_tex = NULL;
+        }
+        for (i = 0; i < FILTER_DS_STAGES; i++) {
+            if (g_ds_tex[i]) {
+                SDL_ReleaseGPUTexture(g_dev, g_ds_tex[i]);
+                g_ds_tex[i] = NULL;
+            }
+            g_ds_w[i] = 0;
+            g_ds_h[i] = 0;
         }
     }
     free(g_passes);
@@ -207,8 +222,10 @@ static void release_chain_resources(void) {
     g_hist_head = 0;
     g_hist_w = 0;
     g_hist_h = 0;
-    g_orig_mip_w = 0;
-    g_orig_mip_h = 0;
+    g_orig_w = 0;
+    g_orig_h = 0;
+    g_orig_levels = 0;
+    g_alloc_err_logged = 0;
     if (g_chain) {
         ac_slang_free_chain(g_chain);
         g_chain = NULL;
@@ -686,11 +703,16 @@ const char *PsxFilter_PresetLabel(int idx) {
     return (idx >= 0 && idx < g_preset_count) ? g_presets[idx].label : "";
 }
 
-void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int dst_h, uint32_t frame_count) {
+void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h,
+                      int in_w, int in_h,
+                      int dst_w, int dst_h, uint32_t frame_count) {
 #ifdef AC_HAVE_INSTALLER
     SDL_GPUTexture *src_tex = (SDL_GPUTexture *)src_tex_ptr;
     int i, b, need_clear_hist = 0, need_clear_fb = 0;
-    uint32_t ow, oh, sw, sh, dw, dh;
+    int need_ds, ds_count = 0, need_copy = 0;
+    uint32_t raw_w, raw_h, ow, oh, sw, sh, dw, dh;
+    uint32_t ds_step_w[FILTER_DS_STAGES];
+    uint32_t ds_step_h[FILTER_DS_STAGES];
     AcSlangSizePair pass_sizes[64];
     AcSlangSizePair fb_sizes[64];
     AcSlangSizePair hist_sizes[64];
@@ -702,8 +724,11 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
         return NULL;
     }
 
-    ow = (uint32_t)src_w;
-    oh = (uint32_t)src_h;
+    raw_w = (uint32_t)src_w;
+    raw_h = (uint32_t)src_h;
+    ow = (in_w > 0 && (uint32_t)in_w < raw_w) ? (uint32_t)in_w : raw_w;
+    oh = (in_h > 0 && (uint32_t)in_h < raw_h) ? (uint32_t)in_h : raw_h;
+    need_ds = (ow < raw_w || oh < raw_h);
     dw = (uint32_t)dst_w;
     dh = (uint32_t)dst_h;
 
@@ -727,11 +752,36 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
         need_clear_hist = 1;
     }
 
-    if (g_passes[0].desc.mipmap_input && (!g_orig_mip_tex || g_orig_mip_w != ow || g_orig_mip_h != oh)) {
-        if (g_orig_mip_tex) SDL_ReleaseGPUTexture(g_dev, g_orig_mip_tex);
-        g_orig_mip_tex = create_rt_tex(ow, oh, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, calc_mip_levels(ow, oh));
-        g_orig_mip_w = ow;
-        g_orig_mip_h = oh;
+    if (need_ds || g_passes[0].desc.mipmap_input) {
+        uint32_t orig_levels = g_passes[0].desc.mipmap_input ? calc_mip_levels(ow, oh) : 1;
+        if (!g_orig_tex || g_orig_w != ow || g_orig_h != oh || g_orig_levels != orig_levels) {
+            if (g_orig_tex) SDL_ReleaseGPUTexture(g_dev, g_orig_tex);
+            g_orig_tex = create_rt_tex(ow, oh, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, orig_levels);
+            g_orig_w = ow;
+            g_orig_h = oh;
+            g_orig_levels = orig_levels;
+            if (!g_orig_tex) return NULL;
+        }
+    }
+
+    if (need_ds) {
+        uint32_t cw = raw_w, ch = raw_h;
+        while (ds_count < FILTER_DS_STAGES && (cw > ow * 2u || ch > oh * 2u)) {
+            uint32_t nw = cw > ow * 2u ? (cw + 1u) / 2u : ow;
+            uint32_t nh = ch > oh * 2u ? (ch + 1u) / 2u : oh;
+            if (!g_ds_tex[ds_count] || g_ds_w[ds_count] != nw || g_ds_h[ds_count] != nh) {
+                if (g_ds_tex[ds_count]) SDL_ReleaseGPUTexture(g_dev, g_ds_tex[ds_count]);
+                g_ds_tex[ds_count] = create_rt_tex(nw, nh, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1);
+                g_ds_w[ds_count] = nw;
+                g_ds_h[ds_count] = nh;
+                if (!g_ds_tex[ds_count]) return NULL;
+            }
+            ds_step_w[ds_count] = nw;
+            ds_step_h[ds_count] = nh;
+            ds_count++;
+            cw = nw;
+            ch = nh;
+        }
     }
 
     /* Calculate & resize all pass output/feedback textures before starting passes. */
@@ -742,6 +792,8 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
         int is_final = (i + 1 == g_pass_count);
         if (!is_final) {
             ac_slang_calc_pass_size(g_chain, i, ow, oh, sw, sh, dw, dh, &pw, &ph);
+            if (pw > FILTER_MAX_PASS_DIM) pw = FILTER_MAX_PASS_DIM;
+            if (ph > FILTER_MAX_PASS_DIM) ph = FILTER_MAX_PASS_DIM;
             int want_mip = (i + 1 < g_pass_count && g_passes[i + 1].desc.mipmap_input);
             uint32_t levels = want_mip ? calc_mip_levels(pw, ph) : 1;
             SDL_GPUTextureFormat fmt = map_sdl_fmt(g_passes[i].desc.format, g_passes[i].desc.srgb_framebuffer);
@@ -751,7 +803,14 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
                 g_passes[i].out_w = pw;
                 g_passes[i].out_h = ph;
                 g_passes[i].out_levels = levels;
-                if (!g_passes[i].out_tex) return NULL;
+                if (!g_passes[i].out_tex) {
+                    if (!g_alloc_err_logged) {
+                        printf("[filter] pass %d output alloc failed (%ux%u, fmt=%d)\n", i, pw, ph, (int)fmt);
+                        fflush(stdout);
+                        g_alloc_err_logged = 1;
+                    }
+                    return NULL;
+                }
             }
             if (g_passes[i].desc.uses_feedback &&
                 (!g_passes[i].fb_tex || g_passes[i].fb_w != pw || g_passes[i].fb_h != ph || g_passes[i].fb_levels != levels)) {
@@ -761,7 +820,14 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
                 g_passes[i].fb_h = ph;
                 g_passes[i].fb_levels = levels;
                 need_clear_fb = 1;
-                if (!g_passes[i].fb_tex) return NULL;
+                if (!g_passes[i].fb_tex) {
+                    if (!g_alloc_err_logged) {
+                        printf("[filter] pass %d feedback alloc failed (%ux%u, fmt=%d)\n", i, pw, ph, (int)fmt);
+                        fflush(stdout);
+                        g_alloc_err_logged = 1;
+                    }
+                    return NULL;
+                }
             }
             if (i < 64) {
                 pass_sizes[i].w = pw;
@@ -778,7 +844,14 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
                 g_passes[i].fb_h = dh;
                 g_passes[i].fb_levels = 1;
                 need_clear_fb = 1;
-                if (!g_passes[i].fb_tex) return NULL;
+                if (!g_passes[i].fb_tex) {
+                    if (!g_alloc_err_logged) {
+                        printf("[filter] final pass feedback alloc failed (%ux%u)\n", dw, dh);
+                        fflush(stdout);
+                        g_alloc_err_logged = 1;
+                    }
+                    return NULL;
+                }
             }
             if (i < 64) {
                 pass_sizes[i].w = dw;
@@ -813,16 +886,52 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
     }
 
     SDL_GPUTexture *orig_tex = src_tex;
-    if (g_passes[0].desc.mipmap_input && g_orig_mip_tex) {
+    if (need_ds && g_orig_tex) {
+        SDL_GPUTexture *bsrc = src_tex;
+        uint32_t bw = raw_w, bh = raw_h;
+        for (i = 0; i < ds_count; i++) {
+            SDL_GPUBlitInfo bi;
+            SDL_zero(bi);
+            bi.source.texture = bsrc;
+            bi.source.w = bw;
+            bi.source.h = bh;
+            bi.destination.texture = g_ds_tex[i];
+            bi.destination.w = ds_step_w[i];
+            bi.destination.h = ds_step_h[i];
+            bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            bi.filter = SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(cmd, &bi);
+            bsrc = g_ds_tex[i];
+            bw = ds_step_w[i];
+            bh = ds_step_h[i];
+        }
+        {
+            SDL_GPUBlitInfo bi;
+            SDL_zero(bi);
+            bi.source.texture = bsrc;
+            bi.source.w = bw;
+            bi.source.h = bh;
+            bi.destination.texture = g_orig_tex;
+            bi.destination.w = ow;
+            bi.destination.h = oh;
+            bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            bi.filter = SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(cmd, &bi);
+        }
+        if (g_passes[0].desc.mipmap_input) {
+            SDL_GenerateMipmapsForGPUTexture(cmd, g_orig_tex);
+        }
+        orig_tex = g_orig_tex;
+    } else if (g_passes[0].desc.mipmap_input && g_orig_tex) {
         SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
         if (cp) {
             SDL_GPUTextureLocation csrc = { .texture = src_tex };
-            SDL_GPUTextureLocation cdst = { .texture = g_orig_mip_tex };
+            SDL_GPUTextureLocation cdst = { .texture = g_orig_tex };
             SDL_CopyGPUTextureToTexture(cp, &csrc, &cdst, ow, oh, 1, false);
             SDL_EndGPUCopyPass(cp);
         }
-        SDL_GenerateMipmapsForGPUTexture(cmd, g_orig_mip_tex);
-        orig_tex = g_orig_mip_tex;
+        SDL_GenerateMipmapsForGPUTexture(cmd, g_orig_tex);
+        orig_tex = g_orig_tex;
     }
 
     sw = ow;
@@ -957,25 +1066,33 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
     }
 
     /* Update feedback and history copies for the next frame. */
-    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-    if (cp) {
-        for (i = 0; i < g_pass_count; i++) {
-            if (g_passes[i].fb_tex) {
-                SDL_GPUTexture *src = (i + 1 == g_pass_count) ? g_final_tex : g_passes[i].out_tex;
-                if (src) {
-                    SDL_GPUTextureLocation csrc = { .texture = src };
-                    SDL_GPUTextureLocation cdst = { .texture = g_passes[i].fb_tex };
-                    SDL_CopyGPUTextureToTexture(cp, &csrc, &cdst, g_passes[i].fb_w, g_passes[i].fb_h, 1, false);
+    need_copy = (g_hist_count > 0);
+    for (i = 0; i < g_pass_count && !need_copy; i++) {
+        if (g_passes[i].fb_tex) {
+            need_copy = 1;
+        }
+    }
+    if (need_copy) {
+        SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+        if (cp) {
+            for (i = 0; i < g_pass_count; i++) {
+                if (g_passes[i].fb_tex) {
+                    SDL_GPUTexture *src = (i + 1 == g_pass_count) ? g_final_tex : g_passes[i].out_tex;
+                    if (src) {
+                        SDL_GPUTextureLocation csrc = { .texture = src };
+                        SDL_GPUTextureLocation cdst = { .texture = g_passes[i].fb_tex };
+                        SDL_CopyGPUTextureToTexture(cp, &csrc, &cdst, g_passes[i].fb_w, g_passes[i].fb_h, 1, false);
+                    }
                 }
             }
+            if (g_hist_count > 0) {
+                g_hist_head = (g_hist_head + g_hist_count - 1) % g_hist_count;
+                SDL_GPUTextureLocation csrc = { .texture = orig_tex };
+                SDL_GPUTextureLocation cdst = { .texture = g_hist[g_hist_head] };
+                SDL_CopyGPUTextureToTexture(cp, &csrc, &cdst, ow, oh, 1, false);
+            }
+            SDL_EndGPUCopyPass(cp);
         }
-        if (g_hist_count > 0) {
-            g_hist_head = (g_hist_head + g_hist_count - 1) % g_hist_count;
-            SDL_GPUTextureLocation csrc = { .texture = src_tex };
-            SDL_GPUTextureLocation cdst = { .texture = g_hist[g_hist_head] };
-            SDL_CopyGPUTextureToTexture(cp, &csrc, &cdst, ow, oh, 1, false);
-        }
-        SDL_EndGPUCopyPass(cp);
     }
     for (i = 0; i < g_pass_count; i++) {
         if (g_passes[i].fb_tex && g_passes[i].fb_levels > 1) {
@@ -989,6 +1106,8 @@ void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h, int dst_w, int ds
     (void)src_tex_ptr;
     (void)src_w;
     (void)src_h;
+    (void)in_w;
+    (void)in_h;
     (void)dst_w;
     (void)dst_h;
     (void)frame_count;

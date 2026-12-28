@@ -38358,7 +38358,7 @@ enum {
 
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
-#define AC1_OPT_GFX_COUNT 23
+#define AC1_OPT_GFX_COUNT 24
 #define AC1_OPT_GAME_COUNT 18
 #define AC1_OPT_KBM_COUNT 19
 
@@ -38423,7 +38423,8 @@ enum {
     AC1_GFX_SHARPEN = 19,
     AC1_GFX_SCANLINES = 20,
     AC1_GFX_SHADER = 21,
-    AC1_GFX_DUMP_TEX = 22,
+    AC1_GFX_SHADER_RES = 22,
+    AC1_GFX_DUMP_TEX = 23,
 };
 
 enum {
@@ -38597,7 +38598,7 @@ static const char *ac1_opt_row_label(int row) {
         "opt_gfx_vsync", "opt_gfx_renderer", "opt_gfx_res", "opt_gfx_msaa", "opt_gfx_draw_dist",
         "opt_gfx_pgxp", "opt_gfx_pgxp_tex", "opt_gfx_pgxp_zbuf", "opt_gfx_hd_tex", "opt_gfx_mipmaps",
         "opt_gfx_aniso", "opt_gfx_filter", "opt_gfx_movie_flt", "opt_gfx_color_depth", "opt_gfx_sharpen",
-        "opt_gfx_scanlines", "opt_gfx_shader", "opt_gfx_dump_tex",
+        "opt_gfx_scanlines", "opt_gfx_shader", "opt_gfx_shader_res", "opt_gfx_dump_tex",
     };
     static const char *const k_gfx_lbl[AC1_OPT_GFX_COUNT] = {
         "FULLSCREEN",
@@ -38622,6 +38623,7 @@ static const char *ac1_opt_row_label(int row) {
         "SHARPENING",
         "SCANLINES",
         "SHADER PRESET",
+        "SHADER RES",
         "DUMP TEXTURES",
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
@@ -38734,7 +38736,7 @@ static const char *ac1_opt_row_desc(int row) {
         "opt_desc_gfx_vsync", "opt_desc_gfx_renderer", "opt_desc_gfx_res", "opt_desc_gfx_msaa", "opt_desc_gfx_draw_dist",
         "opt_desc_gfx_pgxp", "opt_desc_gfx_pgxp_tex", "opt_desc_gfx_pgxp_zbuf", "opt_desc_gfx_hd_tex", "opt_desc_gfx_mipmaps",
         "opt_desc_gfx_aniso", "opt_desc_gfx_filter", "opt_desc_gfx_movie_flt", "opt_desc_gfx_color_depth", "opt_desc_gfx_sharpen",
-        "opt_desc_gfx_scanlines", "opt_desc_gfx_shader", "opt_desc_gfx_dump_tex",
+        "opt_desc_gfx_scanlines", "opt_desc_gfx_shader", "opt_desc_gfx_shader_res", "opt_desc_gfx_dump_tex",
     };
     static const char *const k_gfx_desc[AC1_OPT_GFX_COUNT] = {
         "Toggle fullscreen window.>",
@@ -38759,6 +38761,7 @@ static const char *ac1_opt_row_desc(int row) {
         "3D unsharp mask strength.>",
         "CRT scanline darkening filter.>",
         "RetroArch .slangp preset.>",
+        "Input scale fed to .slangp shader.>",
         "Save seen textures to dumps/.>",
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
@@ -39164,6 +39167,12 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                     }
                 }
             }
+            return;
+        }
+        case AC1_GFX_SHADER_RES: {
+            static const char *const k_fres[AC_FILTER_RES_COUNT] = { "NATIVE 1X", "2X", "VIEWPORT" };
+            int ri = (c->filter_res >= 0 && c->filter_res < AC_FILTER_RES_COUNT) ? c->filter_res : 0;
+            ac1_opt_copy_str(out, out_sz, k_fres[ri]);
             return;
         }
         case AC1_GFX_DUMP_TEX:
@@ -39588,6 +39597,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             }
             break;
         }
+        case AC1_GFX_SHADER_RES:
+            c->filter_res = (c->filter_res + delta + AC_FILTER_RES_COUNT) % AC_FILTER_RES_COUNT;
+            break;
         case AC1_GFX_DUMP_TEX: c->dump_textures = !c->dump_textures; break;
         default: return 0;
         }

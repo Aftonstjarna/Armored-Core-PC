@@ -52,6 +52,7 @@ enum {
     CFG_KEY_SHARPEN,
     CFG_KEY_SCANLINES,
     CFG_KEY_FILTER_PRESET,
+    CFG_KEY_FILTER_RES,
     CFG_KEY_FILTERS_DIR,
     CFG_KEY_FRAMERATE,
     CFG_KEY_PS1_SLOWDOWN,
@@ -839,6 +840,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "filter_preset") == 0) {
             snprintf(c->filter_preset, sizeof(c->filter_preset), "%s", val);
             seen[CFG_KEY_FILTER_PRESET] = 1;
+        } else if (strcmp(key, "filter_res") == 0) {
+            c->filter_res = clamp_int(atoi(val), 0, AC_FILTER_RES_COUNT - 1);
+            seen[CFG_KEY_FILTER_RES] = 1;
         } else if (strcmp(key, "filters_dir") == 0) {
             snprintf(c->filters_dir, sizeof(c->filters_dir), "%s", val);
             seen[CFG_KEY_FILTERS_DIR] = 1;
@@ -1161,6 +1165,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "scanlines=%d\n", clamp_int(c->scanlines, 0, 3));
     fprintf(fp, "# RetroArch .slangp shader preset (relative to filters_dir or full path; empty = Off)\n");
     fprintf(fp, "filter_preset=%s\n", c->filter_preset);
+    fprintf(fp, "# Shader input resolution: 0 = Native 1x (240p CRT), 1 = 2x (480p), 2 = Viewport\n");
+    fprintf(fp, "filter_res=%d\n", clamp_int(c->filter_res, 0, AC_FILTER_RES_COUNT - 1));
     fprintf(fp, "# Optional override folder for .slangp shader presets (empty = companion filters/ or data dir)\n");
     fprintf(fp, "filters_dir=%s\n", c->filters_dir);
     fprintf(fp, "# Frame rate: 0 = Original, 1 = 30 FPS, 2 = 60 FPS, 3 = 120 FPS, 4 = Unlocked\n");
