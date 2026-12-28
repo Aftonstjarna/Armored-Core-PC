@@ -7,6 +7,7 @@
 #include "backend/psxgpu.h"
 #include "backend/psxgpu_hd.h"
 #include "backend/psxgpu_hd_int.h"
+#include "backend/psxgpu_hw_msl.h"
 #include "backend/psxgpu_hw_spv.h"
 #include "backend/psxgpu_tex.h"
 
@@ -157,43 +158,41 @@ static void ensure_tex_samplers(void) {
     PsxTex_UnlockReplay();
 }
 
-static SDL_GPUShader *make_shader(const uint32_t *code, size_t size, SDL_GPUShaderStage stage,
-                                  int samplers, int storage) {
+static SDL_GPUShader *make_gpu_shader(const uint32_t *spv, size_t spv_size, const char *msl,
+                                      SDL_GPUShaderStage stage, int samplers, int storage, int uniforms) {
     SDL_GPUShaderCreateInfo si;
+    SDL_GPUShaderFormat fmts = SDL_GetGPUShaderFormats(dev);
 
     SDL_zero(si);
-    si.code = (const Uint8 *)code;
-    si.code_size = size;
-    si.entrypoint = "main";
-    si.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    if ((fmts & SDL_GPU_SHADERFORMAT_MSL) && msl != NULL) {
+        si.code = (const Uint8 *)msl;
+        si.code_size = strlen(msl);
+        si.entrypoint = "main0";
+        si.format = SDL_GPU_SHADERFORMAT_MSL;
+    } else {
+        si.code = (const Uint8 *)spv;
+        si.code_size = spv_size;
+        si.entrypoint = "main";
+        si.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    }
     si.stage = stage;
     si.num_samplers = (Uint32)samplers;
     si.num_storage_buffers = (Uint32)storage;
-    si.num_uniform_buffers = 1;
+    si.num_uniform_buffers = (Uint32)uniforms;
     return SDL_CreateGPUShader(dev, &si);
 }
 
 /* PR.2b: the sharpen pipeline (full-screen triangle, the source texture through a sampler). */
 static int init_sharpen(void) {
-    SDL_GPUShaderCreateInfo si;
     SDL_GPUShader *vs, *fs;
     SDL_GPUColorTargetDescription ctd;
     SDL_GPUGraphicsPipelineCreateInfo pi;
     SDL_GPUSamplerCreateInfo smp;
 
-    SDL_zero(si);
-    si.code = (const Uint8 *)spv_sharpen_vert;
-    si.code_size = sizeof(spv_sharpen_vert);
-    si.entrypoint = "main";
-    si.format = SDL_GPU_SHADERFORMAT_SPIRV;
-    si.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-    vs = SDL_CreateGPUShader(dev, &si);
-    si.code = (const Uint8 *)spv_sharpen_frag;
-    si.code_size = sizeof(spv_sharpen_frag);
-    si.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    si.num_samplers = 1;
-    si.num_uniform_buffers = 1;
-    fs = SDL_CreateGPUShader(dev, &si);
+    vs = make_gpu_shader(spv_sharpen_vert, sizeof(spv_sharpen_vert), msl_sharpen_vert,
+                         SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0);
+    fs = make_gpu_shader(spv_sharpen_frag, sizeof(spv_sharpen_frag), msl_sharpen_frag,
+                         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1);
     if (vs == NULL || fs == NULL) {
         printf("[gpu] GPU renderer: sharpen shaders failed: %s\n", SDL_GetError());
         return 0;
@@ -227,7 +226,6 @@ static int init_sharpen(void) {
 }
 
 static void init_copy_pipes(void) {
-    SDL_GPUShaderCreateInfo si;
     SDL_GPUShader *vs, *fs;
     SDL_GPUColorTargetDescription ctd;
     SDL_GPUGraphicsPipelineCreateInfo pi;
@@ -235,18 +233,10 @@ static void init_copy_pipes(void) {
 
     memset(copy_pipes, 0, sizeof(copy_pipes));
     memset(zcopy_pipes, 0, sizeof(zcopy_pipes));
-    SDL_zero(si);
-    si.code = (const Uint8 *)spv_sharpen_vert;
-    si.code_size = sizeof(spv_sharpen_vert);
-    si.entrypoint = "main";
-    si.format = SDL_GPU_SHADERFORMAT_SPIRV;
-    si.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-    vs = SDL_CreateGPUShader(dev, &si);
-    si.code = (const Uint8 *)spv_copy_frag;
-    si.code_size = sizeof(spv_copy_frag);
-    si.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    si.num_samplers = 1;
-    fs = SDL_CreateGPUShader(dev, &si);
+    vs = make_gpu_shader(spv_sharpen_vert, sizeof(spv_sharpen_vert), msl_sharpen_vert,
+                         SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0);
+    fs = make_gpu_shader(spv_copy_frag, sizeof(spv_copy_frag), msl_copy_frag,
+                         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0);
     if (vs == NULL || fs == NULL) {
         if (vs != NULL) SDL_ReleaseGPUShader(dev, vs);
         if (fs != NULL) SDL_ReleaseGPUShader(dev, fs);
@@ -316,8 +306,10 @@ int PsxHw_Init(void *device) {
     memset(pipes, 0, sizeof(pipes));
     memset(zpipes_none, 0, sizeof(zpipes_none));
     memset(zpipe_rw, 0, sizeof(zpipe_rw));
-    vs = make_shader(spv_hd_vert, sizeof(spv_hd_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    fs = make_shader(spv_hd_frag, sizeof(spv_hd_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    vs = make_gpu_shader(spv_hd_vert, sizeof(spv_hd_vert), msl_hd_vert,
+                         SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1);
+    fs = make_gpu_shader(spv_hd_frag, sizeof(spv_hd_frag), msl_hd_frag,
+                         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 1);
     if (vs == NULL || fs == NULL) {
         printf("[gpu] GPU renderer: shaders failed: %s\n", SDL_GetError());
         dev = NULL;
