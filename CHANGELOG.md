@@ -2,6 +2,15 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.6.1] - 2026-12-27
+
+Early release; playtesting ongoing.
+
+### Changes
+- **Shop short-list crash fix:** Fixed a crash when buying or selling in a Shop category or Sell list with fewer than 3 items remaining, and prevented negative scroll offsets when a short list shrinks.
+- **Achievement progression & single-run 100%:** Removed the unreachable **Apex Predator** achievement (since only 5 of the 15 ranking-board Ravens can be fought in retail *Armored Core*, updating the total to 29 achievements), renamed **Top of the Nest** to **Bird of Prey**, ensured **Drowning in Debt** unlocks when triggering a Human+ debt reset, and reset **Veteran Raven** eligibility on Human+ resets performed on the **Original** control preset with **Mouse Aim** off.
+- **Post-game Human+ reset toggle:** Added an opt-in **POST-GAME H+** option under **Options → Gameplay** (`post_ending_hplus` in `settings.ini`, default `OFF`) to allow Human+ debt resets after clearing the ending while protecting Free Play saves from accidental resets by default.
+
 ## [0.6.0] - 2026-12-27
 
 Early release; playtesting ongoing.
