@@ -185,7 +185,7 @@ Obj801C5454 *func_801C60E0(u8 *arg0) {
     Obj801C5454 *obj;
 
     if (arg0 >= (u8 *)&D_8019FB68) {
-        obj = func_80078A2C();
+        obj = func_80078A2C(arg0);
         if (obj != NULL) {
             func_80078B14(obj, arg0);
             obj->unk36 = 2;

@@ -103,7 +103,7 @@ void func_801C5140(Obj801C4C94 *arg0) {
 }
 
 /* func_801C4DA0 with the cast's flags 8 and the aim's pitch held at -0x40 or below; returns the hit's first word. */
-s32 func_801C51B8(Obj801C4C94 *arg0) {
+void *func_801C51B8(Obj801C4C94 *arg0) {
     MsnActor *a = (MsnActor *)arg0;
     Hit801C51B8 hit;
 
@@ -119,14 +119,14 @@ s32 func_801C51B8(Obj801C4C94 *arg0) {
         return hit.unk0;
     }
     *(MsnVec *)&a->unk64.unk12 = *(MsnVec *)D_80039C78;
-    return 0;
+    return NULL;
 }
 
 void func_801C52B8(Obj801C4C94 *arg0) {
     Obj801C52B8 *sub;
     Elem801C52B8 *elem;
     Sub801C4E00 *info;
-    s32 ret;
+    void *ret;
     u16 saved;
     s32 idx;
 
@@ -153,7 +153,7 @@ void func_801C52B8(Obj801C4C94 *arg0) {
     } else {
         if (arg0->unk7C == 0) {
             ret = func_801C51B8(arg0);
-            if (ret != 0) {
+            if (ret != NULL) {
                 arg0->unk10.unk2 = func_800132CC(arg0->unk10.unk2, arg0->unk78, 0x20);
                 arg0->unk7C = 0;
                 if (func_800148E4(arg0->unk10.unk2, arg0->unk78, 0x20) != 0 && arg0->unk3F == 0) {

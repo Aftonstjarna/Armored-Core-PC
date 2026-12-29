@@ -1,8 +1,10 @@
 pub mod disc;
 pub mod extract;
 pub mod ffi;
+#[cfg(feature = "gui")]
 pub mod gui;
 pub mod manifest;
 pub mod mods;
+#[cfg(feature = "slang")]
 pub mod slang;
 pub mod undub;

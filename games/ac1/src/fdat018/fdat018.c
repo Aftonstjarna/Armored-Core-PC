@@ -1116,7 +1116,7 @@ void func_801C76D0(Obj801C53D4 *arg0) {
         task = arg0->unk2C;
         timer = task->unk10;
         if (timer == 0) {
-            if (func_8006D45C() != 0) {
+            if (func_8006D45C(arg0) != 0) {
                 func_8006D39C(arg0);
                 data = arg0->unk38;
                 func_8008A0B0(data->unk4, data->unk5, data->unk6, data->unk8, data->unk9);

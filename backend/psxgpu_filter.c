@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
 #include "host/slang_ffi.h"
 #endif
 
@@ -29,7 +29,7 @@ static int g_preset_dirty = 0;
 static FilterEntry g_presets[FILTER_MAX_PRESETS];
 static int g_preset_count = 0;
 
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
 
 typedef struct {
     float pos[4];
@@ -516,7 +516,7 @@ static int reload_preset_if_needed(void) {
     return 1;
 }
 
-#endif /* AC_HAVE_INSTALLER */
+#endif /* AC_HAVE_SLANG */
 
 static int preset_cmp(const void *a, const void *b) {
     const FilterEntry *ea = (const FilterEntry *)a;
@@ -578,7 +578,7 @@ static SDL_EnumerationResult SDLCALL scan_cb(void *userdata, const char *dirname
 }
 
 int PsxFilter_Init(void *sdl_gpu_device) {
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
     g_dev = (SDL_GPUDevice *)sdl_gpu_device;
     if (!g_dev) return 0;
 
@@ -614,7 +614,7 @@ int PsxFilter_Init(void *sdl_gpu_device) {
 }
 
 void PsxFilter_Shutdown(void) {
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
     int i;
     release_chain_resources();
     if (g_dev) {
@@ -671,7 +671,7 @@ const char *PsxFilter_GetPreset(void) {
 }
 
 int PsxFilter_IsActive(void) {
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
     return (g_dev != NULL && g_preset_req[0] != '\0');
 #else
     return 0;
@@ -706,7 +706,7 @@ const char *PsxFilter_PresetLabel(int idx) {
 void *PsxFilter_Apply(void *src_tex_ptr, int src_w, int src_h,
                       int in_w, int in_h,
                       int dst_w, int dst_h, uint32_t frame_count) {
-#ifdef AC_HAVE_INSTALLER
+#ifdef AC_HAVE_SLANG
     SDL_GPUTexture *src_tex = (SDL_GPUTexture *)src_tex_ptr;
     int i, b, need_clear_hist = 0, need_clear_fb = 0;
     int need_ds, ds_count = 0, need_copy = 0;

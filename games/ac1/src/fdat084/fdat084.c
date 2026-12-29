@@ -299,7 +299,7 @@ void func_801C588C(Obj801C4C94 *arg0) {
     s16 angle;
     s32 offset;
 
-    angle = func_80075EB4();
+    angle = func_80075EB4(arg0);
     offset = 0;
     switch (arg0->unk3C) {
     case 1:
@@ -598,7 +598,7 @@ void func_801C6330(Obj801C4C94 *arg0) {
     s16 angle;
     s32 offset;
 
-    angle = func_80075EB4();
+    angle = func_80075EB4(arg0);
     offset = 0;
     switch (arg0->unk3C) {
     case 1:
@@ -1103,7 +1103,7 @@ void func_801C73AC(Obj801C6D0C *arg0) {
         task = arg0->unk2C;
         timer = task->unk10;
         if (timer == 0) {
-            if (func_8006D45C() != 0) {
+            if (func_8006D45C(arg0) != 0) {
                 func_8006D39C(arg0);
                 info = arg0->unk38;
                 func_8008A0B0(info->unk4, info->unk5, info->unk6, info->unk8, info->unk9);

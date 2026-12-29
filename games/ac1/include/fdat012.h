@@ -215,7 +215,7 @@ extern s32 D_801C7C18[];
 extern s32 D_801C7C3C[];
 s32 func_800754D0(Obj801C4C94 *arg0, s32 *arg1);
 void func_80078E1C(Obj801C4C94 *arg0);
-s32 func_801C51B8(Obj801C4C94 *arg0);
+void *func_801C51B8(Obj801C4C94 *arg0);
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 s32 func_800148E4(s32 arg0, s32 arg1, s16 arg2);
 #ifdef AC_NATIVE
@@ -307,7 +307,7 @@ extern MsnFire D_801C7BF8_f;
 extern MsnSaved D_801987D8_r[];
 /* MsnHit with its first word read as a whole (func_801C51B8 returns it). */
 typedef struct Hit801C51B8 {
-    s32 unk0;
+    void * __ptr32 unk0;
     u8 unk4[0xC];
     MsnVec unk10;
     MsnVec unk18;

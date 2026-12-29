@@ -123,6 +123,7 @@ int Host_CardStore(int port, const unsigned char *buf, int size);
 void Host_Log(const char *fmt, ...);
 const char *Host_LogPath(void);
 void Host_LogSyncConfig(void);
+void Host_SetCrashContext(const char *overlay, int mission_id);
 int Host_DiagInput(void);
 int Host_DiagCollision(void);
 void Host_Quit(const char *why);

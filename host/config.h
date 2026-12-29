@@ -100,6 +100,13 @@ enum {
     AC_NETGRAPH_COUNT   = 3
 };
 
+enum {
+    AC_TOUCH_AUTO       = 0,
+    AC_TOUCH_ON         = 1,
+    AC_TOUCH_OFF        = 2,
+    AC_TOUCH_MODE_COUNT = 3
+};
+
 typedef struct {
     /* System */
     int autosave;      /* 0/1: autosave active slot on return to Nest (default 0) */
@@ -200,6 +207,11 @@ typedef struct {
     int emblem_import;
     int emblem_library;
     char emblem_folder[600]; /* the picture browser's last folder (empty = Desktop and Downloads) */
+
+    /* Touch Controls (Android / RetroTouch) */
+    int touch_controls;    /* AC_TOUCH_*: 0 = Auto (hide when pad connected), 1 = On, 2 = Off */
+    int touch_look;        /* 0/1: drag open right half to aim (default 1) */
+    int touch_haptics;     /* 0/1: haptic tick feedback on touch press (default 1) */
 
     /* Diagnostics */
     int diag_log;       /* 0/1: write ac1.log file (default 0) */

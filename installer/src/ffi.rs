@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use crate::disc::{extract_chd_to_cue_bin, DirectDisc, MODE2_XA_SIZE};
 use crate::extract::{run_extract, ExtractOptions};
+#[cfg(feature = "gui")]
 use crate::gui::{run_gui_with_config, GuiConfig, GuiLaunchMode, SettingsPreset};
 use crate::manifest::SectorMode;
 use crate::undub::{run_install_undub, UndubOptions};
@@ -43,6 +44,7 @@ impl Default for AcInstallerOptions {
     }
 }
 
+#[cfg(feature = "gui")]
 fn preset_from_c(v: c_int) -> SettingsPreset {
     match v {
         AC_INSTALLER_PRESET_MODERN => SettingsPreset::Modern,
@@ -51,6 +53,7 @@ fn preset_from_c(v: c_int) -> SettingsPreset {
     }
 }
 
+#[cfg(feature = "gui")]
 fn preset_to_c(p: SettingsPreset) -> c_int {
     match p {
         SettingsPreset::Keep => AC_INSTALLER_PRESET_KEEP,
@@ -87,6 +90,7 @@ unsafe fn write_cstr_buf(buf: *mut c_char, buf_len: usize, text: &str) {
 /// AC_INSTALLER_LAUNCH_DISC (2) to read directly from a disc image,
 /// AC_INSTALLER_CANCELLED (0) if closed without launching, or
 /// AC_INSTALLER_ERROR (-1) on failure.
+#[cfg(feature = "gui")]
 #[no_mangle]
 pub extern "C" fn ac_installer_run_gui(
     default_out_dir: *const c_char,
@@ -160,6 +164,19 @@ pub extern "C" fn ac_installer_run_gui(
             AC_INSTALLER_ERROR
         }
     }
+}
+
+#[cfg(not(feature = "gui"))]
+#[no_mangle]
+pub extern "C" fn ac_installer_run_gui(
+    _default_out_dir: *const c_char,
+    _first_run: c_int,
+    _out_path_buf: *mut c_char,
+    _out_path_buf_len: usize,
+    _opts: *mut AcInstallerOptions,
+) -> c_int {
+    eprintln!("[installer] built without desktop GUI");
+    AC_INSTALLER_ERROR
 }
 
 /// Run disc asset extraction or verification headlessly (CLI mode).
@@ -492,6 +509,19 @@ pub extern "C" fn ac_disc_read_sector(
 mod tests {
     use super::*;
 
+    #[test]
+    fn installer_constants_and_options_default() {
+        let opts = AcInstallerOptions::default();
+        assert_eq!(opts.preset, AC_INSTALLER_PRESET_KEEP);
+        assert_eq!(opts.portable, 0);
+        assert_eq!(opts.apply_options, 0);
+        assert_eq!(AC_INSTALLER_CANCELLED, 0);
+        assert_eq!(AC_INSTALLER_LAUNCH_DIR, 1);
+        assert_eq!(AC_INSTALLER_LAUNCH_DISC, 2);
+        assert_eq!(AC_INSTALLER_ERROR, -1);
+    }
+
+    #[cfg(feature = "gui")]
     #[test]
     fn preset_c_roundtrip_and_fallback() {
         assert_eq!(preset_from_c(AC_INSTALLER_PRESET_KEEP), SettingsPreset::Keep);

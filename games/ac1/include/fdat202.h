@@ -1268,7 +1268,11 @@ extern u16 D_80041246;
 extern u16 D_80041242;
 extern SeqPlayer gSeq;
 extern s32 D_801D0B60;
+#ifdef AC_NATIVE
+void func_8001462C(MATRIX *m, SVECTOR *s);
+#else
 void func_8001462C();
+#endif
 void func_8005D76C();
 extern s16 D_801A26C0;
 extern s16 D_801A26C4;

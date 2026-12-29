@@ -105,6 +105,27 @@ static unsigned int g_prev_log_rs_mask;
 static unsigned int g_prev_log_trig_bits;
 static int g_window_focused = 1;
 static unsigned long long g_last_rescan_vb;
+static unsigned short g_touch_buttons;
+static int g_touch_lx;
+static int g_touch_ly;
+static int g_touch_rx;
+static int g_touch_ry;
+
+void Host_InputSetTouchState(unsigned short buttons, int lx, int ly, int rx, int ry) {
+    if (lx < -32767) lx = -32767;
+    if (lx >  32767) lx =  32767;
+    if (ly < -32767) ly = -32767;
+    if (ly >  32767) ly =  32767;
+    if (rx < -4096) rx = -4096;
+    if (rx >  4096) rx =  4096;
+    if (ry < -4096) ry = -4096;
+    if (ry >  4096) ry =  4096;
+    g_touch_buttons = buttons;
+    g_touch_lx = lx;
+    g_touch_ly = ly;
+    g_touch_rx = rx;
+    g_touch_ry = ry;
+}
 
 void Host_InputResetLogBudget(void) {
     g_log_state_changes = 0;
@@ -885,6 +906,11 @@ void Host_InputOnFocusLost(void) {
     g_mouse_dx = 0.0f;
     g_mouse_dy = 0.0f;
     g_kbm_action_mask = 0;
+    g_touch_buttons = 0;
+    g_touch_lx = 0;
+    g_touch_ly = 0;
+    g_touch_rx = 0;
+    g_touch_ry = 0;
     text_queue_clear();
     SDL_ResetKeyboard();
     Host_Log("[input] window focus lost\n");
@@ -1555,6 +1581,25 @@ void Host_InputPoll(int no_window) {
             g_kbm_action_mask = poll_kbm_actions();
         } else {
             g_kbm_action_mask = 0;
+        }
+        /* Merge virtual touch controls into Port 0 (buttons, left stick raw, right look scaled). */
+        raw[0] |= g_touch_buttons;
+        if (g_touch_lx != 0 || g_touch_ly != 0) {
+            merge_stick_sample(&sx[0][0], &sy[0][0], &bind[0][0], g_touch_lx, g_touch_ly, 0);
+        }
+        if (g_touch_rx != 0 || g_touch_ry != 0) {
+            long long cur_mag = (long long)sx[0][1] * (long long)sx[0][1] +
+                                (long long)sy[0][1] * (long long)sy[0][1];
+            long long new_mag = (long long)g_touch_rx * (long long)g_touch_rx +
+                                (long long)g_touch_ry * (long long)g_touch_ry;
+            if (new_mag > cur_mag) {
+                sx[0][1] = g_touch_rx;
+                sy[0][1] = g_touch_ry;
+            }
+            if (g_touch_ry <= -1024) bind[0][1] |= AC_KEY_RS_UP;
+            if (g_touch_ry >=  1024) bind[0][1] |= AC_KEY_RS_DOWN;
+            if (g_touch_rx <= -1024) bind[0][1] |= AC_KEY_RS_LEFT;
+            if (g_touch_rx >=  1024) bind[0][1] |= AC_KEY_RS_RIGHT;
         }
         if (g_wheel_up_ticks > 0) {
             g_wheel_up_ticks--;

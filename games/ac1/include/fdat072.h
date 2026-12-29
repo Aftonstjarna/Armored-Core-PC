@@ -165,7 +165,7 @@ s32 SquareRoot0(s32 arg0);
 #endif
 Sub801C5EFC *func_80086854(s32 arg0, Obj801C5EFC *arg1, s32 *arg2);
 extern Obj8007A19C * __ptr32 D_801A5DC0[];
-s16 func_80075EB4(void);
+s16 func_80075EB4();
 s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014728(s32 arg0, Sub8004DE88 *arg1);
 void func_80014338(Sub8004DE88 *arg0, s32 arg1, Sub8004DE88 *arg2);

@@ -399,7 +399,7 @@ s16 func_800132CC(s16 arg0, s16 arg1, s32 arg2);
 void func_80014338(Sub801C4C94 *arg0, s32 arg1, Sub801C4C94 *arg2);
 void func_800143B8(Sub801C4C94 *arg0, s32 arg1, s32 arg2, Sub801C4C94 *arg3);
 void func_80014728(s32 arg0, Sub801C4C94 *arg1);
-s16 func_80075EB4(void);
+s16 func_80075EB4();
 extern Elem801C77F0 D_8019FABA[];
 extern Obj801C7788 * __ptr32 D_8019F51C;
 void func_801C57D4();

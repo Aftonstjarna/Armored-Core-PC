@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -6,8 +7,10 @@
 #include "host/overlay.h"
 #include "host/rollback.h"
 #include "host/sio_lan.h"
+#include "host/touch_controls.h"
 
 #define OVL_TOAST_VBLANKS 240
+#define OVL_MAX_ROWS      12
 
 /* Crisp 8x8 ASCII bitmap font (0x20..0x7E), MSB = leftmost pixel. */
 static const uint8_t k_font8x8[95][8] = {
@@ -108,13 +111,76 @@ static const uint8_t k_font8x8[95][8] = {
     /* 0x7E '~' */ {0x32,0x4C,0x00,0x00,0x00,0x00,0x00,0x00},
 };
 
+typedef enum {
+    ROW_RESUME = 0,
+    ROW_TOUCH_CONTROLS,
+    ROW_TOUCH_LOOK,
+    ROW_TOUCH_HAPTICS,
+    ROW_EDIT_LAYOUT,
+    ROW_RESET_LAYOUT,
+    ROW_DISCONNECT_LAN,
+    ROW_EXIT_GAME
+} TouchMenuRowId;
+
 static int g_exit_open;
 static int g_exit_choice = 1; /* normal: 0 = YES, 1 = NO; LAN VS: 0 = RESUME, 1 = DISCONNECT, 2 = EXIT GAME */
 static int g_exit_lan_mode;
+static int g_touch_menu =
+#ifdef __ANDROID__
+    1;
+#else
+    0;
+#endif
+static int g_vp_w = 1280;
+static int g_vp_h = 720;
+static int g_axis_y_latch;
+static int g_axis_x_latch;
 
 static char g_toast_title[48];
 static char g_toast_desc[64];
 static int g_toast_timer;
+
+static int is_touch_menu_active(void) {
+    return g_touch_menu ? 1 : 0;
+}
+
+static int build_touch_rows(TouchMenuRowId out[OVL_MAX_ROWS]) {
+    int n = 0;
+    out[n++] = ROW_RESUME;
+    out[n++] = ROW_TOUCH_CONTROLS;
+    out[n++] = ROW_TOUCH_LOOK;
+    out[n++] = ROW_TOUCH_HAPTICS;
+    out[n++] = ROW_EDIT_LAYOUT;
+    out[n++] = ROW_RESET_LAYOUT;
+    if (g_exit_lan_mode) {
+        out[n++] = ROW_DISCONNECT_LAN;
+    }
+    out[n++] = ROW_EXIT_GAME;
+    return n;
+}
+
+void Host_OverlaySetTouchMenu(int enabled) {
+    g_touch_menu = enabled ? 1 : 0;
+}
+
+void Host_OverlaySetViewport(int rw, int rh) {
+    if (rw > 0 && rh > 0) {
+        g_vp_w = rw;
+        g_vp_h = rh;
+    }
+}
+
+void Host_OverlayOpen(void) {
+    g_exit_open = 1;
+    g_exit_lan_mode = Host_SioIsEnabled() ? 1 : 0;
+    if (is_touch_menu_active()) {
+        g_exit_choice = 0;
+    } else {
+        g_exit_choice = g_exit_lan_mode ? 0 : 1;
+    }
+    g_axis_y_latch = 0;
+    g_axis_x_latch = 0;
+}
 
 void Host_OverlayClose(void) {
     g_exit_open = 0;
@@ -124,9 +190,7 @@ void Host_OverlayToggle(void) {
     if (g_exit_open) {
         g_exit_open = 0;
     } else {
-        g_exit_open = 1;
-        g_exit_lan_mode = Host_SioIsEnabled() ? 1 : 0;
-        g_exit_choice = g_exit_lan_mode ? 0 : 1;
+        Host_OverlayOpen();
     }
 }
 
@@ -134,9 +198,9 @@ int Host_OverlayIsOpen(void) {
     return g_exit_open;
 }
 
-int Host_OverlayIsVisible(void) {
+int Host_OverlayIsHudVisible(void) {
     HostNetTelemetry nt;
-    if (g_exit_open || (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0]))) {
+    if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
         return 1;
     }
     if (Host_Config()->lan_netgraph != AC_NETGRAPH_OFF) {
@@ -146,6 +210,10 @@ int Host_OverlayIsVisible(void) {
         }
     }
     return 0;
+}
+
+int Host_OverlayIsVisible(void) {
+    return g_exit_open || Host_OverlayIsHudVisible();
 }
 
 void Host_OverlayToast(const char *title, const char *desc) {
@@ -160,7 +228,70 @@ void Host_OverlayTick(void) {
     }
 }
 
+static void step_touch_row(TouchMenuRowId id, int dir) {
+    AcConfig *c = Host_Config();
+    int changed = 0;
+
+    switch (id) {
+    case ROW_TOUCH_CONTROLS:
+        c->touch_controls = (c->touch_controls + dir + AC_TOUCH_MODE_COUNT) % AC_TOUCH_MODE_COUNT;
+        changed = 1;
+        break;
+    case ROW_TOUCH_LOOK:
+        c->touch_look = c->touch_look ? 0 : 1;
+        changed = 1;
+        break;
+    case ROW_TOUCH_HAPTICS:
+        c->touch_haptics = c->touch_haptics ? 0 : 1;
+        changed = 1;
+        break;
+    default:
+        break;
+    }
+
+    if (changed) {
+        Host_TouchSyncOverlay(Host_OverlayIsOpen(), 0);
+        Host_ConfigSave();
+    }
+}
+
 static void overlay_confirm(void) {
+    if (is_touch_menu_active()) {
+        TouchMenuRowId rows[OVL_MAX_ROWS];
+        int count = build_touch_rows(rows);
+        TouchMenuRowId id;
+        if (g_exit_choice < 0 || g_exit_choice >= count) {
+            g_exit_choice = 0;
+        }
+        id = rows[g_exit_choice];
+        switch (id) {
+        case ROW_RESUME:
+            g_exit_open = 0;
+            break;
+        case ROW_TOUCH_CONTROLS:
+        case ROW_TOUCH_LOOK:
+        case ROW_TOUCH_HAPTICS:
+            step_touch_row(id, 1);
+            break;
+        case ROW_EDIT_LAYOUT:
+            g_exit_open = 0;
+            Host_TouchOpenEditor();
+            break;
+        case ROW_RESET_LAYOUT:
+            Host_TouchResetLayout();
+            Host_OverlayToast("Touch Layout", "Layout reset to default");
+            break;
+        case ROW_DISCONNECT_LAN:
+            g_exit_open = 0;
+            Host_RequestLanDisconnect();
+            break;
+        case ROW_EXIT_GAME:
+            Host_Quit("user exit");
+            break;
+        }
+        return;
+    }
+
     if (g_exit_lan_mode) {
         if (g_exit_choice == 0) {
             g_exit_open = 0;
@@ -179,12 +310,170 @@ static void overlay_confirm(void) {
     }
 }
 
+typedef struct {
+    int s;
+    int px0, py0, pw, ph;
+    int header_h;
+    int row_h;
+    int row_x, row_w;
+    int val_x, val_w;
+    int count;
+    TouchMenuRowId rows[OVL_MAX_ROWS];
+} TouchPanelGeom;
+
+static void compute_touch_panel(TouchPanelGeom *g) {
+    int s, max_h, avail_rows;
+    g->count = build_touch_rows(g->rows);
+    s = g_vp_h / 260;
+    if (s < 1) s = 1;
+    if (s > 4) s = 4;
+
+    g->pw = 250 * s;
+    if (g->pw > g_vp_w - 24) {
+        g->pw = g_vp_w - 24;
+    }
+    if (g->pw < 200) {
+        g->pw = g_vp_w;
+    }
+    g->header_h = 20 * s;
+    g->row_h = 18 * s;
+    max_h = g_vp_h - 16;
+    avail_rows = g->header_h + g->count * g->row_h + 12 * s;
+    if (avail_rows > max_h && g->count > 0) {
+        g->row_h = (max_h - g->header_h - 8 * s) / g->count;
+        if (g->row_h < 18) g->row_h = 18;
+    }
+    g->ph = g->header_h + g->count * g->row_h + 8 * s;
+    if (g->ph > g_vp_h) g->ph = g_vp_h;
+    g->px0 = (g_vp_w - g->pw) / 2;
+    g->py0 = (g_vp_h - g->ph) / 2;
+    g->s = s;
+    g->row_x = g->px0 + 8 * s;
+    g->row_w = g->pw - 16 * s;
+    g->val_w = 88 * s;
+    if (g->val_w > g->row_w / 2) {
+        g->val_w = g->row_w / 2;
+    }
+    g->val_x = g->row_x + g->row_w - g->val_w;
+}
+
+static void compute_desktop_panel(int *s_out, int *px0, int *py0, int *pw, int *ph) {
+    int s = g_vp_h / 240;
+    if (s < 1) s = 1;
+    if (g_exit_lan_mode) {
+        *pw = 148 * s;
+        *ph = 88 * s;
+    } else {
+        *pw = 144 * s;
+        *ph = 48 * s;
+    }
+    *px0 = (g_vp_w - *pw) / 2;
+    *py0 = (g_vp_h - *ph) / 2;
+    *s_out = s;
+}
+
+static int handle_pointer_tap(float px, float py) {
+    if (is_touch_menu_active()) {
+        TouchPanelGeom g;
+        int i;
+        compute_touch_panel(&g);
+        if (px < (float)g.px0 || px > (float)(g.px0 + g.pw) ||
+            py < (float)g.py0 || py > (float)(g.py0 + g.ph)) {
+            g_exit_open = 0;
+            return 1;
+        }
+        for (i = 0; i < g.count; i++) {
+            int ry = g.py0 + g.header_h + i * g.row_h;
+            if (px >= (float)g.row_x && px <= (float)(g.row_x + g.row_w) &&
+                py >= (float)ry && py <= (float)(ry + g.row_h)) {
+                TouchMenuRowId id = g.rows[i];
+                g_exit_choice = i;
+                if (id >= ROW_TOUCH_CONTROLS && id <= ROW_TOUCH_HAPTICS &&
+                    px >= (float)g.val_x && px < (float)(g.val_x + g.val_w / 2)) {
+                    step_touch_row(id, -1);
+                } else {
+                    overlay_confirm();
+                }
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    {
+        int s, px0, py0, pw, ph, i;
+        compute_desktop_panel(&s, &px0, &py0, &pw, &ph);
+        if (px < (float)px0 || px > (float)(px0 + pw) ||
+            py < (float)py0 || py > (float)(py0 + ph)) {
+            g_exit_open = 0;
+            return 1;
+        }
+        if (g_exit_lan_mode) {
+            for (i = 0; i < 3; i++) {
+                int bx = px0 + 10 * s;
+                int by = py0 + (22 + i * 20) * s;
+                int bw = pw - 20 * s;
+                int bh = 16 * s;
+                if (px >= (float)bx && px <= (float)(bx + bw) &&
+                    py >= (float)by && py <= (float)(by + bh)) {
+                    g_exit_choice = i;
+                    overlay_confirm();
+                    return 1;
+                }
+            }
+        } else {
+            for (i = 0; i < 2; i++) {
+                int bx = px0 + (i == 0 ? 7 : 75) * s;
+                int by = py0 + 23 * s;
+                int bw = 62 * s;
+                int bh = 18 * s;
+                if (px >= (float)bx && px <= (float)(bx + bw) &&
+                    py >= (float)by && py <= (float)(by + bh)) {
+                    g_exit_choice = i;
+                    overlay_confirm();
+                    return 1;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
 int Host_OverlayHandleEvent(const SDL_Event *ev) {
     if (!g_exit_open || !ev) {
         return 0;
     }
+    if (ev->type == SDL_EVENT_FINGER_DOWN) {
+        return handle_pointer_tap(ev->tfinger.x * (float)g_vp_w, ev->tfinger.y * (float)g_vp_h);
+    }
+    if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev->button.which != SDL_TOUCH_MOUSEID &&
+        ev->button.button == SDL_BUTTON_LEFT) {
+        return handle_pointer_tap(ev->button.x, ev->button.y);
+    }
     if (ev->type == SDL_EVENT_KEY_DOWN) {
         SDL_Scancode sc = ev->key.scancode;
+        if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_AC_BACK ||
+            sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
+            g_exit_open = 0;
+            return 1;
+        }
+        if (is_touch_menu_active()) {
+            TouchMenuRowId rows[OVL_MAX_ROWS];
+            int count = build_touch_rows(rows);
+            if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_W) {
+                g_exit_choice = (g_exit_choice + count - 1) % count;
+            } else if (sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_S || sc == SDL_SCANCODE_TAB) {
+                g_exit_choice = (g_exit_choice + 1) % count;
+            } else if (sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
+                step_touch_row(rows[g_exit_choice], -1);
+            } else if (sc == SDL_SCANCODE_RIGHT || sc == SDL_SCANCODE_D) {
+                step_touch_row(rows[g_exit_choice], 1);
+            } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                       sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
+                overlay_confirm();
+            }
+            return 1;
+        }
         if (g_exit_lan_mode) {
             if (sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_W || sc == SDL_SCANCODE_LEFT || sc == SDL_SCANCODE_A) {
                 g_exit_choice = (g_exit_choice + 2) % 3;
@@ -194,8 +483,6 @@ int Host_OverlayHandleEvent(const SDL_Event *ev) {
             } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
                        sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
                 overlay_confirm();
-            } else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
-                g_exit_open = 0;
             }
             return 1;
         }
@@ -208,22 +495,38 @@ int Host_OverlayHandleEvent(const SDL_Event *ev) {
         } else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
                    sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z) {
             overlay_confirm();
-        } else if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_X) {
-            g_exit_open = 0;
         }
         return 1;
     }
     if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         SDL_GamepadButton btn = (SDL_GamepadButton)ev->gbutton.button;
+        if (btn == SDL_GAMEPAD_BUTTON_EAST) {
+            g_exit_open = 0;
+            return 1;
+        }
+        if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
+            overlay_confirm();
+            return 1;
+        }
+        if (is_touch_menu_active()) {
+            TouchMenuRowId rows[OVL_MAX_ROWS];
+            int count = build_touch_rows(rows);
+            if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP) {
+                g_exit_choice = (g_exit_choice + count - 1) % count;
+            } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN) {
+                g_exit_choice = (g_exit_choice + 1) % count;
+            } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
+                step_touch_row(rows[g_exit_choice], -1);
+            } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+                step_touch_row(rows[g_exit_choice], 1);
+            }
+            return 1;
+        }
         if (g_exit_lan_mode) {
             if (btn == SDL_GAMEPAD_BUTTON_DPAD_UP || btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT) {
                 g_exit_choice = (g_exit_choice + 2) % 3;
             } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_DOWN || btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
                 g_exit_choice = (g_exit_choice + 1) % 3;
-            } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
-                overlay_confirm();
-            } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
-                g_exit_open = 0;
             }
             return 1;
         }
@@ -231,17 +534,31 @@ int Host_OverlayHandleEvent(const SDL_Event *ev) {
             g_exit_choice = 0;
         } else if (btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
             g_exit_choice = 1;
-        } else if (btn == SDL_GAMEPAD_BUTTON_SOUTH) {
-            overlay_confirm();
-        } else if (btn == SDL_GAMEPAD_BUTTON_EAST) {
-            g_exit_open = 0;
+        }
+        return 1;
+    }
+    if (ev->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && is_touch_menu_active()) {
+        int val = ev->gaxis.value;
+        int dir = (val > 18000) ? 1 : ((val < -18000) ? -1 : 0);
+        TouchMenuRowId rows[OVL_MAX_ROWS];
+        int count = build_touch_rows(rows);
+        if (ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+            if (dir != 0 && dir != g_axis_y_latch) {
+                g_exit_choice = (g_exit_choice + (dir > 0 ? 1 : count - 1)) % count;
+            }
+            g_axis_y_latch = dir;
+        } else if (ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
+            if (dir != 0 && dir != g_axis_x_latch) {
+                step_touch_row(rows[g_exit_choice], dir);
+            }
+            g_axis_x_latch = dir;
         }
         return 1;
     }
     return 1;
 }
 
-/* ---- Software XRGB8888 / ARGB8888 rendering helpers ---- */
+/* ---- Software XRGB8888 / ARGB8888 HUD rendering (toasts + LAN netgraph) ---- */
 
 static uint32_t blend_px(uint32_t dst, uint32_t src, int alpha256) {
     int inv = 256 - alpha256;
@@ -335,7 +652,7 @@ static void draw_text(uint32_t *px, int w, int h, int x, int y, int s, const cha
     }
 }
 
-static void render_overlay(uint32_t *px, int w, int h, int argb) {
+static void render_hud(uint32_t *px, int w, int h, int argb) {
     const uint32_t ground = 0x000000u;
     const uint32_t ink = 0xFFFFFFu;
     const uint32_t ink_muted = 0xB8B0B0u;
@@ -353,85 +670,6 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
     }
     s = h / 240;
     if (s < 1) s = 1;
-
-    if (g_exit_open && g_exit_lan_mode) {
-        static const char *const k_prompt = "LAN VS Session";
-        static const char *const k_btns[3] = { "RESUME", "DISCONNECT", "EXIT GAME" };
-        int pw = 148 * s;
-        int ph = 88 * s;
-        int px0 = (w - pw) / 2;
-        int py0 = (h - ph) / 2;
-        int prompt_w = (int)strlen(k_prompt) * 8 * s;
-        int i;
-
-        fill_rect(px, w, h, 0, 0, w, h, ground, 128, argb);
-        fill_rect(px, w, h, px0, py0, pw, ph, ground, 256, argb);
-        fill_rect(px, w, h, px0, py0, pw, 2 * s, metal_light, 256, argb);
-        fill_rect(px, w, h, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 256, argb);
-        fill_rect(px, w, h, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 256, argb);
-        fill_rect(px, w, h, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 256, argb);
-        stroke_rect(px, w, h, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, argb);
-
-        draw_text(px, w, h, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 0, argb);
-
-        for (i = 0; i < 3; i++) {
-            int bx = px0 + 10 * s;
-            int by = py0 + (22 + i * 20) * s;
-            int bw = pw - 20 * s;
-            int bh = 16 * s;
-            int sel = (i == g_exit_choice);
-            int lw = (int)strlen(k_btns[i]) * 8 * s;
-            stroke_rect(px, w, h, bx, by, bw, bh, s, metal_mid, argb);
-            if (sel) {
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 256, argb);
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, s, accent_hi, 256, argb);
-                fill_rect(px, w, h, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 256, argb);
-                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 0, argb);
-            } else {
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 256, argb);
-                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 0, argb);
-            }
-        }
-    } else if (g_exit_open) {
-        static const char *const k_prompt = "Exit the Game?";
-        static const char *const k_btns[2] = { "YES", "NO" };
-        int pw = 144 * s;
-        int ph = 48 * s;
-        int px0 = (w - pw) / 2;
-        int py0 = (h - ph) / 2;
-        int prompt_w = (int)strlen(k_prompt) * 8 * s;
-        int i;
-
-        fill_rect(px, w, h, 0, 0, w, h, ground, 128, argb);
-        fill_rect(px, w, h, px0, py0, pw, ph, ground, 256, argb);
-        /* 2px outer metallic bevel + 1px inner frame (matches AC1 native windows). */
-        fill_rect(px, w, h, px0, py0, pw, 2 * s, metal_light, 256, argb);
-        fill_rect(px, w, h, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 256, argb);
-        fill_rect(px, w, h, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 256, argb);
-        fill_rect(px, w, h, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 256, argb);
-        stroke_rect(px, w, h, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, argb);
-
-        draw_text(px, w, h, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 0, argb);
-
-        for (i = 0; i < 2; i++) {
-            int bx = px0 + (i == 0 ? 7 : 75) * s;
-            int by = py0 + 23 * s;
-            int bw = 62 * s;
-            int bh = 18 * s;
-            int sel = (i == g_exit_choice);
-            int lw = (int)strlen(k_btns[i]) * 8 * s;
-            stroke_rect(px, w, h, bx, by, bw, bh, s, metal_mid, argb);
-            if (sel) {
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 256, argb);
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, s, accent_hi, 256, argb);
-                fill_rect(px, w, h, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 256, argb);
-                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 0, argb);
-            } else {
-                fill_rect(px, w, h, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 256, argb);
-                draw_text(px, w, h, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 0, argb);
-            }
-        }
-    }
 
     if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
         int tw = 196 * s;
@@ -534,7 +772,6 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
                 char summary[32];
 
                 fill_rect(px, w, h, gx, gy, gw, gh, ground, 160, argb);
-                /* 50ms and 100ms horizontal reference lines (0..200ms vertical scale). */
                 fill_rect(px, w, h, gx, gy + gh - (gh * 50) / 200, gw, s, metal_hi, 70, argb);
                 fill_rect(px, w, h, gx, gy + gh - (gh * 100) / 200, gw, s, metal_hi, 70, argb);
 
@@ -572,9 +809,249 @@ static void render_overlay(uint32_t *px, int w, int h, int argb) {
 }
 
 void Host_OverlayComposite(uint32_t *px, int w, int h) {
-    render_overlay(px, w, h, 0);
+    render_hud(px, w, h, 0);
 }
 
 void Host_OverlayRenderArgb(uint32_t *px, int w, int h) {
-    render_overlay(px, w, h, 1);
+    render_hud(px, w, h, 1);
+}
+
+/* ---- Native-resolution full-screen SDL3 modal rendering ---- */
+
+static void sdl_fill(SDL_Renderer *r, int x, int y, int w, int h, uint32_t rgb, float a) {
+    SDL_FRect rc = { (float)x, (float)y, (float)w, (float)h };
+    Uint8 alpha = (Uint8)(a >= 1.0f ? 255 : (a <= 0.0f ? 0 : (int)lroundf(a * 255.0f)));
+    SDL_SetRenderDrawColor(r, (Uint8)((rgb >> 16) & 0xFFu), (Uint8)((rgb >> 8) & 0xFFu),
+                           (Uint8)(rgb & 0xFFu), alpha);
+    SDL_RenderFillRect(r, &rc);
+}
+
+static void sdl_stroke(SDL_Renderer *r, int x, int y, int w, int h, int t, uint32_t rgb, float a) {
+    sdl_fill(r, x, y, w, t, rgb, a);
+    sdl_fill(r, x, y + h - t, w, t, rgb, a);
+    sdl_fill(r, x, y, t, h, rgb, a);
+    sdl_fill(r, x + w - t, y, t, h, rgb, a);
+}
+
+void Host_OverlayDrawTextSdl(SDL_Renderer *renderer, int x, int y, int s, const char *txt, uint32_t rgb, float alpha) {
+    int i, ry, rx;
+    Uint8 a;
+    if (!renderer || !txt || s < 1) {
+        return;
+    }
+    a = (Uint8)(alpha >= 1.0f ? 255 : (alpha <= 0.0f ? 0 : (int)lroundf(alpha * 255.0f)));
+    SDL_SetRenderDrawColor(renderer, (Uint8)((rgb >> 16) & 0xFFu), (Uint8)((rgb >> 8) & 0xFFu),
+                           (Uint8)(rgb & 0xFFu), a);
+    for (i = 0; txt[i] != '\0'; i++) {
+        char ch = txt[i];
+        const uint8_t *glyph;
+        if (ch < 0x20 || ch > 0x7E) ch = '?';
+        glyph = k_font8x8[(int)ch - 0x20];
+        for (ry = 0; ry < 8; ry++) {
+            uint8_t bits = glyph[ry];
+            if (!bits) continue;
+            rx = 0;
+            while (rx < 8) {
+                int run_start, run_len;
+                while (rx < 8 && !(bits & (0x80u >> rx))) rx++;
+                if (rx >= 8) break;
+                run_start = rx;
+                while (rx < 8 && (bits & (0x80u >> rx))) rx++;
+                run_len = rx - run_start;
+                {
+                    SDL_FRect rc = {
+                        (float)(x + (i * 8 + run_start) * s),
+                        (float)(y + ry * s),
+                        (float)(run_len * s),
+                        (float)s
+                    };
+                    SDL_RenderFillRect(renderer, &rc);
+                }
+            }
+        }
+    }
+}
+
+static void format_touch_row(TouchMenuRowId id, char *label_out, size_t label_sz, char *val_out, size_t val_sz) {
+    AcConfig *c = Host_Config();
+    val_out[0] = '\0';
+    switch (id) {
+    case ROW_RESUME:
+        snprintf(label_out, label_sz, "RESUME");
+        break;
+    case ROW_TOUCH_CONTROLS:
+        snprintf(label_out, label_sz, "TOUCH CONTROLS");
+        snprintf(val_out, val_sz, "%s",
+                 c->touch_controls == AC_TOUCH_ON ? "ON" :
+                 (c->touch_controls == AC_TOUCH_OFF ? "OFF" : "AUTO"));
+        break;
+    case ROW_TOUCH_LOOK:
+        snprintf(label_out, label_sz, "TOUCH LOOK");
+        snprintf(val_out, val_sz, "%s", c->touch_look ? "ON" : "OFF");
+        break;
+    case ROW_TOUCH_HAPTICS:
+        snprintf(label_out, label_sz, "TOUCH HAPTICS");
+        snprintf(val_out, val_sz, "%s", c->touch_haptics ? "ON" : "OFF");
+        break;
+    case ROW_EDIT_LAYOUT:
+        snprintf(label_out, label_sz, "EDIT TOUCH LAYOUT");
+        break;
+    case ROW_RESET_LAYOUT:
+        snprintf(label_out, label_sz, "RESET LAYOUT");
+        break;
+    case ROW_DISCONNECT_LAN:
+        snprintf(label_out, label_sz, "DISCONNECT LAN");
+        break;
+    case ROW_EXIT_GAME:
+        snprintf(label_out, label_sz, "EXIT GAME");
+        break;
+    }
+}
+
+void Host_OverlayRenderSdl(SDL_Renderer *renderer) {
+    const uint32_t ground = 0x000000u;
+    const uint32_t ink = 0xFFFFFFu;
+    const uint32_t ink_muted = 0xB8B0B0u;
+    const uint32_t metal_hi = 0x7B7373u;
+    const uint32_t metal_light = 0x736B6Bu;
+    const uint32_t metal_mid = 0x524A4Au;
+    const uint32_t metal_dark = 0x292121u;
+    const uint32_t accent = 0xDE5A00u;
+    const uint32_t accent_hi = 0xBD846Bu;
+    const uint32_t accent_dark = 0x4A1800u;
+    int rw = 0, rh = 0;
+
+    if (!renderer || !g_exit_open) {
+        return;
+    }
+    SDL_GetRenderOutputSize(renderer, &rw, &rh);
+    if (rw <= 0 || rh <= 0) {
+        return;
+    }
+    Host_OverlaySetViewport(rw, rh);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+    sdl_fill(renderer, 0, 0, rw, rh, ground, 0.58f);
+
+    if (is_touch_menu_active()) {
+        TouchPanelGeom g;
+        const char *title = g_exit_lan_mode ? "LAN VS PAUSED" : "PAUSED";
+        int title_w, ts, i;
+        compute_touch_panel(&g);
+        ts = g.s;
+        while (ts > 1 && 18 * 8 * ts > g.row_w - 8) {
+            ts--;
+        }
+
+        sdl_fill(renderer, g.px0, g.py0, g.pw, g.ph, ground, 0.96f);
+        sdl_fill(renderer, g.px0, g.py0, g.pw, 2 * g.s, metal_light, 1.0f);
+        sdl_fill(renderer, g.px0, g.py0 + 2 * g.s, 2 * g.s, g.ph - 2 * g.s, metal_hi, 1.0f);
+        sdl_fill(renderer, g.px0, g.py0 + g.ph - 2 * g.s, g.pw, 2 * g.s, metal_dark, 1.0f);
+        sdl_fill(renderer, g.px0 + g.pw - 2 * g.s, g.py0, 2 * g.s, g.ph, metal_dark, 1.0f);
+        sdl_stroke(renderer, g.px0 + 2 * g.s, g.py0 + 2 * g.s, g.pw - 4 * g.s, g.ph - 4 * g.s, g.s, metal_mid, 1.0f);
+
+        title_w = (int)strlen(title) * 8 * ts;
+        Host_OverlayDrawTextSdl(renderer, g.px0 + (g.pw - title_w) / 2,
+                                g.py0 + (g.header_h - 8 * ts) / 2 + g.s, ts, title, ink, 1.0f);
+        sdl_fill(renderer, g.row_x, g.py0 + g.header_h - 2 * g.s, g.row_w, g.s, metal_mid, 1.0f);
+
+        for (i = 0; i < g.count; i++) {
+            char lbl[32], val[24];
+            int ry = g.py0 + g.header_h + i * g.row_h;
+            int sel = (i == g_exit_choice);
+            int ty = ry + (g.row_h - 8 * ts) / 2;
+            format_touch_row(g.rows[i], lbl, sizeof(lbl), val, sizeof(val));
+
+            if (sel) {
+                sdl_fill(renderer, g.row_x, ry + 1, g.row_w, g.row_h - 2, accent, 1.0f);
+                sdl_fill(renderer, g.row_x, ry + 1, g.row_w, g.s, accent_hi, 1.0f);
+                sdl_fill(renderer, g.row_x, ry + g.row_h - 1 - g.s, g.row_w, g.s, accent_dark, 1.0f);
+                Host_OverlayDrawTextSdl(renderer, g.row_x + 5 * g.s, ty, ts, lbl, ink, 1.0f);
+            } else {
+                sdl_fill(renderer, g.row_x, ry + g.row_h - 1, g.row_w, 1, metal_dark, 0.85f);
+                Host_OverlayDrawTextSdl(renderer, g.row_x + 5 * g.s, ty, ts, lbl, ink_muted, 1.0f);
+            }
+
+            if (val[0]) {
+                char disp[32];
+                int vw;
+                snprintf(disp, sizeof(disp), "< %s >", val);
+                vw = (int)strlen(disp) * 8 * ts;
+                if (vw > g.val_w) {
+                    snprintf(disp, sizeof(disp), "%s", val);
+                    vw = (int)strlen(disp) * 8 * ts;
+                }
+                Host_OverlayDrawTextSdl(renderer, g.val_x + g.val_w - vw - 4 * g.s,
+                                        ty, ts, disp, sel ? ink : ink_muted, 1.0f);
+            }
+        }
+    } else if (g_exit_lan_mode) {
+        static const char *const k_prompt = "LAN VS Session";
+        static const char *const k_btns[3] = { "RESUME", "DISCONNECT", "EXIT GAME" };
+        int s, px0, py0, pw, ph, i, prompt_w;
+        compute_desktop_panel(&s, &px0, &py0, &pw, &ph);
+        prompt_w = (int)strlen(k_prompt) * 8 * s;
+
+        sdl_fill(renderer, px0, py0, pw, ph, ground, 1.0f);
+        sdl_fill(renderer, px0, py0, pw, 2 * s, metal_light, 1.0f);
+        sdl_fill(renderer, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 1.0f);
+        sdl_fill(renderer, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 1.0f);
+        sdl_fill(renderer, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 1.0f);
+        sdl_stroke(renderer, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, 1.0f);
+        Host_OverlayDrawTextSdl(renderer, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 1.0f);
+
+        for (i = 0; i < 3; i++) {
+            int bx = px0 + 10 * s;
+            int by = py0 + (22 + i * 20) * s;
+            int bw = pw - 20 * s;
+            int bh = 16 * s;
+            int sel = (i == g_exit_choice);
+            int lw = (int)strlen(k_btns[i]) * 8 * s;
+            sdl_stroke(renderer, bx, by, bw, bh, s, metal_mid, 1.0f);
+            if (sel) {
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 1.0f);
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, s, accent_hi, 1.0f);
+                sdl_fill(renderer, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 1.0f);
+                Host_OverlayDrawTextSdl(renderer, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 1.0f);
+            } else {
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 1.0f);
+                Host_OverlayDrawTextSdl(renderer, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 1.0f);
+            }
+        }
+    } else {
+        static const char *const k_prompt = "Exit the Game?";
+        static const char *const k_btns[2] = { "YES", "NO" };
+        int s, px0, py0, pw, ph, i, prompt_w;
+        compute_desktop_panel(&s, &px0, &py0, &pw, &ph);
+        prompt_w = (int)strlen(k_prompt) * 8 * s;
+
+        sdl_fill(renderer, px0, py0, pw, ph, ground, 1.0f);
+        sdl_fill(renderer, px0, py0, pw, 2 * s, metal_light, 1.0f);
+        sdl_fill(renderer, px0, py0 + 2 * s, 2 * s, ph - 2 * s, metal_hi, 1.0f);
+        sdl_fill(renderer, px0, py0 + ph - 2 * s, pw, 2 * s, metal_dark, 1.0f);
+        sdl_fill(renderer, px0 + pw - 2 * s, py0, 2 * s, ph, metal_dark, 1.0f);
+        sdl_stroke(renderer, px0 + 2 * s, py0 + 2 * s, pw - 4 * s, ph - 4 * s, s, metal_mid, 1.0f);
+        Host_OverlayDrawTextSdl(renderer, px0 + (pw - prompt_w) / 2, py0 + 8 * s, s, k_prompt, ink, 1.0f);
+
+        for (i = 0; i < 2; i++) {
+            int bx = px0 + (i == 0 ? 7 : 75) * s;
+            int by = py0 + 23 * s;
+            int bw = 62 * s;
+            int bh = 18 * s;
+            int sel = (i == g_exit_choice);
+            int lw = (int)strlen(k_btns[i]) * 8 * s;
+            sdl_stroke(renderer, bx, by, bw, bh, s, metal_mid, 1.0f);
+            if (sel) {
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, bh - 2 * s, accent, 1.0f);
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, s, accent_hi, 1.0f);
+                sdl_fill(renderer, bx + s, by + bh - 2 * s, bw - 2 * s, s, accent_dark, 1.0f);
+                Host_OverlayDrawTextSdl(renderer, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink, 1.0f);
+            } else {
+                sdl_fill(renderer, bx + s, by + s, bw - 2 * s, bh - 2 * s, ground, 1.0f);
+                Host_OverlayDrawTextSdl(renderer, bx + (bw - lw) / 2, by + (bh - 8 * s) / 2, s, k_btns[i], ink_muted, 1.0f);
+            }
+        }
+    }
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }

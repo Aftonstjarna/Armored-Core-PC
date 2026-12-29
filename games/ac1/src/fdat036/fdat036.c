@@ -573,8 +573,8 @@ void func_801C61AC(Obj801C52C0 *arg0, u8 arg1) {
     }
 }
 
-void func_801C6238(void) {
-    func_80078598();
+void func_801C6238(Obj801C52C0 *arg0) {
+    func_80078598(arg0);
 }
 
 void func_801C6258(Obj801C52C0 *arg0) {
@@ -582,7 +582,7 @@ void func_801C6258(Obj801C52C0 *arg0) {
     s32 sum;
     s32 t;
 
-    func_801C6238();
+    func_801C6238(arg0);
     arg0->unk148 = 0xF;
     arg0->unkFC += 0x40;
     arg0->unkFE += 0x30;

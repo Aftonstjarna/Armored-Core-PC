@@ -12,7 +12,7 @@ void func_801C4CA0(MsnActor *arg0) {
     s16 angle;
     s32 ofs;
 
-    angle = func_80075EB4();
+    angle = func_80075EB4(arg0);
     ofs = 0;
     switch (arg0->unk3C) {
     case 1:

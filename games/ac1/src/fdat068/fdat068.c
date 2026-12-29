@@ -13,7 +13,7 @@ void func_801C52E0(Obj801C58D4 *arg0) {
     s32 flip;
 
     flip = 0;
-    angle = func_80075EB4();
+    angle = func_80075EB4(arg0);
     switch (arg0->unk3C) {
     case 1:
     turn:

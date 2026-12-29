@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 #include "ac_fn_tbl.h"
 
@@ -64,6 +67,10 @@ uint32_t Ac_FnTo32(const void *p) {
         }
         if (sl->ptr == 0u) {
             if (g_fn_next >= AC_FN_CAP) {
+#ifdef __ANDROID__
+                __android_log_print(ANDROID_LOG_FATAL, "AC1",
+                                    "[ac_fn_tbl] FATAL: function handle table full (%u entries)", g_fn_next);
+#endif
                 fprintf(stderr, "[ac_fn_tbl] FATAL: function handle table full (%u entries)\n", g_fn_next);
                 abort();
             }
@@ -76,6 +83,9 @@ uint32_t Ac_FnTo32(const void *p) {
         }
     }
 
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_FATAL, "AC1", "[ac_fn_tbl] FATAL: function hash table full");
+#endif
     fprintf(stderr, "[ac_fn_tbl] FATAL: function hash table full\n");
     abort();
 }

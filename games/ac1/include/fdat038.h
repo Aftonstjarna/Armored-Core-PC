@@ -363,7 +363,7 @@ void func_80014338(Sub8004DE88 *arg0, s32 arg1, Sub8004DE88 *arg2);
 void func_800143B8(Sub8004DE88 *arg0, s32 arg1, s32 arg2, Sub8004DE88 *arg3);
 void func_80014728(s32 arg0, Sub8004DE88 *arg1);
 s32 func_8004F080(Sub801C5458 *arg0, Sub8004DE88 *arg1);
-s16 func_80075EB4(void);
+s16 func_80075EB4();
 extern s16 D_801A26CE;
 extern Elem801C5314 D_801D0B94[];
 s32 func_8008A0B0(u8 arg0, u8 arg1, u16 arg2, u8 arg3, s32 arg4);

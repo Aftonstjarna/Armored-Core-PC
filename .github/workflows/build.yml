@@ -140,6 +140,7 @@ jobs:
           ./build/linux64/arena_pie_test
           ./build/linux64/fn_tbl_test
           ./build/linux64/mod_test
+          ./build/linux64/touch_controls_test
 
       - name: Verify ELF dependencies and CLI startup
         run: |
@@ -273,6 +274,7 @@ jobs:
           ./build/win64/arena_pie_test.exe
           ./build/win64/fn_tbl_test.exe
           ./build/win64/mod_test.exe
+          ./build/win64/touch_controls_test.exe
 
       - name: Verify PE layout, DLL imports, and CLI startup
         run: |
@@ -383,6 +385,7 @@ jobs:
           ./build/linux-arm64/arena_pie_test
           ./build/linux-arm64/fn_tbl_test
           ./build/linux-arm64/mod_test
+          ./build/linux-arm64/touch_controls_test
 
       - name: Verify ELF dependencies and CLI startup
         run: |

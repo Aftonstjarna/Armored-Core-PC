@@ -318,7 +318,7 @@ typedef struct Obj801CB414 {
 /* @externs */
 extern Elem801C5454 D_801CD8E8;
 void func_801CC9A8(Obj801C6864 *arg0);
-Obj801C5454 *func_80078A2C(void);
+Obj801C5454 *func_80078A2C();
 void func_80078B14(Obj801C5454 *arg0, u8 *arg1);
 void func_8004E98C(Sub801C6124 *arg0, s32 arg1, s32 arg2, s32 arg3);
 void func_801C614C();
