@@ -426,7 +426,7 @@ jobs:
     name: macOS ARM64
     needs: version
     if: needs.version.outputs.code == 'true'
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
