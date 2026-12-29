@@ -27,8 +27,6 @@ enum {
     AC_ACH_RANK_TOP5,
     AC_ACH_RANK_1,
     AC_ACH_RANKED_RIVAL,
-    AC_ACH_FIRST_HIDDEN,
-    AC_ACH_FIVE_HIDDEN,
     AC_ACH_ALL_HIDDEN,
     AC_ACH_ARMORY_25,
     AC_ACH_ARMORY_75,
@@ -62,8 +60,6 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_RANK_TOP5]        = { "rank_top5",        "Elite Five",         "Reach Top 5 in Raven rankings" },
     [AC_ACH_RANK_1]           = { "rank_1",           "Bird of Prey",       "Claim Rank 1 in Raven rankings" },
     [AC_ACH_RANKED_RIVAL]     = { "ranked_rival",     "Rival Down",         "Defeat a ranked Raven" },
-    [AC_ACH_FIRST_HIDDEN]     = { "first_hidden",     "Field Salvage",      "Acquire a hidden part" },
-    [AC_ACH_FIVE_HIDDEN]      = { "five_hidden",      "Scavenger",          "Acquire 5 hidden parts" },
     [AC_ACH_ALL_HIDDEN]       = { "all_hidden",       "Relic Hunter",       "Acquire all 11 hidden parts" },
     [AC_ACH_ARMORY_25]        = { "armory_25",        "Hangar Expansion",   "Own 25 AC parts" },
     [AC_ACH_ARMORY_75]        = { "armory_75",        "Quartermaster",      "Own 75 AC parts" },
@@ -742,8 +738,6 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(rank > 0 && rank <= 5, AC_ACH_RANK_TOP5);
     CHECK_ACH(rank == 1, AC_ACH_RANK_1);
     CHECK_ACH(rivals_defeated >= 1, AC_ACH_RANKED_RIVAL);
-    CHECK_ACH(hidden_parts >= 1, AC_ACH_FIRST_HIDDEN);
-    CHECK_ACH(hidden_parts >= 5, AC_ACH_FIVE_HIDDEN);
     CHECK_ACH(hidden_parts >= 11, AC_ACH_ALL_HIDDEN);
     CHECK_ACH(parts_owned >= 25, AC_ACH_ARMORY_25);
     CHECK_ACH(parts_owned >= 75, AC_ACH_ARMORY_75);

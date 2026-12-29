@@ -279,45 +279,47 @@ static void test_organic_and_veteran_achievements(void) {
     int unlocked = 0;
     int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 29, "achievement count is 29");
+    check(Host_AchCount() == 27, "achievement count is 27");
     check(Host_AchInfo(8, &title, NULL, &unlocked) && strcmp(title, "Bird of Prey") == 0,
           "index 8 is Bird of Prey");
     check(Host_AchInfo(9, &title, NULL, &unlocked) && strcmp(title, "Rival Down") == 0,
           "index 9 is Rival Down");
-    check(Host_AchInfo(10, &title, NULL, &unlocked) && strcmp(title, "Field Salvage") == 0,
-          "index 10 is Field Salvage (Apex Predator removed)");
-    check(Host_AchInfo(20, &title, NULL, &unlocked) && strcmp(title, "Untouchable") == 0,
-          "index 20 is Untouchable");
-    check(Host_AchInfo(21, &title, NULL, &unlocked) && strcmp(title, "Blade Master") == 0,
-          "index 21 is Blade Master");
-    check(Host_AchInfo(22, &title, NULL, &unlocked) && strcmp(title, "Nine-Ball Down") == 0,
-          "index 22 is Nine-Ball Down");
-    check(Host_AchInfo(25, &title, NULL, &unlocked) && strcmp(title, "Organic") == 0,
-          "index 25 is Organic");
-    check(Host_AchInfo(26, &title, NULL, &unlocked) && strcmp(title, "Veteran Raven") == 0,
-          "index 26 is Veteran Raven");
-    check(Host_AchInfo(27, &title, NULL, &unlocked) && strcmp(title, "Kill a Pair") == 0,
-          "index 27 is Kill a Pair");
-    check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 28 is Core Pride");
+    check(Host_AchInfo(10, &title, NULL, &unlocked) && strcmp(title, "Relic Hunter") == 0,
+          "index 10 is Relic Hunter (Field Salvage and Scavenger removed)");
+    check(Host_AchInfo(18, &title, NULL, &unlocked) && strcmp(title, "Untouchable") == 0,
+          "index 18 is Untouchable");
+    check(Host_AchInfo(19, &title, NULL, &unlocked) && strcmp(title, "Blade Master") == 0,
+          "index 19 is Blade Master");
+    check(Host_AchInfo(20, &title, NULL, &unlocked) && strcmp(title, "Nine-Ball Down") == 0,
+          "index 20 is Nine-Ball Down");
+    check(Host_AchInfo(23, &title, NULL, &unlocked) && strcmp(title, "Organic") == 0,
+          "index 23 is Organic");
+    check(Host_AchInfo(24, &title, NULL, &unlocked) && strcmp(title, "Veteran Raven") == 0,
+          "index 24 is Veteran Raven");
+    check(Host_AchInfo(25, &title, NULL, &unlocked) && strcmp(title, "Kill a Pair") == 0,
+          "index 25 is Kill a Pair");
+    check(Host_AchInfo(26, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 26 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
     build_test_save(wbuf, "ORG-RUN", 10, 10000, 0xC1);
     check(Host_SaveWriteSlot(run_org, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_org slot 1");
     Host_AchBindRun(run_org);
-    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0);
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchCheckNest(10000, 10, 10, 0, 5, 10, 0, 0, 0, 1, 0);
+    Host_AchInfo(10, NULL, NULL, &unlocked);
+    check(unlocked == 0, "Relic Hunter stays locked at 5 hidden parts");
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 0, "Organic stays locked before final mission");
     Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 1, 1, 0);
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 0, "Organic stays locked with H+ >= 1");
     Host_AchCheckNest(10000, 1, 10, 0, 11, 10, 0, 1, 0, 1, 0);
     Host_AchInfo(8, NULL, NULL, &unlocked);
     check(unlocked == 1, "Bird of Prey unlocks at rank 1");
-    Host_AchInfo(12, NULL, NULL, &unlocked);
+    Host_AchInfo(10, NULL, NULL, &unlocked);
     check(unlocked == 1, "Relic Hunter unlocks at 11 hidden parts");
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 1, "Organic unlocks on final clear without H+ (CheckNest)");
 
     /* Organic via Host_AchOnMissionWin */
@@ -328,20 +330,20 @@ static void test_organic_and_veteran_achievements(void) {
     Host_AchOnNewGamePreset(0);
     Host_AchSaveToRun(run_analog);
     Host_AchOnMissionWin(0x30, 100, 100, 10, 1);
-    Host_AchInfo(20, NULL, NULL, &unlocked);
+    Host_AchInfo(18, NULL, NULL, &unlocked);
     check(unlocked == 1, "Untouchable unlocks at 95%+ AP on mission win");
-    Host_AchInfo(21, NULL, NULL, &unlocked);
+    Host_AchInfo(19, NULL, NULL, &unlocked);
     check(unlocked == 0, "Blade Master stays locked when ammo spent > 0");
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 0, "Organic stays locked on mission win with H+");
-    Host_AchInfo(26, NULL, NULL, &unlocked);
+    Host_AchInfo(24, NULL, NULL, &unlocked);
     check(unlocked == 0, "Veteran stays locked on Analog preset");
     Host_AchOnMissionWin(0x30, 100, 100, 0, 0);
-    Host_AchInfo(21, NULL, NULL, &unlocked);
+    Host_AchInfo(19, NULL, NULL, &unlocked);
     check(unlocked == 1, "Blade Master unlocks at 0 ammo spent on mission win");
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 1, "Organic unlocks on mission win without H+");
-    Host_AchInfo(26, NULL, NULL, &unlocked);
+    Host_AchInfo(24, NULL, NULL, &unlocked);
     check(unlocked == 0, "Veteran still locked on Analog preset after final win");
 
     /* Veteran: Original preset, no rebinds, survives save/reload; title-screen change does not taint */
@@ -355,7 +357,7 @@ static void test_organic_and_veteran_achievements(void) {
     Host_AchOnControlsChanged(); /* title screen change should not taint saved run */
     Host_AchBindRun(run_vet_ok);
     Host_AchOnMissionWin(0x31, 100, 100, 10, 2);
-    Host_AchInfo(26, NULL, NULL, &unlocked);
+    Host_AchInfo(24, NULL, NULL, &unlocked);
     check(unlocked == 1, "Veteran unlocks after Original preset save/reload with no rebinds");
 
     /* Veteran: changing controls during run taints permanently across save/reload */
@@ -368,9 +370,9 @@ static void test_organic_and_veteran_achievements(void) {
     Host_AchOnControlsChanged();
     Host_AchBindRun(run_vet_taint);
     Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 0, 1, 0);
-    Host_AchInfo(26, NULL, NULL, &unlocked);
+    Host_AchInfo(24, NULL, NULL, &unlocked);
     check(unlocked == 0, "Veteran stays locked after control change across reload");
-    Host_AchInfo(25, NULL, NULL, &unlocked);
+    Host_AchInfo(23, NULL, NULL, &unlocked);
     check(unlocked == 1, "Organic still unlocks even when Veteran is tainted");
 
     /* Kill a Pair: unlocked when all Nine-Balls in the final mission are destroyed, persisted per run */
@@ -378,17 +380,17 @@ static void test_organic_and_veteran_achievements(void) {
     build_test_save(wbuf, "PAIR", 10, 10000, 0xC5);
     check(Host_SaveWriteSlot(run_pair, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_pair slot 1");
     Host_AchBindRun(run_pair);
-    Host_AchInfo(27, NULL, NULL, &unlocked);
+    Host_AchInfo(25, NULL, NULL, &unlocked);
     check(unlocked == 0, "Kill a Pair starts locked");
     Host_AchOnAllNineBallsKilled();
-    Host_AchInfo(27, NULL, NULL, &unlocked);
+    Host_AchInfo(25, NULL, NULL, &unlocked);
     check(unlocked == 1, "Kill a Pair unlocks on Host_AchOnAllNineBallsKilled");
     Host_AchClearSlot();
     Host_AchBindRun(run_pair);
-    Host_AchInfo(27, NULL, NULL, &unlocked);
+    Host_AchInfo(25, NULL, NULL, &unlocked);
     check(unlocked == 1, "Kill a Pair persists across save/reload");
     Host_AchBindRun(run_org);
-    Host_AchInfo(27, NULL, NULL, &unlocked);
+    Host_AchInfo(25, NULL, NULL, &unlocked);
     check(unlocked == 0, "Kill a Pair stays locked on unrelated run");
 
     /* Veteran: resetting H+ with non-Original keeps ineligible, unlocks Drowning in Debt;
@@ -401,10 +403,10 @@ static void test_organic_and_veteran_achievements(void) {
         Host_AchOnNewGamePreset(0);
         Host_AchSaveToRun(run_hp_vet);
         Host_AchOnHumanPlusReset(0);
-        Host_AchInfo(18, NULL, NULL, &unlocked);
+        Host_AchInfo(16, NULL, NULL, &unlocked);
         check(unlocked == 1, "Drowning in Debt unlocks on H+ reset");
         Host_AchOnMissionWin(0x30, 100, 100, 10, 1);
-        Host_AchInfo(26, NULL, NULL, &unlocked);
+        Host_AchInfo(24, NULL, NULL, &unlocked);
         check(unlocked == 0, "Veteran stays locked after non-Original H+ reset");
 
         Host_AchOnHumanPlusReset(1);
@@ -412,7 +414,7 @@ static void test_organic_and_veteran_achievements(void) {
         Host_AchClearSlot();
         Host_AchBindRun(run_hp_vet);
         Host_AchOnMissionWin(0x30, 100, 100, 10, 6);
-        Host_AchInfo(26, NULL, NULL, &unlocked);
+        Host_AchInfo(24, NULL, NULL, &unlocked);
         check(unlocked == 1, "Veteran unlocks after Original H+ reset across save/reload");
 
         /* Control change after Original H+ reset taints eligibility again. */
@@ -429,7 +431,7 @@ static void test_organic_and_veteran_achievements(void) {
             Host_AchClearSlot();
             Host_AchBindRun(run_hp_taint);
             Host_AchOnMissionWin(0x30, 100, 100, 10, 6);
-            Host_AchInfo(26, NULL, NULL, &unlocked);
+            Host_AchInfo(24, NULL, NULL, &unlocked);
             check(unlocked == 0, "Veteran stays locked if controls change after Original H+ reset");
         }
     }
@@ -495,7 +497,7 @@ static void test_achievement_preserve_unknown_and_merge(void) {
     read_text_buf(ach_path, text, sizeof(text));
     check(count_substr(text, "future_ach_xyz=1") == 1, "unknown key still preserved after save-over");
     Host_AchBindRun(run_id);
-    Host_AchInfo(27, NULL, NULL, &unlocked);
+    Host_AchInfo(25, NULL, NULL, &unlocked);
     check(unlocked == 1, "Kill a Pair remains unlocked after saving unbound state over run");
 
     Host_SaveRefresh();
