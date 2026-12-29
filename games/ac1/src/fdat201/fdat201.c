@@ -258,9 +258,10 @@ typedef struct Ac1F201LowState {
     u8 gar_opt_sell_ans;
     u8 sys_exit_ans;
     char gar_sell_prompt[64];
-    char ach_lbl_buf[8][24];
+    char ach_lbl_buf[8][28];
     char ach_val_buf[8][12];
     char ach_desc_buf[48];
+    char ach_desc2_buf[48];
     char sav_page_buf[24];
     char sav_no_buf[5][8];
     u8 sav_title_buf[5][0x24];
@@ -307,6 +308,7 @@ static Ac1F201LowState *ac1_f201_low(void) {
 #define s_ach_lbl_buf      (ac1_f201_low()->ach_lbl_buf)
 #define s_ach_val_buf      (ac1_f201_low()->ach_val_buf)
 #define s_ach_desc_buf     (ac1_f201_low()->ach_desc_buf)
+#define s_ach_desc2_buf    (ac1_f201_low()->ach_desc2_buf)
 #define s_sav_page_buf     (ac1_f201_low()->sav_page_buf)
 #define s_sav_no_buf       (ac1_f201_low()->sav_no_buf)
 #define s_sav_title_buf    (ac1_f201_low()->sav_title_buf)
@@ -2543,14 +2545,16 @@ static DrawEnv201 *s_sys_ov_pct = NULL;
 static u8 s_ach_sel = 0;
 static u8 s_ach_scroll = 0;
 #ifndef AC_PIE
-static char s_ach_lbl_buf[AC1_ACH_VIS_ROWS][24];
+static char s_ach_lbl_buf[AC1_ACH_VIS_ROWS][28];
 static char s_ach_val_buf[AC1_ACH_VIS_ROWS][12];
 static char s_ach_desc_buf[48];
+static char s_ach_desc2_buf[48];
 #endif
 static DrawEnv201 *s_ach_lbl_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_val_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_cur_env = NULL;
 static DrawEnv201 *s_ach_desc_env = NULL;
+static DrawEnv201 *s_ach_desc2_env = NULL;
 static Obj8004DEB0 *s_ach_up_arrow = NULL;
 static Obj8004DEB0 *s_ach_dn_arrow = NULL;
 
@@ -2597,7 +2601,14 @@ static void ac1_ach_page_refresh(void) {
         desc = "";
         unlocked = 0;
         Host_AchInfo(r, &title, &desc, &unlocked);
-        ac1_ach_copy_str(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), title);
+        {
+            int max_lbl = unlocked ? 21 : 23;
+            if (title && (int)strlen(title) > max_lbl) {
+                snprintf(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), "%.*s...", max_lbl - 3, title);
+            } else {
+                ac1_ach_copy_str(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), title);
+            }
+        }
         ac1_ach_copy_str(s_ach_val_buf[i], sizeof(s_ach_val_buf[i]), unlocked ? "UNLOCKED" : "LOCKED");
         mode = (r == s_ach_sel || unlocked) ? 0x15 : 0x10;
         if (s_ach_lbl_env[i]) s_ach_lbl_env[i]->mode = mode;
@@ -2619,7 +2630,27 @@ static void ac1_ach_page_refresh(void) {
     desc = "";
     unlocked = 0;
     Host_AchInfo(s_ach_sel, &title, &desc, &unlocked);
-    ac1_ach_copy_str(s_ach_desc_buf, sizeof(s_ach_desc_buf), desc);
+    if (desc && (int)strlen(desc) > 34) {
+        int split = -1, k;
+        for (k = 34; k > 0; k--) {
+            if (desc[k] == ' ') {
+                split = k;
+                break;
+            }
+        }
+        if (split <= 0) split = 34;
+        if (split >= (int)sizeof(s_ach_desc_buf)) split = (int)sizeof(s_ach_desc_buf) - 1;
+        memcpy(s_ach_desc_buf, desc, (size_t)split);
+        s_ach_desc_buf[split] = '\0';
+        while (desc[split] == ' ') split++;
+        ac1_ach_copy_str(s_ach_desc2_buf, sizeof(s_ach_desc2_buf), desc + split);
+    } else {
+        ac1_ach_copy_str(s_ach_desc_buf, sizeof(s_ach_desc_buf), desc);
+        s_ach_desc2_buf[0] = '\0';
+    }
+    if (s_ach_desc_env) {
+        s_ach_desc_env->y = s_ach_desc2_buf[0] ? 4 : 6;
+    }
 }
 
 static void ac1_ach_page_open(Obj8004DEB0 *arg0);
@@ -2652,7 +2683,7 @@ static void ac1_ach_page_open(Obj8004DEB0 *arg0) {
         s_ach_scroll = 0;
         ac1_eval_nest_achievements(1);
         func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
-        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        func_8005BA2C(0x10, 0xC8, 0x120, 0x1C, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_ach_page_draw;
     }
@@ -2674,6 +2705,7 @@ static void ac1_ach_page_draw(Obj8004DEB0 *arg0) {
             s_ach_val_buf[i][0] = '\0';
         }
         s_ach_desc_buf[0] = '\0';
+        s_ach_desc2_buf[0] = '\0';
         for (i = 0; i < vis; i++) {
             s16 bar_y = (s16)(i * 0x18);
             s16 txt_y = (s16)(bar_y + 4);
@@ -2684,6 +2716,8 @@ static void ac1_ach_page_draw(Obj8004DEB0 *arg0) {
         s_ach_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
         s_ach_desc_env = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_desc_buf, 0x10, 8, 4, 6);
         s_ach_desc_env->mode = 0x15;
+        s_ach_desc2_env = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_desc2_buf, 0x10, 8, 14, 6);
+        s_ach_desc2_env->mode = 0x15;
         s_ach_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x120, 0x06);
         s_ach_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x120, 0xB6);
         ac1_ach_page_refresh();
@@ -33503,7 +33537,7 @@ static void ac1_lan_page_open(Obj8004DEB0 *arg0) {
         s_lan_prev_status[0] = '\0';
         s_lan_prev_ip[0] = '\0';
         func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
-        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        func_8005BA2C(0x10, 0xC8, 0x120, 0x1C, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_lan_page_draw;
     }

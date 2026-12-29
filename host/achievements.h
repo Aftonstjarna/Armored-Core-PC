@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define AC_ACH_COUNT 38
+#define AC_ACH_COUNT 39
 #define AC_PART_SLOT_COUNT 0x93
 #define AC_OBTAINABLE_PARTS 138
 #define AC_HIDDEN_PART_COUNT 11
@@ -44,5 +44,6 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
 void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent, int human_plus);
 void Host_AchOnVsStart(void);
 void Host_AchOnAllNineBallsKilled(void);
+void Host_AchOnWorkerGeneratorProgress(int destroyed, int total);
 
 #endif /* HOST_ACHIEVEMENTS_H */

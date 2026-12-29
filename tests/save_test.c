@@ -308,7 +308,7 @@ static void test_organic_and_veteran_achievements(void) {
     int i;
     int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 38, "achievement count is 38");
+    check(Host_AchCount() == 39, "achievement count is 39");
     check(Host_AchInfo(8, &title, NULL, &unlocked) && strcmp(title, "Bird of Prey") == 0,
           "index 8 is Bird of Prey");
     check(Host_AchInfo(9, &title, NULL, &unlocked) && strcmp(title, "Rival Down") == 0,
@@ -335,8 +335,12 @@ static void test_organic_and_veteran_achievements(void) {
           "index 35 is Veteran Raven");
     check(Host_AchInfo(36, &title, NULL, &unlocked) && strcmp(title, "Kill a Pair") == 0,
           "index 36 is Kill a Pair");
-    check(Host_AchInfo(37, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 37 is Core Pride");
+    check(Host_AchInfo(37, &title, &desc, &unlocked) &&
+          strcmp(title, "Accidentally on Purpose") == 0 &&
+          strcmp(desc, "Destroyed every generator in \"Worker Robot Removal\"") == 0,
+          "index 37 is Accidentally on Purpose");
+    check(Host_AchInfo(38, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 38 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
@@ -486,6 +490,44 @@ static void test_organic_and_veteran_achievements(void) {
             Host_AchInfo(35, NULL, NULL, &unlocked);
             check(unlocked == 0, "Veteran stays locked if controls change after Original H+ reset");
         }
+    }
+
+    /* Accidentally on Purpose: 10% generator destruction progress, reset on mission start, unlock at 49/49 */
+    {
+        int run_gen = Host_SaveAllocRun();
+        build_test_save(wbuf, "GEN", 10, 10000, 0xC8);
+        check(Host_SaveWriteSlot(run_gen, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_gen slot 1");
+        Host_AchBindRun(run_gen);
+        Host_AchOnMissionStart(0, 0);
+        reset_toasts();
+        Host_AchOnWorkerGeneratorProgress(5, 49);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Accidentally on Purpose") == 0 &&
+              strcmp(g_toasts[0].desc, "5/49 (10%)") == 0,
+              "generator 5/49 emits 10% progress toast");
+        Host_AchInfo(37, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Accidentally on Purpose stays locked at 5/49");
+        reset_toasts();
+        Host_AchOnWorkerGeneratorProgress(6, 49);
+        check(g_toast_count == 0, "generator 6/49 stays in 10% bucket with no duplicate toast");
+        reset_toasts();
+        Host_AchOnWorkerGeneratorProgress(25, 49);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].desc, "25/49 (51%)") == 0,
+              "generator 25/49 emits 51% progress toast");
+        /* Retry resets in-mission progress bucket */
+        Host_AchOnMissionStart(0, 0);
+        reset_toasts();
+        Host_AchOnWorkerGeneratorProgress(5, 49);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].desc, "5/49 (10%)") == 0,
+              "generator progress bucket resets on mission start");
+        reset_toasts();
+        Host_AchOnWorkerGeneratorProgress(49, 49);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Accidentally on Purpose") == 0 &&
+              strcmp(g_toasts[0].desc, "Destroyed every generator in \"Worker Robot Removal\"") == 0,
+              "generator 49/49 emits full unlock toast");
+        Host_AchClearSlot();
+        Host_AchBindRun(run_gen);
+        Host_AchInfo(37, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Accidentally on Purpose persists across save/reload");
     }
 
     Host_SaveRefresh();

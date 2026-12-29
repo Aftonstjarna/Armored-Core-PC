@@ -735,23 +735,54 @@ static void render_hud(uint32_t *px, int w, int h, int argb) {
 
     {
         int i;
+        int ty = 8 * s;
         for (i = 0; i < g_toast_count; i++) {
+            char line1[48];
+            char line2[48];
             int tlen = (int)strlen(g_toasts[i].title);
             int dlen = (int)strlen(g_toasts[i].desc);
-            int chars = tlen > dlen ? tlen : dlen;
-            int tw, th, tx, ty, max_chars;
+            int l1len, l2len, chars;
+            int tw, th, tx, max_chars;
+            line2[0] = '\0';
+            if (dlen > 36) {
+                int split = -1, k;
+                for (k = 36; k > 0; k--) {
+                    if (g_toasts[i].desc[k] == ' ') {
+                        split = k;
+                        break;
+                    }
+                }
+                if (split <= 0) {
+                    split = 36;
+                }
+                if (split >= (int)sizeof(line1)) {
+                    split = (int)sizeof(line1) - 1;
+                }
+                memcpy(line1, g_toasts[i].desc, (size_t)split);
+                line1[split] = '\0';
+                while (g_toasts[i].desc[split] == ' ') {
+                    split++;
+                }
+                snprintf(line2, sizeof(line2), "%s", g_toasts[i].desc + split);
+            } else {
+                snprintf(line1, sizeof(line1), "%s", g_toasts[i].desc);
+            }
+            l1len = (int)strlen(line1);
+            l2len = (int)strlen(line2);
+            chars = tlen;
+            if (l1len > chars) chars = l1len;
+            if (l2len > chars) chars = l2len;
             if (chars < 22) chars = 22;
             if (chars > 36) chars = 36;
             tw = (chars * 8 + 12) * s;
             if (tw > w - 16 * s) {
                 tw = w - 16 * s;
             }
-            th = 28 * s;
+            th = (line2[0] ? 38 : 28) * s;
             tx = w - tw - 8 * s;
             if (tx < 8 * s) {
                 tx = 8 * s;
             }
-            ty = 8 * s + i * (th + 4 * s);
             if (ty + th > h) {
                 break;
             }
@@ -767,7 +798,11 @@ static void render_hud(uint32_t *px, int w, int h, int argb) {
             fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, accent_hi, 256, argb);
             fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, accent_dark, 256, argb);
             draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toasts[i].title, ink, max_chars, argb);
-            draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toasts[i].desc, ink, max_chars, argb);
+            draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, line1, ink, max_chars, argb);
+            if (line2[0]) {
+                draw_text(px, w, h, tx + 6 * s, ty + 26 * s, s, line2, ink, max_chars, argb);
+            }
+            ty += th + 4 * s;
         }
     }
 

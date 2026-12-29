@@ -54,6 +54,7 @@ enum {
     AC_ACH_ORGANIC_IDX,
     AC_ACH_VETERAN_IDX,
     AC_ACH_KILL_A_PAIR_IDX,
+    AC_ACH_WORKER_GENERATORS_IDX,
     AC_ACH_ALL_IDX,
     AC_ACH_ENUM_COUNT
 };
@@ -97,8 +98,9 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_STRUGGLER_IDX]    = { "struggler",        "Struggler",          "All missions with H+ off (1 run)" },
     [AC_ACH_ORGANIC_IDX]      = { "organic",          "Organic",            "Finish the playthrough without H+" },
     [AC_ACH_VETERAN_IDX]      = { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
-    [AC_ACH_KILL_A_PAIR_IDX]  = { "kill_a_pair",      "Kill a Pair",        "Kill all Nine-Balls in the finale" },
-    [AC_ACH_ALL_IDX]          = { "core_pride",       "Core Pride",         "Unlock all other achievements" },
+    [AC_ACH_KILL_A_PAIR_IDX]       = { "kill_a_pair",       "Kill a Pair",             "Kill all Nine-Balls in the finale" },
+    [AC_ACH_WORKER_GENERATORS_IDX] = { "worker_generators", "Accidentally on Purpose", "Destroyed every generator in \"Worker Robot Removal\"" },
+    [AC_ACH_ALL_IDX]               = { "core_pride",        "Core Pride",              "Unlock all other achievements" },
 };
 
 enum {
@@ -584,6 +586,7 @@ void Host_AchOnHumanPlusReset(int is_original) {
 
 void Host_AchOnMissionStart(int human_plus, int hp_disabled) {
     g_mission_hp_clean = (human_plus >= 1 && hp_disabled) ? 1 : 0;
+    g_prog_bucket[AC_ACH_WORKER_GENERATORS_IDX] = 0;
 }
 
 void Host_AchOnCampaignMissionClear(int mission_id, int human_plus) {
@@ -601,8 +604,6 @@ void Host_AchOnCampaignMissionClear(int mission_id, int human_plus) {
         g_struggler_tainted = 1;
     }
     g_mission_hp_clean = 0;
-    g_prog_seeded = 0;
-    memset(g_prog_bucket, 0, sizeof(g_prog_bucket));
 }
 
 void Host_AchOnNewGamePreset(int is_original) {
@@ -949,4 +950,28 @@ void Host_AchOnVsStart(void) {
 
 void Host_AchOnAllNineBallsKilled(void) {
     Host_AchUnlock(AC_ACH_KILL_A_PAIR_IDX);
+}
+
+void Host_AchOnWorkerGeneratorProgress(int destroyed, int total) {
+    int pct, bucket;
+    if (total <= 0 || destroyed <= 0) {
+        return;
+    }
+    if (destroyed >= total) {
+        Host_AchUnlock(AC_ACH_WORKER_GENERATORS_IDX);
+        return;
+    }
+    if (g_unlocked[AC_ACH_WORKER_GENERATORS_IDX] || Host_CheatsUsedSession()) {
+        return;
+    }
+    pct = (int)(((int64_t)destroyed * 100) / total);
+    bucket = pct / 10;
+    if (bucket > g_prog_bucket[AC_ACH_WORKER_GENERATORS_IDX]) {
+        g_prog_bucket[AC_ACH_WORKER_GENERATORS_IDX] = (uint8_t)bucket;
+        if (bucket >= 1 && bucket <= 9) {
+            char desc[64];
+            snprintf(desc, sizeof(desc), "%d/%d (%d%%)", destroyed, total, pct);
+            Host_OverlayToast(k_ach[AC_ACH_WORKER_GENERATORS_IDX].title, desc);
+        }
+    }
 }
