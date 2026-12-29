@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "host/host.h"
+#ifdef AC_HAVE_INSTALLER
+#include "host/installer.h"
+#endif
 #include "host/touch_controls.h"
 
 static char g_android_root[1024];
@@ -200,6 +204,147 @@ void Host_AndroidTouchOpenEditor(void) {
     android_call_void_method("openTouchEditor", "()V", 0, 0, JNI_FALSE, 0);
 }
 
+void Host_AndroidOpenLocaleInstaller(const char *base_disc_path, const char *locale_root_dir) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    jclass cls;
+    jmethodID mid;
+    jstring j_base;
+    jstring j_root;
+
+    if (!env || !act) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, act);
+    if (!cls) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->DeleteLocalRef(env, act);
+        return;
+    }
+    mid = (*env)->GetMethodID(env, cls, "openLocaleInstaller", "(Ljava/lang/String;Ljava/lang/String;)V");
+    if (mid) {
+        j_base = (*env)->NewStringUTF(env, base_disc_path ? base_disc_path : "");
+        j_root = (*env)->NewStringUTF(env, locale_root_dir ? locale_root_dir : "");
+        (*env)->CallVoidMethod(env, act, mid, j_base, j_root);
+        if (j_base) (*env)->DeleteLocalRef(env, j_base);
+        if (j_root) (*env)->DeleteLocalRef(env, j_root);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+}
+
+#ifdef AC_HAVE_INSTALLER
+typedef struct {
+    JNIEnv *env;
+    jobject thiz;
+    jmethodID mid;
+    int last_pct;
+} LocaleProgressCtx;
+
+static void locale_progress_trampoline(float fraction, const char *message, void *user_data) {
+    LocaleProgressCtx *ctx = (LocaleProgressCtx *)user_data;
+    int pct;
+    jstring jmsg;
+    if (!ctx || !ctx->env || !ctx->thiz || !ctx->mid || !message) {
+        return;
+    }
+    pct = (int)(fraction * 100.0f);
+    if (pct == ctx->last_pct && fraction < 1.0f && fraction > 0.0f) {
+        return;
+    }
+    ctx->last_pct = pct;
+    jmsg = (*ctx->env)->NewStringUTF(ctx->env, message);
+    if (jmsg) {
+        (*ctx->env)->CallVoidMethod(ctx->env, ctx->thiz, ctx->mid, (jfloat)fraction, jmsg);
+        if ((*ctx->env)->ExceptionCheck(ctx->env)) {
+            (*ctx->env)->ExceptionClear(ctx->env);
+        }
+        (*ctx->env)->DeleteLocalRef(ctx->env, jmsg);
+    }
+}
+#endif
+
+JNIEXPORT jstring JNICALL
+Java_io_github_aftonstjarna_ac1_AcActivity_nativeInstallLocale(
+    JNIEnv *env,
+    jobject thiz,
+    jstring j_file_path,
+    jboolean j_is_patch,
+    jstring j_base_disc,
+    jstring j_locale_root
+) {
+#ifdef AC_HAVE_INSTALLER
+    const char *file_path = j_file_path ? (*env)->GetStringUTFChars(env, j_file_path, NULL) : NULL;
+    const char *base_disc = j_base_disc ? (*env)->GetStringUTFChars(env, j_base_disc, NULL) : NULL;
+    const char *locale_root = j_locale_root ? (*env)->GetStringUTFChars(env, j_locale_root, NULL) : NULL;
+    char code_buf[32];
+    char msg_buf[1024];
+    char out_buf[1200];
+    int rc;
+    LocaleProgressCtx pctx;
+    jclass cls;
+
+    code_buf[0] = '\0';
+    msg_buf[0] = '\0';
+    pctx.env = env;
+    pctx.thiz = thiz;
+    pctx.mid = NULL;
+    pctx.last_pct = -1;
+    cls = (*env)->GetObjectClass(env, thiz);
+    if (cls) {
+        pctx.mid = (*env)->GetMethodID(env, cls, "onLocaleInstallProgress", "(FLjava/lang/String;)V");
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            pctx.mid = NULL;
+        }
+        (*env)->DeleteLocalRef(env, cls);
+    }
+
+    if (j_is_patch) {
+        if (!base_disc || !base_disc[0]) {
+            rc = 1;
+            snprintf(msg_buf, sizeof(msg_buf), "Base USA disc image is required to apply an .xdelta patch.");
+        } else {
+            rc = ac_installer_install_locale_ex(
+                base_disc, file_path, NULL, locale_root,
+                locale_progress_trampoline, &pctx,
+                code_buf, sizeof(code_buf), msg_buf, sizeof(msg_buf));
+        }
+    } else {
+        rc = ac_installer_install_locale_ex(
+            file_path, NULL, (base_disc && base_disc[0]) ? base_disc : NULL, locale_root,
+            locale_progress_trampoline, &pctx,
+            code_buf, sizeof(code_buf), msg_buf, sizeof(msg_buf));
+    }
+
+    if (file_path) (*env)->ReleaseStringUTFChars(env, j_file_path, file_path);
+    if (base_disc) (*env)->ReleaseStringUTFChars(env, j_base_disc, base_disc);
+    if (locale_root) (*env)->ReleaseStringUTFChars(env, j_locale_root, locale_root);
+
+    if (rc == 0) {
+        char toast_desc[64];
+        snprintf(toast_desc, sizeof(toast_desc), "Installed %s pack", code_buf[0] ? code_buf : "locale");
+        Host_RequestLocaleRescan("Locale Installed", toast_desc);
+        snprintf(out_buf, sizeof(out_buf), "OK|%s|%s", code_buf[0] ? code_buf : "jp", msg_buf);
+    } else {
+        snprintf(out_buf, sizeof(out_buf), "ERR|%s", msg_buf[0] ? msg_buf : "Locale pack install failed.");
+    }
+    return (*env)->NewStringUTF(env, out_buf);
+#else
+    (void)thiz;
+    (void)j_file_path;
+    (void)j_is_patch;
+    (void)j_base_disc;
+    (void)j_locale_root;
+    return (*env)->NewStringUTF(env, "ERR|Embedded installer is disabled in this build.");
+#endif
+}
+
 JNIEXPORT void JNICALL
 Java_io_github_aftonstjarna_ac1_AcActivity_nativeTouchAction(JNIEnv *env, jobject thiz, jstring action_id, jboolean pressed) {
     const char *utf;
@@ -290,6 +435,11 @@ void Host_AndroidTouchResetLayout(void) {
 }
 
 void Host_AndroidTouchOpenEditor(void) {
+}
+
+void Host_AndroidOpenLocaleInstaller(const char *base_disc_path, const char *locale_root_dir) {
+    (void)base_disc_path;
+    (void)locale_root_dir;
 }
 
 #endif /* __ANDROID__ */

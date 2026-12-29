@@ -51,15 +51,34 @@ int ac_installer_extract_chd_cli(
     const char *out_path
 );
 
+typedef void (*AcInstallerProgressFn)(float fraction, const char *message, void *user_data);
+
 /* Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc),
- * a Japan retail disc (spliced onto USA GG/COM/FDAT.T, plus JP subtitles and font), or a
- * pre-patched disc image. base_disc_path is optional when <out_dir>/../disc/GG/COM/FDAT.T exists.
+ * a Japan retail disc (spliced onto USA GG/COM/FDAT.T, plus JP subtitles and font), a PT-BR
+ * fan translation disc, or a pre-patched disc image.
+ * If out_dir ends with "/locale", installs into "<out_dir>/<code>".
+ * base_disc_path is optional when "<assets>/disc/GG/COM/FDAT.T" exists.
  * Returns 0 on success, 1 on error. */
 int ac_installer_install_undub_cli(
     const char *disc_path,
     const char *patch_path,
     const char *base_disc_path,
     const char *out_dir
+);
+
+/* Extended locale pack installer with progress callback and output code/message buffers.
+ * Returns 0 on success, 1 on error. */
+int ac_installer_install_locale_ex(
+    const char *disc_path,
+    const char *patch_path,
+    const char *base_disc_path,
+    const char *out_dir,
+    AcInstallerProgressFn progress_cb,
+    void *user_data,
+    char *out_code_buf,
+    size_t out_code_buf_len,
+    char *out_msg_buf,
+    size_t out_msg_buf_len
 );
 
 /* Direct disc image reading (.chd, .cue, .bin, .img, .iso). */

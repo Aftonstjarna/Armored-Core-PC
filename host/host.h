@@ -10,6 +10,10 @@
 
 const char *Host_ExeDir(void);
 const char *Host_DataDir(void);
+const char *Host_AssetsDir(void);
+const char *Host_BaseDiscPath(void);
+void Host_RescanLocales(void);
+void Host_RequestLocaleRescan(const char *toast_title, const char *toast_desc);
 int Host_IsPortable(void);
 void Host_SetPortable(int on);
 int Host_IsHeadless(void);

@@ -56,20 +56,56 @@ pub fn resolve_bin_from_cue(cue_path: &Path) -> Result<PathBuf, String> {
     if direct.is_file() {
         return Ok(direct);
     }
-    // Fall back to case-insensitive filename matching on Linux filesystems.
+    // Fall back to case-insensitive filename matching on Linux filesystems,
+    // then <cue_stem>.bin/.img, then a sole .bin/.img in the same directory
+    // (handles fan translations whose .cue still names the original USA .bin).
     if let Ok(entries) = fs::read_dir(cue_dir) {
         let target_name = Path::new(&bin_name)
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(&bin_name);
+        let cue_stem = cue_path.file_stem().and_then(|s| s.to_str());
+        let mut stem_match: Option<PathBuf> = None;
+        let mut single_bin: Option<PathBuf> = None;
+        let mut bin_count = 0usize;
+
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_file() {
-                if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
-                    if fname.eq_ignore_ascii_case(target_name) {
-                        return Ok(p);
+            if !p.is_file() {
+                continue;
+            }
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if fname.eq_ignore_ascii_case(target_name) {
+                return Ok(p);
+            }
+            let ext_is_bin = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("bin") || s.eq_ignore_ascii_case("img"))
+                .unwrap_or(false);
+            if ext_is_bin {
+                if let Some(stem) = cue_stem {
+                    let fstem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                    if fstem.eq_ignore_ascii_case(stem) && stem_match.is_none() {
+                        stem_match = Some(p.clone());
                     }
                 }
+                bin_count += 1;
+                if bin_count == 1 {
+                    single_bin = Some(p);
+                } else {
+                    single_bin = None;
+                }
+            }
+        }
+        if let Some(p) = stem_match {
+            return Ok(p);
+        }
+        if bin_count == 1 {
+            if let Some(p) = single_bin {
+                return Ok(p);
             }
         }
     }
@@ -1226,6 +1262,33 @@ FILE \"SampleDisc.bin\" BINARY
             dd.read_sector_body(28, true, &mut body).unwrap();
             assert_eq!(&body[..], &xa_payload[..]);
         }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resolve_bin_from_cue_handles_renamed_companion_bin() {
+        let tmp = std::env::temp_dir().join(format!("ac_cue_fallback_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let cue = tmp.join("Armored Core (PTBR).cue");
+        let bin = tmp.join("Armored Core (PTBR).bin");
+        let other = tmp.join("Other Game.bin");
+        fs::write(
+            &cue,
+            "FILE \"Armored Core (USA).bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n",
+        )
+        .unwrap();
+        fs::write(&bin, b"ptbr").unwrap();
+        fs::write(&other, b"other").unwrap();
+
+        // Prefers <cue_stem>.bin when multiple .bin files exist.
+        assert_eq!(resolve_bin_from_cue(&cue).unwrap(), bin);
+
+        // Falls back to the sole .bin in directory even if stem differs.
+        fs::remove_file(&bin).unwrap();
+        assert_eq!(resolve_bin_from_cue(&cue).unwrap(), other);
 
         let _ = fs::remove_dir_all(&tmp);
     }

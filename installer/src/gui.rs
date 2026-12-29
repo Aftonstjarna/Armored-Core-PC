@@ -273,7 +273,20 @@ impl InstallerApp {
                 }
                 res
             }
-            Mode::InstallUndub => inspect_voice_disc(&path).map(ProbeResult::VoiceDisc),
+            Mode::InstallUndub => {
+                let res = inspect_voice_disc(&path).map(ProbeResult::VoiceDisc);
+                if let Ok(ProbeResult::VoiceDisc(ref v)) = res {
+                    if !self.out_dir_edited {
+                        self.out_dir = self
+                            .default_assets_dir_for("ac1")
+                            .join("locale")
+                            .join(&v.detected_locale)
+                            .display()
+                            .to_string();
+                    }
+                }
+                res
+            }
             Mode::ExtractChd => {
                 let is_chd = path
                     .extension()
@@ -338,7 +351,7 @@ impl InstallerApp {
             st.fraction = 0.0;
             st.message = match (mode, verify_only) {
                 (Mode::ExtractChd, _) => "Starting CHD extraction...".to_string(),
-                (Mode::InstallUndub, _) => "Starting voice pack install...".to_string(),
+                (Mode::InstallUndub, _) => "Starting locale pack install...".to_string(),
                 (Mode::InstallAssets, true) => "Starting verification...".to_string(),
                 (Mode::InstallAssets, false) => "Starting extraction...".to_string(),
                 (Mode::Mods, _) => unreachable!(),
@@ -796,7 +809,7 @@ impl eframe::App for InstallerApp {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
                     Mode::InstallUndub => {
-                        "Install Japanese dub and subtitles from a Japan disc image, or Japanese voice XA/STR/COM from a USA disc + .xdelta patch."
+                        "Install Japanese dub/subtitles (Japan disc or USA disc + .xdelta patch) or a PT-BR fan translation disc."
                     }
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
@@ -809,7 +822,7 @@ impl eframe::App for InstallerApp {
                 // Disc image input row
                 let input_label = match self.mode {
                     Mode::InstallAssets => "Disc image",
-                    Mode::InstallUndub => "Japan disc image, or USA disc (with .xdelta patch)",
+                    Mode::InstallUndub => "Japan / PT-BR disc image, or USA disc (with .xdelta patch)",
                     Mode::ExtractChd => "CHD image",
                     Mode::Mods => "",
                 };
@@ -867,7 +880,9 @@ impl eframe::App for InstallerApp {
                             );
                         }
                         Ok(ProbeResult::VoiceDisc(v)) => {
-                            let detail = if v.is_japan && v.has_fdat && v.has_rtim {
+                            let detail = if v.is_ptbr {
+                                "Detected: Armored Core (PT-BR) — subtitles, font, menus, and briefings".to_string()
+                            } else if v.is_japan && v.has_fdat && v.has_rtim {
                                 format!(
                                     "Detected: Armored Core (Japan) — {} ({} voice XA, {} STR, COM voices + JP subs)",
                                     v.boot_name, v.xa_count, v.str_count
@@ -932,7 +947,7 @@ impl eframe::App for InstallerApp {
                             !running,
                             egui::TextEdit::singleline(&mut self.patch_path)
                                 .desired_width(edit_w)
-                                .hint_text("Optional .xdelta patch (leave blank for Japan or pre-patched disc)"),
+                                .hint_text("Optional .xdelta patch (leave blank for Japan, PT-BR, or pre-patched disc)"),
                         );
                         if ui
                             .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
@@ -1075,7 +1090,12 @@ impl eframe::App for InstallerApp {
                             ui.label(egui::RichText::new(msg).color(ok_col));
                         }
                         Ok(JobOutcome::Undub(ok)) => {
-                            let msg = if ok.menus_installed {
+                            let msg = if ok.locale_code == "pt-br" {
+                                format!(
+                                    "Installed PT-BR subtitles, font, menus, briefings, and strings to {}.",
+                                    ok.out_dir.display()
+                                )
+                            } else if ok.menus_installed {
                                 format!(
                                     "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus to {}.",
                                     ok.xa_count,

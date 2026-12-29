@@ -15,6 +15,7 @@ typedef struct {
     char name[32];     /* uppercase display name for menus, e.g. "ENGLISH" */
     char encoding[16]; /* "ascii", "sjis", "utf8" */
     char dir[1024];    /* resolved locale root dir; "" for built-in "en" */
+    int literal_braces;/* 1 when '{' and '}' render as glyphs (e.g. PT-BR custom font) */
     unsigned int caps;
 } AcLocaleInfo;
 
@@ -37,6 +38,7 @@ const char *Host_LocaleNextWithAnyCap(const char *cur_code, unsigned int cap_mas
 /* UI strings table loaded from <ui_locale_dir>/strings.ini. */
 int Host_LocaleSetUi(const char *code);
 const char *Host_LocaleUiCode(void);
+int Host_LocaleLiteralBraces(void);
 const char *Host_LocaleStr(const char *key, const char *fallback_en);
 const char *Host_LocaleTranslate(const char *en_text);
 

@@ -1759,8 +1759,10 @@ void func_8004F508(void) {
         const char *sub_loc = Host_Config()->sub_locale;
         if (sub_loc[0] && strcmp(sub_loc, "off") != 0 && strcmp(sub_loc, "en") != 0 &&
             Host_LocaleHasCap(sub_loc, AC_LOC_HAS_SUB) && Host_PakHasSubPack() && Host_PakHasSubFont()) {
-            if (Host_PakLoadSubFont(q, 0x20000) > 0) {
-                Ac1_LoadFirstTim(q);
+            int font_n = Host_PakLoadSubFont(q, 0x20000 - 4);
+            if (font_n > 0) {
+                memset((u8 *)q + font_n, 0, 4);
+                func_80011FD8((u32 *)q);
             }
         }
     }

@@ -96,6 +96,12 @@ static int g_fast;
 static int g_portable;
 static char g_exe_dir[1024];
 static int g_exe_dir_ready;
+static char g_assets_dir[1024];
+static char g_base_disc_path[1024];
+static SDL_AtomicInt g_locale_rescan_pending;
+static SDL_Mutex *g_locale_rescan_mu;
+static char g_locale_toast_title[48];
+static char g_locale_toast_desc[64];
 static FILE *g_log_fp;
 static volatile int g_log_fd = -1;
 static char g_log_path[1200];
@@ -1795,8 +1801,77 @@ void Host_PumpNetworkTick(void) {
     Host_AudioFeed();
 }
 
+static void host_apply_locale_overlays(void) {
+    AcConfig *cfg = Host_Config();
+    const char *floc;
+    Host_LocaleSetUi(cfg->ui_locale);
+    Host_PakSetVoiceOverlayDir(strcmp(cfg->voice_locale, "en") == 0 ? "" : Host_LocaleDir(cfg->voice_locale));
+    Host_PakSetSubOverlayDir((strcmp(cfg->sub_locale, "off") == 0 || strcmp(cfg->sub_locale, "en") == 0) ? "" : Host_LocaleDir(cfg->sub_locale));
+    Host_PakSetUiOverlayDir(strcmp(cfg->ui_locale, "en") == 0 ? "" : Host_LocaleDir(cfg->ui_locale));
+    floc = Host_ConfigResolveFmvLocale(cfg);
+    Host_PakSetFmvOverlayDir(strcmp(floc, "en") == 0 ? "" : Host_LocaleDir(floc));
+    Host_PakSetVoiceLang(strcmp(cfg->voice_locale, "en") != 0 ? 1 : 0);
+}
+
+const char *Host_AssetsDir(void) {
+    return g_assets_dir;
+}
+
+const char *Host_BaseDiscPath(void) {
+    if (g_base_disc_path[0]) {
+        return g_base_disc_path;
+    }
+    return Host_Config()->disc_image;
+}
+
+void Host_RescanLocales(void) {
+    if (!g_assets_dir[0]) {
+        return;
+    }
+    Host_LocaleScan(g_assets_dir, Host_ExeDir(), Host_DataDir());
+    host_apply_locale_overlays();
+    Host_Log("[host] rescanned locales (%d locale(s))\n", Host_LocaleCount());
+}
+
+void Host_RequestLocaleRescan(const char *toast_title, const char *toast_desc) {
+    if (g_locale_rescan_mu) {
+        SDL_LockMutex(g_locale_rescan_mu);
+    }
+    snprintf(g_locale_toast_title, sizeof(g_locale_toast_title), "%s", toast_title ? toast_title : "");
+    snprintf(g_locale_toast_desc, sizeof(g_locale_toast_desc), "%s", toast_desc ? toast_desc : "");
+    if (g_locale_rescan_mu) {
+        SDL_UnlockMutex(g_locale_rescan_mu);
+    }
+    SDL_SetAtomicInt(&g_locale_rescan_pending, 1);
+}
+
+static void host_drain_locale_rescan(void) {
+    char title[48];
+    char desc[64];
+    if (SDL_CompareAndSwapAtomicInt(&g_locale_rescan_pending, 1, 0)) {
+        title[0] = '\0';
+        desc[0] = '\0';
+        if (g_locale_rescan_mu) {
+            SDL_LockMutex(g_locale_rescan_mu);
+        }
+        snprintf(title, sizeof(title), "%s", g_locale_toast_title);
+        snprintf(desc, sizeof(desc), "%s", g_locale_toast_desc);
+        g_locale_toast_title[0] = '\0';
+        g_locale_toast_desc[0] = '\0';
+        if (g_locale_rescan_mu) {
+            SDL_UnlockMutex(g_locale_rescan_mu);
+        }
+        Host_RescanLocales();
+        if (title[0] || desc[0]) {
+            Host_OverlayToast(title, desc);
+        }
+    }
+}
+
 void Host_VBlank(void) {
     int use_vsync_60 = 0;
+
+    host_drain_locale_rescan();
 
     if (g_pacer.clock_valid) {
         AcPacer_Invalidate(&g_pacer);
@@ -2657,7 +2732,7 @@ int main(int argc, char **argv) {
             const char *ext = strrchr(install_undub, '.');
             int is_patch = (ext && (SDL_strcasecmp(ext, ".xdelta") == 0 || SDL_strcasecmp(ext, ".vcdiff") == 0));
             if (!out_p) {
-                snprintf(undub_out, sizeof(undub_out), "%s/locale/jp", assets_dir);
+                snprintf(undub_out, sizeof(undub_out), "%s/locale", assets_dir);
                 out_p = undub_out;
             }
             const char *base_disc = disc_image_cli ? disc_image_cli : (cfg->disc_image[0] ? cfg->disc_image : NULL);
@@ -2824,16 +2899,19 @@ int main(int argc, char **argv) {
         host_log_close();
         return 1;
     }
-    Host_LocaleScan(assets_dir, exe_dir, Host_DataDir());
-    Host_LocaleSetUi(cfg->ui_locale);
-    Host_PakSetVoiceOverlayDir(strcmp(cfg->voice_locale, "en") == 0 ? "" : Host_LocaleDir(cfg->voice_locale));
-    Host_PakSetSubOverlayDir((strcmp(cfg->sub_locale, "off") == 0 || strcmp(cfg->sub_locale, "en") == 0) ? "" : Host_LocaleDir(cfg->sub_locale));
-    Host_PakSetUiOverlayDir(strcmp(cfg->ui_locale, "en") == 0 ? "" : Host_LocaleDir(cfg->ui_locale));
-    {
-        const char *floc = Host_ConfigResolveFmvLocale(cfg);
-        Host_PakSetFmvOverlayDir(strcmp(floc, "en") == 0 ? "" : Host_LocaleDir(floc));
+    snprintf(g_assets_dir, sizeof(g_assets_dir), "%s", assets_dir);
+    if (direct_disc_mode && disc_source) {
+        snprintf(g_base_disc_path, sizeof(g_base_disc_path), "%s", disc_source);
+    } else if (cfg->disc_image[0]) {
+        snprintf(g_base_disc_path, sizeof(g_base_disc_path), "%s", cfg->disc_image);
+    } else {
+        g_base_disc_path[0] = '\0';
     }
-    Host_PakSetVoiceLang(strcmp(cfg->voice_locale, "en") != 0 ? 1 : 0);
+    if (!g_locale_rescan_mu) {
+        g_locale_rescan_mu = SDL_CreateMutex();
+    }
+    Host_LocaleScan(assets_dir, exe_dir, Host_DataDir());
+    host_apply_locale_overlays();
     Host_ModSetApplyCallback(host_mod_apply_cb);
     Host_ModInit(AC_GAME_ID, AC_PORT_VERSION, exe_dir, Host_DataDir(), mods_dir_cli, no_mods);
     Host_ModApply();

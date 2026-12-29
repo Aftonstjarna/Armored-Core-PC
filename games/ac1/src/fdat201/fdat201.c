@@ -9967,13 +9967,21 @@ void func_8006599C(DrawEnv201 *env) {
         } else if (c == ' ') {
             p++;
             x += 8;
+#ifdef AC_NATIVE
+        } else if (c == '{' && !Host_LocaleLiteralBraces()) {
+            p++;
+            x -= *p++ - '0';
+        } else if (c == '}' && !Host_LocaleLiteralBraces()) {
+            p++;
+            x += *p++ - '0';
+#else
         } else if (c == '{') {
             p++;
             x -= *p++ - '0';
         } else if (c == '}') {
             p++;
             x += *p++ - '0';
-        } else if (c == '^') {
+#endif
             p++;
             font = *p++ - '0';
         } else if (c == '~') {
@@ -29820,7 +29828,7 @@ void func_80097A08(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk5C = 1;
         } else {
 #ifdef AC_NATIVE
-            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+            if (c == '@' || c == '^' || (c == 0x7B && !Host_LocaleLiteralBraces()) || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
 #else
             if (c == '@' || c == '^' || c == 0x7B) {
 #endif
@@ -30073,7 +30081,7 @@ void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk5C = 1;
         } else {
 #ifdef AC_NATIVE
-            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+            if (c == '@' || c == '^' || (c == 0x7B && !Host_LocaleLiteralBraces()) || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
 #else
             if (c == '@' || c == '^' || c == 0x7B) {
 #endif
@@ -39566,6 +39574,47 @@ static void ac1_opt_page_refresh(int update_desc) {
     }
 }
 
+static void ac1_load_tim_preserve_960(u32 *arg0) {
+    u32 *addr = arg0;
+    if (*addr++ == 0x10) {
+        do {
+            u32 flags = *addr++;
+            u16 *clut_p = NULL;
+            u16 *pix_p;
+            if (flags & 8) {
+                clut_p = (u16 *)(addr + 1);
+                addr += *addr >> 2;
+            }
+            pix_p = (u16 *)(addr + 1);
+            addr += *addr >> 2;
+            if (pix_p[0] < 960) {
+                if (clut_p) {
+                    D_800CF370.x = clut_p[0];
+                    D_800CF370.y = clut_p[1];
+                    D_800CF370.w = clut_p[2];
+                    D_800CF370.h = clut_p[3];
+                    LoadImage(&D_800CF370, (u32 *)(clut_p + 4));
+                    DrawSync(0);
+                }
+                D_800CF370.x = pix_p[0];
+                D_800CF370.y = pix_p[1];
+                D_800CF370.w = pix_p[2];
+                D_800CF370.h = pix_p[3];
+                LoadImage(&D_800CF370, (u32 *)(pix_p + 4));
+                DrawSync(0);
+            }
+        } while (*addr++ == 0x10);
+    }
+    DrawSync(0);
+    free2(arg0);
+}
+
+static void ac1_reload_menu_tim0_font(void) {
+    Obj800513F0 loc;
+    s32 size = func_80015C9C(4, 0, &loc);
+    func_80015B78(0x10, &loc, size, func_80050FC4(size + 4), ac1_load_tim_preserve_960);
+}
+
 static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
     static const int k_scales[9] = { 0, 1, 2, 3, 4, 6, 8, 10, 12 };
     AcConfig *c = Host_Config();
@@ -39905,6 +39954,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
                 Host_ConfigSetUiLocale(c, "en");
                 s_opt_dirty = 1;
                 Host_ConfigApply();
+                ac1_reload_menu_tim0_font();
                 func_80051450(4, 1);
                 func_80051450(4, 4);
                 return 1;
@@ -39915,6 +39965,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS, delta, NULL));
         s_opt_dirty = 1;
         Host_ConfigApply();
+        ac1_reload_menu_tim0_font();
         func_80051450(4, 1);
         func_80051450(4, 4);
         return 1;
