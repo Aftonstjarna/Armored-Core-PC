@@ -308,7 +308,7 @@ static void test_organic_and_veteran_achievements(void) {
     int i;
     int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 42, "achievement count is 42");
+    check(Host_AchCount() == 43, "achievement count is 43");
     check(Host_AchInfo(8, &title, NULL, &unlocked) && strcmp(title, "Bird of Prey") == 0,
           "index 8 is Bird of Prey");
     check(Host_AchInfo(9, &title, NULL, &unlocked) && strcmp(title, "Rival Down") == 0,
@@ -353,8 +353,12 @@ static void test_organic_and_veteran_achievements(void) {
           strcmp(title, "Murakumo Lackey") == 0 &&
           strcmp(desc, "Lock into the Murakumo route") == 0,
           "index 40 is Murakumo Lackey");
-    check(Host_AchInfo(41, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 41 is Core Pride");
+    check(Host_AchInfo(41, &title, &desc, &unlocked) &&
+          strcmp(title, "Fence Sitter") == 0 &&
+          strcmp(desc, "Reach the route split neutral") == 0,
+          "index 41 is Fence Sitter");
+    check(Host_AchInfo(42, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 42 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
@@ -581,6 +585,8 @@ static void test_organic_and_veteran_achievements(void) {
         check(unlocked == 0, "Chrome Lackey stays locked when route_lock == 0");
         Host_AchInfo(40, NULL, NULL, &unlocked);
         check(unlocked == 0, "Murakumo Lackey stays locked when route_lock == 0");
+        Host_AchInfo(41, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Fence Sitter stays locked when route_lock == 0");
 
         reset_toasts();
         Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, -1);
@@ -591,6 +597,8 @@ static void test_organic_and_veteran_achievements(void) {
         check(unlocked == 1, "Chrome Lackey unlocks when route_lock == -1");
         Host_AchInfo(40, NULL, NULL, &unlocked);
         check(unlocked == 0, "Murakumo Lackey stays locked when route_lock == -1");
+        Host_AchInfo(41, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Fence Sitter stays locked when route_lock == -1");
         Host_AchClearSlot();
         Host_AchBindRun(run_route);
         Host_AchInfo(39, NULL, NULL, &unlocked);
@@ -603,12 +611,38 @@ static void test_organic_and_veteran_achievements(void) {
               "route_lock == 1 emits Murakumo Lackey toast");
         Host_AchInfo(40, NULL, NULL, &unlocked);
         check(unlocked == 1, "Murakumo Lackey unlocks when route_lock == 1");
+        Host_AchInfo(41, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Fence Sitter stays locked when route_lock == 1");
         Host_AchClearSlot();
         Host_AchBindRun(run_route);
         Host_AchInfo(39, NULL, NULL, &unlocked);
         check(unlocked == 1, "Chrome Lackey still unlocked alongside Murakumo Lackey");
         Host_AchInfo(40, NULL, NULL, &unlocked);
         check(unlocked == 1, "Murakumo Lackey persists across save/reload");
+
+        /* Fence Sitter on a fresh run must unlock ONLY index 41 (not Chrome or Murakumo Lackey) */
+        {
+            int run_neutral = Host_SaveAllocRun();
+            build_test_save(wbuf, "NEUT", 26, 10000, 0xCB);
+            check(Host_SaveWriteSlot(run_neutral, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_neutral slot 1");
+            Host_AchBindRun(run_neutral);
+            Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, 0);
+            reset_toasts();
+            Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, 2);
+            check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Fence Sitter") == 0 &&
+                  strcmp(g_toasts[0].desc, "Reach the route split neutral") == 0,
+                  "route_lock == 2 emits Fence Sitter toast");
+            Host_AchInfo(39, NULL, NULL, &unlocked);
+            check(unlocked == 0, "Chrome Lackey stays locked when route_lock == 2");
+            Host_AchInfo(40, NULL, NULL, &unlocked);
+            check(unlocked == 0, "Murakumo Lackey stays locked when route_lock == 2");
+            Host_AchInfo(41, NULL, NULL, &unlocked);
+            check(unlocked == 1, "Fence Sitter unlocks when route_lock == 2");
+            Host_AchClearSlot();
+            Host_AchBindRun(run_neutral);
+            Host_AchInfo(41, NULL, NULL, &unlocked);
+            check(unlocked == 1, "Fence Sitter persists across save/reload");
+        }
     }
 
     Host_SaveRefresh();

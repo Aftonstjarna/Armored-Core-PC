@@ -58,6 +58,7 @@ enum {
     AC_ACH_NEW_GAME_PLUS_IDX,
     AC_ACH_CHROME_LACKEY_IDX,
     AC_ACH_MURAKUMO_LACKEY_IDX,
+    AC_ACH_FENCE_SITTER_IDX,
     AC_ACH_ALL_IDX,
     AC_ACH_ENUM_COUNT
 };
@@ -106,6 +107,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_NEW_GAME_PLUS_IDX]     = { "new_game_plus",     "New Game Plus",           "Human Plus in the post game" },
     [AC_ACH_CHROME_LACKEY_IDX]     = { "chrome_lackey",     "Chrome Lackey",           "Lock into the Chrome route" },
     [AC_ACH_MURAKUMO_LACKEY_IDX]   = { "murakumo_lackey",   "Murakumo Lackey",         "Lock into the Murakumo route" },
+    [AC_ACH_FENCE_SITTER_IDX]      = { "fence_sitter",      "Fence Sitter",            "Reach the route split neutral" },
     [AC_ACH_ALL_IDX]               = { "core_pride",        "Core Pride",              "Unlock all other achievements" },
 };
 
@@ -854,8 +856,9 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
               AC_ACH_STRUGGLER_IDX);
     CHECK_ACH(final_cleared && human_plus == 0, AC_ACH_ORGANIC_IDX);
     CHECK_ACH(final_cleared && g_veteran_eligible && !g_veteran_tainted, AC_ACH_VETERAN_IDX);
-    CHECK_ACH(route_lock < 0, AC_ACH_CHROME_LACKEY_IDX);
-    CHECK_ACH(route_lock > 0, AC_ACH_MURAKUMO_LACKEY_IDX);
+    CHECK_ACH(route_lock == -1, AC_ACH_CHROME_LACKEY_IDX);
+    CHECK_ACH(route_lock == 1, AC_ACH_MURAKUMO_LACKEY_IDX);
+    CHECK_ACH(route_lock == 2, AC_ACH_FENCE_SITTER_IDX);
     CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
 
 #undef CHECK_ACH

@@ -237,12 +237,13 @@ static void ac1_eval_nest_achievements(int in_nest) {
         }
     }
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
-    if (D_801F3750_m.id == -1) {
-        if (D_801F3750_m.count >= 0x1A && D_801F3750_m.unk28 < 0) {
+    if (D_801F3750_m.id == -1 && D_801F3750_m.count >= 0x1A) {
+        if (D_801F3750_m.unk28 < 0) {
             route_lock = -1;
-        } else if ((D_801F3750_m.count >= 0x1A && D_801F3750_m.unk28 > 0) ||
-                   (D_801F3750_m.count >= 0x20 && D_801F3750_m.unk28 == 0)) {
+        } else if (D_801F3750_m.unk28 > 0) {
             route_lock = 1;
+        } else {
+            route_lock = 2;
         }
     }
     if (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) != 0) {
