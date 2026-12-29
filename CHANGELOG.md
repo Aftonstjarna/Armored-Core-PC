@@ -6,8 +6,10 @@ All notable user-facing changes to *Armored Core PC* are documented here.
 
 Early release; playtesting ongoing. New platforms, shader presets, PT-BR locale support, and the Android APK locale installer remain pending broader human playtesting.
 
+> **Note:** ARM builds (Linux ARM64, macOS ARM64, and Android ARM64) are **experimental** and pending broader hardware playtesting.
+
 ### Changes
-- **New platforms (Linux ARM64, macOS ARM64, Android):** Added `AC_PIE` dynamic 16 MB arena (`AcPtr32` and 32-bit function handles) enabling native Linux ARM64 and macOS Apple Silicon (Metal MSL backend) releases, plus an Android (`arm64-v8a`) Gradle/NDK port with Storage Access Framework disc import, RetroTouch on-screen touch controls, Back pause/settings overlay, and built-in locale pack installer (in first-run setup and the Back menu).
+- **New platforms (Linux ARM64, macOS ARM64, Android — experimental):** Added `AC_PIE` dynamic 16 MB arena (`AcPtr32` and 32-bit function handles) enabling native Linux ARM64 and macOS Apple Silicon (Metal MSL backend) releases, plus an Android (`arm64-v8a`) Gradle/NDK port with Storage Access Framework disc import, RetroTouch on-screen touch controls, Back pause/settings overlay, and built-in locale pack installer (in first-run setup and the Back menu). Prebuilt Android ARM64 APKs are included alongside the Linux, Windows, and macOS release archives.
 - **RetroArch `.slangp` shader presets:** Added `librashader`-based multi-pass `.slangp` shader preset support via a sidecar `filters/` folder (**SHADER PRESET** and **SHADER RES** under **Options → Graphics**; `--filter-preset`, `--filters-dir`, `--filter-res`) with ellipsis truncation for long preset names.
 - **PT-BR fan translation & `.cue` companion fallback:** Added auto-detection and compact (~4.6 MB) locale pack installation for the Brazilian Portuguese fan translation disc (`locale/pt-br`, custom ASCII font, 2-page subtitle font, literal `{`/`}` braces, and live font reload preserving Options row framing), plus companion `.bin` fallback when a `.cue` references a mismatched `.bin` filename.
 - **SPU audio accuracy:** Enabled SPU reverb presets, protected releasing and looping voices from premature eviction, and set **Gaussian** as the default SPU interpolation mode.
