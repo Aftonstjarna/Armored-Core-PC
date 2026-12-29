@@ -641,7 +641,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->cd_load_speed = AC_CD_SPEED_INSTANT;
         c->analog_curve = 1;
         c->analog_360 = 1;
-        c->hq_spu_audio = 1;
+        c->hq_spu_audio = 0;
         c->autosave = 1;
         c->emblem_tools = 1;
         c->vs_all_maps = 1;

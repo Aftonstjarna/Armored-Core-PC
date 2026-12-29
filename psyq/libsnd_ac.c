@@ -16,7 +16,7 @@
 #define AC_MAX_SEQS     4
 #define AC_MAX_VOICES   24
 #define AC_SPU_RAM_BASE 0x1010u
-#define AC_SPU_RAM_END  0x6FF00u /* keep 0x70000..0x7FFFF clear for reverb if ever enabled */
+#define AC_SPU_RAM_END  0x7FFF0u
 #define AC_MAX_BLOCKS   64
 #define AC_SEQ_TICK_SAMPLES 735 /* 44100 Hz / 60 Hz, exact */
 
@@ -71,6 +71,7 @@ typedef struct {
     short seq_id;
     short seq_ch;
     uint8_t note_vel;
+    uint8_t prior;
     uint32_t age;
 } VoiceState;
 
@@ -106,8 +107,84 @@ static SeqSlot g_seqs[AC_MAX_SEQS];
 static uint32_t g_voice_age;
 static uint16_t g_spucnt;
 static int g_reverb_type;
+static uint32_t g_reverb_esa = AC_SPU_RAM_END;
+static uint32_t g_eon_mask;
 static short g_reverb_l, g_reverb_r;
 static int g_seq_sample_accum;
+
+typedef struct {
+    uint32_t work_size;
+    uint16_t regs[32];
+} SpuReverbPreset;
+
+/* Standard psx-spx SPU reverb presets (modes 0..9). */
+static const SpuReverbPreset k_reverb_presets[10] = {
+    /* 0: OFF */
+    { 0x00000u, { 0 } },
+    /* 1: ROOM */
+    { 0x026C0u, {
+        0x007D, 0x005B, 0x6D80, 0x54B8, 0xBED0, 0x0000, 0x0000, 0xBA80,
+        0x5800, 0x5300, 0x04D6, 0x0333, 0x03F0, 0x0227, 0x0374, 0x01EF,
+        0x0334, 0x01B5, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0x0000, 0x0000, 0x01B4, 0x0136, 0x00B8, 0x005C, 0x8000, 0x8000,
+    } },
+    /* 2: STUDIO_A */
+    { 0x01F40u, {
+        0x0033, 0x0025, 0x70F0, 0x4FA8, 0xBCE0, 0x4410, 0xC0F0, 0x9C00,
+        0x5280, 0x4EC0, 0x03E4, 0x031B, 0x03A4, 0x02AF, 0x0372, 0x0266,
+        0x031C, 0x025D, 0x025C, 0x018E, 0x022F, 0x0135, 0x01D2, 0x00B7,
+        0x018F, 0x00B5, 0x00B4, 0x0080, 0x004C, 0x0026, 0x8000, 0x8000,
+    } },
+    /* 3: STUDIO_B */
+    { 0x04840u, {
+        0x00B1, 0x007F, 0x70F0, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0xB4C0,
+        0x5280, 0x4EC0, 0x0904, 0x076B, 0x0824, 0x065F, 0x07A2, 0x0616,
+        0x076C, 0x05ED, 0x05EC, 0x042E, 0x050F, 0x0305, 0x0462, 0x02B7,
+        0x042F, 0x0265, 0x0264, 0x01B2, 0x0100, 0x0080, 0x8000, 0x8000,
+    } },
+    /* 4: STUDIO_C */
+    { 0x06FE0u, {
+        0x00E3, 0x00A9, 0x6F60, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0xA680,
+        0x5680, 0x52C0, 0x0DFB, 0x0B58, 0x0D09, 0x0A3C, 0x0BD9, 0x0973,
+        0x0B59, 0x08DA, 0x08D9, 0x05E9, 0x07EC, 0x04B0, 0x06EF, 0x03D2,
+        0x05EA, 0x031D, 0x031C, 0x0238, 0x0154, 0x00AA, 0x8000, 0x8000,
+    } },
+    /* 5: HALL */
+    { 0x0ADE0u, {
+        0x01A5, 0x0139, 0x6000, 0x5000, 0x4C00, 0xB800, 0xBC00, 0xC000,
+        0x6000, 0x5C00, 0x15BA, 0x11BB, 0x14C2, 0x10BD, 0x11BC, 0x0DC1,
+        0x11C0, 0x0DC3, 0x0DC0, 0x09C1, 0x0BC4, 0x07C1, 0x0A00, 0x06CD,
+        0x09C2, 0x05C1, 0x05C0, 0x041A, 0x0274, 0x013A, 0x8000, 0x8000,
+    } },
+    /* 6: SPACE */
+    { 0x0F6C0u, {
+        0x0333, 0x0231, 0x7E00, 0x5000, 0xB400, 0xB000, 0x4C00, 0xB000,
+        0x6000, 0x5400, 0x1ED6, 0x1A31, 0x1D14, 0x183B, 0x1BC2, 0x16B2,
+        0x1A32, 0x15EF, 0x15EE, 0x1055, 0x1334, 0x0F2D, 0x11F6, 0x0C5D,
+        0x1056, 0x0AE1, 0x0AE0, 0x07A2, 0x0464, 0x0232, 0x8000, 0x8000,
+    } },
+    /* 7: ECHO */
+    { 0x18040u, {
+        0x0001, 0x0001, 0x7FFF, 0x7FFF, 0x0000, 0x0000, 0x0000, 0x8100,
+        0x0000, 0x0000, 0x1FFF, 0x0FFF, 0x1005, 0x0005, 0x0000, 0x0000,
+        0x1005, 0x0005, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0x0000, 0x0000, 0x1004, 0x1002, 0x0004, 0x0002, 0x8000, 0x8000,
+    } },
+    /* 8: DELAY */
+    { 0x18040u, {
+        0x0001, 0x0001, 0x7FFF, 0x7FFF, 0x0000, 0x0000, 0x0000, 0x0000,
+        0x0000, 0x0000, 0x1FFF, 0x0FFF, 0x1005, 0x0005, 0x0000, 0x0000,
+        0x1005, 0x0005, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+        0x0000, 0x0000, 0x1004, 0x1002, 0x0004, 0x0002, 0x8000, 0x8000,
+    } },
+    /* 9: PIPE */
+    { 0x03C00u, {
+        0x0017, 0x0013, 0x70F0, 0x4FA8, 0xBCE0, 0x4510, 0xBEF0, 0x8500,
+        0x5F80, 0x54C0, 0x0371, 0x02AF, 0x02E5, 0x01DF, 0x02B0, 0x01D7,
+        0x0358, 0x026A, 0x01D6, 0x011E, 0x012D, 0x00B1, 0x011F, 0x0059,
+        0x01A0, 0x00E3, 0x0058, 0x0040, 0x0028, 0x0014, 0x8000, 0x8000,
+    } },
+};
 
 static int clamp_int(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -139,7 +216,7 @@ static uint32_t spu_alloc(uint32_t size) {
     }
     /* Simple sorted-interval first-fit over allocated blocks. */
     for (;;) {
-        uint32_t next_end = AC_SPU_RAM_END;
+        uint32_t next_end = (g_reverb_type > 0 && g_reverb_esa < AC_SPU_RAM_END) ? g_reverb_esa : AC_SPU_RAM_END;
         int conflict = 0;
         for (i = 0; i < AC_MAX_BLOCKS; i++) {
             if (!g_spu_blocks[i].used) {
@@ -195,12 +272,28 @@ static uint16_t calc_pitch(uint8_t center, uint8_t shift, int note, int fine) {
 }
 
 static void spu_write_cnt(uint16_t v) {
-    /* Keep reverb master write (bit 7) off unless ESA is safely >= 0x70000 >> 3. */
-    if ((v & 0x0080u) && PsxSpu_Read16(0x1A2) < (0x70000u >> 3)) {
+    /* Keep reverb master write (bit 7) off unless a preset is active with a valid ESA. */
+    if ((v & 0x0080u) && (g_reverb_type <= 0 || g_reverb_esa < AC_SPU_RAM_BASE || g_reverb_esa >= AC_SPU_RAM_END)) {
         v &= (uint16_t)~0x0080u;
     }
     g_spucnt = v;
     PsxSpu_Write16(0x1AA, v);
+}
+
+static void set_voice_reverb(int voice, int on) {
+    if (voice < 0 || voice >= AC_MAX_VOICES) {
+        return;
+    }
+    if (on) {
+        g_eon_mask |= (1u << voice);
+    } else {
+        g_eon_mask &= ~(1u << voice);
+    }
+    if (voice < 16) {
+        PsxSpu_Write16(0x198, (uint16_t)(g_eon_mask & 0xFFFFu));
+    } else {
+        PsxSpu_Write16(0x19A, (uint16_t)((g_eon_mask >> 16) & 0xFFFFu));
+    }
 }
 
 void SsInit(void) {
@@ -212,6 +305,8 @@ void SsInit(void) {
     memset(g_seqs, 0, sizeof(g_seqs));
     g_voice_age = 0;
     g_reverb_type = 0;
+    g_reverb_esa = AC_SPU_RAM_END;
+    g_eon_mask = 0;
     g_reverb_l = g_reverb_r = 0;
     g_seq_sample_accum = 0;
 
@@ -224,7 +319,7 @@ void SsInit(void) {
     PsxSpu_Write16(0x19A, 0);
     PsxSpu_Write16(0x1B0, 0x7FFF);
     PsxSpu_Write16(0x1B2, 0x7FFF);
-    PsxSpu_Write16(0x1A2, (uint16_t)(0x70000u >> 3)); /* keep reverb work area above VAB memory */
+    PsxSpu_Write16(0x1A2, (uint16_t)(AC_SPU_RAM_END >> 3));
     spu_write_cnt(0xC001); /* SPU enable + unmute + CD audio mix */
 }
 
@@ -270,13 +365,25 @@ void SsSetMVol(short voll, short volr) {
     Host_MusicSetGameMasterVol((l127 + r127) / 2);
 }
 
+static void upload_spu_zeros(uint32_t spu_addr, uint32_t bytes);
+
+static void set_reverb_vol(short l, short r) {
+    int16_t vl, vr;
+    g_reverb_l = l;
+    g_reverb_r = r;
+    if (g_reverb_type <= 0) {
+        PsxSpu_Write16(0x184, 0);
+        PsxSpu_Write16(0x186, 0);
+        return;
+    }
+    vl = (int16_t)((clamp_int(l, -128, 127) * 0x7FFF) / 127);
+    vr = (int16_t)((clamp_int(r, -128, 127) * 0x7FFF) / 127);
+    PsxSpu_Write16(0x184, (uint16_t)vl);
+    PsxSpu_Write16(0x186, (uint16_t)vr);
+}
+
 void SsSetRVol(short voll, short volr) {
-    /* Reverb preset registers (0x1C0..0x1FE) are not configured, so nonzero reverb output volume
-     * would pass raw SPU RAM through the APF and produce shrill noise on transitions. */
-    g_reverb_l = voll;
-    g_reverb_r = volr;
-    PsxSpu_Write16(0x184, 0);
-    PsxSpu_Write16(0x186, 0);
+    set_reverb_vol(voll, volr);
 }
 
 void SsSetSerialAttr(char s_num, char attr, char mode) {
@@ -305,29 +412,88 @@ void SsSetSerialVol(char s_num, short voll, short volr) {
 }
 
 short SsUtSetReverbType(short type) {
-    g_reverb_type = type;
-    return type;
+    int mode = (type < 0) ? -(int)type : (int)type;
+    int i, was_on;
+    uint32_t esa;
+
+    if (mode < 0 || mode >= 10) {
+        return -1;
+    }
+    if (mode == 0) {
+        spu_write_cnt((uint16_t)(g_spucnt & ~0x0080u));
+        g_reverb_l = g_reverb_r = 0;
+        PsxSpu_Write16(0x184, 0);
+        PsxSpu_Write16(0x186, 0);
+        for (i = 0; i < 32; i++) {
+            PsxSpu_Write16((uint32_t)(0x1C0 + i * 2), 0);
+        }
+        g_reverb_type = 0;
+        g_reverb_esa = AC_SPU_RAM_END;
+        PsxSpu_Write16(0x1A2, (uint16_t)(AC_SPU_RAM_END >> 3));
+        return 0;
+    }
+
+    esa = 0x80000u - k_reverb_presets[mode].work_size;
+    for (i = 0; i < AC_MAX_BLOCKS; i++) {
+        if (g_spu_blocks[i].used && g_spu_blocks[i].addr + g_spu_blocks[i].size > esa) {
+            return -1;
+        }
+    }
+
+    was_on = (g_spucnt & 0x0080u) != 0;
+    spu_write_cnt((uint16_t)(g_spucnt & ~0x0080u));
+    g_reverb_l = g_reverb_r = 0;
+    PsxSpu_Write16(0x184, 0);
+    PsxSpu_Write16(0x186, 0);
+    for (i = 0; i < 32; i++) {
+        PsxSpu_Write16((uint32_t)(0x1C0 + i * 2), k_reverb_presets[mode].regs[i]);
+    }
+    upload_spu_zeros(esa, 0x80000u - esa);
+    g_reverb_type = mode;
+    g_reverb_esa = esa;
+    PsxSpu_Write16(0x1A2, (uint16_t)(esa >> 3));
+    if (was_on) {
+        spu_write_cnt((uint16_t)(g_spucnt | 0x0080u));
+    }
+    return (short)mode;
 }
 
 short SsUtSetReverbDepth(short ldepth, short rdepth) {
-    g_reverb_l = ldepth;
-    g_reverb_r = rdepth;
-    (void)g_reverb_type;
+    set_reverb_vol(ldepth, rdepth);
     return 0;
 }
 
 short SsUtSetReverbDelay(short delay) {
-    (void)delay;
+    const uint16_t *base;
+    int d;
+    uint16_t q1, q2;
+    if (g_reverb_type != 7 && g_reverb_type != 8) {
+        return 0;
+    }
+    base = k_reverb_presets[g_reverb_type].regs;
+    d = clamp_int(delay, 0, 127);
+    q1 = (uint16_t)((d * 0x2000) / 127);
+    q2 = (uint16_t)((d * 0x1000) / 127);
+    PsxSpu_Write16(0x1C0 + 2 * 0x0A, (uint16_t)(q1 - base[0]));
+    PsxSpu_Write16(0x1C0 + 2 * 0x0B, (uint16_t)(q2 - base[1]));
+    PsxSpu_Write16(0x1C0 + 2 * 0x0C, (uint16_t)(base[0x0D] + q2));
+    PsxSpu_Write16(0x1C0 + 2 * 0x10, (uint16_t)(base[0x11] + q2));
+    PsxSpu_Write16(0x1C0 + 2 * 0x1A, (uint16_t)(base[0x1C] + q2));
+    PsxSpu_Write16(0x1C0 + 2 * 0x1B, (uint16_t)(base[0x1D] + q2));
     return 0;
 }
 
 short SsUtSetReverbFeedback(short feedback) {
-    (void)feedback;
+    int fb;
+    if (g_reverb_type != 7 && g_reverb_type != 8) {
+        return 0;
+    }
+    fb = clamp_int(feedback, 0, 127);
+    PsxSpu_Write16(0x1C0 + 2 * 7, (uint16_t)((fb * 0x8100) / 127));
     return 0;
 }
 
 void SsUtReverbOn(void) {
-    /* Keep reverb write safely gated by spu_write_cnt so VAB data is never overwritten. */
     spu_write_cnt((uint16_t)(g_spucnt | 0x0080u));
 }
 
@@ -526,6 +692,7 @@ static void silence_voice(int voice) {
     } else {
         PsxSpu_Write16(0x18E, (uint16_t)(1u << (voice - 16)));
     }
+    set_voice_reverb(voice, 0);
     g_voices[voice].active = 0;
     g_voices[voice].seq_id = -1;
 }
@@ -551,21 +718,51 @@ static uint32_t read_endx(void) {
 
 static int pick_voice(void) {
     uint32_t endx = read_endx();
-    int i, oldest = 0;
+    uint16_t envx[AC_MAX_VOICES];
+    int i;
+    int best = -1;
+    uint16_t best_env = 0xFFFFu;
+    uint8_t best_prior = 0xFFu;
     uint32_t best_age = 0xFFFFFFFFu;
 
     for (i = 0; i < AC_MAX_VOICES; i++) {
-        if (!g_voices[i].active || (endx & (1u << i))) {
+        envx[i] = PsxSpu_Read16((uint32_t)i * 16u + 0xCu);
+    }
+    /* Pass 1: completely silent/free voices (never steal releasing or looping voices with ENVX > 0,
+     * and never steal newly keyed active voices whose ENDX is not yet set). */
+    for (i = 0; i < AC_MAX_VOICES; i++) {
+        if ((!g_voices[i].active && envx[i] == 0) ||
+            (g_voices[i].active && (endx & (1u << i)) && envx[i] == 0)) {
             return i;
         }
     }
+    /* Pass 2: releasing voices (lowest ENVX, tie-break oldest). */
     for (i = 0; i < AC_MAX_VOICES; i++) {
-        if (g_voices[i].age < best_age) {
+        if (g_voices[i].active) {
+            continue;
+        }
+        if (best < 0 || envx[i] < best_env ||
+            (envx[i] == best_env && g_voices[i].age < best_age)) {
+            best = i;
+            best_env = envx[i];
             best_age = g_voices[i].age;
-            oldest = i;
         }
     }
-    return oldest;
+    if (best >= 0) {
+        return best;
+    }
+    /* Pass 3: all 24 voices active (lowest priority, then lowest ENVX, then oldest). */
+    for (i = 0; i < AC_MAX_VOICES; i++) {
+        if (best < 0 || g_voices[i].prior < best_prior ||
+            (g_voices[i].prior == best_prior && envx[i] < best_env) ||
+            (g_voices[i].prior == best_prior && envx[i] == best_env && g_voices[i].age < best_age)) {
+            best = i;
+            best_prior = g_voices[i].prior;
+            best_env = envx[i];
+            best_age = g_voices[i].age;
+        }
+    }
+    return best >= 0 ? best : 0;
 }
 
 static void calc_voice_spu_vols(const VabSlot *v, short prog, const VabTone *vt,
@@ -643,6 +840,8 @@ static long key_on_voice(int voice, short vabid, short prog, short tone,
     PsxSpu_Write16(off + 8, vt->adsr1);
     PsxSpu_Write16(off + 10, vt->adsr2);
 
+    set_voice_reverb(voice, (vt->mode & 4) ? 1 : 0);
+
     if (voice < 16) {
         PsxSpu_Write16(0x188, (uint16_t)(1u << voice));
     } else {
@@ -657,6 +856,7 @@ static long key_on_voice(int voice, short vabid, short prog, short tone,
     g_voices[voice].fine = fine;
     g_voices[voice].seq_id = seq_id;
     g_voices[voice].seq_ch = seq_ch;
+    g_voices[voice].prior = vt->prior;
     g_voices[voice].age = ++g_voice_age;
     return voice;
 }

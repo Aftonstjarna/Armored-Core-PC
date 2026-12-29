@@ -141,7 +141,7 @@ int main(void) {
     check(c.ps1_slowdown == 0, "modern: ps1_slowdown == 0");
     check(c.cd_load_speed == AC_CD_SPEED_INSTANT, "modern: cd_load_speed == INSTANT");
     check(c.analog_curve == 1 && c.analog_360 == 1, "modern: analog curve+360 on");
-    check(c.hq_spu_audio == 1, "modern: hq_spu_audio == 1");
+    check(c.hq_spu_audio == 0, "modern: hq_spu_audio == 0");
     check(c.autosave == 1, "modern: autosave == 1");
     check(c.emblem_tools == 1, "modern: emblem_tools == 1");
     check_untouched_fields(&c, "modern");

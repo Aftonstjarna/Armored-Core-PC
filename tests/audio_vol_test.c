@@ -741,6 +741,208 @@ static void test_spu_key_status(void) {
     SsEnd();
 }
 
+static void build_reverb_test_vab(uint8_t *hdr, uint8_t *body, uint8_t tone_mode) {
+    uint8_t *prog0;
+    uint8_t *tone0;
+    uint8_t *sz_tbl;
+    int i;
+
+    memset(hdr, 0, 0x820 + 16 * 32 + 512);
+    memcpy(hdr, "pBAV", 4);
+    wr_le32(hdr + 4, 7u);
+    wr_le16(hdr + 18, 1);
+    wr_le16(hdr + 20, 1);
+    wr_le16(hdr + 22, 1);
+    hdr[24] = 127;
+    hdr[25] = 64;
+
+    prog0 = hdr + 0x20;
+    prog0[0] = 1;
+    prog0[1] = 127;
+    prog0[4] = 64;
+
+    tone0 = hdr + 0x820;
+    tone0[1] = tone_mode; /* bit 2 = reverb send */
+    tone0[2] = 127;
+    tone0[3] = 64;
+    tone0[4] = 60;
+    tone0[6] = 0;
+    tone0[7] = 127;
+    wr_le16(tone0 + 16, 0x00FFu); /* fast attack, max sustain */
+    wr_le16(tone0 + 18, 0x1FC0u); /* flat sustain, fast release */
+    wr_le16(tone0 + 22, 1);
+
+    sz_tbl = hdr + 0x820 + 16 * 32;
+    wr_le16(sz_tbl + 2, 2); /* 16 bytes = 1 one-shot ADPCM block */
+
+    memset(body, 0, 16);
+    body[0] = 0x00;
+    body[1] = 0x01; /* loop end, no repeat (one-shot) */
+    for (i = 2; i < 16; i++) {
+        body[i] = (i & 1) ? 0x99 : 0x66;
+    }
+}
+
+static void test_spu_reverb(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[16];
+    int16_t buf[2048 * 2];
+    short vabid;
+    int i, wet_peak = 0, dry_peak = 0, off_peak = 0;
+
+    /* 1. Reverb-enabled tone (mode=0x04) produces non-zero wet tail after ENVX==0. */
+    PsxSpu_Reset();
+    SsInit();
+    check(SsUtSetReverbType(4) == 4, "reverb: Studio C (type 4) accepted");
+    SsUtSetReverbDepth(0x28, 0x28);
+    SsUtReverbOn();
+    build_reverb_test_vab(vab_hdr, vab_body, 0x04);
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "reverb: wet VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "reverb: wet VAB upload succeeded");
+    SsSetMVol(126, 126);
+    check(SsUtKeyOnV(0, vabid, 0, 0, 60, 0, 127, 127) == 0, "reverb: wet key-on succeeded");
+    check((PsxSpu_Read16(0x198) & 1u) == 1u, "reverb: EON bit set for mode=0x04 voice");
+    PsxSpu_Render(buf, 256);
+    check(PsxSpu_Read16(0x0C) == 0, "reverb: one-shot voice finished (ENVX==0)");
+    for (i = 0; i < 8; i++) {
+        PsxSpu_Render(buf, 2048);
+        int p = peak_abs(buf, 2048);
+        if (p > wet_peak) wet_peak = p;
+    }
+    printf("[audio_vol_test] SPU reverb Studio C wet tail peak=%d\n", wet_peak);
+    check(wet_peak > 0, "reverb: Studio C produces non-zero wet tail after dry voice ends");
+    SsVabClose(vabid);
+
+    /* 2. Dry tone (mode=0x00) produces zero wet tail after ENVX==0. */
+    PsxSpu_Reset();
+    SsInit();
+    check(SsUtSetReverbType(4) == 4, "reverb: Studio C (type 4) accepted for dry test");
+    SsUtSetReverbDepth(0x28, 0x28);
+    SsUtReverbOn();
+    build_reverb_test_vab(vab_hdr, vab_body, 0x00);
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "reverb: dry VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "reverb: dry VAB upload succeeded");
+    SsSetMVol(126, 126);
+    check(SsUtKeyOnV(0, vabid, 0, 0, 60, 0, 127, 127) == 0, "reverb: dry key-on succeeded");
+    check((PsxSpu_Read16(0x198) & 1u) == 0u, "reverb: EON bit clear for mode=0x00 voice");
+    PsxSpu_Render(buf, 256);
+    check(PsxSpu_Read16(0x0C) == 0, "reverb: dry one-shot finished (ENVX==0)");
+    for (i = 0; i < 8; i++) {
+        PsxSpu_Render(buf, 2048);
+        int p = peak_abs(buf, 2048);
+        if (p > dry_peak) dry_peak = p;
+    }
+    printf("[audio_vol_test] SPU reverb dry tone tail peak=%d\n", dry_peak);
+    check(dry_peak == 0, "reverb: mode=0x00 tone produces zero wet tail");
+
+    /* 3. Mode 7 (ECHO) delay/feedback params and mode 0 (OFF) silencing. */
+    check(SsUtSetReverbType(7) == 7, "reverb: ECHO (type 7) accepted");
+    check(SsUtSetReverbDelay(64) == 0, "reverb: delay=64 accepted");
+    check(SsUtSetReverbFeedback(64) == 0, "reverb: feedback=64 accepted");
+    check(PsxSpu_Read16(0x1C0 + 2 * 7) == (uint16_t)((64 * 0x8100) / 127), "reverb: feedback wrote vWALL");
+    check(SsUtSetReverbType(0) == 0, "reverb: OFF (type 0) accepted");
+    check(PsxSpu_Read16(0x184) == 0 && PsxSpu_Read16(0x186) == 0, "reverb: OFF zeroes output volume");
+    PsxSpu_Render(buf, 2048);
+    off_peak = peak_abs(buf, 2048);
+    check(off_peak == 0, "reverb: OFF produces silent output");
+    SsVabClose(vabid);
+    SsEnd();
+}
+
+static void test_voice_release_and_loop_alloc(void) {
+    static uint8_t vab_hdr[0x820 + 16 * 32 + 512];
+    static uint8_t vab_body[32];
+    uint8_t *prog0, *tone0, *tone1, *sz_tbl;
+    int16_t buf[512 * 2];
+    short vabid;
+    long v_rel, v_loop, v_next;
+    int i;
+
+    memset(vab_hdr, 0, sizeof(vab_hdr));
+    memcpy(vab_hdr, "pBAV", 4);
+    wr_le32(vab_hdr + 4, 7u);
+    wr_le16(vab_hdr + 18, 1);
+    wr_le16(vab_hdr + 20, 2);
+    wr_le16(vab_hdr + 22, 2);
+    vab_hdr[24] = 127;
+    vab_hdr[25] = 64;
+
+    prog0 = vab_hdr + 0x20;
+    prog0[0] = 2;
+    prog0[1] = 127;
+    prog0[4] = 64;
+
+    /* Tone 0: long-release one-shot (adsr2 = 0xDFED like MENU_VAB.T). */
+    tone0 = vab_hdr + 0x820;
+    tone0[2] = 127;
+    tone0[3] = 64;
+    tone0[4] = 60;
+    tone0[6] = 0;
+    tone0[7] = 127;
+    wr_le16(tone0 + 16, 0x80FFu);
+    wr_le16(tone0 + 18, 0xDFEDu);
+    wr_le16(tone0 + 22, 1);
+
+    /* Tone 1: looping sustain tone. */
+    tone1 = vab_hdr + 0x820 + 32;
+    tone1[2] = 127;
+    tone1[3] = 64;
+    tone1[4] = 60;
+    tone1[6] = 0;
+    tone1[7] = 127;
+    wr_le16(tone1 + 16, 0x80FFu);
+    wr_le16(tone1 + 18, 0x5FCDu);
+    wr_le16(tone1 + 22, 2);
+
+    sz_tbl = vab_hdr + 0x820 + 16 * 32;
+    wr_le16(sz_tbl + 2, 2);
+    wr_le16(sz_tbl + 4, 2);
+
+    memset(vab_body, 0, sizeof(vab_body));
+    vab_body[0] = 0x00;
+    vab_body[1] = 0x07; /* loop start | repeat | end */
+    for (i = 2; i < 16; i++) vab_body[i] = 0x77;
+    vab_body[16] = 0x00;
+    vab_body[17] = 0x07;
+    for (i = 18; i < 32; i++) vab_body[i] = 0x77;
+
+    PsxSpu_Reset();
+    SsInit();
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "voice alloc: VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "voice alloc: VAB upload succeeded");
+
+    /* Releasing voice with ENVX > 0 must not be stolen while silent voices are free. */
+    v_rel = SsUtKeyOn(vabid, 0, 0, 60, 0, 127, 127);
+    check(v_rel == 0, "voice alloc: first note took voice 0");
+    PsxSpu_Render(buf, 512);
+    check(PsxSpu_Read16(0x0C) > 0, "voice alloc: voice 0 has ENVX > 0");
+    check(SsUtKeyOffV((short)v_rel) == 0, "voice alloc: key off voice 0");
+    v_next = SsUtKeyOn(vabid, 0, 0, 62, 0, 127, 127);
+    check(v_next >= 0 && v_next != v_rel, "voice alloc: did not steal releasing voice 0");
+    check(PsxSpu_Read16(0x0C) > 0, "voice alloc: releasing voice 0 kept ENVX > 0");
+    SsUtKeyOffV((short)v_next);
+
+    /* Looping active voice with ENDX set and ENVX > 0 must not be stolen. */
+    PsxSpu_Reset();
+    SsInit();
+    vabid = SsVabOpenHead(vab_hdr, 0);
+    check(vabid >= 0, "voice alloc loop: VAB open succeeded");
+    check(SsVabTransBody(vab_body, vabid) == vabid, "voice alloc loop: VAB upload succeeded");
+    v_loop = SsUtKeyOn(vabid, 0, 1, 60, 0, 127, 127);
+    check(v_loop == 0, "voice alloc loop: looping note took voice 0");
+    PsxSpu_Render(buf, 256);
+    check((PsxSpu_Read16(0x19C) & 1u) == 1u, "voice alloc loop: ENDX set after first wrap");
+    check(PsxSpu_Read16(0x0C) > 0, "voice alloc loop: looping voice has ENVX > 0");
+    v_next = SsUtKeyOn(vabid, 0, 0, 64, 0, 127, 127);
+    check(v_next >= 0 && v_next != v_loop, "voice alloc loop: did not steal active looping voice 0");
+
+    SsVabClose(vabid);
+    SsEnd();
+}
+
 int main(void) {
     test_master_vol_spu_and_music();
     test_bgm_vol_music();
@@ -751,6 +953,8 @@ int main(void) {
     test_music_modes_with_temp_wavs();
     test_audio_target_frames();
     test_spu_key_status();
+    test_spu_reverb();
+    test_voice_release_and_loop_alloc();
 
     if (g_fails != 0) {
         fprintf(stderr, "audio_vol_test: %d failure(s)\n", g_fails);
