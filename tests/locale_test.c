@@ -178,9 +178,44 @@ int main(void) {
         check(strcmp(Host_LocaleTranslate("Hex test>"), "\x8f\x6f\x8c\x82>") == 0, "translate decodes \\xHH escape");
         check(strcmp(Host_LocaleTranslate("Untranslated>"), "Untranslated>") == 0, "missing translate returns original");
     }
-    check(Host_LocaleSetUi("en") == 1, "Host_LocaleSetUi(en) succeeds");
+    check(strcmp(Host_LocaleSetUi("en") == 1 ? Host_LocaleUiCode() : "", "en") == 0, "Host_LocaleSetUi(en) succeeds");
+    check(Host_LocaleLiteralBraces() == 0, "en has literal_braces == 0");
     check(strcmp(Host_LocaleStr("opt_audio", "AUDIO"), "AUDIO") == 0, "en uses fallback string");
     check(strcmp(Host_LocaleTranslate("Save data?>"), "Save data?>") == 0, "en clears translate table");
+
+    /* PT-BR: default name, literal_braces=1, quoted '=' key, \\x7f escape, and >256 translations. */
+    {
+        char pt_dir[512];
+        char ini_path[640];
+        FILE *fp;
+        int ti;
+        snprintf(pt_dir, sizeof(pt_dir), "%s/pt-br", loc_dir);
+        test_mkdir(pt_dir);
+        snprintf(ini_path, sizeof(ini_path), "%s/locale.ini", pt_dir);
+        write_file(ini_path, "code=pt-br\nencoding=ascii\nliteral_braces=1\n", 43);
+        snprintf(ini_path, sizeof(ini_path), "%s/strings.ini", pt_dir);
+        fp = fopen(ini_path, "wb");
+        if (fp) {
+            fputs("[ui]\nopt_cat_game=JOGO\n\n[translate]\n", fp);
+            fputs("\"A=B>\"=\"rob\\x7f l{mina>\"\n", fp);
+            for (ti = 0; ti < 380; ti++) {
+                fprintf(fp, "Key_%03d>=Val_%03d>\n", ti, ti);
+            }
+            fclose(fp);
+        }
+        check(Host_LocaleScan(assets, "", "") == 4, "scan includes pt-br (total 4)");
+        check(strcmp(Host_LocaleDisplayName("pt-br"), "PT-BR") == 0, "pt-br default display name");
+        check(Host_LocaleSetUi("pt-br") == 1, "Host_LocaleSetUi(pt-br) succeeds");
+        check(Host_LocaleLiteralBraces() == 1, "pt-br sets literal_braces == 1");
+        check(strcmp(Host_LocaleTranslate("A=B>"), "rob\x7f l{mina>") == 0, "quoted '=' key and \\x7f escape decode");
+        check(strcmp(Host_LocaleTranslate("Key_379>"), "Val_379>") == 0, "translation entry 379 loads (>256)");
+        check(Host_LocaleSetUi("en") == 1, "switch back to en after pt-br");
+        check(Host_LocaleLiteralBraces() == 0, "en clears literal_braces");
+
+        snprintf(ini_path, sizeof(ini_path), "%s/strings.ini", pt_dir); remove(ini_path);
+        snprintf(ini_path, sizeof(ini_path), "%s/locale.ini", pt_dir); remove(ini_path);
+        test_rmdir(pt_dir);
+    }
 
     /* Phase 2: multi-cap helpers, menus, FMV cap, and "auto" ("MATCH DUB") display name. */
     snprintf(p, sizeof(p), "%s/STR", jp_dir);

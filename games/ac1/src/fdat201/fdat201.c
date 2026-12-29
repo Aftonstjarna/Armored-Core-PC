@@ -9967,13 +9967,21 @@ void func_8006599C(DrawEnv201 *env) {
         } else if (c == ' ') {
             p++;
             x += 8;
+#ifdef AC_NATIVE
+        } else if (c == '{' && !Host_LocaleLiteralBraces()) {
+            p++;
+            x -= *p++ - '0';
+        } else if (c == '}' && !Host_LocaleLiteralBraces()) {
+            p++;
+            x += *p++ - '0';
+#else
         } else if (c == '{') {
             p++;
             x -= *p++ - '0';
         } else if (c == '}') {
             p++;
             x += *p++ - '0';
-        } else if (c == '^') {
+#endif
             p++;
             font = *p++ - '0';
         } else if (c == '~') {
@@ -29820,7 +29828,7 @@ void func_80097A08(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk5C = 1;
         } else {
 #ifdef AC_NATIVE
-            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+            if (c == '@' || c == '^' || (c == 0x7B && !Host_LocaleLiteralBraces()) || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
 #else
             if (c == '@' || c == '^' || c == 0x7B) {
 #endif
@@ -30073,7 +30081,7 @@ void func_80098268(Txt97A08 *arg0, u8 *arg1, s32 arg2) {
             arg0->unk5C = 1;
         } else {
 #ifdef AC_NATIVE
-            if (c == '@' || c == '^' || c == 0x7B || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
+            if (c == '@' || c == '^' || (c == 0x7B && !Host_LocaleLiteralBraces()) || (ac1_is_sjis_lead(c) && src[1] != 0 && src[1] != '>' && src[1] != '\r')) {
 #else
             if (c == '@' || c == '^' || c == 0x7B) {
 #endif
@@ -39905,6 +39913,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
                 Host_ConfigSetUiLocale(c, "en");
                 s_opt_dirty = 1;
                 Host_ConfigApply();
+                func_80051450(4, 0);
                 func_80051450(4, 1);
                 func_80051450(4, 4);
                 return 1;
@@ -39915,6 +39924,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->ui_locale, AC_LOC_HAS_MENUS | AC_LOC_HAS_STRINGS, delta, NULL));
         s_opt_dirty = 1;
         Host_ConfigApply();
+        func_80051450(4, 0);
         func_80051450(4, 1);
         func_80051450(4, 4);
         return 1;

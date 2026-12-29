@@ -76,6 +76,8 @@ pub enum OverlayKind {
 pub struct VoiceDiscProbe {
     pub boot_name: String,
     pub is_japan: bool,
+    pub is_ptbr: bool,
+    pub detected_locale: String,
     pub xa_count: usize,
     pub str_count: usize,
     pub has_fdat: bool,
@@ -93,12 +95,39 @@ pub struct UndubOptions {
 #[derive(Debug, Clone)]
 pub struct UndubResult {
     pub out_dir: PathBuf,
+    pub locale_code: String,
     pub xa_count: usize,
     pub str_count: usize,
     pub fdat_installed: bool,
     pub jp_subs_installed: bool,
     pub menus_installed: bool,
     pub total_bytes: u64,
+}
+
+/// Resolve the effective destination directory for a detected locale code:
+/// - `.../locale` -> `.../locale/<code>`
+/// - `.../locale/jp` when installing a non-`jp` locale -> `.../locale/<code>`
+/// - Any other explicit path is preserved as-is.
+pub fn resolve_locale_out_dir(out_dir: &Path, locale_code: &str) -> PathBuf {
+    let last = out_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if last.eq_ignore_ascii_case("locale") {
+        return out_dir.join(locale_code);
+    }
+    if !locale_code.eq_ignore_ascii_case("jp") && last.eq_ignore_ascii_case("jp") {
+        if let Some(parent) = out_dir.parent() {
+            let pname = parent
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if pname.eq_ignore_ascii_case("locale") {
+                return parent.join(locale_code);
+            }
+        }
+    }
+    out_dir.to_path_buf()
 }
 
 fn normalize_iso_path(path: &str) -> String {
@@ -351,7 +380,7 @@ pub fn inspect_voice_disc(path: &Path) -> Result<VoiceDiscProbe, String> {
     let mut boot_name = String::new();
     let mut xa_count = 0usize;
     let mut str_count = 0usize;
-    let mut has_fdat = false;
+    let mut fdat_entry: Option<DiscFile> = None;
     let mut has_rtim = false;
 
     for f in &files {
@@ -368,12 +397,13 @@ pub fn inspect_voice_disc(path: &Path) -> Result<VoiceDiscProbe, String> {
         } else if ENDING_STR_FILES.contains(&norm.as_str()) {
             str_count += 1;
         } else if norm == VOICE_FDAT_FILE {
-            has_fdat = true;
+            fdat_entry = Some(f.clone());
         } else if norm == RTIM_ARCHIVE_FILE {
             has_rtim = true;
         }
     }
 
+    let has_fdat = fdat_entry.is_some();
     if xa_count < VOICE_XA_FILES.len() {
         return Err(format!(
             "Incomplete voice disc: found {xa_count}/{} voice XA files in {}.",
@@ -383,9 +413,31 @@ pub fn inspect_voice_disc(path: &Path) -> Result<VoiceDiscProbe, String> {
     }
 
     let is_japan = boot_name.starts_with("SLPS_") || boot_name.starts_with("SCPS_");
+    let mut is_ptbr = false;
+    if !is_japan {
+        if let Some(ref fe) = fdat_entry {
+            let mut hdr = [0u8; MODE2_F1_SIZE];
+            if iso.read_f1_sector(fe.lba, &mut hdr).is_ok() {
+                let count = u16::from_le_bytes([hdr[0], hdr[1]]) as usize;
+                let total_sectors = fe.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
+                if count > 201 && 2 + 202 * 2 <= MODE2_F1_SIZE {
+                    let s0 = u16::from_le_bytes([hdr[2 + 201 * 2], hdr[2 + 201 * 2 + 1]]) as u32;
+                    if s0 < total_sectors {
+                        let mut sec = [0u8; MODE2_F1_SIZE];
+                        if iso.read_f1_sector(fe.lba + s0, &mut sec).is_ok() {
+                            is_ptbr = sec.windows(b"Nova mensagem.".len()).any(|w| w == b"Nova mensagem.");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let detected_locale = if is_ptbr { "pt-br" } else { "jp" }.to_string();
     Ok(VoiceDiscProbe {
         boot_name,
         is_japan,
+        is_ptbr,
+        detected_locale,
         xa_count,
         str_count,
         has_fdat,
@@ -567,28 +619,9 @@ fn extract_jp_fdat200_subs(jp_fdat: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn extract_jp_rtim100_font(iso: &mut IsoDisc, rtim_entry: &DiscFile) -> Result<Vec<u8>, String> {
-    let total_sectors = rtim_entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
-    let mut hdr = [0u8; MODE2_F1_SIZE];
-    iso.read_f1_sector(rtim_entry.lba, &mut hdr)?;
-    let count = u16::from_le_bytes([hdr[0], hdr[1]]) as usize;
-    if count <= 0x64 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
-        return Err(format!("JP RTIM.T does not contain entry 0x64 (count={count})."));
-    }
-    let off0 = u16::from_le_bytes([hdr[2 + 0x64 * 2], hdr[2 + 0x64 * 2 + 1]]) as u32;
-    let off1 = u16::from_le_bytes([hdr[2 + 0x65 * 2], hdr[2 + 0x65 * 2 + 1]]) as u32;
-    if off1 <= off0 || off1 > total_sectors {
-        return Err(format!("Invalid JP RTIM.T entry 0x64 sector range {off0}..{off1}."));
-    }
-    let nsec = off1 - off0;
-    let mut buf = vec![0u8; (nsec as usize) * MODE2_F1_SIZE];
-    let mut sec = [0u8; MODE2_F1_SIZE];
-    for s in 0..nsec {
-        iso.read_f1_sector(rtim_entry.lba + off0 + s, &mut sec)?;
-        let dst = (s as usize) * MODE2_F1_SIZE;
-        buf[dst..dst + MODE2_F1_SIZE].copy_from_slice(&sec);
-    }
-
+fn extract_rtim100_font_from_bytes(buf: &[u8], include_page2: bool) -> Result<Vec<u8>, String> {
+    let mut page1: Option<&[u8]> = None;
+    let mut page2: Option<&[u8]> = None;
     let mut pos = 0usize;
     while pos + 8 <= buf.len() {
         let magic = u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
@@ -617,13 +650,52 @@ fn extract_jp_rtim100_font(iso: &mut IsoDisc, rtim_entry: &DiscFile) -> Result<V
             break;
         }
         let end = p + plen;
-        if (flags & 3) == 0 && px == 832 && py == 256 {
-            return Ok(buf[pos..end].to_vec());
+        if (flags & 3) == 0 && px == 832 && py == 256 && page1.is_none() {
+            page1 = Some(&buf[pos..end]);
+        } else if include_page2 && (flags & 3) == 0 && px == 896 && py == 256 && page2.is_none() {
+            page2 = Some(&buf[pos..end]);
         }
         pos = end;
     }
 
-    Err("JP 12x12 font TIM (4-bit at VRAM 832,256) not found in RTIM[0x64].".to_string())
+    let Some(p1) = page1 else {
+        return Err("Subtitle font TIM (4-bit at VRAM 832,256) not found in RTIM[0x64].".to_string());
+    };
+    let mut out = Vec::with_capacity(p1.len() + page2.map_or(0, |s| s.len()));
+    out.extend_from_slice(p1);
+    if let Some(p2) = page2 {
+        out.extend_from_slice(p2);
+    }
+    Ok(out)
+}
+
+fn extract_rtim100_font(
+    iso: &mut IsoDisc,
+    rtim_entry: &DiscFile,
+    include_page2: bool,
+) -> Result<Vec<u8>, String> {
+    let total_sectors = rtim_entry.size.div_ceil(MODE2_F1_SIZE as u64) as u32;
+    let mut hdr = [0u8; MODE2_F1_SIZE];
+    iso.read_f1_sector(rtim_entry.lba, &mut hdr)?;
+    let count = u16::from_le_bytes([hdr[0], hdr[1]]) as usize;
+    if count <= 0x64 || 2 + (count + 1) * 2 > MODE2_F1_SIZE {
+        return Err(format!("RTIM.T does not contain entry 0x64 (count={count})."));
+    }
+    let off0 = u16::from_le_bytes([hdr[2 + 0x64 * 2], hdr[2 + 0x64 * 2 + 1]]) as u32;
+    let off1 = u16::from_le_bytes([hdr[2 + 0x65 * 2], hdr[2 + 0x65 * 2 + 1]]) as u32;
+    if off1 <= off0 || off1 > total_sectors {
+        return Err(format!("Invalid RTIM.T entry 0x64 sector range {off0}..{off1}."));
+    }
+    let nsec = off1 - off0;
+    let mut buf = vec![0u8; (nsec as usize) * MODE2_F1_SIZE];
+    let mut sec = [0u8; MODE2_F1_SIZE];
+    for s in 0..nsec {
+        iso.read_f1_sector(rtim_entry.lba + off0 + s, &mut sec)?;
+        let dst = (s as usize) * MODE2_F1_SIZE;
+        buf[dst..dst + MODE2_F1_SIZE].copy_from_slice(&sec);
+    }
+
+    extract_rtim100_font_from_bytes(&buf, include_page2)
 }
 
 fn write_overlay_file(
@@ -643,9 +715,19 @@ fn write_overlay_file(
     Ok(())
 }
 
-fn write_locale_ini(out_dir: &Path, code: &str, name: &str, encoding: &str) -> Result<(), String> {
+fn write_locale_ini(
+    out_dir: &Path,
+    code: &str,
+    name: &str,
+    encoding: &str,
+    literal_braces: bool,
+) -> Result<(), String> {
     let path = out_dir.join("locale.ini");
-    let body = format!("code={code}\nname={name}\nencoding={encoding}\n");
+    let body = if literal_braces {
+        format!("code={code}\nname={name}\nencoding={encoding}\nliteral_braces=1\n")
+    } else {
+        format!("code={code}\nname={name}\nencoding={encoding}\n")
+    };
     fs::write(&path, body).map_err(|e| format!("Failed writing {}: {e}", path.display()))
 }
 
@@ -1128,10 +1210,289 @@ fn push_ini_quoted_value(out: &mut Vec<u8>, val: &[u8]) {
             b'"' => out.extend_from_slice(b"\\\""),
             b'\r' => out.extend_from_slice(b"\\x0d"),
             b'\n' => out.extend_from_slice(b"\\x0a"),
+            0x7F => out.extend_from_slice(b"\\x7f"),
             _ => out.push(b),
         }
     }
     out.push(b'"');
+}
+
+/// PT-BR [ui] strings encoded for Armored Core (PTBR) MENU_TIM[0].
+/// ALL-CAPS labels/values use plain ASCII uppercase; sentence-case descriptions
+/// and dialogs use PT-BR's custom ASCII glyph codes:
+/// `$`=á, `|`=é, `*`=í, `<`=ó, `=`=ê, `{`=â, `\x7f`=ô, `}`=ã, `[`=õ, `` ` ``=ç.
+const PTBR_UI_STRINGS: &[(&str, &[u8])] = &[
+    ("opt_cat_audio", b"AUDIO"),
+    ("opt_cat_vs", b"OPCOES VS"),
+    ("opt_cat_gfx", b"GRAFICOS"),
+    ("opt_cat_game", b"JOGO"),
+    ("opt_cat_desc_audio", b"Volume, SPU, idioma e musica.>"),
+    ("opt_cat_desc_vs", b"Mapas, tempo e op`[es VS.>"),
+    ("opt_cat_desc_gfx", b"Resolu`}o, tela e filtros.>"),
+    ("opt_cat_desc_game", b"Idioma, legendas e controles.>"),
+    ("opt_master_vol", b"VOL. GERAL"),
+    ("opt_bgm_vol", b"VOL. MUSICA"),
+    ("opt_hq_spu", b"QUALIDADE SPU"),
+    ("opt_voice_lang", b"IDIOMA VOZ"),
+    ("opt_sub_lang", b"LEGENDAS"),
+    ("opt_custom_music", b"MUSICA CUSTOM"),
+    ("opt_music_shuffle", b"ALEATORIO"),
+    ("opt_music_loop", b"REPETIR FAIXA"),
+    ("opt_seamless_loop", b"LOOP SUAVE"),
+    ("opt_crossfade", b"CROSSFADE"),
+    ("opt_finish_track", b"FIM DA FAIXA"),
+    ("opt_orig_in_mix", b"INCL. ORIG."),
+    ("opt_normalize_vol", b"NORMALIZAR"),
+    ("opt_live_reload", b"RECARR. AUTO"),
+    ("opt_next_track", b"PROX. FAIXA"),
+    ("opt_desc_master_vol", b"Ajusta o volume geral do jogo.>"),
+    ("opt_desc_bgm_vol", b"Ajusta o volume da musica.>"),
+    ("opt_desc_hq_spu", b"Interpola`}o de audio do SPU.>"),
+    ("opt_desc_voice_lang", b"Seleciona o idioma das vozes.>"),
+    ("opt_desc_sub_lang", b"Idioma das legendas em miss}o.>"),
+    ("opt_desc_sub_no_pack", b"Desligado ou ingl=s (sem pack).>"),
+    ("opt_desc_no_pack", b"Apenas ingl=s (sem pack).>"),
+    ("opt_desc_custom_music", b"Reproduz musicas externas.>"),
+    ("opt_desc_music_shuffle", b"Ordem aleat<ria das faixas.>"),
+    ("opt_desc_music_loop", b"Repete a faixa atual.>"),
+    ("opt_desc_seamless_loop", b"Suaviza o ponto de loop.>"),
+    ("opt_desc_crossfade", b"Tempo de transi`}o entre faixas.>"),
+    ("opt_desc_finish_track", b"Troca ao terminar a faixa.>"),
+    ("opt_desc_orig_in_mix", b"Mistura a trilha original.>"),
+    ("opt_desc_normalize_vol", b"Equilibra o volume das faixas.>"),
+    ("opt_desc_live_reload", b"Recarrega faixas alteradas.>"),
+    ("opt_desc_next_track", b"Avan`a para a pr<xima faixa.>"),
+    ("opt_vs_stage", b"ORDEM MAPAS"),
+    ("opt_vs_maps", b"MAPAS VS"),
+    ("opt_vs_link_map", b"MAPA LINK"),
+    ("opt_vs_time", b"TEMPO VS"),
+    ("opt_vs_auto_p2", b"P2 AUTO"),
+    ("opt_vs_autoload", b"CARR. AUTO"),
+    ("opt_vs_delay", b"ATRASO LINK"),
+    ("opt_vs_netgraph", b"GRAFICO REDE"),
+    ("opt_desc_vs_stage", b"Sele`}o de mapas no modo VS.>"),
+    ("opt_desc_vs_maps", b"Todos os 10 ou 5 padr}o.>"),
+    ("opt_desc_vs_link_map", b"Mapa da partida em rede local.>"),
+    ("opt_desc_vs_time", b"Limite de tempo do modo VS.>"),
+    ("opt_desc_vs_auto_p2", b"AC simples para o jogador 2.>"),
+    ("opt_desc_vs_autoload", b"Carrega o primeiro save no VS.>"),
+    ("opt_desc_vs_delay", b"Atraso de entrada (auto/0-4F).>"),
+    ("opt_desc_vs_netgraph", b"Exibe telemetria de rede (F3).>"),
+    ("opt_gfx_renderer", b"RENDERIZADOR"),
+    ("opt_gfx_res", b"RESOLUCAO"),
+    ("opt_gfx_filter", b"FILTRO"),
+    ("opt_gfx_aspect", b"PROPORCAO"),
+    ("opt_gfx_ui_aspect", b"PROPORCAO UI"),
+    ("opt_gfx_pgxp", b"PGXP GEOM"),
+    ("opt_gfx_pgxp_tex", b"PGXP TEXTURA"),
+    ("opt_gfx_pgxp_zbuf", b"PGXP Z-BUF"),
+    ("opt_gfx_sharpen", b"NITIDEZ"),
+    ("opt_gfx_scanlines", b"SCANLINES"),
+    ("opt_gfx_fps", b"TAXA FPS"),
+    ("opt_gfx_fullscreen", b"TELA CHEIA"),
+    ("opt_gfx_vsync", b"VSYNC"),
+    ("opt_gfx_movie_flt", b"FILTRO VIDEO"),
+    ("opt_gfx_draw_dist", b"DIST. VISAO"),
+    ("opt_gfx_slowdown", b"LENTIDAO PS1"),
+    ("opt_gfx_mipmaps", b"MIPMAPS"),
+    ("opt_gfx_aniso", b"ANISOTROPICO"),
+    ("opt_gfx_hd_tex", b"TEXTURAS HD"),
+    ("opt_gfx_dump_tex", b"SALVAR TEXT."),
+    ("opt_gfx_color_depth", b"CORES"),
+    ("opt_desc_gfx_renderer", b"Renderiza`}o Vulkan ou CPU.>"),
+    ("opt_desc_gfx_res", b"Escala interna da imagem 3D.>"),
+    ("opt_desc_gfx_filter", b"Filtro de escala da imagem.>"),
+    ("opt_desc_gfx_aspect", b"Propor`}o de tela do jogo.>"),
+    ("opt_desc_gfx_ui_aspect", b"Propor`}o dos menus e HUD.>"),
+    ("opt_desc_gfx_pgxp", b"Reduz tremida dos pol*gonos.>"),
+    ("opt_desc_gfx_pgxp_tex", b"Corrige distor`}o de texturas.>"),
+    ("opt_desc_gfx_pgxp_zbuf", b"Melhora a profundidade 3D.>"),
+    ("opt_desc_gfx_sharpen", b"Ajusta a nitidez da imagem.>"),
+    ("opt_desc_gfx_scanlines", b"Linhas de varredura estilo CRT.>"),
+    ("opt_desc_gfx_fps", b"Taxa de quadros da renderiza`}o.>"),
+    ("opt_desc_gfx_fullscreen", b"Alterna modo tela cheia.>"),
+    ("opt_desc_gfx_vsync", b"Sincroniza`}o vertical.>"),
+    ("opt_desc_gfx_movie_flt", b"Filtro aplicado aos v*deos.>"),
+    ("opt_desc_gfx_draw_dist", b"Aumenta a dist{ncia de vis}o.>"),
+    ("opt_desc_gfx_slowdown", b"Simula a lentid}o do PS1.>"),
+    ("opt_desc_gfx_mipmaps", b"Mipmaps para texturas 3D.>"),
+    ("opt_desc_gfx_aniso", b"Filtragem anisotr<pica (at| 16x).>"),
+    ("opt_desc_gfx_hd_tex", b"Carrega texturas HD externas.>"),
+    ("opt_desc_gfx_dump_tex", b"Salva texturas exibidas.>"),
+    ("opt_desc_gfx_color_depth", b"Profundidade de cor 15 ou 24 bits.>"),
+    ("opt_text_msg", b"TEXTO MISSAO"),
+    ("opt_ui_lang", b"IDIOMA UI"),
+    ("opt_fmv_lang", b"IDIOMA VIDEO"),
+    ("opt_camera", b"DIST. CAMERA"),
+    ("opt_deadzone", b"ZONA MORTA"),
+    ("opt_curve", b"CURVA ANAL."),
+    ("opt_move", b"MOVIMENTO"),
+    ("opt_skip_intro", b"PULAR INTRO"),
+    ("opt_skip_startup", b"PULAR INICIO"),
+    ("opt_skip_all", b"PULAR VIDEOS"),
+    ("opt_custom_movies", b"VIDEOS CUSTOM"),
+    ("opt_dump_fmvs", b"EXTRAIR FMVS"),
+    ("opt_portable", b"PORTATIL"),
+    ("opt_autosave", b"AUTO-SALVAR"),
+    ("opt_hplus", b"HUMAN PLUS"),
+    ("opt_cd_speed", b"VELOC. CD"),
+    ("opt_diag_log", b"LOG DIAG."),
+    ("opt_desc_text_msg", b"Mostra mensagens nas miss[es.>"),
+    ("opt_desc_sp_only", b"Altere apenas no modo solo.>"),
+    ("opt_desc_ui_lang", b"Idioma dos menus e mensagens.>"),
+    ("opt_desc_fmv_lang", b"Idioma do audio dos v*deos.>"),
+    ("opt_desc_camera", b"Dist{ncia da c{mera traseira.>"),
+    ("opt_desc_deadzone", b"Zona morta do anal<gico.>"),
+    ("opt_desc_curve", b"Curva de resposta do anal<gico.>"),
+    ("opt_desc_move", b"Movimento 360 ou 8 dire`[es.>"),
+    ("opt_desc_skip_intro", b"Pula o v*deo de abertura.>"),
+    ("opt_desc_skip_startup", b"Pula logos e abertura.>"),
+    ("opt_desc_skip_all", b"Pula todos os v*deos do jogo.>"),
+    ("opt_desc_custom_movies", b"Toca v*deos MP4 externos.>"),
+    ("opt_desc_dump_fmvs", b"Extrai v*deos (X para iniciar).>"),
+    ("opt_desc_portable", b"Salva configs junto ao executavel.>"),
+    ("opt_desc_autosave", b"Salva ao voltar para a garagem.>"),
+    ("opt_desc_hplus", b"N*vel Human Plus deste save.>"),
+    ("opt_desc_hplus_need_save", b"Carregue ou inicie um save antes.>"),
+    ("opt_desc_cd_speed", b"Velocidade de leitura do disco.>"),
+    ("opt_desc_diag_log", b"Grava log de diagn<stico.>"),
+    ("val_on", b"LIGADO"),
+    ("val_off", b"DESL."),
+    ("val_auto", b"AUTO"),
+    ("val_english", b"INGLES"),
+    ("val_japanese", b"JAPONES"),
+    ("val_match_dub", b"IGUAL VOZ"),
+    ("val_no_pack", b"SEM PACK"),
+    ("val_press_x", b"APERTE X"),
+    ("val_original", b"ORIGINAL"),
+    ("val_unlocked", b"LIVRE"),
+    ("val_default", b"PADRAO"),
+    ("val_nearest", b"PROXIMO"),
+    ("val_pixelart", b"PIXEL"),
+    ("val_linear", b"LINEAR"),
+    ("val_light", b"LEVE"),
+    ("val_medium", b"MEDIO"),
+    ("val_strong", b"FORTE"),
+    ("val_select", b"ESCOLHER"),
+    ("val_random", b"ALEATORIO"),
+    ("val_turn", b"TURNO"),
+    ("val_no_limit", b"ILIMITADO"),
+    ("val_fewer_parts", b"MENOS PECAS"),
+    ("val_compact", b"COMPACTO"),
+    ("val_graph", b"GRAFICO"),
+    ("val_cubic", b"CUBICO"),
+    ("val_gaussian", b"GAUSSIANO"),
+    ("val_analog360", b"360 GRAUS"),
+    ("val_8way", b"8 DIR."),
+    ("val_fast", b"RAPIDO"),
+    ("val_instant", b"INSTANT."),
+    ("val_all10", b"TODOS 10"),
+    ("val_ps1_15bit", b"15-BIT"),
+    ("val_24bit", b"24-BIT"),
+    ("val_software", b"CPU"),
+    ("val_vulkan", b"VULKAN"),
+    ("sys_title_screen", b"TELA TITULO"),
+    ("sys_exit_game", b"SAIR DO JOGO"),
+    ("dlg_exit_title", b"Voltar ao t*t?>"),
+    ("dlg_exit_game", b"Sair do jogo?>"),
+    ("sav_save", b"SALVAR"),
+    ("sav_load", b"CARREGAR"),
+    ("sav_empty", b"VAZIO"),
+    ("sav_hint", b"L1/R1:TROCAR  SQ:APAGAR"),
+    ("dlg_delete_save", b"Apagar o save?>"),
+    ("ctrl_analog", b"ANALOGICO>"),
+    ("ctrl_original", b"ORIGINAL>"),
+    ("ctrl_custom", b"CUSTOM>"),
+    ("ctrl_desc_analog", b"Controles modernos twin-stick.>"),
+    ("ctrl_desc_original", b"Controles originais do PS1.>"),
+    ("ctrl_desc_custom", b"Configura`}o personalizada.>"),
+    ("emb_import", b"IMPORTAR"),
+    ("emb_save", b"SALVAR"),
+    ("dlg_delete_emblem", b"Apagar emblema?>"),
+];
+
+fn extract_usa_translation_fdat201_pairs(
+    usa_fdat: &[u8],
+    tr_fdat: &[u8],
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let usa_entries = unpack_fdat_entries(usa_fdat)?;
+    let tr_entries = unpack_fdat_entries(tr_fdat)?;
+    if usa_entries.len() <= 201 || tr_entries.len() <= 201 {
+        return Err("FDAT.T missing system menu overlay entry 201.".to_string());
+    }
+    let usa201 = &usa_entries[201];
+    let tr201 = &tr_entries[201];
+    let limit = usa201.len().min(tr201.len()).min(0x3500);
+
+    let mut pairs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pos = 0usize;
+    while pos < limit {
+        if usa201[pos] == 0 {
+            pos += 4;
+            continue;
+        }
+        let Some(u_rel) = usa201[pos..limit].iter().position(|&b| b == 0) else {
+            break;
+        };
+        let u_end = pos + u_rel;
+        let u = &usa201[pos..u_end];
+        let u_valid = u.len() >= 2
+            && u.len() <= 256
+            && u.iter()
+                .all(|&b| (0x20..=0x7E).contains(&b) || b == b'\r' || b == b'\n')
+            && u.iter().any(|b| b.is_ascii_alphabetic());
+        if !u_valid {
+            pos += 4;
+            continue;
+        }
+        if let Some(t_rel) = tr201[pos..limit].iter().position(|&b| b == 0) {
+            let t = &tr201[pos..pos + t_rel];
+            let t_valid = !t.is_empty()
+                && t.len() <= 256
+                && t.iter()
+                    .all(|&b| (0x20..=0x7F).contains(&b) || b == b'\r' || b == b'\n');
+            if t_valid && u != t {
+                push_unique_translation(&mut pairs, &mut seen, u, t);
+            }
+        }
+        pos = (u_end + 4) & !3;
+    }
+    Ok(pairs)
+}
+
+fn write_ini_key(out: &mut Vec<u8>, en: &str) {
+    if en.contains('=')
+        || en.starts_with('#')
+        || en.starts_with(';')
+        || en.starts_with('[')
+        || en.starts_with('"')
+    {
+        push_ini_quoted_value(out, en.as_bytes());
+    } else {
+        out.extend_from_slice(en.as_bytes());
+    }
+}
+
+fn build_ptbr_strings_ini(retail_pairs: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(24 * 1024);
+    out.extend_from_slice(b"# Armored Core PT-BR UI strings (custom ASCII font)\n[ui]\n");
+    for &(key, val) in PTBR_UI_STRINGS {
+        out.extend_from_slice(key.as_bytes());
+        out.push(b'=');
+        push_ini_quoted_value(&mut out, val);
+        out.push(b'\n');
+    }
+    if !retail_pairs.is_empty() {
+        out.extend_from_slice(b"\n[translate]\n");
+        for (en, pt) in retail_pairs {
+            write_ini_key(&mut out, en);
+            out.push(b'=');
+            push_ini_quoted_value(&mut out, pt);
+            out.push(b'\n');
+        }
+    }
+    out
 }
 
 fn build_jp_strings_ini(retail_pairs: &[(String, Vec<u8>)]) -> Vec<u8> {
@@ -1279,7 +1640,7 @@ fn extract_jp_disc_overlay(
         fraction: 0.94,
         message: "Extracting JP 12x12 kanji/kana font...".to_string(),
     });
-    let jp_font = extract_jp_rtim100_font(&mut iso, rtim_entry)?;
+    let jp_font = extract_rtim100_font(&mut iso, rtim_entry, false)?;
     let font_sectors = jp_font.len().div_ceil(MODE2_F1_SIZE) as u32;
     write_overlay_file(
         out_dir,
@@ -1342,7 +1703,7 @@ fn extract_jp_disc_overlay(
     ));
     total_bytes += strings_ini.len() as u64;
 
-    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis")?;
+    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis", false)?;
     let manifest_path = out_dir.join("locale_manifest.txt");
     let mut manifest_text = manifest_lines.join("\n");
     manifest_text.push('\n');
@@ -1350,6 +1711,130 @@ fn extract_jp_disc_overlay(
         .map_err(|e| format!("Failed to write {}: {e}", manifest_path.display()))?;
 
     Ok((xa_count, str_count, true, true, menus_installed, total_bytes))
+}
+
+fn extract_ptbr_disc_overlay(
+    ptbr_disc_path: &Path,
+    base_disc_path: Option<&Path>,
+    out_dir: &Path,
+    on_progress: &mut dyn FnMut(ProgressEvent),
+) -> Result<u64, String> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("Failed to create output directory {}: {e}", out_dir.display()))?;
+    let mut iso = IsoDisc::open(ptbr_disc_path)?;
+    let files = iso.list_files()?;
+    let fdat_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == VOICE_FDAT_FILE)
+        .ok_or_else(|| format!("GG/COM/FDAT.T not found in {}.", ptbr_disc_path.display()))?;
+    let rtim_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == RTIM_ARCHIVE_FILE)
+        .ok_or_else(|| format!("GG/COM/RTIM.T not found in {}.", ptbr_disc_path.display()))?;
+    let menu_tim_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == MENU_TIM_FILE)
+        .ok_or_else(|| format!("GG/MS/MENU_TIM.T not found in {}.", ptbr_disc_path.display()))?;
+    let mis_entry = files
+        .iter()
+        .find(|f| normalize_iso_path(&f.path) == MIS_ARCHIVE_FILE)
+        .ok_or_else(|| format!("GG/MS/MIS.T not found in {}.", ptbr_disc_path.display()))?;
+
+    let mut total_bytes = 0u64;
+    let mut manifest_lines = Vec::with_capacity(8);
+    manifest_lines.push("# Armored Core PT-BR locale overlay manifest".to_string());
+
+    on_progress(ProgressEvent {
+        fraction: 0.15,
+        message: "Reading PT-BR GG/COM/FDAT.T...".to_string(),
+    });
+    let ptbr_fdat = read_iso_f1_file(&mut iso, fdat_entry)?;
+
+    on_progress(ProgressEvent {
+        fraction: 0.30,
+        message: "Extracting PT-BR subtitle text table...".to_string(),
+    });
+    let ptbr_subs = extract_jp_fdat200_subs(&ptbr_fdat)?;
+    let sub_sectors = ptbr_subs.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        SUB_FDAT_FILE,
+        sub_sectors,
+        &ptbr_subs,
+        &mut manifest_lines,
+    )?;
+    total_bytes += ptbr_subs.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.45,
+        message: "Extracting PT-BR subtitle font...".to_string(),
+    });
+    let ptbr_font = extract_rtim100_font(&mut iso, rtim_entry, true)?;
+    let font_sectors = ptbr_font.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        SUB_FONT_FILE,
+        font_sectors,
+        &ptbr_font,
+        &mut manifest_lines,
+    )?;
+    total_bytes += ptbr_font.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.60,
+        message: "Extracting PT-BR GG/MS/MENU_TIM.T...".to_string(),
+    });
+    let menu_tim_raw = read_iso_f1_file(&mut iso, menu_tim_entry)?;
+    let menu_tim_secs = menu_tim_raw.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        MENU_TIM_FILE,
+        menu_tim_secs,
+        &menu_tim_raw,
+        &mut manifest_lines,
+    )?;
+    total_bytes += menu_tim_raw.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.78,
+        message: "Extracting PT-BR GG/MS/MIS.T...".to_string(),
+    });
+    let mis_raw = read_iso_f1_file(&mut iso, mis_entry)?;
+    let mis_secs = mis_raw.len().div_ceil(MODE2_F1_SIZE) as u32;
+    write_overlay_file(
+        out_dir,
+        MIS_ARCHIVE_FILE,
+        mis_secs,
+        &mis_raw,
+        &mut manifest_lines,
+    )?;
+    total_bytes += mis_raw.len() as u64;
+
+    on_progress(ProgressEvent {
+        fraction: 0.90,
+        message: "Extracting PT-BR menu dialogs and writing strings.ini...".to_string(),
+    });
+    let usa_fdat = load_usa_base_fdat(out_dir, base_disc_path)?;
+    let retail_pairs = extract_usa_translation_fdat201_pairs(&usa_fdat, &ptbr_fdat)?;
+    let strings_ini = build_ptbr_strings_ini(&retail_pairs);
+    let strings_path = out_dir.join(LOCALE_STRINGS_FILE);
+    fs::write(&strings_path, &strings_ini)
+        .map_err(|e| format!("Failed writing {}: {e}", strings_path.display()))?;
+    manifest_lines.push(format!(
+        "{} {} {LOCALE_STRINGS_FILE}",
+        strings_ini.len().div_ceil(MODE2_F1_SIZE),
+        sha1_hex(&strings_ini)
+    ));
+    total_bytes += strings_ini.len() as u64;
+
+    write_locale_ini(out_dir, "pt-br", "PT-BR", "ascii", true)?;
+    let manifest_path = out_dir.join("locale_manifest.txt");
+    let mut manifest_text = manifest_lines.join("\n");
+    manifest_text.push('\n');
+    fs::write(&manifest_path, manifest_text)
+        .map_err(|e| format!("Failed to write {}: {e}", manifest_path.display()))?;
+
+    Ok(total_bytes)
 }
 
 fn extract_overlay_files(
@@ -1440,7 +1925,7 @@ fn extract_overlay_files(
         ));
     }
 
-    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis")?;
+    write_locale_ini(out_dir, "jp", "JAPANESE", "sjis", false)?;
     let manifest_path = out_dir.join("locale_manifest.txt");
     let mut manifest_text = manifest_lines.join("\n");
     manifest_text.push('\n');
@@ -1457,13 +1942,14 @@ pub fn run_install_undub(
     if !opts.disc_path.is_file() {
         return Err(format!("Disc image not found: {}", opts.disc_path.display()));
     }
-    fs::create_dir_all(&opts.out_dir)
-        .map_err(|e| format!("Failed to create output directory {}: {e}", opts.out_dir.display()))?;
 
     if let Some(ref patch_path) = opts.patch_path {
         if !patch_path.is_file() {
             return Err(format!("Patch file not found: {}", patch_path.display()));
         }
+        let target_dir = resolve_locale_out_dir(&opts.out_dir, "jp");
+        fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Failed to create output directory {}: {e}", target_dir.display()))?;
         on_progress(ProgressEvent {
             fraction: 0.0,
             message: "Verifying clean USA Armored Core disc...".to_string(),
@@ -1476,12 +1962,12 @@ pub fn run_install_undub(
             ));
         }
 
-        let tmp_bin = opts.out_dir.join(".undub_patched.tmp.bin");
+        let tmp_bin = target_dir.join(".undub_patched.tmp.bin");
         let _guard = TempFileGuard::new(tmp_bin.clone());
         apply_vcdiff_patch(&opts.disc_path, patch_path, &tmp_bin, on_progress)?;
 
         let (xa_count, str_count, fdat_installed, total_bytes) =
-            extract_overlay_files(&tmp_bin, &opts.out_dir, 0.72, 0.27, on_progress)?;
+            extract_overlay_files(&tmp_bin, &target_dir, 0.72, 0.27, on_progress)?;
 
         let msg = if fdat_installed {
             format!(
@@ -1497,7 +1983,8 @@ pub fn run_install_undub(
             message: msg,
         });
         Ok(UndubResult {
-            out_dir: opts.out_dir.clone(),
+            out_dir: target_dir,
+            locale_code: "jp".to_string(),
             xa_count,
             str_count,
             fdat_installed,
@@ -1511,12 +1998,37 @@ pub fn run_install_undub(
             message: "Inspecting disc image...".to_string(),
         });
         let probe = inspect_voice_disc(&opts.disc_path)?;
+        let target_dir = resolve_locale_out_dir(&opts.out_dir, &probe.detected_locale);
+        fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Failed to create output directory {}: {e}", target_dir.display()))?;
+        if probe.is_ptbr {
+            let total_bytes = extract_ptbr_disc_overlay(
+                &opts.disc_path,
+                opts.base_disc_path.as_deref(),
+                &target_dir,
+                on_progress,
+            )?;
+            on_progress(ProgressEvent {
+                fraction: 1.0,
+                message: "Installed PT-BR subtitles, font, menus, briefings, and strings.".to_string(),
+            });
+            return Ok(UndubResult {
+                out_dir: target_dir,
+                locale_code: "pt-br".to_string(),
+                xa_count: 0,
+                str_count: 0,
+                fdat_installed: false,
+                jp_subs_installed: true,
+                menus_installed: true,
+                total_bytes,
+            });
+        }
         if probe.is_japan {
             let (xa_count, str_count, fdat_installed, jp_subs_installed, menus_installed, total_bytes) =
                 extract_jp_disc_overlay(
                     &opts.disc_path,
                     opts.base_disc_path.as_deref(),
-                    &opts.out_dir,
+                    &target_dir,
                     on_progress,
                 )?;
             let msg = if menus_installed {
@@ -1533,7 +2045,8 @@ pub fn run_install_undub(
                 message: msg,
             });
             return Ok(UndubResult {
-                out_dir: opts.out_dir.clone(),
+                out_dir: target_dir,
+                locale_code: "jp".to_string(),
                 xa_count,
                 str_count,
                 fdat_installed,
@@ -1547,7 +2060,7 @@ pub fn run_install_undub(
             message: "Reading voice files from disc image...".to_string(),
         });
         let (xa_count, str_count, fdat_installed, total_bytes) =
-            extract_overlay_files(&opts.disc_path, &opts.out_dir, 0.05, 0.94, on_progress)?;
+            extract_overlay_files(&opts.disc_path, &target_dir, 0.05, 0.94, on_progress)?;
         let msg = if fdat_installed {
             format!(
                 "Installed {xa_count} voice XA, {str_count} ending STR, and COM voice FDAT.T."
@@ -1562,7 +2075,8 @@ pub fn run_install_undub(
             message: msg,
         });
         Ok(UndubResult {
-            out_dir: opts.out_dir.clone(),
+            out_dir: target_dir,
+            locale_code: "jp".to_string(),
             xa_count,
             str_count,
             fdat_installed,
@@ -2151,5 +2665,108 @@ mod tests {
         let pairs = vec![("Test>".to_string(), s2.to_vec())];
         let ini = build_jp_strings_ini(&pairs);
         assert!(ini.windows(b"Test>=\"\x94\\\\>\"".len()).any(|w| w == b"Test>=\"\x94\\\\>\""));
+    }
+
+    #[test]
+    fn resolve_locale_out_dir_routes_locale_root_and_default_jp() {
+        assert_eq!(
+            resolve_locale_out_dir(Path::new("/a/b/locale"), "pt-br"),
+            PathBuf::from("/a/b/locale/pt-br")
+        );
+        assert_eq!(
+            resolve_locale_out_dir(Path::new("/a/b/locale"), "jp"),
+            PathBuf::from("/a/b/locale/jp")
+        );
+        assert_eq!(
+            resolve_locale_out_dir(Path::new("/a/b/locale/jp"), "pt-br"),
+            PathBuf::from("/a/b/locale/pt-br")
+        );
+        assert_eq!(
+            resolve_locale_out_dir(Path::new("/a/b/custom_out"), "pt-br"),
+            PathBuf::from("/a/b/custom_out")
+        );
+    }
+
+    #[test]
+    fn ptbr_ui_strings_fit_boxes_and_escape_0x7f() {
+        let mut seen = std::collections::HashSet::new();
+        for &(key, val) in PTBR_UI_STRINGS {
+            assert!(seen.insert(key), "duplicate PT-BR [ui] key {key}");
+            assert!(
+                val.iter().all(|&b| (0x20..=0x7F).contains(&b)),
+                "unexpected byte in PT-BR {key}"
+            );
+            if key.starts_with("opt_desc_") || key.starts_with("opt_cat_desc_") || key.starts_with("ctrl_desc_") {
+                assert_eq!(val.last(), Some(&b'>'), "{key} must end with '>'");
+                assert!(val.len() - 1 <= 34, "{key} too wide ({} bytes)", val.len() - 1);
+            } else if key.starts_with("dlg_") {
+                assert_eq!(val.last(), Some(&b'>'), "{key} must end with '>'");
+                assert!(val.len() - 1 <= 16, "{key} dialog too wide ({} bytes)", val.len() - 1);
+            } else if key.starts_with("val_") {
+                assert!(val.len() <= 12, "{key} value too wide ({} bytes)", val.len());
+            }
+        }
+        let ini = build_ptbr_strings_ini(&[("A=B>".to_string(), b"rob\x7f l{mina>".to_vec())]);
+        assert!(ini.windows(b"\"A=B>\"=\"rob\\x7f l{mina>\"".len()).any(|w| w == b"\"A=B>\"=\"rob\\x7f l{mina>\""));
+    }
+
+    #[test]
+    fn extract_usa_translation_pairs_handles_ptbr_glyphs() {
+        let mut usa_entries = vec![vec![0u8; 4]; 202];
+        let mut tr_entries = vec![vec![0u8; 4]; 202];
+        let mut u201 = vec![0u8; MODE2_F1_SIZE];
+        let mut t201 = vec![0u8; MODE2_F1_SIZE];
+
+        let u1 = b"You have new mail.>";
+        let t1 = b"Nova mensagem.    >";
+        u201[0x24..0x24 + u1.len()].copy_from_slice(u1);
+        t201[0x24..0x24 + t1.len()].copy_from_slice(t1);
+
+        let u2 = b"Robot blade>";
+        let t2 = b"rob\x7f l{mina>";
+        u201[0x40..0x40 + u2.len()].copy_from_slice(u2);
+        t201[0x40..0x40 + t2.len()].copy_from_slice(t2);
+
+        let u3 = b"Same>";
+        u201[0x60..0x60 + u3.len()].copy_from_slice(u3);
+        t201[0x60..0x60 + u3.len()].copy_from_slice(u3);
+
+        usa_entries[201] = u201;
+        tr_entries[201] = t201;
+
+        let usa_fdat = pack_fdat_entries(&usa_entries).unwrap();
+        let tr_fdat = pack_fdat_entries(&tr_entries).unwrap();
+        let pairs = extract_usa_translation_fdat201_pairs(&usa_fdat, &tr_fdat).unwrap();
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].0, "You have new mail.>");
+        assert_eq!(pairs[0].1, t1);
+        assert_eq!(pairs[1].0, "Robot blade>");
+        assert_eq!(pairs[1].1, t2);
+    }
+
+    #[test]
+    fn extract_rtim100_font_includes_second_page_when_requested() {
+        let make_tim = |px: u16, py: u16, fill: u8| -> Vec<u8> {
+            let mut t = Vec::new();
+            t.extend_from_slice(&0x10u32.to_le_bytes()); // magic
+            t.extend_from_slice(&0u32.to_le_bytes()); // 4bpp, no CLUT
+            t.extend_from_slice(&20u32.to_le_bytes()); // plen = 12 + 8
+            t.extend_from_slice(&px.to_le_bytes());
+            t.extend_from_slice(&py.to_le_bytes());
+            t.extend_from_slice(&2u16.to_le_bytes()); // pw
+            t.extend_from_slice(&2u16.to_le_bytes()); // ph
+            t.extend_from_slice(&[fill; 8]);
+            t
+        };
+        let t1 = make_tim(832, 256, 0x11);
+        let t2 = make_tim(896, 256, 0x22);
+        let mut bundle = Vec::new();
+        bundle.extend_from_slice(&t1);
+        bundle.extend_from_slice(&t2);
+
+        let one = extract_rtim100_font_from_bytes(&bundle, false).unwrap();
+        assert_eq!(one, t1);
+        let both = extract_rtim100_font_from_bytes(&bundle, true).unwrap();
+        assert_eq!(both, bundle);
     }
 }

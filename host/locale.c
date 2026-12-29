@@ -16,8 +16,8 @@
 #endif
 
 #define LOC_MAX_STRINGS      512
-#define LOC_MAX_TRANSLATIONS 256
-#define LOC_STR_POOL_SIZE    65536
+#define LOC_MAX_TRANSLATIONS 512
+#define LOC_STR_POOL_SIZE    131072
 
 typedef struct {
     const char *key;
@@ -29,6 +29,7 @@ static int g_locale_count;
 static int g_locale_inited;
 
 static char g_ui_code[16] = "en";
+static int g_ui_literal_braces;
 #ifdef AC_PIE
 static char *g_ui_str_pool;
 #else
@@ -202,6 +203,7 @@ static const char *default_name_for_code(const char *code) {
     if (strcmp(code, "de") == 0) return "GERMAN";
     if (strcmp(code, "it") == 0) return "ITALIAN";
     if (strcmp(code, "pt") == 0) return "PORTUGUESE";
+    if (strcmp(code, "pt-br") == 0) return "PT-BR";
     if (strcmp(code, "ko") == 0) return "KOREAN";
     if (strcmp(code, "zh") == 0) return "CHINESE";
     return NULL;
@@ -384,11 +386,15 @@ static unsigned int probe_dir_caps(const char *dir, const char *encoding) {
 
 static void parse_locale_ini(const char *dir, char *code, size_t code_sz,
                              char *name, size_t name_sz,
-                             char *encoding, size_t enc_sz) {
+                             char *encoding, size_t enc_sz,
+                             int *literal_braces_out) {
     char ini_path[1600];
     char line[512];
     FILE *fp;
 
+    if (literal_braces_out) {
+        *literal_braces_out = 0;
+    }
     if (!join_path(ini_path, sizeof(ini_path), dir, "locale.ini")) {
         return;
     }
@@ -423,6 +429,10 @@ static void parse_locale_ini(const char *dir, char *code, size_t code_sz,
             copy_upper(name, name_sz, val);
         } else if (loc_stricmp(key, "encoding") == 0 && val[0]) {
             copy_lower(encoding, enc_sz, val);
+        } else if (loc_stricmp(key, "literal_braces") == 0 && literal_braces_out) {
+            *literal_braces_out = (strcmp(val, "1") == 0 ||
+                                   loc_stricmp(val, "true") == 0 ||
+                                   loc_stricmp(val, "yes") == 0) ? 1 : 0;
         }
     }
     fclose(fp);
@@ -433,6 +443,7 @@ static void try_register_dir(const char *dir, const char *default_code,
     char code[16];
     char name[32];
     char encoding[16];
+    int literal_braces = 0;
     unsigned int caps;
     AcLocaleInfo *slot;
 
@@ -445,7 +456,7 @@ static void try_register_dir(const char *dir, const char *default_code,
     }
     name[0] = '\0';
     encoding[0] = '\0';
-    parse_locale_ini(dir, code, sizeof(code), name, sizeof(name), encoding, sizeof(encoding));
+    parse_locale_ini(dir, code, sizeof(code), name, sizeof(name), encoding, sizeof(encoding), &literal_braces);
     if (find_index(code) >= 0) {
         return;
     }
@@ -479,6 +490,7 @@ static void try_register_dir(const char *dir, const char *default_code,
     snprintf(slot->name, sizeof(slot->name), "%s", name);
     snprintf(slot->encoding, sizeof(slot->encoding), "%s", encoding);
     snprintf(slot->dir, sizeof(slot->dir), "%s", dir);
+    slot->literal_braces = literal_braces;
     slot->caps = caps;
 }
 
@@ -723,13 +735,18 @@ int Host_LocaleSetUi(const char *code) {
 
     copy_lower(low, sizeof(low), (code && code[0]) ? code : "en");
     ui_strings_clear();
+    g_ui_literal_braces = 0;
     if (!low[0] || strcmp(low, "en") == 0) {
         snprintf(g_ui_code, sizeof(g_ui_code), "en");
         return 1;
     }
     snprintf(g_ui_code, sizeof(g_ui_code), "%s", low);
     info = Host_LocaleFind(low);
-    if (!info || !info->dir[0] || !(info->caps & AC_LOC_HAS_STRINGS)) {
+    if (!info || !info->dir[0]) {
+        return 0;
+    }
+    g_ui_literal_braces = info->literal_braces ? 1 : 0;
+    if (!(info->caps & AC_LOC_HAS_STRINGS)) {
         return 0;
     }
     if (!join_path(path, sizeof(path), info->dir, "strings.ini")) {
@@ -771,7 +788,24 @@ int Host_LocaleSetUi(const char *code) {
                 }
             }
         }
-        eq = strchr(line, '=');
+        if (in_translate && line[0] == '"') {
+            char *p = line + 1;
+            eq = NULL;
+            while (*p) {
+                if (*p == '\\' && p[1]) {
+                    p += 2;
+                    continue;
+                }
+                if (*p == '"') {
+                    p++;
+                    eq = strchr(p, '=');
+                    break;
+                }
+                p++;
+            }
+        } else {
+            eq = strchr(line, '=');
+        }
         if (!eq) {
             continue;
         }
@@ -834,6 +868,10 @@ int Host_LocaleSetUi(const char *code) {
 
 const char *Host_LocaleUiCode(void) {
     return g_ui_code[0] ? g_ui_code : "en";
+}
+
+int Host_LocaleLiteralBraces(void) {
+    return g_ui_literal_braces;
 }
 
 void Host_LocaleClearModOverrides(void) {
