@@ -20,10 +20,10 @@ Current version: **`v0.7.0`** (early release — playtesting ongoing).
 
 1. Download the archive for your platform from the Releases page and extract it to a folder of your choice:
    - `ac1-v0.7.0-linux-x86_64.tar.gz` (Linux x86_64)
-   - `ac1-v0.7.0-linux-arm64.tar.gz` (Linux ARM64)
+   - `ac1-v0.7.0-linux-arm64.tar.gz` (Linux ARM64 — **experimental**)
    - `ac1-v0.7.0-windows-x86_64.zip` (Windows x86_64)
-   - `ac1-v0.7.0-macos-arm64.tar.gz` (macOS Apple Silicon / Metal)
-   - Android (`arm64-v8a`): build the APK following [android/README.md](android/README.md)
+   - `ac1-v0.7.0-macos-arm64.tar.gz` (macOS Apple Silicon / Metal — **experimental**)
+   - `ac1-v0.7.0-android-arm64.apk` / `ac1-v0.7.0-android-arm64-debug.apk` (Android `arm64-v8a` — **experimental**; or build from source via [android/README.md](android/README.md))
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
 3. Run `ac1` directly. On Linux and Steam Deck, you can
@@ -106,7 +106,7 @@ Current version: **`v0.7.0`** (early release — playtesting ongoing).
 - **Campaign cleared (Linux):** All **47 of 47** campaign missions plus the opening Raven Test
   (**48 missions total**) cleared end-to-end on Linux, covering both the **Chrome** and **Murakumo**
   routes, all alternate and optional contracts, **Free Play**, and all **11 of 11** hidden parts.
-- **Ongoing testing:** Windows x86_64, Linux ARM64, macOS ARM64, and Android builds, RetroArch `.slangp` shader presets, PT-BR locale support, custom mods and missions, and recently added QoL
+- **Ongoing testing:** ARM builds (Linux ARM64, macOS ARM64, and Android ARM64) are **experimental**. Windows x86_64 builds, RetroArch `.slangp` shader presets, PT-BR locale support, custom mods and missions, and recently added QoL
   features remain under ongoing playtesting.
 
 ## Saves, Settings, and Controls
