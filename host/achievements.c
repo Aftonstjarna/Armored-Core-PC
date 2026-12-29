@@ -56,6 +56,8 @@ enum {
     AC_ACH_KILL_A_PAIR_IDX,
     AC_ACH_WORKER_GENERATORS_IDX,
     AC_ACH_NEW_GAME_PLUS_IDX,
+    AC_ACH_CHROME_LACKEY_IDX,
+    AC_ACH_MURAKUMO_LACKEY_IDX,
     AC_ACH_ALL_IDX,
     AC_ACH_ENUM_COUNT
 };
@@ -102,6 +104,8 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_KILL_A_PAIR_IDX]       = { "kill_a_pair",       "Kill a Pair",             "Kill all Nine-Balls in the finale" },
     [AC_ACH_WORKER_GENERATORS_IDX] = { "worker_generators", "Accidentally on Purpose", "Destroyed every generator in \"Worker Robot Removal\"" },
     [AC_ACH_NEW_GAME_PLUS_IDX]     = { "new_game_plus",     "New Game Plus",           "Human Plus in the post game" },
+    [AC_ACH_CHROME_LACKEY_IDX]     = { "chrome_lackey",     "Chrome Lackey",           "Lock into the Chrome route" },
+    [AC_ACH_MURAKUMO_LACKEY_IDX]   = { "murakumo_lackey",   "Murakumo Lackey",         "Lock into the Murakumo route" },
     [AC_ACH_ALL_IDX]               = { "core_pride",        "Core Pride",              "Unlock all other achievements" },
 };
 
@@ -802,7 +806,7 @@ void Host_AchOnHumanPlusReset(int is_original, int is_post_game) {
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
                        int rivals_defeated, uint32_t hidden_mask, int parts_owned,
                        int all_missions, int final_cleared, int human_plus,
-                       int in_nest, uint64_t cleared_mask) {
+                       int in_nest, uint64_t cleared_mask, int route_lock) {
     int unlocked_idxs[AC_ACH_COUNT];
     int count = 0;
     int emitted = 0;
@@ -850,6 +854,8 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
               AC_ACH_STRUGGLER_IDX);
     CHECK_ACH(final_cleared && human_plus == 0, AC_ACH_ORGANIC_IDX);
     CHECK_ACH(final_cleared && g_veteran_eligible && !g_veteran_tainted, AC_ACH_VETERAN_IDX);
+    CHECK_ACH(route_lock < 0, AC_ACH_CHROME_LACKEY_IDX);
+    CHECK_ACH(route_lock > 0, AC_ACH_MURAKUMO_LACKEY_IDX);
     CHECK_ACH(ach_all_others_unlocked(), AC_ACH_ALL_IDX);
 
 #undef CHECK_ACH

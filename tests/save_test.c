@@ -308,7 +308,7 @@ static void test_organic_and_veteran_achievements(void) {
     int i;
     int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 40, "achievement count is 40");
+    check(Host_AchCount() == 42, "achievement count is 42");
     check(Host_AchInfo(8, &title, NULL, &unlocked) && strcmp(title, "Bird of Prey") == 0,
           "index 8 is Bird of Prey");
     check(Host_AchInfo(9, &title, NULL, &unlocked) && strcmp(title, "Rival Down") == 0,
@@ -345,8 +345,16 @@ static void test_organic_and_veteran_achievements(void) {
           strcmp(title, "New Game Plus") == 0 &&
           strcmp(desc, "Human Plus in the post game") == 0,
           "index 38 is New Game Plus");
-    check(Host_AchInfo(39, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 39 is Core Pride");
+    check(Host_AchInfo(39, &title, &desc, &unlocked) &&
+          strcmp(title, "Chrome Lackey") == 0 &&
+          strcmp(desc, "Lock into the Chrome route") == 0,
+          "index 39 is Chrome Lackey");
+    check(Host_AchInfo(40, &title, &desc, &unlocked) &&
+          strcmp(title, "Murakumo Lackey") == 0 &&
+          strcmp(desc, "Lock into the Murakumo route") == 0,
+          "index 40 is Murakumo Lackey");
+    check(Host_AchInfo(41, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 41 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
@@ -354,7 +362,7 @@ static void test_organic_and_veteran_achievements(void) {
     check(Host_SaveWriteSlot(run_org, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_org slot 1");
     Host_AchBindRun(run_org);
     reset_toasts();
-    Host_AchCheckNest(10000, 10, 10, 0, 0x1Fu, 10, 0, 0, 0, 1, 0);
+    Host_AchCheckNest(10000, 10, 10, 0, 0x1Fu, 10, 0, 0, 0, 1, 0, 0);
     Host_AchInfo(10, NULL, NULL, &unlocked);
     check(unlocked == 1, "LS-99-MOONLIGHT unlocks at hidden_mask bit 0");
     Host_AchInfo(14, NULL, NULL, &unlocked);
@@ -367,10 +375,10 @@ static void test_organic_and_veteran_achievements(void) {
     check(strcmp(g_toasts[2].title, "+8 More Unlocked") == 0, "overflow toast reports remaining unlock count");
     Host_AchInfo(34, NULL, NULL, &unlocked);
     check(unlocked == 0, "Organic stays locked before final mission");
-    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 1, 1, 0);
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 1, 1, 0, 0);
     Host_AchInfo(34, NULL, NULL, &unlocked);
     check(unlocked == 0, "Organic stays locked with H+ >= 1");
-    Host_AchCheckNest(10000, 1, 10, 0, 0x7FFu, 10, 0, 1, 0, 1, 0);
+    Host_AchCheckNest(10000, 1, 10, 0, 0x7FFu, 10, 0, 1, 0, 1, 0, 0);
     Host_AchInfo(8, NULL, NULL, &unlocked);
     check(unlocked == 1, "Bird of Prey unlocks at rank 1");
     Host_AchInfo(16, NULL, NULL, &unlocked);
@@ -431,7 +439,7 @@ static void test_organic_and_veteran_achievements(void) {
     Host_AchSaveToRun(run_vet_taint);
     Host_AchOnControlsChanged();
     Host_AchBindRun(run_vet_taint);
-    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 0, 1, 0);
+    Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 1, 0, 1, 0, 0);
     Host_AchInfo(35, NULL, NULL, &unlocked);
     check(unlocked == 0, "Veteran stays locked after control change across reload");
     Host_AchInfo(34, NULL, NULL, &unlocked);
@@ -561,6 +569,48 @@ static void test_organic_and_veteran_achievements(void) {
         check(unlocked == 1, "New Game Plus persists across save/reload");
     }
 
+    /* Chrome Lackey / Murakumo Lackey: unlock on route lock and persist across save/reload */
+    {
+        int run_route = Host_SaveAllocRun();
+        build_test_save(wbuf, "ROUTE", 26, 10000, 0xCA);
+        check(Host_SaveWriteSlot(run_route, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_route slot 1");
+        Host_AchBindRun(run_route);
+        reset_toasts();
+        Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, 0);
+        Host_AchInfo(39, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Chrome Lackey stays locked when route_lock == 0");
+        Host_AchInfo(40, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Murakumo Lackey stays locked when route_lock == 0");
+
+        reset_toasts();
+        Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, -1);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Chrome Lackey") == 0 &&
+              strcmp(g_toasts[0].desc, "Lock into the Chrome route") == 0,
+              "route_lock == -1 emits Chrome Lackey toast");
+        Host_AchInfo(39, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Chrome Lackey unlocks when route_lock == -1");
+        Host_AchInfo(40, NULL, NULL, &unlocked);
+        check(unlocked == 0, "Murakumo Lackey stays locked when route_lock == -1");
+        Host_AchClearSlot();
+        Host_AchBindRun(run_route);
+        Host_AchInfo(39, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Chrome Lackey persists across save/reload");
+
+        reset_toasts();
+        Host_AchCheckNest(10000, 10, 10, 0, 0, 10, 0, 0, 0, 1, 0, 1);
+        check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Murakumo Lackey") == 0 &&
+              strcmp(g_toasts[0].desc, "Lock into the Murakumo route") == 0,
+              "route_lock == 1 emits Murakumo Lackey toast");
+        Host_AchInfo(40, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Murakumo Lackey unlocks when route_lock == 1");
+        Host_AchClearSlot();
+        Host_AchBindRun(run_route);
+        Host_AchInfo(39, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Chrome Lackey still unlocked alongside Murakumo Lackey");
+        Host_AchInfo(40, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Murakumo Lackey persists across save/reload");
+    }
+
     Host_SaveRefresh();
 }
 
@@ -575,13 +625,13 @@ static void test_achievement_progress_toasts(void) {
 
     /* First check seeds baseline without emitting progress toasts. */
     reset_toasts();
-    Host_AchCheckNest(0, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    Host_AchCheckNest(0, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
     check(g_toast_count == 1 && strcmp(g_toasts[0].title, "Raven Certified") == 0,
           "initial CheckNest seeds progress baseline without progress toasts");
 
     /* Crossing 10% boundaries emits progress toasts (capped at 3). */
     reset_toasts();
-    Host_AchCheckNest(200000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0);
+    Host_AchCheckNest(200000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0, 0);
     /* Wait: parts_owned=42 unlocks Hangar Expansion (25), credits=200000 unlocks Mercenary Payday (100K) -> 2 unlocks + 1 progress */
     check(g_toast_count == 3, "2 unlocks + progress stack to 3 toasts");
     check(strcmp(g_toasts[0].title, "Hangar Expansion") == 0, "first toast is Hangar Expansion unlock");
@@ -591,12 +641,12 @@ static void test_achievement_progress_toasts(void) {
 
     /* Re-entering with lower credits then returning to 200000 must not re-emit already seen bucket. */
     reset_toasts();
-    Host_AchCheckNest(50000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0);
+    Host_AchCheckNest(50000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0, 0);
     for (i = 0; i < g_toast_count; i++) {
         check(strcmp(g_toasts[i].title, "Corporate Favorite") != 0, "no Corporate Favorite toast on dip");
     }
     reset_toasts();
-    Host_AchCheckNest(200000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0);
+    Host_AchCheckNest(200000, 20, 0, 0, 0, 42, 0, 0, 0, 1, 0, 0);
     /* Fresh run check to verify Corporate Favorite credit formatting explicitly. */
     {
         int run_cr = Host_SaveAllocRun();
@@ -604,9 +654,9 @@ static void test_achievement_progress_toasts(void) {
         check(Host_SaveWriteSlot(run_cr, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write crpg run slot 1");
         Host_AchBindRun(run_cr);
         reset_toasts();
-        Host_AchCheckNest(0, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+        Host_AchCheckNest(0, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
         reset_toasts();
-        Host_AchCheckNest(50000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+        Host_AchCheckNest(50000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
         check(g_toast_count == 2, "50k credits emits progress for 100k and 500k");
         check(strcmp(g_toasts[0].title, "Mercenary Payday") == 0 && strcmp(g_toasts[0].desc, "50000/100000 C (50%)") == 0,
               "credit progress toast format for 100k");
@@ -614,10 +664,10 @@ static void test_achievement_progress_toasts(void) {
               "credit progress toast format for 500k");
         /* Dip and return to same bucket must NOT re-emit */
         reset_toasts();
-        Host_AchCheckNest(10000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+        Host_AchCheckNest(10000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
         check(g_toast_count == 0, "no toast on credit dip");
         reset_toasts();
-        Host_AchCheckNest(55000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+        Host_AchCheckNest(55000, 20, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
         check(g_toast_count == 0, "no duplicate toast within same 10% bucket after dip");
     }
 

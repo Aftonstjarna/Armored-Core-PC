@@ -215,7 +215,7 @@ static void ac1_eval_nest_achievements(int in_nest) {
     static const u8 k_hidden[11] = {
         0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
     };
-    int parts = 0, i, final_cleared;
+    int parts = 0, i, final_cleared, route_lock = 0;
     uint32_t hidden_mask = 0;
     uint64_t cleared_mask = 0;
     if (D_80039C5E != 0) {
@@ -237,12 +237,20 @@ static void ac1_eval_nest_achievements(int in_nest) {
         }
     }
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
+    if (D_801F3750_m.id == -1) {
+        if (D_801F3750_m.count >= 0x1A && D_801F3750_m.unk28 < 0) {
+            route_lock = -1;
+        } else if ((D_801F3750_m.count >= 0x1A && D_801F3750_m.unk28 > 0) ||
+                   (D_801F3750_m.count >= 0x20 && D_801F3750_m.unk28 == 0)) {
+            route_lock = 1;
+        }
+    }
     if (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) != 0) {
         Host_AchOnControlsChanged();
     }
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
                       hidden_mask, parts, func_800867C4(), final_cleared,
-                      (int)D_80039D20, in_nest, cleared_mask);
+                      (int)D_80039D20, in_nest, cleared_mask, route_lock);
 }
 
 static void ac1_autosave_now(const char *reason);
@@ -22690,6 +22698,9 @@ void func_80086FFC(void) {
         D_801F3750_m.count = cur - 1;
     }
 #ifdef AC_NATIVE
+    if (D_801F3754 == 1) {
+        ac1_eval_nest_achievements(1);
+    }
     ac1_mission_board_reset();
     for (j = 0; j < n && j < 0x40; j++) {
         if (D_801F37D4[j] >= 0) {
