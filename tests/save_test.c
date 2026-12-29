@@ -323,6 +323,8 @@ static void test_organic_and_veteran_achievements(void) {
     }
     check(Host_AchInfo(21, &title, NULL, &unlocked) && strcmp(title, "Relic Hunter") == 0,
           "index 21 is Relic Hunter");
+    check(Host_AchInfo(28, &title, NULL, &unlocked) && strcmp(title, "Borged Up") == 0,
+          "index 28 is Borged Up");
     check(Host_AchInfo(29, &title, NULL, &unlocked) && strcmp(title, "Untouchable") == 0,
           "index 29 is Untouchable");
     check(Host_AchInfo(30, &title, NULL, &unlocked) && strcmp(title, "Blade Master") == 0,
