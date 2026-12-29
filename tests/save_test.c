@@ -308,7 +308,7 @@ static void test_organic_and_veteran_achievements(void) {
     int i;
     int run_org, run_vet_ok, run_vet_taint, run_analog, run_pair;
 
-    check(Host_AchCount() == 39, "achievement count is 39");
+    check(Host_AchCount() == 40, "achievement count is 40");
     check(Host_AchInfo(8, &title, NULL, &unlocked) && strcmp(title, "Bird of Prey") == 0,
           "index 8 is Bird of Prey");
     check(Host_AchInfo(9, &title, NULL, &unlocked) && strcmp(title, "Rival Down") == 0,
@@ -339,8 +339,12 @@ static void test_organic_and_veteran_achievements(void) {
           strcmp(title, "Accidentally on Purpose") == 0 &&
           strcmp(desc, "Destroyed every generator in \"Worker Robot Removal\"") == 0,
           "index 37 is Accidentally on Purpose");
-    check(Host_AchInfo(38, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
-          "index 38 is Core Pride");
+    check(Host_AchInfo(38, &title, &desc, &unlocked) &&
+          strcmp(title, "New Game Plus") == 0 &&
+          strcmp(desc, "Human Plus in the post game") == 0,
+          "index 38 is New Game Plus");
+    check(Host_AchInfo(39, &title, NULL, &unlocked) && strcmp(title, "Core Pride") == 0,
+          "index 39 is Core Pride");
 
     /* Organic: requires final_cleared == 1 and human_plus == 0 */
     run_org = Host_SaveAllocRun();
@@ -458,14 +462,16 @@ static void test_organic_and_veteran_achievements(void) {
         Host_AchStartNewGame();
         Host_AchOnNewGamePreset(0);
         Host_AchSaveToRun(run_hp_vet);
-        Host_AchOnHumanPlusReset(0);
+        Host_AchOnHumanPlusReset(0, 0);
         Host_AchInfo(27, NULL, NULL, &unlocked);
         check(unlocked == 1, "Drowning in Debt unlocks on H+ reset");
+        Host_AchInfo(38, NULL, NULL, &unlocked);
+        check(unlocked == 0, "New Game Plus stays locked on pre-ending H+ reset");
         Host_AchOnMissionWin(0x30, 100, 100, 10, 1);
         Host_AchInfo(35, NULL, NULL, &unlocked);
         check(unlocked == 0, "Veteran stays locked after non-Original H+ reset");
 
-        Host_AchOnHumanPlusReset(1);
+        Host_AchOnHumanPlusReset(1, 0);
         Host_AchSaveToRun(run_hp_vet);
         Host_AchClearSlot();
         Host_AchBindRun(run_hp_vet);
@@ -481,7 +487,7 @@ static void test_organic_and_veteran_achievements(void) {
             Host_AchStartNewGame();
             Host_AchOnNewGamePreset(0);
             Host_AchSaveToRun(run_hp_taint);
-            Host_AchOnHumanPlusReset(1);
+            Host_AchOnHumanPlusReset(1, 0);
             Host_AchOnControlsChanged();
             Host_AchSaveToRun(run_hp_taint);
             Host_AchClearSlot();
@@ -528,6 +534,29 @@ static void test_organic_and_veteran_achievements(void) {
         Host_AchBindRun(run_gen);
         Host_AchInfo(37, NULL, NULL, &unlocked);
         check(unlocked == 1, "Accidentally on Purpose persists across save/reload");
+    }
+
+    /* New Game Plus: post-game H+ reset unlocks both Drowning in Debt and New Game Plus */
+    {
+        int run_ngp = Host_SaveAllocRun();
+        build_test_save(wbuf, "NGP", 10, 10000, 0xC9);
+        check(Host_SaveWriteSlot(run_ngp, 1, wbuf, AC_SAVE_PAYLOAD_SIZE), "write run_ngp slot 1");
+        Host_AchBindRun(run_ngp);
+        reset_toasts();
+        Host_AchOnHumanPlusReset(1, 1);
+        check(g_toast_count == 2, "post-game H+ reset emits 2 stacked toasts");
+        check(strcmp(g_toasts[0].title, "Drowning in Debt") == 0, "first toast is Drowning in Debt");
+        check(strcmp(g_toasts[1].title, "New Game Plus") == 0 &&
+              strcmp(g_toasts[1].desc, "Human Plus in the post game") == 0,
+              "second toast is New Game Plus");
+        Host_AchInfo(27, NULL, NULL, &unlocked);
+        check(unlocked == 1, "Drowning in Debt unlocked on post-game H+ reset");
+        Host_AchInfo(38, NULL, NULL, &unlocked);
+        check(unlocked == 1, "New Game Plus unlocked on post-game H+ reset");
+        Host_AchClearSlot();
+        Host_AchBindRun(run_ngp);
+        Host_AchInfo(38, NULL, NULL, &unlocked);
+        check(unlocked == 1, "New Game Plus persists across save/reload");
     }
 
     Host_SaveRefresh();

@@ -31595,10 +31595,14 @@ s32 func_8009C5C0(arg0)
     if (D_80039CA4 <= -50000) {
         func_8009C6DC();
 #ifdef AC_NATIVE
-        D_80039D21 = 0;
-        Host_AchOnHumanPlusReset(
-            (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) == 0 &&
-             !Host_Config()->mouse_aim) ? 1 : 0);
+        {
+            int was_post_game = (D_80039D21 != 0) ? 1 : 0;
+            D_80039D21 = 0;
+            Host_AchOnHumanPlusReset(
+                (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) == 0 &&
+                 !Host_Config()->mouse_aim) ? 1 : 0,
+                was_post_game);
+        }
 #endif
         D_80039CA4 = 0;
         D_80049E70 = 0;

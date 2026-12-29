@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define AC_ACH_COUNT 39
+#define AC_ACH_COUNT 40
 #define AC_PART_SLOT_COUNT 0x93
 #define AC_OBTAINABLE_PARTS 138
 #define AC_HIDDEN_PART_COUNT 11
@@ -31,7 +31,7 @@ int Host_AchHasActiveSave(void);
 int Host_AchGetBoundSlot(int *slot_out, char *letter_out);
 int Host_AchHumanPlusDisabled(void);
 void Host_AchSetHumanPlusDisabled(int disabled);
-void Host_AchOnHumanPlusReset(int is_original);
+void Host_AchOnHumanPlusReset(int is_original, int is_post_game);
 void Host_AchOnMissionStart(int human_plus, int hp_disabled);
 void Host_AchOnCampaignMissionClear(int mission_id, int human_plus);
 void Host_AchOnNewGamePreset(int is_original);

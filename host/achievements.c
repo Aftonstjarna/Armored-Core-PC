@@ -55,6 +55,7 @@ enum {
     AC_ACH_VETERAN_IDX,
     AC_ACH_KILL_A_PAIR_IDX,
     AC_ACH_WORKER_GENERATORS_IDX,
+    AC_ACH_NEW_GAME_PLUS_IDX,
     AC_ACH_ALL_IDX,
     AC_ACH_ENUM_COUNT
 };
@@ -100,6 +101,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_VETERAN_IDX]      = { "veteran",          "Veteran Raven",      "Finish on Original, no rebinds" },
     [AC_ACH_KILL_A_PAIR_IDX]       = { "kill_a_pair",       "Kill a Pair",             "Kill all Nine-Balls in the finale" },
     [AC_ACH_WORKER_GENERATORS_IDX] = { "worker_generators", "Accidentally on Purpose", "Destroyed every generator in \"Worker Robot Removal\"" },
+    [AC_ACH_NEW_GAME_PLUS_IDX]     = { "new_game_plus",     "New Game Plus",           "Human Plus in the post game" },
     [AC_ACH_ALL_IDX]               = { "core_pride",        "Core Pride",              "Unlock all other achievements" },
 };
 
@@ -571,19 +573,6 @@ void Host_AchSetHumanPlusDisabled(int disabled) {
     }
 }
 
-void Host_AchOnHumanPlusReset(int is_original) {
-    g_struggler_mask = 0;
-    g_struggler_tainted = 0;
-    g_saved_struggler_mask = 0;
-    g_saved_struggler_tainted = 0;
-    g_mission_hp_clean = 0;
-    g_veteran_eligible = is_original ? 1 : 0;
-    g_veteran_tainted = 0;
-    g_saved_veteran_eligible = g_veteran_eligible;
-    g_saved_veteran_tainted = 0;
-    Host_AchUnlock(AC_ACH_IN_THE_RED);
-}
-
 void Host_AchOnMissionStart(int human_plus, int hp_disabled) {
     g_mission_hp_clean = (human_plus >= 1 && hp_disabled) ? 1 : 0;
     g_prog_bucket[AC_ACH_WORKER_GENERATORS_IDX] = 0;
@@ -780,6 +769,34 @@ void Host_AchUnlock(int idx) {
     Host_AchSave();
     ach_emit_unlock_toasts(idxs, n);
     Host_AudioPlayChime();
+}
+
+void Host_AchOnHumanPlusReset(int is_original, int is_post_game) {
+    int idxs[3];
+    int n = 0;
+    g_struggler_mask = 0;
+    g_struggler_tainted = 0;
+    g_saved_struggler_mask = 0;
+    g_saved_struggler_tainted = 0;
+    g_mission_hp_clean = 0;
+    g_veteran_eligible = is_original ? 1 : 0;
+    g_veteran_tainted = 0;
+    g_saved_veteran_eligible = g_veteran_eligible;
+    g_saved_veteran_tainted = 0;
+    if (ach_try_unlock_quiet(AC_ACH_IN_THE_RED)) {
+        idxs[n++] = AC_ACH_IN_THE_RED;
+    }
+    if (is_post_game && ach_try_unlock_quiet(AC_ACH_NEW_GAME_PLUS_IDX)) {
+        idxs[n++] = AC_ACH_NEW_GAME_PLUS_IDX;
+    }
+    if (n > 0) {
+        if (ach_all_others_unlocked() && ach_try_unlock_quiet(AC_ACH_ALL_IDX)) {
+            idxs[n++] = AC_ACH_ALL_IDX;
+        }
+        Host_AchSave();
+        ach_emit_unlock_toasts(idxs, n);
+        Host_AudioPlayChime();
+    }
 }
 
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
