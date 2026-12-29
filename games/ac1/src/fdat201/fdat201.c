@@ -215,14 +215,15 @@ static void ac1_eval_nest_achievements(int in_nest) {
     static const u8 k_hidden[11] = {
         0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
     };
-    int hidden = 0, parts = 0, i, final_cleared;
+    int parts = 0, i, final_cleared, route_lock = 0;
+    uint32_t hidden_mask = 0;
     uint64_t cleared_mask = 0;
     if (D_80039C5E != 0) {
         return;
     }
     for (i = 0; i < 11; i++) {
         if (D_80031A94[k_hidden[i]] || D_80031B34[k_hidden[i]]) {
-            hidden++;
+            hidden_mask |= (1u << (unsigned)i);
         }
     }
     for (i = 0; i < AC_PART_SLOT_COUNT; i++) {
@@ -236,12 +237,21 @@ static void ac1_eval_nest_achievements(int in_nest) {
         }
     }
     final_cleared = ((D_801F3788[0x30] & 2) || (D_801F3788[0x31] & 2)) ? 1 : 0;
+    if (D_801F3750_m.id == -1 && D_801F3750_m.count >= 0x1A) {
+        if (D_801F3750_m.unk28 < 0) {
+            route_lock = -1;
+        } else if (D_801F3750_m.unk28 > 0) {
+            route_lock = 1;
+        } else {
+            route_lock = 2;
+        }
+    }
     if (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) != 0) {
         Host_AchOnControlsChanged();
     }
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
-                      hidden, parts, func_800867C4(), final_cleared,
-                      (int)D_80039D20, in_nest, cleared_mask);
+                      hidden_mask, parts, func_800867C4(), final_cleared,
+                      (int)D_80039D20, in_nest, cleared_mask, route_lock);
 }
 
 static void ac1_autosave_now(const char *reason);
@@ -257,9 +267,10 @@ typedef struct Ac1F201LowState {
     u8 gar_opt_sell_ans;
     u8 sys_exit_ans;
     char gar_sell_prompt[64];
-    char ach_lbl_buf[8][24];
+    char ach_lbl_buf[8][28];
     char ach_val_buf[8][12];
     char ach_desc_buf[48];
+    char ach_desc2_buf[48];
     char sav_page_buf[24];
     char sav_no_buf[5][8];
     u8 sav_title_buf[5][0x24];
@@ -306,6 +317,7 @@ static Ac1F201LowState *ac1_f201_low(void) {
 #define s_ach_lbl_buf      (ac1_f201_low()->ach_lbl_buf)
 #define s_ach_val_buf      (ac1_f201_low()->ach_val_buf)
 #define s_ach_desc_buf     (ac1_f201_low()->ach_desc_buf)
+#define s_ach_desc2_buf    (ac1_f201_low()->ach_desc2_buf)
 #define s_sav_page_buf     (ac1_f201_low()->sav_page_buf)
 #define s_sav_no_buf       (ac1_f201_low()->sav_no_buf)
 #define s_sav_title_buf    (ac1_f201_low()->sav_title_buf)
@@ -2531,7 +2543,7 @@ void func_80052334(Obj80052334 *arg0) {
  * successes and failures with their shares, and the overall completion (the special parts owned, D_80031A94 or
  * D_80031B34, with func_800B1ED0's and func_80086750's counts, out of 63); then on to func_80052BD0. */
 #ifdef AC_NATIVE
-#define AC1_ACH_VIS_ROWS 8
+#define AC1_ACH_VIS_ROWS 7
 
 static u8 s_sys_ach_focus = 0;
 static u8 s_sys_return_to_ach = 0;
@@ -2542,14 +2554,16 @@ static DrawEnv201 *s_sys_ov_pct = NULL;
 static u8 s_ach_sel = 0;
 static u8 s_ach_scroll = 0;
 #ifndef AC_PIE
-static char s_ach_lbl_buf[AC1_ACH_VIS_ROWS][24];
+static char s_ach_lbl_buf[AC1_ACH_VIS_ROWS][28];
 static char s_ach_val_buf[AC1_ACH_VIS_ROWS][12];
 static char s_ach_desc_buf[48];
+static char s_ach_desc2_buf[48];
 #endif
 static DrawEnv201 *s_ach_lbl_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_val_env[AC1_ACH_VIS_ROWS];
 static DrawEnv201 *s_ach_cur_env = NULL;
 static DrawEnv201 *s_ach_desc_env = NULL;
+static DrawEnv201 *s_ach_desc2_env = NULL;
 static Obj8004DEB0 *s_ach_up_arrow = NULL;
 static Obj8004DEB0 *s_ach_dn_arrow = NULL;
 
@@ -2596,7 +2610,14 @@ static void ac1_ach_page_refresh(void) {
         desc = "";
         unlocked = 0;
         Host_AchInfo(r, &title, &desc, &unlocked);
-        ac1_ach_copy_str(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), title);
+        {
+            int max_lbl = unlocked ? 21 : 23;
+            if (title && (int)strlen(title) > max_lbl) {
+                snprintf(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), "%.*s...", max_lbl - 3, title);
+            } else {
+                ac1_ach_copy_str(s_ach_lbl_buf[i], sizeof(s_ach_lbl_buf[i]), title);
+            }
+        }
         ac1_ach_copy_str(s_ach_val_buf[i], sizeof(s_ach_val_buf[i]), unlocked ? "UNLOCKED" : "LOCKED");
         mode = (r == s_ach_sel || unlocked) ? 0x15 : 0x10;
         if (s_ach_lbl_env[i]) s_ach_lbl_env[i]->mode = mode;
@@ -2618,7 +2639,27 @@ static void ac1_ach_page_refresh(void) {
     desc = "";
     unlocked = 0;
     Host_AchInfo(s_ach_sel, &title, &desc, &unlocked);
-    ac1_ach_copy_str(s_ach_desc_buf, sizeof(s_ach_desc_buf), desc);
+    if (desc && (int)strlen(desc) > 34) {
+        int split = -1, k;
+        for (k = 34; k > 0; k--) {
+            if (desc[k] == ' ') {
+                split = k;
+                break;
+            }
+        }
+        if (split <= 0) split = 34;
+        if (split >= (int)sizeof(s_ach_desc_buf)) split = (int)sizeof(s_ach_desc_buf) - 1;
+        memcpy(s_ach_desc_buf, desc, (size_t)split);
+        s_ach_desc_buf[split] = '\0';
+        while (desc[split] == ' ') split++;
+        ac1_ach_copy_str(s_ach_desc2_buf, sizeof(s_ach_desc2_buf), desc + split);
+    } else {
+        ac1_ach_copy_str(s_ach_desc_buf, sizeof(s_ach_desc_buf), desc);
+        s_ach_desc2_buf[0] = '\0';
+    }
+    if (s_ach_desc_env) {
+        s_ach_desc_env->y = s_ach_desc2_buf[0] ? 6 : 14;
+    }
 }
 
 static void ac1_ach_page_open(Obj8004DEB0 *arg0);
@@ -2650,8 +2691,8 @@ static void ac1_ach_page_open(Obj8004DEB0 *arg0) {
         s_ach_sel = 0;
         s_ach_scroll = 0;
         ac1_eval_nest_achievements(1);
-        func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
-        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        func_8005BA2C(0x20, 0x0C, 0x100, 0xA8, 7, 0, 0);
+        func_8005BA2C(0x10, 0xB8, 0x120, 0x2C, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_ach_page_draw;
     }
@@ -2673,6 +2714,7 @@ static void ac1_ach_page_draw(Obj8004DEB0 *arg0) {
             s_ach_val_buf[i][0] = '\0';
         }
         s_ach_desc_buf[0] = '\0';
+        s_ach_desc2_buf[0] = '\0';
         for (i = 0; i < vis; i++) {
             s16 bar_y = (s16)(i * 0x18);
             s16 txt_y = (s16)(bar_y + 4);
@@ -2681,10 +2723,12 @@ static void ac1_ach_page_draw(Obj8004DEB0 *arg0) {
             s_ach_val_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_val_buf[i], 0x10, 0xB8, txt_y, 8);
         }
         s_ach_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
-        s_ach_desc_env = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_desc_buf, 0x10, 8, 4, 6);
+        s_ach_desc_env = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_desc_buf, 0x10, 8, 6, 6);
         s_ach_desc_env->mode = 0x15;
-        s_ach_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x120, 0x06);
-        s_ach_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x120, 0xB6);
+        s_ach_desc2_env = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_ach_desc2_buf, 0x10, 8, 22, 6);
+        s_ach_desc2_env->mode = 0x15;
+        s_ach_up_arrow = ac1_make_scroll_arrow(D_800B8B58, 0x120, 0x0C);
+        s_ach_dn_arrow = ac1_make_scroll_arrow(D_800B8B64, 0x120, 0xA4);
         ac1_ach_page_refresh();
         arg0->unk74 = ac1_ach_page_input;
     }
@@ -2807,8 +2851,9 @@ static void ac1_ach_page_close(Obj8004DEB0 *arg0) {
     }
     s_ach_cur_env = NULL;
     s_ach_desc_env = NULL;
-    func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
-    func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+    s_ach_desc2_env = NULL;
+    func_8005C2D0(0x20, 0x0C, 0x100, 0xA8, 7);
+    func_8005C2D0(0x10, 0xB8, 0x120, 0x2C, 5);
     arg0->unk74 = ac1_ach_page_return;
 }
 
@@ -22654,6 +22699,9 @@ void func_80086FFC(void) {
         D_801F3750_m.count = cur - 1;
     }
 #ifdef AC_NATIVE
+    if (D_801F3754 == 1) {
+        ac1_eval_nest_achievements(1);
+    }
     ac1_mission_board_reset();
     for (j = 0; j < n && j < 0x40; j++) {
         if (D_801F37D4[j] >= 0) {
@@ -31560,10 +31608,14 @@ s32 func_8009C5C0(arg0)
     if (D_80039CA4 <= -50000) {
         func_8009C6DC();
 #ifdef AC_NATIVE
-        D_80039D21 = 0;
-        Host_AchOnHumanPlusReset(
-            (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) == 0 &&
-             !Host_Config()->mouse_aim) ? 1 : 0);
+        {
+            int was_post_game = (D_80039D21 != 0) ? 1 : 0;
+            D_80039D21 = 0;
+            Host_AchOnHumanPlusReset(
+                (memcmp(&D_80048630, &D_800BDDA0, sizeof(Blk30)) == 0 &&
+                 !Host_Config()->mouse_aim) ? 1 : 0,
+                was_post_game);
+        }
 #endif
         D_80039CA4 = 0;
         D_80049E70 = 0;
@@ -33502,7 +33554,7 @@ static void ac1_lan_page_open(Obj8004DEB0 *arg0) {
         s_lan_prev_status[0] = '\0';
         s_lan_prev_ip[0] = '\0';
         func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
-        func_8005BA2C(0x10, 0xCA, 0x120, 0x18, 5, 1, 0);
+        func_8005BA2C(0x10, 0xC8, 0x120, 0x1C, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_lan_page_draw;
     }
@@ -44354,6 +44406,7 @@ void Ac1_ResetFdat201State(void) {
     memset(s_ach_val_env, 0, sizeof(s_ach_val_env));
     s_ach_cur_env = NULL;
     s_ach_desc_env = NULL;
+    s_ach_desc2_env = NULL;
     s_ach_up_arrow = NULL;
     s_ach_dn_arrow = NULL;
 

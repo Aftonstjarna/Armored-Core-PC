@@ -1,6 +1,7 @@
 #include "common.h"
 #ifdef AC_NATIVE
 #include <stdarg.h>
+#include "host/achievements.h"
 #endif
 #include "mission.h"
 #include "fdat010.h"
@@ -369,6 +370,26 @@ void func_801C57B8(MsnArea *arg0) {
     func_800131D0(&t->unk1A, t->unk12, arg0->unk38->unk2, t);
 }
 
+#ifdef AC_NATIVE
+void func_801C5B1C(Obj801C5B1C *arg0);
+
+static void f010_check_generator_ach(void) {
+    MsnArea *a = (MsnArea *)D_801D0B68;
+    s32 total = 0, destroyed = 0, i;
+    for (i = 0; i < (s32)D_801E8B6C; i++, a++) {
+        if (a->unk3D != 0xFF && D_8019F51C->unk60[a->unk3D] == func_801C5B1C && a->unk1E == 8) {
+            total++;
+            if (a->unk6 == -1 || (a->unk38 != NULL && ((MsnTrig *)a->unk38)->unk0 == 0xFFFF)) {
+                destroyed++;
+            }
+        }
+    }
+    if (total > 0) {
+        Host_AchOnWorkerGeneratorProgress(destroyed, total);
+    }
+}
+#endif
+
 s32 func_801C58C4(MsnObj *arg0, s32 arg1, s32 arg2, ...) {
     MsnVec v;
     MsnFxArg fx;
@@ -394,6 +415,11 @@ s32 func_801C58C4(MsnObj *arg0, s32 arg1, s32 arg2, ...) {
             v.unk2 = (arg0->unk18.unk2 + arg0->unk20.unk2) >> 1;
             v.unk4 = (arg0->unk18.unk4 + arg0->unk20.unk4) >> 1;
             t->unk0 = 0xFFFF;
+#ifdef AC_NATIVE
+            if (((MsnArea *)arg0)->unk1E == 8) {
+                f010_check_generator_ach();
+            }
+#endif
             if (t->unk4 != 0) {
                 func_8004CE44(t->unk4, &arg0->unk10, t->unk5, 0);
             }
