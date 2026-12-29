@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define AC_ACH_COUNT 43
+#define AC_ACH_COUNT 44
 #define AC_PART_SLOT_COUNT 0x93
 #define AC_OBTAINABLE_PARTS 138
 #define AC_HIDDEN_PART_COUNT 11

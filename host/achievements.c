@@ -44,6 +44,7 @@ enum {
     AC_ACH_ARMORY_ALL,
     AC_ACH_CREDITS_100K,
     AC_ACH_CREDITS_500K,
+    AC_ACH_CREDITS_1M,
     AC_ACH_IN_THE_RED,
     AC_ACH_HUMAN_PLUS_MAX,
     AC_ACH_UNTOUCHABLE,
@@ -93,6 +94,7 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_ARMORY_ALL]       = { "armory_all",       "Full Armory",        "Own all 138 AC parts" },
     [AC_ACH_CREDITS_100K]     = { "credits_100k",     "Mercenary Payday",   "Hold 100,000 C or more" },
     [AC_ACH_CREDITS_500K]     = { "credits_500k",     "Corporate Favorite", "Hold 500,000 C or more" },
+    [AC_ACH_CREDITS_1M]       = { "credits_1m",       "Self Made",          "Become a millionaire" },
     [AC_ACH_IN_THE_RED]       = { "in_the_red",       "Drowning in Debt",   "Drop to -50,000 C or lower" },
     [AC_ACH_HUMAN_PLUS_MAX]   = { "human_plus_max",   "Borged Up",          "Reach max Human Plus (level 6)" },
     [AC_ACH_UNTOUCHABLE]      = { "untouchable",      "Untouchable",        "Clear a mission with 95%+ AP" },
@@ -848,6 +850,7 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(parts_owned >= AC_OBTAINABLE_PARTS, AC_ACH_ARMORY_ALL);
     CHECK_ACH(credits >= 100000, AC_ACH_CREDITS_100K);
     CHECK_ACH(credits >= 500000, AC_ACH_CREDITS_500K);
+    CHECK_ACH(credits >= 1000000, AC_ACH_CREDITS_1M);
     CHECK_ACH(credits <= -50000, AC_ACH_IN_THE_RED);
     CHECK_ACH(human_plus >= 6, AC_ACH_HUMAN_PLUS_MAX);
     CHECK_ACH(final_cleared, AC_ACH_FINAL_CLEAR);
@@ -886,6 +889,7 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
             { AC_ACH_ARMORY_ALL,       parts_owned,                                                            AC_OBTAINABLE_PARTS,       0 },
             { AC_ACH_CREDITS_100K,     credits > 0 ? (int)credits : 0,                                         100000,                    1 },
             { AC_ACH_CREDITS_500K,     credits > 0 ? (int)credits : 0,                                         500000,                    1 },
+            { AC_ACH_CREDITS_1M,       credits > 0 ? (int)credits : 0,                                         1000000,                   1 },
             { AC_ACH_HUMAN_PLUS_MAX,   human_plus > 0 ? human_plus : 0,                                        6,                         0 },
             { AC_ACH_STRUGGLER_IDX,    (!g_struggler_tainted && human_plus >= 1) ? popcount64(g_struggler_mask) : 0, AC_CAMPAIGN_MISSION_COUNT, 0 },
         };
