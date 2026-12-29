@@ -1,10 +1,10 @@
 # Armored Core PC
 
-Native Linux and Windows x86_64 PC port of *Armored Core* (PlayStation, `SCUS-94182` / `SLUS-01323`), running the
-decompiled C source on a native SDL3/Vulkan PsyQ runtime. The `psyq/`, `backend/`, and `host/`
+Native Linux (`x86_64` and `ARM64`), Windows (`x86_64`), macOS (`ARM64` / Metal), and Android (`arm64-v8a`) port of *Armored Core* (PlayStation, `SCUS-94182` / `SLUS-01323`), running the
+decompiled C source on a native SDL3/Vulkan (or Metal) PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.6.1`** (early release — playtesting ongoing).
+Current version: **`v0.7.0`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -18,8 +18,12 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
 
 ## Download & First Run
 
-1. Download `ac1-v0.6.1-linux-x86_64.tar.gz` (Linux) or `ac1-v0.6.1-windows-x86_64.zip` (Windows)
-   from the Releases page and extract it to a folder of your choice.
+1. Download the archive for your platform from the Releases page and extract it to a folder of your choice:
+   - `ac1-v0.7.0-linux-x86_64.tar.gz` (Linux x86_64)
+   - `ac1-v0.7.0-linux-arm64.tar.gz` (Linux ARM64)
+   - `ac1-v0.7.0-windows-x86_64.zip` (Windows x86_64)
+   - `ac1-v0.7.0-macos-arm64.tar.gz` (macOS Apple Silicon / Metal)
+   - Android (`arm64-v8a`): build the APK following [android/README.md](android/README.md)
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
 3. Run `ac1` directly. On Linux and Steam Deck, you can
@@ -36,7 +40,8 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
    - Switch to **Extract CHD to CUE/BIN** anytime to convert a `.chd` image into `.cue` and `.bin`
      files.
    - Switch to **Locale Pack** to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
-     a user-supplied Japan disc image, or apply an `.xdelta3` undub patch.
+     a user-supplied Japan disc image (or apply an `.xdelta3` undub patch), or to install the PT-BR
+     fan translation disc into `locale/pt-br/`.
    - Switch to **Mods** to enable, disable, and reorder mods installed in `mods/`.
 
 ## Features
@@ -48,9 +53,10 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
   Splitscreen and Link VS (**VS MAPS** / **LINK MAP**), persistent **VS STAGE** / **VS TIME LIMIT**
   rules, opt-in **AUTOLOAD SAVE** for the first save slot, and deterministic **Auto P2 (Fewer Parts)**
   slot assignment.
-- **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (with CPU software fallback),
+- **Graphics & performance:** Vulkan/SDL3 GPU-accelerated 3D renderer (Metal MSL backend on macOS ARM64, plus CPU software fallback),
   `Auto` / `1x–12x` internal resolution scaling, output scaling filter (`Nearest`, `Pixel Art`,
-  `Linear`), `4:3`, `16:10`, `16:9`, and `21:9` aspect ratios, configurable UI aspect ratio with HUD
+  `Linear`), RetroArch `.slangp` multi-pass shader presets loaded from `filters/` (**SHADER PRESET**
+  and **SHADER RES** under **Options → Graphics**), `4:3`, `16:10`, `16:9`, and `21:9` aspect ratios, configurable UI aspect ratio with HUD
   edge anchoring, widescreen split-screen VS, Vulkan mipmaps, up to 16× anisotropic filtering,
   hardware Vulkan **MSAA** (`Off`, `2x`, `4x`, `8x`),
   **COLOR DEPTH** (`PS1 15-BIT` / `24-BIT` true color), HD texture pack loading (`textures/`,
@@ -74,8 +80,8 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
   in-mission map coordinates and yaw heading, Shop stat diffs against the
   currently equipped part (including `±N` feature diffs), Garage Square-sell with confirmation,
   configurable CD/menu loading speed for the Nest loading animation, per-playthrough Achievements
-  viewer tied to `Overall %` (including `Organic`, `Veteran Raven`, and `Kill a Pair`, with native-styled unlock
-  toasts), per-save Human+ toggle, opt-in **POST-GAME H+** reset toggle, autosave toggle, startup FMV skip options, and a native-styled
+  viewer tied to `Overall %` (44 achievements including individual hidden-part awards, 10% progress
+  toasts, and up to 3 stacked unlock toasts), per-save Human+ toggle, opt-in **POST-GAME H+** reset toggle, autosave toggle, startup FMV skip options, and a native-styled
   `Esc` exit confirmation dialog. Cheats are configured in `settings.ini`.
 - **Emblem editor:** Undo/redo, mirror drawing, color pick, extra sample pages, picture import, and
   saved emblems in the garage's emblem editor (see [docs/EMBLEM_TOOLS.md](docs/EMBLEM_TOOLS.md);
@@ -87,7 +93,8 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
   unlimited custom Nest mail rewards, and unlimited custom JSON missions (`missions/*.json`)
   selectable in Mission and Free Play lists, with companion `.mods.json` save state stored alongside
   `.sav` slots.
-- **Audio, saves & companion media:** HQ cubic SPU interpolation with adaptive buffering,
+- **Audio, saves & companion media:** SPU reverb presets, Gaussian (default) and HQ cubic SPU
+  interpolation with adaptive buffering,
   playthrough-paged 99-slot save system with a dedicated auto slot, Square delete confirmation,
   automatic migration of PS1 `.mcd` memory cards placed in `saves/mcd/`, background-threaded custom
   soundtrack replacement (FLAC/OGG/WAV via `ffmpeg` if installed), custom cutscenes (up to 4K/60fps
@@ -99,16 +106,16 @@ Current version: **`v0.6.1`** (early release — playtesting ongoing).
 - **Campaign cleared (Linux):** All **47 of 47** campaign missions plus the opening Raven Test
   (**48 missions total**) cleared end-to-end on Linux, covering both the **Chrome** and **Murakumo**
   routes, all alternate and optional contracts, **Free Play**, and all **11 of 11** hidden parts.
-- **Ongoing testing:** Windows x86_64 builds, custom mods and missions, and recently added QoL
+- **Ongoing testing:** Windows x86_64, Linux ARM64, macOS ARM64, and Android builds, RetroArch `.slangp` shader presets, PT-BR locale support, custom mods and missions, and recently added QoL
   features remain under ongoing playtesting.
 
 ## Saves, Settings, and Controls
 
-By default, saves, `settings.ini`, and optional companion media folders (`music/`, `cutscenes/`, and
+By default, saves, `settings.ini`, and optional companion media folders (`music/`, `cutscenes/`, `filters/`, and
 `mods/`) are stored in the per-user SDL preferences directory (`~/.local/share/armored-core-pc/saves/`).
 
 - **Portable mode:** Automatically enabled if `portable.txt`, `settings.ini`, or `saves/` is in
-  the same folder as `ac1` (or pass `--portable`). Keep `saves/`, `music/`, `cutscenes/`, `mods/`,
+  the same folder as `ac1` (or pass `--portable`). Keep `saves/`, `music/`, `cutscenes/`, `filters/`, `mods/`,
   and `settings.ini` beside the binary.
 - **Diagnostic logging:** Off by default. To write `ac1.log` for troubleshooting, set **Gameplay →
   DIAGNOSTIC LOG** (`OFF` / `BASIC` / `FULL`), edit `[Diagnostics]` (`diag_log`, `diag_input`,
@@ -202,9 +209,10 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
   `--ui-aspect <auto|4:3|16:10|16:9|21:9>`, `--pgxp` / `--no-pgxp`, `--pgxp-tex` / `--no-pgxp-tex`,
   `--pgxp-zbuf` / `--no-pgxp-zbuf`, `--true-color` / `--no-true-color`, `--msaa <off|2|4|8>`, `--unlock-draw-distance` / `--no-unlock-draw-distance`,
   `--hd-textures` / `--no-hd-textures`, `--dump-textures` / `--no-dump-textures`,
-  `--sharpen <0..100>`, `--scanlines <0..3>`, `--fps <original|30|60|120|unlocked>`,
+  `--sharpen <0..100>`, `--scanlines <0..3>`, `--filter-preset PATH`, `--filters-dir DIR`,
+  `--filter-res <native|2x|viewport>`, `--fps <original|30|60|120|unlocked>`,
   `--ps1-slowdown` / `--no-ps1-slowdown`
-- **Input & camera:** `--camera-dist <100..200>`, `--deadzone <0..50>`, `--split-pads`
+- **Input & camera:** `--camera-dist <100..200>`, `--deadzone <0..50>`, `--touch-controls <auto|on|off>`, `--split-pads`
 - **Audio & FMVs:** `--volume <0..100>`, `--ui-lang CODE`, `--fmv-lang auto|CODE`, `--voice-lang CODE`,
   `--subtitles off|CODE`, `--custom-music`, `--music-dir DIR`, `--custom-cutscenes`,
   `--cutscenes-dir DIR`, `--movies`, `--skip-startup-movies`, `--skip-startup-all`, `--skip-movies`,
@@ -229,6 +237,10 @@ Windows x86_64 builds are tested on Windows Steam Deck; playtesting is ongoing.
   **[rfd](https://github.com/PolyMeilex/rfd)** (MIT) for the embedded Rust disc installer.
 - **[cJSON](https://github.com/DaveGamble/cJSON)** (MIT license) for JSON mod manifest and
   custom-mission parsing.
+- **[librashader](https://github.com/SnowflakePowered/librashader)** for RetroArch `.slangp`
+  multi-pass shader preset support.
+- **[RetroTouch](https://github.com/Andiweli/RetroTouch)** (MIT license) for Android on-screen
+  touch controls.
 - **FFmpeg** (optional runtime tool) for custom music and cutscene decoding.
 
 ## License

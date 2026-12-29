@@ -2,6 +2,17 @@
 
 All notable user-facing changes to *Armored Core PC* are documented here.
 
+## [0.7.0] - 2026-12-28
+
+Early release; playtesting ongoing. New platforms, shader presets, PT-BR locale support, and the Android APK locale installer remain pending broader human playtesting.
+
+### Changes
+- **New platforms (Linux ARM64, macOS ARM64, Android):** Added `AC_PIE` dynamic 16 MB arena (`AcPtr32` and 32-bit function handles) enabling native Linux ARM64 and macOS Apple Silicon (Metal MSL backend) releases, plus an Android (`arm64-v8a`) Gradle/NDK port with Storage Access Framework disc import, RetroTouch on-screen touch controls, Back pause/settings overlay, and built-in locale pack installer (in first-run setup and the Back menu).
+- **RetroArch `.slangp` shader presets:** Added `librashader`-based multi-pass `.slangp` shader preset support via a sidecar `filters/` folder (**SHADER PRESET** and **SHADER RES** under **Options → Graphics**; `--filter-preset`, `--filters-dir`, `--filter-res`) with ellipsis truncation for long preset names.
+- **PT-BR fan translation & `.cue` companion fallback:** Added auto-detection and compact (~4.6 MB) locale pack installation for the Brazilian Portuguese fan translation disc (`locale/pt-br`, custom ASCII font, 2-page subtitle font, literal `{`/`}` braces, and live font reload preserving Options row framing), plus companion `.bin` fallback when a `.cue` references a mismatched `.bin` filename.
+- **SPU audio accuracy:** Enabled SPU reverb presets, protected releasing and looping voices from premature eviction, and set **Gaussian** as the default SPU interpolation mode.
+- **Achievements expansion (44 total):** Replaced Tier 1 / Tier 2 hidden part achievements with individual achievements for all 11 hidden parts, added **Accidentally on Purpose**, **New Game Plus**, **Chrome Lackey**, **Murakumo Lackey**, **Fence Sitter**, and **Self Made**, renamed **Full Human Plus** to **Borged Up**, added 10% progress toasts and 3-toast stacking, and resized the in-game Achievements description box for 2-line descriptions.
+
 ## [0.6.1] - 2026-12-27
 
 Early release; playtesting ongoing.
