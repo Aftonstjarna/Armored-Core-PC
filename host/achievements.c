@@ -27,6 +27,17 @@ enum {
     AC_ACH_RANK_TOP5,
     AC_ACH_RANK_1,
     AC_ACH_RANKED_RIVAL,
+    AC_ACH_HIDDEN_MOONLIGHT,
+    AC_ACH_HIDDEN_HD_X1487,
+    AC_ACH_HIDDEN_B_T001,
+    AC_ACH_HIDDEN_WM_S60_4,
+    AC_ACH_HIDDEN_WR_L24,
+    AC_ACH_HIDDEN_WG_FG99,
+    AC_ACH_HIDDEN_KARASAWA,
+    AC_ACH_HIDDEN_RZT_333,
+    AC_ACH_HIDDEN_QX_AF,
+    AC_ACH_HIDDEN_WX_S800_GF,
+    AC_ACH_HIDDEN_GBG_XR,
     AC_ACH_ALL_HIDDEN,
     AC_ACH_ARMORY_25,
     AC_ACH_ARMORY_75,
@@ -59,8 +70,19 @@ static const AchDef k_ach[AC_ACH_COUNT] = {
     [AC_ACH_RANK_TOP10]       = { "rank_top10",       "Top Ten",            "Reach Top 10 in Raven rankings" },
     [AC_ACH_RANK_TOP5]        = { "rank_top5",        "Elite Five",         "Reach Top 5 in Raven rankings" },
     [AC_ACH_RANK_1]           = { "rank_1",           "Bird of Prey",       "Claim Rank 1 in Raven rankings" },
-    [AC_ACH_RANKED_RIVAL]     = { "ranked_rival",     "Rival Down",         "Defeat a ranked Raven" },
-    [AC_ACH_ALL_HIDDEN]       = { "all_hidden",       "Relic Hunter",       "Acquire all 11 hidden parts" },
+    [AC_ACH_RANKED_RIVAL]     = { "ranked_rival",          "Rival Down",         "Defeat a ranked Raven" },
+    [AC_ACH_HIDDEN_MOONLIGHT] = { "hidden_ls_99_moonlight","LS-99-MOONLIGHT",    "Found hidden part LS-99-MOONLIGHT" },
+    [AC_ACH_HIDDEN_HD_X1487]  = { "hidden_hd_x1487",       "HD-X1487",           "Found hidden part HD-X1487" },
+    [AC_ACH_HIDDEN_B_T001]    = { "hidden_b_t001",         "B-T001",             "Found hidden part B-T001" },
+    [AC_ACH_HIDDEN_WM_S60_4]  = { "hidden_wm_s60_4",       "WM-S60/4",           "Found hidden part WM-S60/4" },
+    [AC_ACH_HIDDEN_WR_L24]    = { "hidden_wr_l24",         "WR-L24",             "Found hidden part WR-L24" },
+    [AC_ACH_HIDDEN_WG_FG99]   = { "hidden_wg_fg99",        "WG-FG99",            "Found hidden part WG-FG99" },
+    [AC_ACH_HIDDEN_KARASAWA]  = { "hidden_wg_1_karasawa",  "WG-1-KARASAWA",      "Found hidden part WG-1-KARASAWA" },
+    [AC_ACH_HIDDEN_RZT_333]   = { "hidden_rzt_333",        "RZT-333",            "Found hidden part RZT-333" },
+    [AC_ACH_HIDDEN_QX_AF]     = { "hidden_qx_af",          "QX-AF",              "Found hidden part QX-AF" },
+    [AC_ACH_HIDDEN_WX_S800_GF]= { "hidden_wx_s800_gf",     "WX-S800-GF",         "Found hidden part WX-S800-GF" },
+    [AC_ACH_HIDDEN_GBG_XR]    = { "hidden_gbg_xr",         "GBG-XR",             "Found hidden part GBG-XR" },
+    [AC_ACH_ALL_HIDDEN]       = { "all_hidden",            "Relic Hunter",       "Acquire all 11 hidden parts" },
     [AC_ACH_ARMORY_25]        = { "armory_25",        "Hangar Expansion",   "Own 25 AC parts" },
     [AC_ACH_ARMORY_75]        = { "armory_75",        "Quartermaster",      "Own 75 AC parts" },
     [AC_ACH_ARMORY_ALL]       = { "armory_all",       "Full Armory",        "Own all 138 AC parts" },
@@ -96,6 +118,8 @@ static uint8_t g_veteran_tainted;
 static uint8_t g_saved_veteran_eligible;
 static uint8_t g_saved_veteran_tainted;
 static uint8_t g_mission_hp_clean;
+static uint8_t g_prog_seeded;
+static uint8_t g_prog_bucket[AC_ACH_COUNT];
 static int g_slot_mode = ACH_SLOT_NONE;
 static int g_run_id = 0;
 static int g_slot_port = 0;
@@ -394,6 +418,8 @@ static void clear_per_save_state(void) {
     g_saved_veteran_eligible = 0;
     g_saved_veteran_tainted = 0;
     g_mission_hp_clean = 0;
+    g_prog_seeded = 0;
+    memset(g_prog_bucket, 0, sizeof(g_prog_bucket));
 }
 
 static int is_campaign_mission_id(int id) {
@@ -575,6 +601,8 @@ void Host_AchOnCampaignMissionClear(int mission_id, int human_plus) {
         g_struggler_tainted = 1;
     }
     g_mission_hp_clean = 0;
+    g_prog_seeded = 0;
+    memset(g_prog_bucket, 0, sizeof(g_prog_bucket));
 }
 
 void Host_AchOnNewGamePreset(int is_original) {
@@ -696,25 +724,75 @@ static int ach_all_others_unlocked(void) {
     return 1;
 }
 
+static int popcount32(uint32_t x) {
+    int n = 0;
+    while (x) {
+        x &= (x - 1u);
+        n++;
+    }
+    return n;
+}
+
+static int popcount64(uint64_t x) {
+    int n = 0;
+    while (x) {
+        x &= (x - 1ULL);
+        n++;
+    }
+    return n;
+}
+
+static int ach_emit_unlock_toasts(const int *idxs, int count) {
+    int i;
+    if (count <= 0) {
+        return 0;
+    }
+    if (count <= 3) {
+        for (i = 0; i < count; i++) {
+            Host_OverlayToast(k_ach[idxs[i]].title, k_ach[idxs[i]].desc);
+        }
+        return count;
+    }
+    Host_OverlayToast(k_ach[idxs[0]].title, k_ach[idxs[0]].desc);
+    Host_OverlayToast(k_ach[idxs[1]].title, k_ach[idxs[1]].desc);
+    {
+        char title[48];
+        char desc[64];
+        snprintf(title, sizeof(title), "+%d More Unlocked", count - 2);
+        snprintf(desc, sizeof(desc), "%d/%d (%d%%)",
+                 Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
+        Host_OverlayToast(title, desc);
+    }
+    return 3;
+}
+
 void Host_AchUnlock(int idx) {
-    int toast_idx = idx;
+    int idxs[2];
+    int n = 0;
     if (!ach_try_unlock_quiet(idx)) {
         return;
     }
+    idxs[n++] = idx;
     if (idx != AC_ACH_ALL_IDX && ach_all_others_unlocked() && ach_try_unlock_quiet(AC_ACH_ALL_IDX)) {
-        toast_idx = AC_ACH_ALL_IDX;
+        idxs[n++] = AC_ACH_ALL_IDX;
     }
     Host_AchSave();
-    Host_OverlayToast(k_ach[toast_idx].title, k_ach[toast_idx].desc);
+    ach_emit_unlock_toasts(idxs, n);
     Host_AudioPlayChime();
 }
 
 void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
-                       int rivals_defeated, int hidden_parts, int parts_owned,
+                       int rivals_defeated, uint32_t hidden_mask, int parts_owned,
                        int all_missions, int final_cleared, int human_plus,
                        int in_nest, uint64_t cleared_mask) {
+    int unlocked_idxs[AC_ACH_COUNT];
     int count = 0;
-    int last_idx = -1;
+    int emitted = 0;
+    int hidden_parts;
+    int i;
+
+    hidden_mask &= ((1u << AC_HIDDEN_PART_COUNT) - 1u);
+    hidden_parts = popcount32(hidden_mask);
 
     if ((cleared_mask & ~g_struggler_mask) != 0) {
         g_struggler_tainted = 1;
@@ -723,8 +801,7 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
 
 #define CHECK_ACH(cond, idx) do { \
     if ((cond) && ach_try_unlock_quiet(idx)) { \
-        count++; \
-        last_idx = (idx); \
+        if (count < AC_ACH_COUNT) unlocked_idxs[count++] = (idx); \
     } \
 } while (0)
 
@@ -738,7 +815,10 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     CHECK_ACH(rank > 0 && rank <= 5, AC_ACH_RANK_TOP5);
     CHECK_ACH(rank == 1, AC_ACH_RANK_1);
     CHECK_ACH(rivals_defeated >= 1, AC_ACH_RANKED_RIVAL);
-    CHECK_ACH(hidden_parts >= 11, AC_ACH_ALL_HIDDEN);
+    for (i = 0; i < AC_HIDDEN_PART_COUNT; i++) {
+        CHECK_ACH((hidden_mask & (1u << (unsigned)i)) != 0, AC_ACH_HIDDEN_MOONLIGHT + i);
+    }
+    CHECK_ACH(hidden_parts >= AC_HIDDEN_PART_COUNT, AC_ACH_ALL_HIDDEN);
     CHECK_ACH(parts_owned >= 25, AC_ACH_ARMORY_25);
     CHECK_ACH(parts_owned >= 75, AC_ACH_ARMORY_75);
     CHECK_ACH(parts_owned >= AC_OBTAINABLE_PARTS, AC_ACH_ARMORY_ALL);
@@ -759,25 +839,72 @@ void Host_AchCheckNest(int32_t credits, uint8_t rank, uint16_t wins,
     if (count > 0) {
         Host_AchSave();
         Host_AudioPlayChime();
-        if (count == 1) {
-            Host_OverlayToast(k_ach[last_idx].title, k_ach[last_idx].desc);
-        } else {
-            char desc[96];
-            snprintf(desc, sizeof(desc), "%d unlocked (%d/%d, %d%%)",
-                     count, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
-            Host_OverlayToast("Achievements Synced", desc);
+        emitted = ach_emit_unlock_toasts(unlocked_idxs, count);
+    }
+
+    {
+        struct {
+            int idx;
+            int cur;
+            int target;
+            int is_credits;
+        } prog[] = {
+            { AC_ACH_FIVE_WINS,        (int)wins,                                                              5,                         0 },
+            { AC_ACH_TEN_WINS,         (int)wins,                                                              10,                        0 },
+            { AC_ACH_TWENTY_FIVE_WINS, (int)wins,                                                              25,                        0 },
+            { AC_ACH_ALL_MISSIONS,     popcount64(cleared_mask),                                               AC_CAMPAIGN_MISSION_COUNT, 0 },
+            { AC_ACH_ALL_HIDDEN,       hidden_parts,                                                           AC_HIDDEN_PART_COUNT,      0 },
+            { AC_ACH_ARMORY_25,        parts_owned,                                                            25,                        0 },
+            { AC_ACH_ARMORY_75,        parts_owned,                                                            75,                        0 },
+            { AC_ACH_ARMORY_ALL,       parts_owned,                                                            AC_OBTAINABLE_PARTS,       0 },
+            { AC_ACH_CREDITS_100K,     credits > 0 ? (int)credits : 0,                                         100000,                    1 },
+            { AC_ACH_CREDITS_500K,     credits > 0 ? (int)credits : 0,                                         500000,                    1 },
+            { AC_ACH_HUMAN_PLUS_MAX,   human_plus > 0 ? human_plus : 0,                                        6,                         0 },
+            { AC_ACH_STRUGGLER_IDX,    (!g_struggler_tainted && human_plus >= 1) ? popcount64(g_struggler_mask) : 0, AC_CAMPAIGN_MISSION_COUNT, 0 },
+        };
+        int nprog = (int)(sizeof(prog) / sizeof(prog[0]));
+        for (i = 0; i < nprog; i++) {
+            int idx = prog[i].idx;
+            int cur = prog[i].cur;
+            int target = prog[i].target;
+            int pct, bucket;
+            if (cur < 0) cur = 0;
+            if (cur > target) cur = target;
+            pct = (int)(((int64_t)cur * 100) / target);
+            bucket = pct / 10;
+            if (g_unlocked[idx]) {
+                g_prog_bucket[idx] = 10;
+                continue;
+            }
+            if (!g_prog_seeded) {
+                g_prog_bucket[idx] = (uint8_t)bucket;
+                continue;
+            }
+            if (bucket > g_prog_bucket[idx]) {
+                g_prog_bucket[idx] = (uint8_t)bucket;
+                if (!Host_CheatsUsedSession() && bucket >= 1 && bucket <= 9 && emitted < 3) {
+                    char desc[64];
+                    if (prog[i].is_credits) {
+                        snprintf(desc, sizeof(desc), "%d/%d C (%d%%)", cur, target, pct);
+                    } else {
+                        snprintf(desc, sizeof(desc), "%d/%d (%d%%)", cur, target, pct);
+                    }
+                    Host_OverlayToast(k_ach[idx].title, desc);
+                    emitted++;
+                }
+            }
         }
+        g_prog_seeded = 1;
     }
 }
 
 void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent, int human_plus) {
+    int unlocked_idxs[AC_ACH_COUNT];
     int count = 0;
-    int last_idx = -1;
 
 #define CHECK_ACH(cond, idx) do { \
     if ((cond) && ach_try_unlock_quiet(idx)) { \
-        count++; \
-        last_idx = (idx); \
+        if (count < AC_ACH_COUNT) unlocked_idxs[count++] = (idx); \
     } \
 } while (0)
 
@@ -796,33 +923,27 @@ void Host_AchOnMissionWin(int mission_id, int hp, int max_hp, int ammo_spent, in
     if (count > 0) {
         Host_AchSave();
         Host_AudioPlayChime();
-        if (count == 1) {
-            Host_OverlayToast(k_ach[last_idx].title, k_ach[last_idx].desc);
-        } else {
-            char desc[96];
-            snprintf(desc, sizeof(desc), "%d unlocked (%d/%d, %d%%)",
-                     count, Host_AchUnlockedCount(), AC_ACH_COUNT, Host_AchPercent());
-            Host_OverlayToast("Achievements Synced", desc);
-        }
+        ach_emit_unlock_toasts(unlocked_idxs, count);
     }
 }
 
 void Host_AchOnVsStart(void) {
     char path[1200];
-    int toast_idx = AC_ACH_VS_IDX;
-    int newly = ach_try_unlock_quiet(AC_ACH_VS_IDX);
-    if (!newly) {
+    int idxs[2];
+    int n = 0;
+    if (!ach_try_unlock_quiet(AC_ACH_VS_IDX)) {
         return;
     }
+    idxs[n++] = AC_ACH_VS_IDX;
     if (ach_all_others_unlocked() && ach_try_unlock_quiet(AC_ACH_ALL_IDX)) {
-        toast_idx = AC_ACH_ALL_IDX;
+        idxs[n++] = AC_ACH_ALL_IDX;
     }
     ach_global_path(path, sizeof(path));
     save_ach_file(path, 1);
     if (g_slot_mode == ACH_SLOT_BOUND) {
         Host_AchSave();
     }
-    Host_OverlayToast(k_ach[toast_idx].title, k_ach[toast_idx].desc);
+    ach_emit_unlock_toasts(idxs, n);
     Host_AudioPlayChime();
 }
 

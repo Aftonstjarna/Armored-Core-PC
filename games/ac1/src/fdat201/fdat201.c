@@ -215,14 +215,15 @@ static void ac1_eval_nest_achievements(int in_nest) {
     static const u8 k_hidden[11] = {
         0x92, 0x02, 0x59, 0x5F, 0x6D, 0x88, 0x8E, 0x7A, 0x48, 0x7D, 0x43
     };
-    int hidden = 0, parts = 0, i, final_cleared;
+    int parts = 0, i, final_cleared;
+    uint32_t hidden_mask = 0;
     uint64_t cleared_mask = 0;
     if (D_80039C5E != 0) {
         return;
     }
     for (i = 0; i < 11; i++) {
         if (D_80031A94[k_hidden[i]] || D_80031B34[k_hidden[i]]) {
-            hidden++;
+            hidden_mask |= (1u << (unsigned)i);
         }
     }
     for (i = 0; i < AC_PART_SLOT_COUNT; i++) {
@@ -240,7 +241,7 @@ static void ac1_eval_nest_achievements(int in_nest) {
         Host_AchOnControlsChanged();
     }
     Host_AchCheckNest(D_80039CA4, func_800B203C(), D_80041B40, func_800B1ED0(),
-                      hidden, parts, func_800867C4(), final_cleared,
+                      hidden_mask, parts, func_800867C4(), final_cleared,
                       (int)D_80039D20, in_nest, cleared_mask);
 }
 

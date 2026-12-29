@@ -9,8 +9,10 @@
 #include "host/sio_lan.h"
 #include "host/touch_controls.h"
 
-#define OVL_TOAST_VBLANKS 240
-#define OVL_MAX_ROWS      12
+#define OVL_TOAST_VBLANKS     240
+#define OVL_TOAST_MAX_VISIBLE 3
+#define OVL_TOAST_QUEUE_CAP   16
+#define OVL_MAX_ROWS          12
 
 /* Crisp 8x8 ASCII bitmap font (0x20..0x7E), MSB = leftmost pixel. */
 static const uint8_t k_font8x8[95][8] = {
@@ -136,9 +138,17 @@ static int g_vp_h = 720;
 static int g_axis_y_latch;
 static int g_axis_x_latch;
 
-static char g_toast_title[48];
-static char g_toast_desc[64];
-static int g_toast_timer;
+typedef struct {
+    char title[48];
+    char desc[64];
+    int timer;
+} OvlToast;
+
+static OvlToast g_toasts[OVL_TOAST_MAX_VISIBLE];
+static int g_toast_count;
+static OvlToast g_toast_q[OVL_TOAST_QUEUE_CAP];
+static int g_toast_q_head;
+static int g_toast_q_count;
 
 static int is_touch_menu_active(void) {
     return g_touch_menu ? 1 : 0;
@@ -200,7 +210,7 @@ int Host_OverlayIsOpen(void) {
 
 int Host_OverlayIsHudVisible(void) {
     HostNetTelemetry nt;
-    if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
+    if (g_toast_count > 0) {
         return 1;
     }
     if (Host_Config()->lan_netgraph != AC_NETGRAPH_OFF) {
@@ -217,14 +227,66 @@ int Host_OverlayIsVisible(void) {
 }
 
 void Host_OverlayToast(const char *title, const char *desc) {
-    snprintf(g_toast_title, sizeof(g_toast_title), "%s", title ? title : "");
-    snprintf(g_toast_desc, sizeof(g_toast_desc), "%s", desc ? desc : "");
-    g_toast_timer = OVL_TOAST_VBLANKS;
+    const char *t = title ? title : "";
+    const char *d = desc ? desc : "";
+    int i;
+
+    if (!t[0] && !d[0]) {
+        return;
+    }
+    if (t[0]) {
+        for (i = 0; i < g_toast_count; i++) {
+            if (strcmp(g_toasts[i].title, t) == 0) {
+                snprintf(g_toasts[i].desc, sizeof(g_toasts[i].desc), "%s", d);
+                g_toasts[i].timer = OVL_TOAST_VBLANKS;
+                return;
+            }
+        }
+        for (i = 0; i < g_toast_q_count; i++) {
+            int qi = (g_toast_q_head + i) % OVL_TOAST_QUEUE_CAP;
+            if (strcmp(g_toast_q[qi].title, t) == 0) {
+                snprintf(g_toast_q[qi].desc, sizeof(g_toast_q[qi].desc), "%s", d);
+                return;
+            }
+        }
+    }
+    if (g_toast_count < OVL_TOAST_MAX_VISIBLE) {
+        OvlToast *slot = &g_toasts[g_toast_count++];
+        snprintf(slot->title, sizeof(slot->title), "%s", t);
+        snprintf(slot->desc, sizeof(slot->desc), "%s", d);
+        slot->timer = OVL_TOAST_VBLANKS;
+    } else {
+        int qi;
+        if (g_toast_q_count >= OVL_TOAST_QUEUE_CAP) {
+            g_toast_q_head = (g_toast_q_head + 1) % OVL_TOAST_QUEUE_CAP;
+            g_toast_q_count--;
+        }
+        qi = (g_toast_q_head + g_toast_q_count) % OVL_TOAST_QUEUE_CAP;
+        snprintf(g_toast_q[qi].title, sizeof(g_toast_q[qi].title), "%s", t);
+        snprintf(g_toast_q[qi].desc, sizeof(g_toast_q[qi].desc), "%s", d);
+        g_toast_q[qi].timer = OVL_TOAST_VBLANKS;
+        g_toast_q_count++;
+    }
 }
 
 void Host_OverlayTick(void) {
-    if (g_toast_timer > 0) {
-        g_toast_timer--;
+    int i, dst = 0;
+    for (i = 0; i < g_toast_count; i++) {
+        g_toasts[i].timer--;
+        if (g_toasts[i].timer > 0) {
+            if (dst != i) {
+                g_toasts[dst] = g_toasts[i];
+            }
+            dst++;
+        }
+    }
+    g_toast_count = dst;
+    while (g_toast_count < OVL_TOAST_MAX_VISIBLE && g_toast_q_count > 0) {
+        g_toasts[g_toast_count] = g_toast_q[g_toast_q_head];
+        g_toasts[g_toast_count].timer = OVL_TOAST_VBLANKS;
+        g_toast_count++;
+        g_toast_q_head = (g_toast_q_head + 1) % OVL_TOAST_QUEUE_CAP;
+        g_toast_q_count--;
     }
 }
 
@@ -671,26 +733,42 @@ static void render_hud(uint32_t *px, int w, int h, int argb) {
     s = h / 240;
     if (s < 1) s = 1;
 
-    if (g_toast_timer > 0 && (g_toast_title[0] || g_toast_desc[0])) {
-        int tw = 196 * s;
-        int th = 28 * s;
-        int tx = w - tw - 8 * s;
-        int ty = 8 * s;
-        if (tw > w - 16 * s) {
-            tw = w - 16 * s;
-            tx = 8 * s;
+    {
+        int i;
+        for (i = 0; i < g_toast_count; i++) {
+            int tlen = (int)strlen(g_toasts[i].title);
+            int dlen = (int)strlen(g_toasts[i].desc);
+            int chars = tlen > dlen ? tlen : dlen;
+            int tw, th, tx, ty, max_chars;
+            if (chars < 22) chars = 22;
+            if (chars > 36) chars = 36;
+            tw = (chars * 8 + 12) * s;
+            if (tw > w - 16 * s) {
+                tw = w - 16 * s;
+            }
+            th = 28 * s;
+            tx = w - tw - 8 * s;
+            if (tx < 8 * s) {
+                tx = 8 * s;
+            }
+            ty = 8 * s + i * (th + 4 * s);
+            if (ty + th > h) {
+                break;
+            }
+            max_chars = (tw - 12 * s) / (8 * s);
+            if (max_chars < 1) max_chars = 1;
+            fill_rect(px, w, h, tx, ty, tw, th, ground, 256, argb);
+            stroke_rect(px, w, h, tx + s, ty + s, tw - 2 * s, th - 2 * s, s, metal_mid, argb);
+            fill_rect(px, w, h, tx, ty, tw, s, metal_light, 256, argb);
+            fill_rect(px, w, h, tx, ty + s, s, th - s, metal_hi, 256, argb);
+            fill_rect(px, w, h, tx, ty + th - s, tw, s, metal_dark, 256, argb);
+            fill_rect(px, w, h, tx + tw - s, ty, s, th, metal_dark, 256, argb);
+            fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, 12 * s, accent, 256, argb);
+            fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, accent_hi, 256, argb);
+            fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, accent_dark, 256, argb);
+            draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toasts[i].title, ink, max_chars, argb);
+            draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toasts[i].desc, ink, max_chars, argb);
         }
-        fill_rect(px, w, h, tx, ty, tw, th, ground, 256, argb);
-        stroke_rect(px, w, h, tx + s, ty + s, tw - 2 * s, th - 2 * s, s, metal_mid, argb);
-        fill_rect(px, w, h, tx, ty, tw, s, metal_light, 256, argb);
-        fill_rect(px, w, h, tx, ty + s, s, th - s, metal_hi, 256, argb);
-        fill_rect(px, w, h, tx, ty + th - s, tw, s, metal_dark, 256, argb);
-        fill_rect(px, w, h, tx + tw - s, ty, s, th, metal_dark, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, 12 * s, accent, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 2 * s, tw - 4 * s, s, accent_hi, 256, argb);
-        fill_rect(px, w, h, tx + 2 * s, ty + 13 * s, tw - 4 * s, s, accent_dark, 256, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 4 * s, s, g_toast_title, ink, 22, argb);
-        draw_text(px, w, h, tx + 6 * s, ty + 16 * s, s, g_toast_desc, ink, 22, argb);
     }
 
     if (Host_Config()->lan_netgraph != AC_NETGRAPH_OFF) {
