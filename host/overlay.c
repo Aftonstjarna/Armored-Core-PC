@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host/android_bridge.h"
 #include "host/config.h"
 #include "host/host.h"
 #include "host/overlay.h"
@@ -120,6 +121,7 @@ typedef enum {
     ROW_TOUCH_HAPTICS,
     ROW_EDIT_LAYOUT,
     ROW_RESET_LAYOUT,
+    ROW_INSTALL_LOCALE,
     ROW_DISCONNECT_LAN,
     ROW_EXIT_GAME
 } TouchMenuRowId;
@@ -162,6 +164,9 @@ static int build_touch_rows(TouchMenuRowId out[OVL_MAX_ROWS]) {
     out[n++] = ROW_TOUCH_HAPTICS;
     out[n++] = ROW_EDIT_LAYOUT;
     out[n++] = ROW_RESET_LAYOUT;
+#if defined(__ANDROID__) && defined(AC_HAVE_INSTALLER)
+    out[n++] = ROW_INSTALL_LOCALE;
+#endif
     if (g_exit_lan_mode) {
         out[n++] = ROW_DISCONNECT_LAN;
     }
@@ -343,6 +348,18 @@ static void overlay_confirm(void) {
             Host_TouchResetLayout();
             Host_OverlayToast("Touch Layout", "Layout reset to default");
             break;
+#if defined(__ANDROID__) && defined(AC_HAVE_INSTALLER)
+        case ROW_INSTALL_LOCALE: {
+            char loc_root[1100];
+            g_exit_open = 0;
+            snprintf(loc_root, sizeof(loc_root), "%s/locale", Host_AssetsDir());
+            Host_AndroidOpenLocaleInstaller(Host_BaseDiscPath(), loc_root);
+            break;
+        }
+#else
+        case ROW_INSTALL_LOCALE:
+            break;
+#endif
         case ROW_DISCONNECT_LAN:
             g_exit_open = 0;
             Host_RequestLanDisconnect();
@@ -1011,6 +1028,9 @@ static void format_touch_row(TouchMenuRowId id, char *label_out, size_t label_sz
         break;
     case ROW_RESET_LAYOUT:
         snprintf(label_out, label_sz, "RESET LAYOUT");
+        break;
+    case ROW_INSTALL_LOCALE:
+        snprintf(label_out, label_sz, "INSTALL LOCALE PACK");
         break;
     case ROW_DISCONNECT_LAN:
         snprintf(label_out, label_sz, "DISCONNECT LAN");

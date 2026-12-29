@@ -22,4 +22,8 @@ void Host_AndroidTouchResetInput(void);
 void Host_AndroidTouchResetLayout(void);
 void Host_AndroidTouchOpenEditor(void);
 
+/* Opens the Android locale pack installer dialog (Japanese or PT-BR) on the UI thread;
+ * no-op on non-Android platforms. */
+void Host_AndroidOpenLocaleInstaller(const char *base_disc_path, const char *locale_root_dir);
+
 #endif /* HOST_ANDROID_BRIDGE_H */

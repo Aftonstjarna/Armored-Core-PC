@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{c_char, c_float, c_int, c_void, CStr, CString};
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::ptr;
@@ -304,9 +304,115 @@ pub extern "C" fn ac_installer_extract_chd_cli(
     }
 }
 
-/// Install a Japanese voice pack overlay from an .xdelta/.vcdiff patch (with a clean USA disc),
-/// from a Japan retail disc (spliced onto USA GG/COM/FDAT.T, plus JP subtitles/font), or from a
-/// pre-patched UNDUB disc image. Returns 0 on success, 1 on error.
+fn format_undub_summary(ok: &crate::undub::UndubResult) -> String {
+    let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
+    if ok.locale_code == "pt-br" {
+        format!(
+            "Installed PT-BR subtitles, font, menus, briefings, and strings ({size_mb:.1} MB) -> {}",
+            ok.out_dir.display()
+        )
+    } else if ok.menus_installed {
+        format!(
+            "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus ({size_mb:.1} MB) -> {}",
+            ok.xa_count,
+            ok.str_count,
+            ok.out_dir.display()
+        )
+    } else if ok.jp_subs_installed {
+        format!(
+            "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font ({size_mb:.1} MB) -> {}",
+            ok.xa_count,
+            ok.str_count,
+            ok.out_dir.display()
+        )
+    } else if ok.fdat_installed {
+        format!(
+            "Installed {} voice XA, {} ending STR, and COM voice FDAT.T ({size_mb:.1} MB) -> {}",
+            ok.xa_count,
+            ok.str_count,
+            ok.out_dir.display()
+        )
+    } else {
+        format!(
+            "Installed {} voice XA and {} ending STR files ({size_mb:.1} MB) -> {}",
+            ok.xa_count,
+            ok.str_count,
+            ok.out_dir.display()
+        )
+    }
+}
+
+pub type AcInstallerProgressFn =
+    Option<unsafe extern "C" fn(fraction: c_float, message: *const c_char, user_data: *mut c_void)>;
+
+/// Install a locale pack overlay with progress reporting and output code/message buffers.
+/// Returns 0 on success, 1 on error.
+#[no_mangle]
+pub unsafe extern "C" fn ac_installer_install_locale_ex(
+    disc_path: *const c_char,
+    patch_path: *const c_char,
+    base_disc_path: *const c_char,
+    out_dir: *const c_char,
+    progress_cb: AcInstallerProgressFn,
+    user_data: *mut c_void,
+    out_code_buf: *mut c_char,
+    out_code_buf_len: usize,
+    out_msg_buf: *mut c_char,
+    out_msg_buf_len: usize,
+) -> c_int {
+    write_cstr_buf(out_code_buf, out_code_buf_len, "");
+    write_cstr_buf(out_msg_buf, out_msg_buf_len, "");
+
+    let Some(disc) = cstr_to_path(disc_path) else {
+        write_cstr_buf(out_msg_buf, out_msg_buf_len, "Missing disc image path.");
+        return 1;
+    };
+    let patch = cstr_to_path(patch_path);
+    let base_disc = cstr_to_path(base_disc_path);
+    let Some(out) = cstr_to_path(out_dir) else {
+        write_cstr_buf(out_msg_buf, out_msg_buf_len, "Missing output directory path.");
+        return 1;
+    };
+    let ud_addr = user_data as usize;
+
+    let res = catch_unwind(|| {
+        let opts = UndubOptions {
+            disc_path: disc,
+            patch_path: patch,
+            base_disc_path: base_disc,
+            out_dir: out,
+        };
+        run_install_undub(&opts, &mut |ev| {
+            if let Some(cb) = progress_cb {
+                if let Ok(cmsg) = CString::new(ev.message.replace('\0', " ")) {
+                    cb(ev.fraction, cmsg.as_ptr(), ud_addr as *mut c_void);
+                }
+            }
+        })
+    });
+    match res {
+        Ok(Ok(ok)) => {
+            write_cstr_buf(out_code_buf, out_code_buf_len, &ok.locale_code);
+            write_cstr_buf(out_msg_buf, out_msg_buf_len, &format_undub_summary(&ok));
+            0
+        }
+        Ok(Err(err)) => {
+            write_cstr_buf(out_msg_buf, out_msg_buf_len, &err);
+            1
+        }
+        Err(_) => {
+            write_cstr_buf(
+                out_msg_buf,
+                out_msg_buf_len,
+                "Unexpected panic during locale pack install.",
+            );
+            1
+        }
+    }
+}
+
+/// Install a locale pack overlay (Japan retail disc, PT-BR fan translation disc, USA + .xdelta
+/// UNDUB patch, or pre-patched disc image). Returns 0 on success, 1 on error.
 #[no_mangle]
 pub extern "C" fn ac_installer_install_undub_cli(
     disc_path: *const c_char,
@@ -343,40 +449,7 @@ pub extern "C" fn ac_installer_install_undub_cli(
     });
     match res {
         Ok(Ok(ok)) => {
-            let size_mb = ok.total_bytes as f64 / (1024.0 * 1024.0);
-            if ok.menus_installed {
-                println!(
-                    "Installed {} voice XA, {} FMV STR, spliced COM voice FDAT.T, JP subtitles/font, and JP menus ({:.1} MB) -> {}",
-                    ok.xa_count,
-                    ok.str_count,
-                    size_mb,
-                    ok.out_dir.display()
-                );
-            } else if ok.jp_subs_installed {
-                println!(
-                    "Installed {} voice XA, {} ending STR, spliced COM voice FDAT.T, and JP subtitles/font ({:.1} MB) -> {}",
-                    ok.xa_count,
-                    ok.str_count,
-                    size_mb,
-                    ok.out_dir.display()
-                );
-            } else if ok.fdat_installed {
-                println!(
-                    "Installed {} voice XA, {} ending STR, and COM voice FDAT.T ({:.1} MB) -> {}",
-                    ok.xa_count,
-                    ok.str_count,
-                    size_mb,
-                    ok.out_dir.display()
-                );
-            } else {
-                println!(
-                    "Installed {} voice XA and {} ending STR files ({:.1} MB) -> {}",
-                    ok.xa_count,
-                    ok.str_count,
-                    size_mb,
-                    ok.out_dir.display()
-                );
-            }
+            println!("{}", format_undub_summary(&ok));
             0
         }
         Ok(Err(err)) => {
@@ -384,7 +457,7 @@ pub extern "C" fn ac_installer_install_undub_cli(
             1
         }
         Err(_) => {
-            eprintln!("error: unexpected panic during voice pack install");
+            eprintln!("error: unexpected panic during locale pack install");
             1
         }
     }

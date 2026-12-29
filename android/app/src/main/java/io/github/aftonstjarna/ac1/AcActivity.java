@@ -48,10 +48,18 @@ import java.util.concurrent.atomic.AtomicReference;
 public class AcActivity extends SDLActivity {
     private static final String TAG = "AC1";
     private static final int REQ_PICK_DISC = 0x41C1;
+    private static final int REQ_PICK_LOCALE = 0x41C2;
 
     private final AtomicReference<CountDownLatch> pendingLatch = new AtomicReference<>(null);
     private final AtomicReference<String> pendingResult = new AtomicReference<>("");
     private final AtomicInteger pendingPreset = new AtomicInteger(1); /* 1=Modern, 2=Original */
+
+    private String localeBaseDiscPath = "";
+    private String localeRootDir = "";
+    private CountDownLatch localeFirstRunLatch = null;
+    private int localeFirstRunPreset = 1;
+    private String localeFirstRunDiscPath = "";
+    private ProgressDialog localeProgressDialog = null;
 
     private RetroTouchView retroTouch;
     private volatile boolean touchHapticsEnabled = true;
@@ -62,6 +70,7 @@ public class AcActivity extends SDLActivity {
     private native void nativeTouchLook(float dx, float dy);
     private native void nativeTouchEditorChanged(boolean editing);
     private native void nativeTouchReset();
+    private native String nativeInstallLocale(String filePath, boolean isPatch, String baseDiscPath, String localeRootDir);
 
     private final class TouchBridge extends RetroTouchAdapter implements RetroTouchStickListener {
         @Override
@@ -346,8 +355,93 @@ public class AcActivity extends SDLActivity {
             .show();
     }
 
+    public void openLocaleInstaller(final String baseDiscPath, final String localeRootDirArg) {
+        runOnUiThread(() -> showLocaleInstallerDialog(baseDiscPath, localeRootDirArg, null, 1, ""));
+    }
+
+    public void onLocaleInstallProgress(final float fraction, final String message) {
+        runOnUiThread(() -> {
+            ProgressDialog pd = localeProgressDialog;
+            if (pd != null && pd.isShowing()) {
+                int pct = Math.max(0, Math.min(100, Math.round(fraction * 100.0f)));
+                pd.setMessage(message + " (" + pct + "%)");
+            }
+        });
+    }
+
+    private File getStorageRootDir() {
+        File baseDir = getExternalFilesDir(null);
+        if (baseDir == null) {
+            baseDir = getFilesDir();
+        }
+        return baseDir;
+    }
+
+    private void showPostImportDialog(final CountDownLatch latch, final int preset, final String discPath) {
+        String locRoot = new File(getStorageRootDir(), "assets/ac1/locale").getAbsolutePath();
+        new AlertDialog.Builder(this)
+            .setTitle("Base Disc Imported")
+            .setMessage("Ready to start. You can install a Japanese or PT-BR locale pack now, or later from the Back menu.")
+            .setPositiveButton("Start Game", (dialog, which) -> finishPick(latch, preset + "|" + discPath))
+            .setNeutralButton("Install Locale Pack", (dialog, which) ->
+                showLocaleInstallerDialog(discPath, locRoot, latch, preset, discPath))
+            .setCancelable(false)
+            .show();
+    }
+
+    private void showLocaleInstallerDialog(
+            final String baseDiscPath,
+            final String localeRootDirArg,
+            final CountDownLatch firstRunLatch,
+            final int firstRunPreset,
+            final String firstRunDiscPath) {
+        localeBaseDiscPath = baseDiscPath != null ? baseDiscPath : "";
+        localeRootDir = (localeRootDirArg != null && !localeRootDirArg.isEmpty())
+            ? localeRootDirArg
+            : new File(getStorageRootDir(), "assets/ac1/locale").getAbsolutePath();
+        localeFirstRunLatch = firstRunLatch;
+        localeFirstRunPreset = firstRunPreset;
+        localeFirstRunDiscPath = firstRunDiscPath != null ? firstRunDiscPath : "";
+
+        new AlertDialog.Builder(this)
+            .setTitle("Install Locale Pack")
+            .setMessage("Select a Japanese or PT-BR Armored Core disc image (.chd, .bin, .iso) or an UNDUB .xdelta patch.")
+            .setPositiveButton("Select File", (dialog, which) -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                try {
+                    startActivityForResult(intent, REQ_PICK_LOCALE);
+                } catch (Exception ex) {
+                    Log.e(TAG, "Failed to launch locale document picker", ex);
+                    resumeAfterLocaleFlow();
+                }
+            })
+            .setNegativeButton("Cancel", (dialog, which) -> resumeAfterLocaleFlow())
+            .setCancelable(false)
+            .show();
+    }
+
+    private void resumeAfterLocaleFlow() {
+        CountDownLatch frLatch = localeFirstRunLatch;
+        int frPreset = localeFirstRunPreset;
+        String frDisc = localeFirstRunDiscPath;
+        localeFirstRunLatch = null;
+        if (frLatch != null) {
+            showPostImportDialog(frLatch, frPreset, frDisc);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_PICK_LOCALE) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                resumeAfterLocaleFlow();
+                return;
+            }
+            installLocaleUriAsync(data.getData());
+            return;
+        }
         if (requestCode != REQ_PICK_DISC) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
@@ -364,6 +458,90 @@ public class AcActivity extends SDLActivity {
         copyPickedUriAsync(uri, latch);
     }
 
+    private void installLocaleUriAsync(final Uri uri) {
+        final String displayName = sanitizeFileName(queryDisplayName(uri));
+        final String lower = displayName.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".cue")) {
+            new AlertDialog.Builder(this)
+                .setTitle("Unsupported Selection")
+                .setMessage("Select the .bin, .chd, or .iso file directly instead of .cue.")
+                .setPositiveButton("OK", (dialog, which) -> resumeAfterLocaleFlow())
+                .setCancelable(false)
+                .show();
+            return;
+        }
+
+        final boolean isPatch = lower.endsWith(".xdelta") || lower.endsWith(".vcdiff");
+        final String baseDisc = localeBaseDiscPath;
+        final String locRoot = localeRootDir;
+        final ProgressDialog progress = new ProgressDialog(this);
+        progress.setMessage("Copying locale file...");
+        progress.setCancelable(false);
+        localeProgressDialog = progress;
+        progress.show();
+
+        new Thread(() -> {
+            File tmpFile = null;
+            String res;
+            try {
+                File tmpDir = new File(getCacheDir(), "locale_tmp");
+                if (!tmpDir.exists() && !tmpDir.mkdirs()) {
+                    throw new IllegalStateException("Cannot create temp directory: " + tmpDir);
+                }
+                tmpFile = new File(tmpDir, displayName);
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new FileOutputStream(tmpFile)) {
+                    if (in == null) {
+                        throw new IllegalStateException("Unable to open selected file stream");
+                    }
+                    byte[] buf = new byte[256 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                runOnUiThread(() -> {
+                    if (progress.isShowing()) {
+                        progress.setMessage("Installing locale pack...");
+                    }
+                });
+                res = nativeInstallLocale(tmpFile.getAbsolutePath(), isPatch, baseDisc, locRoot);
+            } catch (Exception ex) {
+                Log.e(TAG, "Locale install failed", ex);
+                res = "ERR|" + (ex.getMessage() != null ? ex.getMessage() : ex.toString());
+            } finally {
+                if (tmpFile != null && tmpFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpFile.delete();
+                }
+            }
+            final String finalRes = res != null ? res : "ERR|Locale pack install failed.";
+            runOnUiThread(() -> {
+                localeProgressDialog = null;
+                try {
+                    progress.dismiss();
+                } catch (Exception ignored) {
+                }
+                boolean ok = finalRes.startsWith("OK|");
+                String body = finalRes;
+                if (ok) {
+                    int sep1 = finalRes.indexOf('|');
+                    int sep2 = sep1 >= 0 ? finalRes.indexOf('|', sep1 + 1) : -1;
+                    String summary = sep2 >= 0 ? finalRes.substring(sep2 + 1) : finalRes.substring(3);
+                    body = summary + "\n\nSwitch language in Options -> Game (UI Lang / Subtitles) or Audio (Voice Lang).";
+                } else if (finalRes.startsWith("ERR|")) {
+                    body = finalRes.substring(4);
+                }
+                new AlertDialog.Builder(this)
+                    .setTitle(ok ? "Locale Pack Installed" : "Locale Install Failed")
+                    .setMessage(body)
+                    .setPositiveButton("OK", (dialog, which) -> resumeAfterLocaleFlow())
+                    .setCancelable(false)
+                    .show();
+            });
+        }, "ac1-locale-install").start();
+    }
+
     private void copyPickedUriAsync(final Uri uri, final CountDownLatch latch) {
         final ProgressDialog progress = new ProgressDialog(this);
         progress.setMessage("Importing disc image...");
@@ -371,12 +549,9 @@ public class AcActivity extends SDLActivity {
         progress.show();
 
         new Thread(() -> {
-            String result = "";
+            String importedPath = "";
             try {
-                File baseDir = getExternalFilesDir(null);
-                if (baseDir == null) {
-                    baseDir = getFilesDir();
-                }
+                File baseDir = getStorageRootDir();
                 File discDir = new File(baseDir, "disc");
                 if (!discDir.exists() && !discDir.mkdirs()) {
                     throw new IllegalStateException("Cannot create directory: " + discDir);
@@ -394,17 +569,22 @@ public class AcActivity extends SDLActivity {
                         out.write(buf, 0, n);
                     }
                 }
-                result = pendingPreset.get() + "|" + dst.getAbsolutePath();
+                importedPath = dst.getAbsolutePath();
             } catch (Exception ex) {
                 Log.e(TAG, "Disc import failed", ex);
             } finally {
-                final String finalResult = result;
+                final String finalPath = importedPath;
+                final int preset = pendingPreset.get();
                 runOnUiThread(() -> {
                     try {
                         progress.dismiss();
                     } catch (Exception ignored) {
                     }
-                    finishPick(latch, finalResult);
+                    if (!finalPath.isEmpty()) {
+                        showPostImportDialog(latch, preset, finalPath);
+                    } else {
+                        finishPick(latch, "");
+                    }
                 });
             }
         }, "ac1-disc-import").start();
