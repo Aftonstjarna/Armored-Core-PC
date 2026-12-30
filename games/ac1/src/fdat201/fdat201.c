@@ -39639,6 +39639,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->master_volume = nv;
             ac1_sync_audio_from_config();
             SsSetMVol(D_80048661 * 2, D_80048661 * 2);
+            Host_AudioSetMasterVolume(c->master_volume);
             break;
         case AC1_AUDIO_BGM:
             nv = c->music_volume + delta * 5;
