@@ -5,6 +5,7 @@
 #ifdef AC_NATIVE
 #include "ac1_mods.h"
 #include "ac1_missions.h"
+#include "ac1_coop.h"
 #include "backend/psxgpu_filter.h"
 #include "backend/psxgpu_hd.h"
 #include "host/achievements.h"
@@ -17,6 +18,7 @@
 #include "host/cutscene.h"
 #include "host/disc_fs.h"
 #include "host/host.h"
+#include "host/input.h"
 #include "host/locale.h"
 #include "host/mod.h"
 #include "host/music.h"
@@ -288,8 +290,11 @@ typedef struct Ac1F201LowState {
     char shop_sum_fit[28];
     char shop_sum_extra[16];
     SprDesc201 title_exit_desc;
+    SprDesc201 title_mp_desc;
     char lan_lbl_buf[8][16];
     char lan_val_buf[8][24];
+    char coop_lbl_buf[6][16];
+    char coop_val_buf[6][24];
     char np_desc_buf[64];
     char dump_desc_buf[64];
     char mod_desc_buf[96];
@@ -335,8 +340,11 @@ static Ac1F201LowState *ac1_f201_low(void) {
 #define s_shop_sum_fit     (ac1_f201_low()->shop_sum_fit)
 #define s_shop_sum_extra   (ac1_f201_low()->shop_sum_extra)
 #define s_title_exit_desc  (ac1_f201_low()->title_exit_desc)
+#define s_title_mp_desc    (ac1_f201_low()->title_mp_desc)
 #define s_lan_lbl_buf      (ac1_f201_low()->lan_lbl_buf)
 #define s_lan_val_buf      (ac1_f201_low()->lan_val_buf)
+#define s_coop_lbl_buf     (ac1_f201_low()->coop_lbl_buf)
+#define s_coop_val_buf     (ac1_f201_low()->coop_val_buf)
 #define s_np_desc_buf      (ac1_f201_low()->np_desc_buf)
 #define s_dump_desc_buf    (ac1_f201_low()->dump_desc_buf)
 #define s_mod_desc_buf     (ac1_f201_low()->mod_desc_buf)
@@ -31174,6 +31182,7 @@ void func_8009B3D8(Obj8004DEB0 *arg0) {
 #ifdef AC_NATIVE
 static u8 s_title_opts_touched = 0;
 static u8 s_title_opts_entered = 0;
+static u8 s_coop_auto_open = 0;
 #endif
 
 /* The overlay's main: sets up the screen (two full-screen environments, the HUD buffers through func_8009A83C, the ten
@@ -31187,9 +31196,59 @@ static u8 s_title_opts_entered = 0;
 static Obj80056EF4 *s_title_exit_lbl = NULL;
 #ifndef AC_PIE
 static SprDesc201 s_title_exit_desc;
+static SprDesc201 s_title_mp_desc;
 #endif
 static u16 s_title_exit_tex[16][18]; /* 72 px (9 chars * 8 px) * 16 rows, 4-bit = 18 halfwords/row */
 static u8 s_title_exit_tex_ready = 0;
+static u16 s_title_mp_tex[16][22]; /* 88 px (11 chars * 8 px) * 16 rows, 4-bit = 22 halfwords/row */
+static u8 s_title_mp_tex_ready = 0;
+
+static void ac1_capture_title_mp_sprite(void) {
+    static const char text[] = "Multiplayer";
+    int i, row;
+    if (s_title_mp_tex_ready) {
+        return;
+    }
+    for (i = 0; i < 11; i++) {
+        u8 c = (u8)text[i];
+        s16 u = (s16)(((c - 0x20) & 0x1F) * 8);
+        s16 v = (s16)(((c - 0x20) / 32) * 16);
+        RECT r;
+        u16 glyph[16][2];
+        r.x = (s16)(0x1C0 + (u >> 2));
+        r.y = v;
+        r.w = 2;
+        r.h = 16;
+        StoreImage((u8 *)&r, (u32 *)glyph);
+        DrawSync(0);
+        for (row = 0; row < 16; row++) {
+            s_title_mp_tex[row][i * 2] = glyph[row][0];
+            s_title_mp_tex[row][i * 2 + 1] = glyph[row][1];
+        }
+    }
+    s_title_mp_tex_ready = 1;
+}
+
+static void ac1_upload_title_mp_sprite(void) {
+    RECT dst;
+    const SprDesc201 *opt_d;
+    if (!s_title_mp_tex_ready) {
+        return;
+    }
+    dst.x = 0x3C0;
+    dst.y = 0x70;
+    dst.w = 22;
+    dst.h = 16;
+    LoadImage(&dst, (u32 *)s_title_mp_tex);
+    DrawSync(0);
+    opt_d = (const SprDesc201 *)((const u8 *)D_800BDC14 + 0xC);
+    s_title_mp_desc.uv.u0 = 0;
+    s_title_mp_desc.uv.v0 = 0x70;
+    s_title_mp_desc.uv.clut = opt_d->uv.clut;
+    s_title_mp_desc.uv.w = 88;
+    s_title_mp_desc.uv.h = 16;
+    s_title_mp_desc.tpage = opt_d->tpage;
+}
 
 static void ac1_capture_title_exit_sprite(void) {
     static const char text[] = "Exit Game";
@@ -31291,6 +31350,7 @@ void func_8009B414(void) {
     func_80050804(4, 0);
 #ifdef AC_NATIVE
     ac1_capture_title_exit_sprite();
+    ac1_capture_title_mp_sprite();
 #endif
     func_80012298();
     SetDispMask(0);
@@ -31314,6 +31374,23 @@ void func_8009B414(void) {
     func_800AE838();
     if (D_80039CAA == 0) {
         D_80039CB0 = 0;
+    }
+    if (Ac1_CoopConsumeReturn()) {
+        Host_InputSetSplitPads(Ac1_CoopGetSavedSplitPads());
+        Ac1_CoopSetActive(0);
+        if (D_80048610 == 0) {
+            Ac1_CoopAdvanceMission();
+        }
+        D_80039C5E = 0;
+        D_80039CAB = 0;
+        D_80039CAD = 0;
+        D_80039CA9 = 0;
+        s_coop_auto_open = 1;
+        StoreImage(D_800BCB88, D_8004AC18);
+        StoreImage(D_800BCB80, D_80042B70);
+        DrawSync(0);
+        func_800A2D0C(1);
+        goto loop;
     }
     if (D_80039CAB != 0) {
         func_80050804(4, 0);
@@ -33271,6 +33348,10 @@ static void ac1_lan_page_open(Obj8004DEB0 *arg0);
 static void ac1_lan_page_draw(Obj8004DEB0 *arg0);
 static void ac1_lan_page_input(Obj8004DEB0 *arg0);
 static void ac1_lan_page_close(Obj8004DEB0 *arg0);
+static void ac1_coop_page_open(Obj8004DEB0 *arg0);
+static void ac1_coop_page_draw(Obj8004DEB0 *arg0);
+static void ac1_coop_page_input(Obj8004DEB0 *arg0);
+static void ac1_coop_page_close(Obj8004DEB0 *arg0);
 
 #define AC1_LAN_ROW_COUNT 8
 
@@ -33480,9 +33561,11 @@ static void ac1_vs_mode_draw(Obj8004DEB0 *arg0) {
         func_8005DE08(0x3C0, 0x28, 0xF);
         func_8005D754(3, D_800BDC44, 0, 0, 4);
         func_8005D754(3, D_800BDC44, 0, 0x18, 4);
+        func_8005D754(3, D_800BDC44, 0, 0x30, 4);
         func_800A3814((s32)((u8 *)arg0 + 0x9E));
         func_8005CB94("SPLIT SCREEN>", 0x10, 4, 4)->unk14 = 2;
         func_8005CB94("LAN VS>", 0x10, 0x1C, 4)->unk14 = 2;
+        func_8005CB94("CO-OP CAMPAIGN>", 0x10, 0x34, 4)->unk14 = 2;
         arg0->unk74 = ac1_vs_mode_input;
     }
 }
@@ -33491,27 +33574,29 @@ static void ac1_vs_mode_input(Obj8004DEB0 *arg0) {
     u8 *sel = (u8 *)arg0 + 0x9E;
     if ((D_801A2550_pad.press & 0x1000) && !(D_801A2550_pad.prev & 0x1000)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-        *sel = (u8)(*sel == 0 ? 1 : 0);
+        *sel = (u8)((*sel + 2) % 3);
     } else if ((D_801A2550_pad.press & 0x4000) && !(D_801A2550_pad.prev & 0x4000)) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-        *sel = (u8)(*sel == 0 ? 1 : 0);
+        *sel = (u8)((*sel + 1) % 3);
     } else if ((D_801A2550_pad.press & 0x20) && !(D_801A2550_pad.prev & 0x20)) {
         D_801A2550 |= 0x20;
         SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
         func_800506EC(4);
         func_8005015C(3)->unk1 = 1;
-        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x5C, 0x54, 0x88, 0x48, 3);
         arg0->unk74 = ac1_vs_return_wait;
     } else if ((D_801A2550_pad.press & 0x40) && !(D_801A2550_pad.prev & 0x40)) {
         D_801A2550 |= 0x40;
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
         func_800506EC(4);
         func_8005015C(3)->unk1 = 1;
-        func_8005C2D0(0x5C, 0x60, 0x88, 0x30, 3);
+        func_8005C2D0(0x5C, 0x54, 0x88, 0x48, 3);
         if (*sel == 0) {
             arg0->unk74 = ac1_vs_launch_split_wait;
-        } else {
+        } else if (*sel == 1) {
             arg0->unk74 = ac1_lan_page_open;
+        } else {
+            arg0->unk74 = ac1_coop_page_open;
         }
     }
 }
@@ -34014,9 +34099,393 @@ static void ac1_lan_page_input(Obj8004DEB0 *arg0) {
 
 static void ac1_lan_page_close(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
-        func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
+        func_8005BA2C(0x5C, 0x54, 0x88, 0x48, 3, 0, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         ((u8 *)arg0)[0x9E] = 1;
+        arg0->unk74 = ac1_vs_mode_draw;
+    }
+}
+
+#define AC1_COOP_ROW_COUNT 6
+#define AC1_COOP_MAX_SAVES 32
+
+typedef struct {
+    int run_id;
+    int slot_idx;
+    char label[20];
+} Ac1CoopSaveEntry;
+
+static u8 s_coop_sel = 0;
+static Ac1CoopSaveEntry s_coop_saves[AC1_COOP_MAX_SAVES];
+static int s_coop_save_count = 0;
+#ifndef AC_PIE
+static char s_coop_lbl_buf[AC1_COOP_ROW_COUNT][16];
+static char s_coop_val_buf[AC1_COOP_ROW_COUNT][24];
+#endif
+static DrawEnv201 *s_coop_lbl_env[AC1_COOP_ROW_COUNT];
+static DrawEnv201 *s_coop_val_env[AC1_COOP_ROW_COUNT];
+static DrawEnv201 *s_coop_cur_env;
+
+static void ac1_coop_scan_saves(void) {
+    int runs, r;
+    s_coop_save_count = 0;
+    Host_SaveRefresh();
+    runs = Host_SaveRunCount();
+    for (r = 0; r < runs && s_coop_save_count < AC1_COOP_MAX_SAVES; r++) {
+        int run_id = Host_SaveRunIdAt(r);
+        int slot_idx;
+        if (run_id <= 0) {
+            continue;
+        }
+        slot_idx = Host_SaveFirstSlot(run_id);
+        if (slot_idx < 0) {
+            continue;
+        }
+        s_coop_saves[s_coop_save_count].run_id = run_id;
+        s_coop_saves[s_coop_save_count].slot_idx = slot_idx;
+        if (slot_idx == AC_SAVE_SLOT_AUTO) {
+            snprintf(s_coop_saves[s_coop_save_count].label,
+                     sizeof(s_coop_saves[s_coop_save_count].label),
+                     "RUN %02d AUTO", run_id);
+        } else {
+            snprintf(s_coop_saves[s_coop_save_count].label,
+                     sizeof(s_coop_saves[s_coop_save_count].label),
+                     "RUN %02d S%02d", run_id, slot_idx);
+        }
+        s_coop_save_count++;
+    }
+    {
+        Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+        if (cfg->p1_ac_mode > s_coop_save_count) {
+            cfg->p1_ac_mode = 0;
+        }
+        if (cfg->p2_ac_mode > s_coop_save_count + 1) {
+            cfg->p2_ac_mode = 0;
+        }
+    }
+}
+
+static int ac1_coop_build_ac_from_save(int save_idx, s32 slot) {
+    static u8 buf[AC_SAVE_PAYLOAD_SIZE];
+    int run_id, slot_idx;
+    if (save_idx < 0 || save_idx >= s_coop_save_count) {
+        return 0;
+    }
+    run_id = s_coop_saves[save_idx].run_id;
+    slot_idx = s_coop_saves[save_idx].slot_idx;
+    if (!Host_SaveReadSlot(run_id, slot_idx, buf, AC_SAVE_PAYLOAD_SIZE)) {
+        return 0;
+    }
+    if (func_80066F68((u8 *)(buf + 0x230)) != *(const s32 *)(buf + 0x200)) {
+        return 0;
+    }
+    *(Blk12 *)&D_80031A58 = *(const Blk12 *)(buf + 0x230);
+    *(Blk30b *)D_80031A64 = *(const Blk30b *)(buf + 0x2C8);
+    D_80039CA2 = buf[0x23C];
+    D_80039CA3 = buf[0x23D];
+    *(BlkA0 *)D_80031A94 = *(const BlkA0 *)(buf + 0x2F8);
+    *(BlkA0 *)D_80031B34 = *(const BlkA0 *)(buf + 0x398);
+    D_80039CA0 = *(const u16 *)(buf + 0x23E);
+    func_8009C964(slot);
+    return 1;
+}
+
+static void ac1_coop_launch(void) {
+    Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+    u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
+    int p1_loaded_save = 0;
+
+    (&D_80039D20)[0] = 0;
+    (&D_80039D20)[1] = 0;
+    (&D_80039D20)[2] = 0;
+    (&D_80039D20)[3] = 0;
+    (&D_80039D20)[4] = 0;
+    (&D_80039D20)[5] = 0;
+    (&D_80039D20)[6] = 0;
+
+    /* Preserve user keybinds and options. */
+    if (!s_title_opts_touched) {
+        func_800AE7A4();
+    }
+    func_800AE838();
+
+    /* Build Player 1 AC into D_80040FA0[0]. */
+    if (cfg->p1_ac_mode > 0 && ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0)) {
+        p1_loaded_save = 1;
+    } else {
+        func_8005ACF4();
+        func_8009C964(0);
+    }
+
+    /* Build Player 2 AC into D_80040FA0[1]. */
+    if (cfg->p2_ac_mode == 0) {
+        /* Clone P1 (already compiled into D_80040FA0[0], keep keybinds). */
+        memcpy(PS1_RAM(0x40FA0u + 0x39Cu), PS1_RAM(0x40FA0u), 0x39Cu);
+        func_8009C964(1);
+    } else if (cfg->p2_ac_mode == 1) {
+        func_8005ACF4();
+        func_8009C964(1);
+    } else if (!ac1_coop_build_ac_from_save(cfg->p2_ac_mode - 2, 1)) {
+        func_8005ACF4();
+        func_8009C964(1);
+    }
+
+    /* Re-apply P1 build globals cleanly so P1 controls/colors match slot 0. */
+    if (p1_loaded_save) {
+        ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0);
+    } else {
+        func_8005ACF4();
+        func_8005B2CC();
+        func_8009C964(0);
+    }
+
+    /* Upload equipped AC part textures and paint CLUTs to VRAM before leaving FDAT_201. */
+    func_80073B7C();
+    while (func_800517C8() != 0) {
+    }
+    if ((D_80031A5E != 0xFF && D_80031A5E >= 0x1F) || (D_80031A5F != 0xFF && D_80031A5F >= 0x1F)) {
+        MoveImage((u8 *)&D_800B7450, 0x300, 0x1C0);
+        MoveImage((u8 *)&D_800B7458, 0, 0x1ED);
+        MoveImage((u8 *)&D_800B7458, 0, 0x1EE);
+        DrawSync(0);
+    }
+    DrawSync(0);
+
+    /* Keep keyboard/pad bindings valid for both slots. */
+    func_800AE838();
+    {
+        int prev_split = Host_InputGetSplitPads();
+        Ac1_CoopSetSavedSplitPads(prev_split);
+        Host_InputSetSplitPads(1);
+    }
+    Ac1_CoopSetActive(1);
+    Ac1_CoopSetReturnPending(1);
+    D_80039C5D = 0xFF;
+    D_80039D2A = 0;
+    *(u8 *)PS1_RAM(0x4121Cu) = 0;
+    D_800411F8 = (s8)mission_id;
+    D_80041594 = mission_id;
+    D_80039C5E = 0;
+    Host_Log("[coop] launching mission 0x%02X (%s) p1=%d p2=%d ff=%d hp=%d%%\n",
+             (unsigned)mission_id, Ac1_CoopMissionTitleAt(cfg->mission_idx),
+             cfg->p1_ac_mode, cfg->p2_ac_mode,
+             cfg->friendly_fire, Ac1_CoopEnemyHpPct());
+    D_801A2570 = 0;
+    D_801A2560 = 1;
+}
+
+static void ac1_coop_set_desc(const char *msg) {
+    func_800506EC(6);
+    func_8005CB94((u8 *)msg, 8, 4, 6);
+}
+
+static void ac1_coop_format_val(int row, char *out, size_t out_sz) {
+    Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+    switch (row) {
+    case 0:
+        snprintf(out, out_sz, "%02d/%02d", cfg->mission_idx + 1, Ac1_CoopMissionCount());
+        break;
+    case 1:
+        if (cfg->p1_ac_mode == 0) {
+            snprintf(out, out_sz, "DEFAULT");
+        } else {
+            snprintf(out, out_sz, "%s", s_coop_saves[cfg->p1_ac_mode - 1].label);
+        }
+        break;
+    case 2:
+        if (cfg->p2_ac_mode == 0) {
+            snprintf(out, out_sz, "CLONE P1");
+        } else if (cfg->p2_ac_mode == 1) {
+            snprintf(out, out_sz, "DEFAULT");
+        } else {
+            snprintf(out, out_sz, "%s", s_coop_saves[cfg->p2_ac_mode - 2].label);
+        }
+        break;
+    case 3:
+        snprintf(out, out_sz, "%s", cfg->friendly_fire ? "ON" : "OFF");
+        break;
+    case 4:
+        snprintf(out, out_sz, "%d%%", Ac1_CoopEnemyHpPct());
+        break;
+    case 5:
+        snprintf(out, out_sz, "LAUNCH");
+        break;
+    default:
+        out[0] = '\0';
+        break;
+    }
+}
+
+static void ac1_coop_page_refresh(void) {
+    static const char *const k_lbl[AC1_COOP_ROW_COUNT] = {
+        "MISSION",
+        "P1 AC",
+        "P2 AC",
+        "FRIENDLY FIRE",
+        "ENEMY AP",
+        "START MISSION",
+    };
+    static char desc[64];
+    Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+    int i;
+    for (i = 0; i < AC1_COOP_ROW_COUNT; i++) {
+        int len;
+        snprintf(s_coop_lbl_buf[i], sizeof(s_coop_lbl_buf[i]), "%s", k_lbl[i]);
+        ac1_coop_format_val(i, s_coop_val_buf[i], sizeof(s_coop_val_buf[i]));
+        len = (int)strlen(s_coop_val_buf[i]);
+        if (s_coop_lbl_env[i]) s_coop_lbl_env[i]->mode = 0x15;
+        if (s_coop_val_env[i]) {
+            s_coop_val_env[i]->mode = 0x15;
+            s_coop_val_env[i]->x = (s16)(0xF8 - len * 8);
+        }
+    }
+    if (s_coop_cur_env) {
+        s_coop_cur_env->y = (s16)(s_coop_sel * 0x18);
+    }
+    switch (s_coop_sel) {
+    case 0:
+        snprintf(desc, sizeof(desc), "%s>", Ac1_CoopMissionTitleAt(cfg->mission_idx));
+        break;
+    case 1:
+        snprintf(desc, sizeof(desc), "P1 loadout (L/R).>");
+        break;
+    case 2:
+        snprintf(desc, sizeof(desc), "P2 loadout (L/R).>");
+        break;
+    case 3:
+        snprintf(desc, sizeof(desc), "Damage between players (L/R).>");
+        break;
+    case 4:
+        snprintf(desc, sizeof(desc), "Scale enemy armor (L/R).>");
+        break;
+    case 5:
+        snprintf(desc, sizeof(desc), "2P split-screen sortie.>");
+        break;
+    default:
+        snprintf(desc, sizeof(desc), ">");
+        break;
+    }
+    ac1_coop_set_desc(desc);
+}
+
+static void ac1_coop_page_open(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        s_coop_sel = 0;
+        ac1_coop_scan_saves();
+        func_8005BA2C(0x20, 0x18, 0x100, 0x90, 7, 0, 0);
+        func_8005BA2C(0x10, 0xC8, 0x120, 0x1C, 5, 1, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        arg0->unk74 = ac1_coop_page_draw;
+    }
+}
+
+static void ac1_coop_page_draw(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005BA2C) == &D_801BC4F8) {
+        int i;
+        func_8005DD38(0x3C0, 0x80, 0x1E);
+        func_8005DE08(0x3C0, 0x98, 0x1E);
+        DrawSync(0);
+        for (i = 0; i < AC1_COOP_ROW_COUNT; i++) {
+            s16 bar_y = (s16)(i * 0x18);
+            s16 txt_y = (s16)(bar_y + 4);
+            s_coop_lbl_buf[i][0] = '\0';
+            s_coop_val_buf[i][0] = '\0';
+            func_8005D754(3, D_800B8A74, 0, bar_y, 8);
+            s_coop_lbl_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_coop_lbl_buf[i], 0x10, 8, txt_y, 8);
+            s_coop_val_env[i] = (DrawEnv201 *)func_8005D80C(2, (u8 *)s_coop_val_buf[i], 0x10, 0xB8, txt_y, 8);
+        }
+        s_coop_cur_env = (DrawEnv201 *)func_8005D754(1, D_800B8A80, 0, 0, 8);
+        ac1_coop_page_refresh();
+        arg0->unk74 = ac1_coop_page_input;
+    }
+}
+
+static void ac1_coop_page_input(Obj8004DEB0 *arg0) {
+    Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+    int p1_choices = 1 + s_coop_save_count;
+    int p2_choices = 2 + s_coop_save_count;
+
+    if ((D_801A2550_pad.press & 0x1000) && !(D_801A2550_pad.prev & 0x1000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        s_coop_sel = (u8)((s_coop_sel + AC1_COOP_ROW_COUNT - 1) % AC1_COOP_ROW_COUNT);
+        ac1_coop_page_refresh();
+    } else if ((D_801A2550_pad.press & 0x4000) && !(D_801A2550_pad.prev & 0x4000)) {
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        s_coop_sel = (u8)((s_coop_sel + 1) % AC1_COOP_ROW_COUNT);
+        ac1_coop_page_refresh();
+    } else if (((D_801A2550_pad.press & 0x8000) && !(D_801A2550_pad.prev & 0x8000)) ||
+               ((D_801A2550_pad.press & 0x2000) && !(D_801A2550_pad.prev & 0x2000))) {
+        int dir = (D_801A2550_pad.press & 0x2000) ? 1 : -1;
+        SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+        if (s_coop_sel == 0) {
+            cfg->mission_idx = Ac1_CoopWrapIndex(cfg->mission_idx, dir, Ac1_CoopMissionCount());
+        } else if (s_coop_sel == 1) {
+            cfg->p1_ac_mode = Ac1_CoopWrapIndex(cfg->p1_ac_mode, dir, p1_choices);
+        } else if (s_coop_sel == 2) {
+            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, dir, p2_choices);
+        } else if (s_coop_sel == 3) {
+            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+        } else if (s_coop_sel == 4) {
+            cfg->enemy_hp_pct = Ac1_CoopNextEnemyHpPct(cfg->enemy_hp_pct, dir);
+        }
+        ac1_coop_page_refresh();
+    } else if (((D_801A2550_pad.press & 0x0004) && !(D_801A2550_pad.prev & 0x0004)) ||
+               ((D_801A2550_pad.press & 0x0008) && !(D_801A2550_pad.prev & 0x0008))) {
+        if (s_coop_sel == 0) {
+            int dir = (D_801A2550_pad.press & 0x0008) ? 5 : -5;
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->mission_idx = Ac1_CoopWrapIndex(cfg->mission_idx, dir, Ac1_CoopMissionCount());
+            ac1_coop_page_refresh();
+        }
+    } else if ((D_801A2550_pad.press & 0x40) && !(D_801A2550_pad.prev & 0x40)) {
+        D_801A2550 |= 0x40;
+        if (s_coop_sel == 5) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            func_800506EC(8);
+            func_800506EC(6);
+            func_8005015C(7)->unk1 = 1;
+            func_8005015C(5)->unk1 = 1;
+            arg0->unk1 = 1;
+            ac1_coop_launch();
+        } else if (s_coop_sel == 0) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->mission_idx = Ac1_CoopWrapIndex(cfg->mission_idx, 1, Ac1_CoopMissionCount());
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 1) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->p1_ac_mode = Ac1_CoopWrapIndex(cfg->p1_ac_mode, 1, p1_choices);
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 2) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, 1, p2_choices);
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 3) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 4) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->enemy_hp_pct = Ac1_CoopNextEnemyHpPct(cfg->enemy_hp_pct, 1);
+            ac1_coop_page_refresh();
+        }
+    } else if ((D_801A2550_pad.press & 0x20) && !(D_801A2550_pad.prev & 0x20)) {
+        D_801A2550 |= 0x20;
+        SsUtKeyOn(D_801A2318, 0, 0, 0x3C, 0, 0x7F, 0x7F);
+        func_800506EC(8);
+        func_800506EC(6);
+        func_8005015C(7)->unk1 = 1;
+        func_8005015C(5)->unk1 = 1;
+        func_8005C2D0(0x20, 0x18, 0x100, 0x90, 7);
+        func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
+        arg0->unk74 = ac1_coop_page_close;
+    }
+}
+
+static void ac1_coop_page_close(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        func_8005BA2C(0x5C, 0x54, 0x88, 0x48, 3, 0, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        ((u8 *)arg0)[0x9E] = 2;
         arg0->unk74 = ac1_vs_mode_draw;
     }
 }
@@ -34141,6 +34610,17 @@ void func_800A304C(Obj8004DEB0 *arg0) {
 
 void func_800A3088(Obj800A3088 *arg0) {
     if (func_800517C8() == 0) {
+#ifdef AC_NATIVE
+        if (s_coop_auto_open != 0) {
+            s_coop_auto_open = 0;
+            func_800506EC(2);
+            func_80050804(4, 0);
+            func_80050804(4, 1);
+            func_80050804(4, 4);
+            ac1_coop_page_open((Obj8004DEB0 *)arg0);
+            return;
+        }
+#endif
         arg0->unk7C = func_800A4340(0x4C);
         arg0->unk80 = func_800A4340(0x52);
         arg0->unk84 = 0;
@@ -34174,11 +34654,12 @@ void func_800A310C(Obj800A3088 *arg0) {
             D_80039CA8 = 1;
         }
         sub->unk10->unk1 = 1;
-        sub->unk18 = func_8005CAE0(D_800BDC08, 0x6C, 0xC0, 2);
-        sub->unk1C = func_8005CAE0(D_800BDBFC, 0x6C, 0xB0, 2);
-        sub->unk14 = func_8005CAE0(D_800BDC38, 0x60, 0xB0, 2);
 #ifdef AC_NATIVE
         ac1_upload_title_exit_sprite();
+        ac1_upload_title_mp_sprite();
+        sub->unk18 = func_8005CAE0((u8 *)&s_title_mp_desc, 0x6C, 0xC0, 2);
+        sub->unk1C = func_8005CAE0(D_800BDBFC, 0x6C, 0xB0, 2);
+        sub->unk14 = func_8005CAE0(D_800BDC38, 0x60, 0xB0, 2);
         s_title_opt_lbl = func_8005CAE0((u8 *)D_800BDC14 + 0xC, 0x6C, 0xD0, 2);
         s_title_exit_lbl = func_8005CAE0((u8 *)&s_title_exit_desc, 0x6C, 0xE0, 2);
         if (s_title_return_to_opt != 0) {
@@ -34188,6 +34669,10 @@ void func_800A310C(Obj800A3088 *arg0) {
             sub->unk14->unk4C = 0xC0;
             s_title_return_to_vs = 0;
         }
+#else
+        sub->unk18 = func_8005CAE0(D_800BDC08, 0x6C, 0xC0, 2);
+        sub->unk1C = func_8005CAE0(D_800BDBFC, 0x6C, 0xB0, 2);
+        sub->unk14 = func_8005CAE0(D_800BDC38, 0x60, 0xB0, 2);
 #endif
         arg0->unk74 = (void (*)())func_800A3334;
         return;
@@ -34228,11 +34713,15 @@ void func_800A3334(Obj800A3334 *arg0) {
     if (D_801A2568 & 2) {
         r = 1;
     }
+#ifdef AC_NATIVE
+    arg0->unk7C.unk18->unkC = (u8 *)&s_title_mp_desc;
+#else
     if (r == 0) {
         arg0->unk7C.unk18->unkC = D_800BDC14;
     } else {
         arg0->unk7C.unk18->unkC = D_800BDC08;
     }
+#endif
     if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000) && sub->unk14->unk4C >= 0xB1) {
         SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
         sub->unk14->unk4C -= 0x10;
@@ -34336,24 +34825,25 @@ void func_800A3564(Obj800A3564 *arg0) {
         s_title_opt_lbl = NULL;
         s_title_exit_lbl = NULL;
 #endif
-        if (r != 0) {
 #ifdef AC_NATIVE
-            (&D_80039D20)[0] = 0;
-            (&D_80039D20)[1] = 0;
-            (&D_80039D20)[2] = 0;
-            (&D_80039D20)[3] = 0;
-            (&D_80039D20)[4] = 0;
-            (&D_80039D20)[5] = 0;
-            (&D_80039D20)[6] = 0;
-            func_800506EC(2);
-            func_80050804(4, 0);
-            func_80050804(4, 1);
-            func_80050804(4, 4);
-            func_8005BA2C(0x5C, 0x60, 0x88, 0x30, 3, 0, 0);
-            SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
-            arg0->unk9E = 0;
-            arg0->unk74 = ac1_vs_mode_draw;
+        (&D_80039D20)[0] = 0;
+        (&D_80039D20)[1] = 0;
+        (&D_80039D20)[2] = 0;
+        (&D_80039D20)[3] = 0;
+        (&D_80039D20)[4] = 0;
+        (&D_80039D20)[5] = 0;
+        (&D_80039D20)[6] = 0;
+        func_800506EC(2);
+        func_80050804(4, 0);
+        func_80050804(4, 1);
+        func_80050804(4, 4);
+        func_8005BA2C(0x5C, 0x54, 0x88, 0x48, 3, 0, 0);
+        SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
+        arg0->unk9E = 0;
+        arg0->unk74 = ac1_vs_mode_draw;
+        (void)r;
 #else
+        if (r != 0) {
             func_800689E0();
             func_8005AE8C();
             (&D_80039D20)[0] = 0;
@@ -34368,7 +34858,6 @@ void func_800A3564(Obj800A3564 *arg0) {
             func_80050804(4, 0);
             D_80039C5E = 2;
             func_800A88F8();
-#endif
         } else {
             func_800689E0();
             func_8005AE8C();
@@ -34385,6 +34874,7 @@ void func_800A3564(Obj800A3564 *arg0) {
             D_80039C5E = 1;
             func_800A4F44();
         }
+#endif
 #ifdef AC_NATIVE
     } else if (arg0->unk90->unk4C == 0xD0) {
         SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
