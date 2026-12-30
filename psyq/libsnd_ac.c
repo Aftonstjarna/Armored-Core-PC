@@ -110,6 +110,7 @@ static int g_reverb_type;
 static uint32_t g_reverb_esa = AC_SPU_RAM_END;
 static uint32_t g_eon_mask;
 static short g_reverb_l, g_reverb_r;
+static short g_mvol_l = 127, g_mvol_r = 127;
 static int g_seq_sample_accum;
 
 typedef struct {
@@ -308,6 +309,7 @@ void SsInit(void) {
     g_reverb_esa = AC_SPU_RAM_END;
     g_eon_mask = 0;
     g_reverb_l = g_reverb_r = 0;
+    g_mvol_l = g_mvol_r = 127;
     g_seq_sample_accum = 0;
 
     PsxSpu_Write16(0x180, 0x3FFF);
@@ -339,8 +341,11 @@ void SsEnd(void) {
     for (i = 0; i < AC_MAX_SEQS; i++) {
         g_seqs[i].playing = 0;
     }
+    g_mvol_l = g_mvol_r = 0;
     PsxSpu_Write16(0x180, 0);
     PsxSpu_Write16(0x182, 0);
+    PsxSpu_Write16(0x184, 0);
+    PsxSpu_Write16(0x186, 0);
     Host_MusicSetGameMasterVol(0);
     g_seq_sample_accum = 0;
 }
@@ -355,32 +360,42 @@ void SsSetTickMode(int tick_mode) {
 
 void SsSeqCalledTbyT(void) {}
 
-void SsSetMVol(short voll, short volr) {
-    int l127 = clamp_int(voll, 0, 127);
-    int r127 = clamp_int(volr, 0, 127);
-    uint16_t l = (uint16_t)((l127 * 0x3FFF) / 127);
-    uint16_t r = (uint16_t)((r127 * 0x3FFF) / 127);
-    PsxSpu_Write16(0x180, l);
-    PsxSpu_Write16(0x182, r);
-    Host_MusicSetGameMasterVol((l127 + r127) / 2);
-}
-
-static void upload_spu_zeros(uint32_t spu_addr, uint32_t bytes);
-
-static void set_reverb_vol(short l, short r) {
+static void apply_reverb_vol(void) {
+    int64_t sl, sr;
     int16_t vl, vr;
-    g_reverb_l = l;
-    g_reverb_r = r;
     if (g_reverb_type <= 0) {
         PsxSpu_Write16(0x184, 0);
         PsxSpu_Write16(0x186, 0);
         return;
     }
-    vl = (int16_t)((clamp_int(l, -128, 127) * 0x7FFF) / 127);
-    vr = (int16_t)((clamp_int(r, -128, 127) * 0x7FFF) / 127);
+    sl = ((int64_t)clamp_int(g_reverb_l, -128, 127) * (int64_t)g_mvol_l * 0x7FFF) / (127LL * 127);
+    sr = ((int64_t)clamp_int(g_reverb_r, -128, 127) * (int64_t)g_mvol_r * 0x7FFF) / (127LL * 127);
+    vl = (int16_t)clamp_int((int)sl, -32768, 32767);
+    vr = (int16_t)clamp_int((int)sr, -32768, 32767);
     PsxSpu_Write16(0x184, (uint16_t)vl);
     PsxSpu_Write16(0x186, (uint16_t)vr);
 }
+
+static void set_reverb_vol(short l, short r) {
+    g_reverb_l = l;
+    g_reverb_r = r;
+    apply_reverb_vol();
+}
+
+void SsSetMVol(short voll, short volr) {
+    int l127 = clamp_int(voll, 0, 127);
+    int r127 = clamp_int(volr, 0, 127);
+    uint16_t l = (uint16_t)((l127 * 0x3FFF) / 127);
+    uint16_t r = (uint16_t)((r127 * 0x3FFF) / 127);
+    g_mvol_l = (short)l127;
+    g_mvol_r = (short)r127;
+    PsxSpu_Write16(0x180, l);
+    PsxSpu_Write16(0x182, r);
+    apply_reverb_vol();
+    Host_MusicSetGameMasterVol((l127 + r127) / 2);
+}
+
+static void upload_spu_zeros(uint32_t spu_addr, uint32_t bytes);
 
 void SsSetRVol(short voll, short volr) {
     set_reverb_vol(voll, volr);

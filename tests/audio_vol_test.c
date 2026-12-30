@@ -812,6 +812,38 @@ static void test_spu_reverb(void) {
     }
     printf("[audio_vol_test] SPU reverb Studio C wet tail peak=%d\n", wet_peak);
     check(wet_peak > 0, "reverb: Studio C produces non-zero wet tail after dry voice ends");
+
+    /* Verify reverb return volume (0x184/0x186) scales with SsSetMVol and mutes at 0. */
+    {
+        uint16_t evol_126 = PsxSpu_Read16(0x184);
+        uint16_t evol_63_l, evol_63_r;
+        int mvol0_peak = 0;
+
+        check(evol_126 > 0, "reverb: EVOL at MVol 126 is non-zero");
+        SsSetMVol(63, 63);
+        evol_63_l = PsxSpu_Read16(0x184);
+        evol_63_r = PsxSpu_Read16(0x186);
+        check(evol_63_l > 0 && evol_63_l < evol_126, "reverb: EVOL L at MVol 63 is scaled below MVol 126");
+        check(evol_63_r > 0 && evol_63_r < evol_126, "reverb: EVOL R at MVol 63 is scaled below MVol 126");
+
+        SsSetMVol(126, 126);
+        check(SsUtKeyOnV(0, vabid, 0, 0, 60, 0, 127, 127) == 0, "reverb: re-key voice 0 for MVol 0 test");
+        PsxSpu_Render(buf, 256);
+        SsSetMVol(0, 0);
+        check(PsxSpu_Read16(0x184) == 0 && PsxSpu_Read16(0x186) == 0,
+              "reverb: EVOL zeroes at SsSetMVol(0, 0)");
+        for (i = 0; i < 4; i++) {
+            PsxSpu_Render(buf, 2048);
+            int p = peak_abs(buf, 2048);
+            if (p > mvol0_peak) mvol0_peak = p;
+        }
+        printf("[audio_vol_test] SPU reverb active tail peak at MVol 0=%d\n", mvol0_peak);
+        check(mvol0_peak == 0, "reverb: complete silence at SsSetMVol(0, 0) even with active reverb");
+
+        SsSetMVol(126, 126);
+        check(PsxSpu_Read16(0x184) == evol_126, "reverb: EVOL restored at SsSetMVol(126, 126)");
+    }
+
     SsVabClose(vabid);
 
     /* 2. Dry tone (mode=0x00) produces zero wet tail after ENVX==0. */
