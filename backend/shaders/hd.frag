@@ -16,9 +16,8 @@
  * v_par.w u limits: min | max << 8 */
 
 layout(location = 0) in vec2 v_uv;
-layout(location = 1) noperspective centroid in vec3 v_col;
+layout(location = 1) noperspective in vec3 v_col;
 layout(location = 2) flat in uvec4 v_par;
-layout(location = 3) centroid in vec2 v_uv_c;
 
 layout(location = 0) out vec4 o_col;
 
@@ -52,12 +51,13 @@ void main() {
     uint tex = v_par.x, win = v_par.y, fl = v_par.z;
     int S = params.scale;
     ivec2 P = ivec2(gl_FragCoord.xy) + ivec2(params.ox, params.oy);
-    vec2 dx = dFdx(v_uv), dy = dFdy(v_uv);
+    vec2 uv = v_uv;
+    vec3 vcol = v_col;
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
     int kind = int((fl >> 6) & 3u);
     int pass = int((fl >> 2) & 3u);
     int abr = int((fl >> 4) & 3u);
     bool mask = (fl & 0x100u) != 0u;
-    vec2 uv = ((fl & 2u) != 0u || kind == 2) ? v_uv : v_uv_c;
     ivec3 col, c5;
     ivec2 iuv;
 
@@ -72,7 +72,7 @@ void main() {
         o_col = out_col(ivec3(c & 31u, (c >> 5) & 31u, (c >> 10) & 31u), (c & 0x8000u) != 0u);
         return;
     }
-    col = clamp(ivec3(floor(v_col + 1.0 / 256.0)), 0, 255);
+    col = clamp(ivec3(floor(vcol + 1.0 / 256.0)), 0, 255);
     if (kind == 1) {
         o_col = out_col(col >> 3, false);
         return;
@@ -80,7 +80,7 @@ void main() {
     int d = (fl & 1u) != 0u ? dither_tbl[((P.y / S) & 3) * 4 + ((P.x / S) & 3)] : 0;
     if ((tex & 8u) != 0u) {
         if ((fl & 0x400u) != 0u) {
-            vec4 ts = textureGrad(u_tex, uv, dx, dy);
+            vec4 ts = texture(u_tex, uv);
             if (ts.a < 0.5) {
                 discard;
             }
@@ -92,7 +92,7 @@ void main() {
             if ((fl & 0x3000u) != 0u) {
                 vec3 rgb = ts.rgb;
                 if ((tex & 4u) == 0u) {
-                    rgb = clamp(rgb * (v_col / 128.0), 0.0, 1.0);
+                    rgb = clamp(rgb * (vcol / 128.0), 0.0, 1.0);
                 }
                 if (pass == 2 && abr == 3) {
                     rgb *= 0.25;
@@ -141,7 +141,7 @@ void main() {
             if ((fl & 0x2000u) != 0u) {
                 vec3 rgb = vec3((c5 << 3) | (c5 >> 2)) / 255.0;
                 if ((tex & 4u) == 0u) {
-                    rgb = clamp(rgb * (v_col / 128.0), 0.0, 1.0);
+                    rgb = clamp(rgb * (vcol / 128.0), 0.0, 1.0);
                 }
                 if (pass == 2 && abr == 3) {
                     rgb *= 0.25;
@@ -156,7 +156,7 @@ void main() {
         }
     } else {
         if ((fl & 0x2000u) != 0u) {
-            vec3 rgb = clamp(v_col / 255.0, 0.0, 1.0);
+            vec3 rgb = clamp(vcol / 255.0, 0.0, 1.0);
             if (pass == 2 && abr == 3) {
                 rgb *= 0.25;
             }
