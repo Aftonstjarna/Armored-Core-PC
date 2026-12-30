@@ -3698,6 +3698,13 @@ void func_800529F0(s32 arg0, s32 arg1, s32 arg2) {
     func_8005277C(arg0, arg1, ((u16 *)D_801ED850)[arg2] + (s32)&D_801ED850);
 }
 
+#ifdef AC_NATIVE
+static s32 fdat202_read_menu_pad(void) {
+    s32 v = func_80016A84(1);
+    return Ac1_CoopIsActive() ? (s32)((u16)(v & 0xFFFF) | (u16)((u32)v >> 16)) : v;
+}
+#endif
+
 /* Shows message id and waits for the answer: button 0x40 returns 1, 0x20 returns 0, each with its
    sound; then for the button's release and the message's end. */
 s32 func_80052A2C(s32 id) {
@@ -3705,11 +3712,19 @@ s32 func_80052A2C(s32 id) {
     s32 old;
 
     func_8005277C(7, 0x64, ((u16 *)D_801ED850)[id] + (s32)&D_801ED850);
+#ifdef AC_NATIVE
+    s = fdat202_read_menu_pad();
+#else
     s = func_80016A84(1);
+#endif
     for (;;) {
         func_80062BD8(NULL);
         old = s;
+#ifdef AC_NATIVE
+        s = fdat202_read_menu_pad();
+#else
         s = func_80016A84(1);
+#endif
         if (old == 0) {
             if (s & 0x40) {
                 func_8004CFC8(0x37, 0x64);
@@ -3723,7 +3738,11 @@ s32 func_80052A2C(s32 id) {
             }
         }
     }
+#ifdef AC_NATIVE
+    while (fdat202_read_menu_pad() != 0) {
+#else
     while (func_80016A84(1) != 0) {
+#endif
         func_80062BD8(NULL);
     }
     *((u8 *)D_801ED844 + 0xC) &= 0xFE;
@@ -19669,7 +19688,10 @@ void func_80079370(void) {
 void func_80079524(void) {
     gPlayer.unk4 = gPlayer.unk0;
 #ifdef AC_NATIVE
-    gPlayer.unk0 = func_80016A84(s_coop_slot + 1);
+    {
+        s32 v = func_80016A84(1);
+        gPlayer.unk0 = (s_coop_slot == 0) ? (u16)(v & 0xFFFF) : (u16)((u32)v >> 16);
+    }
 #else
     gPlayer.unk0 = func_80016A84(1);
 #endif
@@ -28125,7 +28147,11 @@ void func_8008D69C(void) {
     cur = D_80040FA8;
     while (1) {
         prev = cur;
+#ifdef AC_NATIVE
+        cur = fdat202_read_menu_pad();
+#else
         cur = func_80016A84(1);
+#endif
         if ((cur & 0x100) && !(prev & 0x100)) {
             break;
         }

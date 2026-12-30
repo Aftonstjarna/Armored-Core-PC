@@ -34165,7 +34165,7 @@ static void ac1_coop_scan_saves(void) {
     }
 }
 
-static int ac1_coop_build_ac_from_save(int save_idx, s32 slot) {
+static int ac1_coop_build_ac_from_save(int save_idx, s32 slot, u32 *out_keymap) {
     static u8 buf[AC_SAVE_PAYLOAD_SIZE];
     int run_id, slot_idx;
     if (save_idx < 0 || save_idx >= s_coop_save_count) {
@@ -34186,6 +34186,9 @@ static int ac1_coop_build_ac_from_save(int save_idx, s32 slot) {
     *(BlkA0 *)D_80031A94 = *(const BlkA0 *)(buf + 0x2F8);
     *(BlkA0 *)D_80031B34 = *(const BlkA0 *)(buf + 0x398);
     D_80039CA0 = *(const u16 *)(buf + 0x23E);
+    if (out_keymap != NULL) {
+        memcpy(out_keymap, buf + 0xCD0, 12 * sizeof(u32));
+    }
     func_8009C964(slot);
     return 1;
 }
@@ -34194,6 +34197,10 @@ static void ac1_coop_launch(void) {
     Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
     u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
     int p1_loaded_save = 0;
+    u32 p1_keymap[12];
+    u32 p2_keymap[12];
+    int has_p1_km = 0;
+    int has_p2_km = 0;
 
     (&D_80039D20)[0] = 0;
     (&D_80039D20)[1] = 0;
@@ -34210,8 +34217,9 @@ static void ac1_coop_launch(void) {
     func_800AE838();
 
     /* Build Player 1 AC into D_80040FA0[0]. */
-    if (cfg->p1_ac_mode > 0 && ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0)) {
+    if (cfg->p1_ac_mode > 0 && ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0, p1_keymap)) {
         p1_loaded_save = 1;
+        has_p1_km = 1;
     } else {
         func_8005ACF4();
         func_8009C964(0);
@@ -34225,14 +34233,16 @@ static void ac1_coop_launch(void) {
     } else if (cfg->p2_ac_mode == 1) {
         func_8005ACF4();
         func_8009C964(1);
-    } else if (!ac1_coop_build_ac_from_save(cfg->p2_ac_mode - 2, 1)) {
+    } else if (ac1_coop_build_ac_from_save(cfg->p2_ac_mode - 2, 1, p2_keymap)) {
+        has_p2_km = 1;
+    } else {
         func_8005ACF4();
         func_8009C964(1);
     }
 
     /* Re-apply P1 build globals cleanly so P1 controls/colors match slot 0. */
     if (p1_loaded_save) {
-        ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0);
+        ac1_coop_build_ac_from_save(cfg->p1_ac_mode - 1, 0, NULL);
     } else {
         func_8005ACF4();
         func_8005B2CC();
@@ -34252,7 +34262,11 @@ static void ac1_coop_launch(void) {
     DrawSync(0);
 
     /* Keep keyboard/pad bindings valid for both slots. */
+    if (has_p1_km && !s_title_opts_touched) {
+        memcpy(D_80048630.w, p1_keymap, 12 * sizeof(u32));
+    }
     func_800AE838();
+    Ac1_ApplyKeymap(1, has_p2_km ? p2_keymap : (const u32 *)D_80048630.w, (u16 *)D_800415CC_a);
     {
         int prev_split = Host_InputGetSplitPads();
         Ac1_CoopSetSavedSplitPads(prev_split);
