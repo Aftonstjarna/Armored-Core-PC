@@ -957,6 +957,14 @@ void Host_InputInit(int split_pads) {
     }
 }
 
+void Host_InputSetSplitPads(int enable) {
+    g_split_pads = enable ? 1 : 0;
+}
+
+int Host_InputGetSplitPads(void) {
+    return g_split_pads;
+}
+
 void Host_InputShutdown(void) {
     while (g_gamepad_count > 0) {
         close_gamepad_at(g_gamepad_count - 1, 0);

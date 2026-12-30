@@ -2,6 +2,7 @@
 #include "main.h"
 #ifdef AC_NATIVE
 #include "ac1_mods.h"
+#include "ac1_coop.h"
 #include "host/disc_fs.h"
 #endif
 #include "host/sio_lan.h"
@@ -234,12 +235,23 @@ void func_800122A8(void) {
         } while (D_8004ADA4() != 0);
 #endif
         func_800309A8(2, 0, 0);
+#ifdef AC_NATIVE
+        if (!Ac1_CoopIsActive()) {
+            if ((D_800411F8 == 0x15 || D_800411F8 == 0x16 || D_800411F8 == 0x31) && D_80048610 != 1) {
+                continue;
+            }
+            if ((D_800411F8 == 0x2F || D_800411F8 == 0x30) && D_80048610 == 2) {
+                continue;
+            }
+        }
+#else
         if ((D_800411F8 == 0x15 || D_800411F8 == 0x16 || D_800411F8 == 0x31) && D_80048610 != 1) {
             continue;
         }
         if ((D_800411F8 == 0x2F || D_800411F8 == 0x30) && D_80048610 == 2) {
             continue;
         }
+#endif
         func_800121AC();
     }
 }
