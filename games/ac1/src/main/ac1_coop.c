@@ -66,7 +66,7 @@ static int g_coop_active = 0;
 static int g_coop_return_pending = 0;
 static int g_coop_saved_split_pads = 0;
 static int g_coop_saved_opts_touched = 0;
-static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100 };
+static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100, AC1_COOP_CTRL_AUTO, AC1_COOP_CTRL_AUTO };
 
 int Ac1_CoopIsActive(void) {
     return g_coop_active;
@@ -116,6 +116,8 @@ void Ac1_CoopResetConfig(void) {
     g_coop_cfg.p2_ac_mode = 0;
     g_coop_cfg.friendly_fire = 0;
     g_coop_cfg.enemy_hp_pct = 100;
+    g_coop_cfg.p1_ctrl_mode = AC1_COOP_CTRL_AUTO;
+    g_coop_cfg.p2_ctrl_mode = AC1_COOP_CTRL_AUTO;
 }
 
 int Ac1_CoopFriendlyFire(void) {

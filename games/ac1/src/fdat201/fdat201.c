@@ -293,8 +293,8 @@ typedef struct Ac1F201LowState {
     SprDesc201 title_mp_desc;
     char lan_lbl_buf[8][16];
     char lan_val_buf[8][24];
-    char coop_lbl_buf[6][16];
-    char coop_val_buf[6][24];
+    char coop_lbl_buf[8][16];
+    char coop_val_buf[8][24];
     char np_desc_buf[64];
     char dump_desc_buf[64];
     char mod_desc_buf[96];
@@ -34107,7 +34107,22 @@ static void ac1_lan_page_close(Obj8004DEB0 *arg0) {
     }
 }
 
-#define AC1_COOP_ROW_COUNT 6
+static const Blk30 k_ac1_analog_preset = {{
+    (s32)AC_KEY_LS_UP,    /* 0: GO FORWARD          */
+    (s32)AC_KEY_LS_DOWN,  /* 1: GO BACK             */
+    (s32)AC_KEY_RS_LEFT,  /* 2: TURN LEFT           */
+    (s32)AC_KEY_RS_RIGHT, /* 3: TURN RIGHT          */
+    (s32)AC_KEY_LS_LEFT,  /* 4: ANALOG STRAFE L     */
+    (s32)AC_KEY_LS_RIGHT, /* 5: ANALOG STRAFE R     */
+    (s32)AC_KEY_RS_UP,    /* 6: LOOK UP             */
+    (s32)AC_KEY_RS_DOWN,  /* 7: LOOK DOWN           */
+    0x0001,               /* 8: ACTION/SWORD (L2)   */
+    0x0004,               /* 9: BOOST (L1)          */
+    0x0008,               /* 10: CHANGE WEAPON (R1) */
+    0x0002,               /* 11: FIRE WEAPON (R2)   */
+}};
+
+#define AC1_COOP_ROW_COUNT 8
 #define AC1_COOP_MAX_SAVES 32
 
 typedef struct {
@@ -34267,7 +34282,26 @@ static void ac1_coop_launch(void) {
         memcpy(D_80048630.w, p1_keymap, 12 * sizeof(u32));
     }
     func_800AE838();
-    Ac1_ApplyKeymap(1, has_p2_km ? p2_keymap : (const u32 *)D_80048630.w, (u16 *)D_800415CC_a);
+    {
+        const u32 *p1_src;
+        const u32 *p2_src;
+        if (cfg->p1_ctrl_mode == AC1_COOP_CTRL_ANALOG) {
+            p1_src = (const u32 *)k_ac1_analog_preset.w;
+        } else if (cfg->p1_ctrl_mode == AC1_COOP_CTRL_ORIGINAL) {
+            p1_src = (const u32 *)D_800BDDA0.w;
+        } else {
+            p1_src = (const u32 *)D_80048630.w;
+        }
+        if (cfg->p2_ctrl_mode == AC1_COOP_CTRL_ANALOG) {
+            p2_src = (const u32 *)k_ac1_analog_preset.w;
+        } else if (cfg->p2_ctrl_mode == AC1_COOP_CTRL_ORIGINAL) {
+            p2_src = (const u32 *)D_800BDDA0.w;
+        } else {
+            p2_src = has_p2_km ? p2_keymap : p1_src;
+        }
+        Ac1_ApplyKeymap(0, p1_src, (u16 *)D_80041230);
+        Ac1_ApplyKeymap(1, p2_src, (u16 *)D_800415CC_a);
+    }
     {
         int prev_split = Host_InputGetSplitPads();
         Ac1_CoopSetSavedSplitPads(prev_split);
@@ -34296,6 +34330,16 @@ static void ac1_coop_set_desc(const char *msg) {
     func_8005CB94((u8 *)msg, 8, 4, 6);
 }
 
+static const char *ac1_coop_ctrl_label(int mode) {
+    if (mode == AC1_COOP_CTRL_ANALOG) {
+        return "ANALOG";
+    }
+    if (mode == AC1_COOP_CTRL_ORIGINAL) {
+        return "ORIGINAL";
+    }
+    return "AUTO";
+}
+
 static void ac1_coop_format_val(int row, char *out, size_t out_sz) {
     Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
     switch (row) {
@@ -34310,6 +34354,9 @@ static void ac1_coop_format_val(int row, char *out, size_t out_sz) {
         }
         break;
     case 2:
+        snprintf(out, out_sz, "%s", ac1_coop_ctrl_label(cfg->p1_ctrl_mode));
+        break;
+    case 3:
         if (cfg->p2_ac_mode == 0) {
             snprintf(out, out_sz, "CLONE P1");
         } else if (cfg->p2_ac_mode == 1) {
@@ -34318,13 +34365,16 @@ static void ac1_coop_format_val(int row, char *out, size_t out_sz) {
             snprintf(out, out_sz, "%s", s_coop_saves[cfg->p2_ac_mode - 2].label);
         }
         break;
-    case 3:
-        snprintf(out, out_sz, "%s", cfg->friendly_fire ? "ON" : "OFF");
-        break;
     case 4:
-        snprintf(out, out_sz, "%d%%", Ac1_CoopEnemyHpPct());
+        snprintf(out, out_sz, "%s", ac1_coop_ctrl_label(cfg->p2_ctrl_mode));
         break;
     case 5:
+        snprintf(out, out_sz, "%s", cfg->friendly_fire ? "ON" : "OFF");
+        break;
+    case 6:
+        snprintf(out, out_sz, "%d%%", Ac1_CoopEnemyHpPct());
+        break;
+    case 7:
         snprintf(out, out_sz, "LAUNCH");
         break;
     default:
@@ -34337,7 +34387,9 @@ static void ac1_coop_page_refresh(void) {
     static const char *const k_lbl[AC1_COOP_ROW_COUNT] = {
         "MISSION",
         "P1 AC",
+        "P1 CTRL",
         "P2 AC",
+        "P2 CTRL",
         "FRIENDLY FIRE",
         "ENEMY AP",
         "START MISSION",
@@ -34367,15 +34419,21 @@ static void ac1_coop_page_refresh(void) {
         snprintf(desc, sizeof(desc), "P1 loadout (L/R).>");
         break;
     case 2:
-        snprintf(desc, sizeof(desc), "P2 loadout (L/R).>");
+        snprintf(desc, sizeof(desc), "P1 binds: Auto/Analog/Orig.>");
         break;
     case 3:
-        snprintf(desc, sizeof(desc), "Damage between players (L/R).>");
+        snprintf(desc, sizeof(desc), "P2 loadout (L/R).>");
         break;
     case 4:
-        snprintf(desc, sizeof(desc), "Scale enemy armor (L/R).>");
+        snprintf(desc, sizeof(desc), "P2 binds: Auto/Analog/Orig.>");
         break;
     case 5:
+        snprintf(desc, sizeof(desc), "Damage between players (L/R).>");
+        break;
+    case 6:
+        snprintf(desc, sizeof(desc), "Scale enemy armor (L/R).>");
+        break;
+    case 7:
         snprintf(desc, sizeof(desc), "2P split-screen sortie.>");
         break;
     default:
@@ -34389,7 +34447,7 @@ static void ac1_coop_page_open(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         s_coop_sel = 0;
         ac1_coop_scan_saves();
-        func_8005BA2C(0x20, 0x18, 0x100, 0x90, 7, 0, 0);
+        func_8005BA2C(0x20, 0x06, 0x100, 0xC0, 7, 0, 0);
         func_8005BA2C(0x10, 0xC8, 0x120, 0x1C, 5, 1, 0);
         SsUtKeyOn(D_801A2318, 0, 6, 0x3C, 0, 0x7F, 0x7F);
         arg0->unk74 = ac1_coop_page_draw;
@@ -34439,10 +34497,14 @@ static void ac1_coop_page_input(Obj8004DEB0 *arg0) {
         } else if (s_coop_sel == 1) {
             cfg->p1_ac_mode = Ac1_CoopWrapIndex(cfg->p1_ac_mode, dir, p1_choices);
         } else if (s_coop_sel == 2) {
-            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, dir, p2_choices);
+            cfg->p1_ctrl_mode = Ac1_CoopWrapIndex(cfg->p1_ctrl_mode, dir, AC1_COOP_CTRL_COUNT);
         } else if (s_coop_sel == 3) {
-            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, dir, p2_choices);
         } else if (s_coop_sel == 4) {
+            cfg->p2_ctrl_mode = Ac1_CoopWrapIndex(cfg->p2_ctrl_mode, dir, AC1_COOP_CTRL_COUNT);
+        } else if (s_coop_sel == 5) {
+            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+        } else if (s_coop_sel == 6) {
             cfg->enemy_hp_pct = Ac1_CoopNextEnemyHpPct(cfg->enemy_hp_pct, dir);
         }
         ac1_coop_page_refresh();
@@ -34456,7 +34518,7 @@ static void ac1_coop_page_input(Obj8004DEB0 *arg0) {
         }
     } else if ((D_801A2550_pad.press & 0x40) && !(D_801A2550_pad.prev & 0x40)) {
         D_801A2550 |= 0x40;
-        if (s_coop_sel == 5) {
+        if (s_coop_sel == 7) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             func_800506EC(8);
             func_800506EC(6);
@@ -34474,13 +34536,21 @@ static void ac1_coop_page_input(Obj8004DEB0 *arg0) {
             ac1_coop_page_refresh();
         } else if (s_coop_sel == 2) {
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, 1, p2_choices);
+            cfg->p1_ctrl_mode = Ac1_CoopWrapIndex(cfg->p1_ctrl_mode, 1, AC1_COOP_CTRL_COUNT);
             ac1_coop_page_refresh();
         } else if (s_coop_sel == 3) {
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
-            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+            cfg->p2_ac_mode = Ac1_CoopWrapIndex(cfg->p2_ac_mode, 1, p2_choices);
             ac1_coop_page_refresh();
         } else if (s_coop_sel == 4) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->p2_ctrl_mode = Ac1_CoopWrapIndex(cfg->p2_ctrl_mode, 1, AC1_COOP_CTRL_COUNT);
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 5) {
+            SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
+            cfg->friendly_fire = cfg->friendly_fire ? 0 : 1;
+            ac1_coop_page_refresh();
+        } else if (s_coop_sel == 6) {
             SsUtKeyOn(D_801A2318, 0, 1, 0x3C, 0, 0x7F, 0x7F);
             cfg->enemy_hp_pct = Ac1_CoopNextEnemyHpPct(cfg->enemy_hp_pct, 1);
             ac1_coop_page_refresh();
@@ -34492,7 +34562,7 @@ static void ac1_coop_page_input(Obj8004DEB0 *arg0) {
         func_800506EC(6);
         func_8005015C(7)->unk1 = 1;
         func_8005015C(5)->unk1 = 1;
-        func_8005C2D0(0x20, 0x18, 0x100, 0x90, 7);
+        func_8005C2D0(0x20, 0x06, 0x100, 0xC0, 7);
         func_8005C2D0(0x10, 0xCA, 0x120, 0x18, 5);
         arg0->unk74 = ac1_coop_page_close;
     }
@@ -34968,21 +35038,6 @@ const char D_8004D220[] = "\\GG\\STR\\ACOPA.STR;1";
 #ifdef AC_NATIVE
 static u8 s_preset_from_load = 0;
 static u8 s_preset_desc_drawn = 0xFF;
-
-static const Blk30 k_ac1_analog_preset = {{
-    (s32)AC_KEY_LS_UP,    /* 0: GO FORWARD          */
-    (s32)AC_KEY_LS_DOWN,  /* 1: GO BACK             */
-    (s32)AC_KEY_RS_LEFT,  /* 2: TURN LEFT           */
-    (s32)AC_KEY_RS_RIGHT, /* 3: TURN RIGHT          */
-    (s32)AC_KEY_LS_LEFT,  /* 4: ANALOG STRAFE L     */
-    (s32)AC_KEY_LS_RIGHT, /* 5: ANALOG STRAFE R     */
-    (s32)AC_KEY_RS_UP,    /* 6: LOOK UP             */
-    (s32)AC_KEY_RS_DOWN,  /* 7: LOOK DOWN           */
-    0x0001,               /* 8: ACTION/SWORD (L2)   */
-    0x0004,               /* 9: BOOST (L1)          */
-    0x0008,               /* 10: CHANGE WEAPON (R1) */
-    0x0002,               /* 11: FIRE WEAPON (R2)   */
-}};
 
 static void ac1_newgame_preset_open(Obj8004DEB0 *arg0);
 #endif

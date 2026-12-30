@@ -3,12 +3,21 @@
 
 #include <stdint.h>
 
+typedef enum {
+    AC1_COOP_CTRL_AUTO = 0,     /* Use save / Title Options binds */
+    AC1_COOP_CTRL_ANALOG = 1,   /* Dual-stick Analog preset */
+    AC1_COOP_CTRL_ORIGINAL = 2, /* Original PS1 preset */
+    AC1_COOP_CTRL_COUNT = 3
+} Ac1CoopCtrlMode;
+
 typedef struct {
     int mission_idx;    /* Index into Ac1_CoopMissionCount() catalog */
     int p1_ac_mode;     /* 0 = Default Starter, 1..N = Saved AC slot */
     int p2_ac_mode;     /* 0 = Clone P1, 1 = Default Starter, 2..N+1 = Saved AC slot */
     int friendly_fire;  /* 0 = Off, 1 = On */
     int enemy_hp_pct;   /* 100, 150, or 200 */
+    int p1_ctrl_mode;   /* Ac1CoopCtrlMode */
+    int p2_ctrl_mode;   /* Ac1CoopCtrlMode */
 } Ac1CoopConfig;
 
 /* Runtime state lifecycle. */
