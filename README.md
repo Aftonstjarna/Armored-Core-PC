@@ -4,7 +4,7 @@ Native Linux (`x86_64` and `ARM64`), Windows (`x86_64`), macOS (`ARM64` / Metal)
 decompiled C source on a native SDL3/Vulkan (or Metal) PsyQ runtime. The `psyq/`, `backend/`, and `host/`
 layers are structured so *Project Phantasma* and *Master of Arena* can share the same runtime later.
 
-Current version: **`v0.7.0`** (early release — playtesting ongoing).
+Current version: **`v0.7.1`** (early release — playtesting ongoing).
 
 > This project is developed with AI coding assistance. Features are tracked as work in progress and
 > pending human playtesting until verified in-game.
@@ -19,11 +19,11 @@ Current version: **`v0.7.0`** (early release — playtesting ongoing).
 ## Download & First Run
 
 1. Download the archive for your platform from the Releases page and extract it to a folder of your choice:
-   - `ac1-v0.7.0-linux-x86_64.tar.gz` (Linux x86_64)
-   - `ac1-v0.7.0-linux-arm64.tar.gz` (Linux ARM64 — **experimental**)
-   - `ac1-v0.7.0-windows-x86_64.zip` (Windows x86_64)
-   - `ac1-v0.7.0-macos-arm64.tar.gz` (macOS Apple Silicon / Metal — **experimental**)
-   - `ac1-v0.7.0-android-arm64.apk` / `ac1-v0.7.0-android-arm64-debug.apk` (Android `arm64-v8a` — **experimental**; or build from source via [android/README.md](android/README.md))
+   - `ac1-v0.7.1-linux-x86_64.tar.gz` (Linux x86_64)
+   - `ac1-v0.7.1-linux-arm64.tar.gz` (Linux ARM64 — **experimental**)
+   - `ac1-v0.7.1-windows-x86_64.zip` (Windows x86_64)
+   - `ac1-v0.7.1-macos-arm64.tar.gz` (macOS Apple Silicon / Metal — **experimental**)
+   - `ac1-v0.7.1-android-arm64.apk` / `ac1-v0.7.1-android-arm64-debug.apk` (Android `arm64-v8a` — **experimental**; or build from source via [android/README.md](android/README.md))
 2. Supply your own clean USA PlayStation `.chd`, `.cue`/`.bin`, or `.bin` image (MODE2/2352). Place
    it in the same folder as `ac1` to auto-fill it, or select/drag it into the setup window.
 3. Run `ac1` directly. On Linux and Steam Deck, you can
@@ -39,7 +39,7 @@ Current version: **`v0.7.0`** (early release — playtesting ongoing).
      (if moved or deleted later, `ac1` reopens the setup window).
    - Switch to **Extract CHD to CUE/BIN** anytime to convert a `.chd` image into `.cue` and `.bin`
      files.
-   - Switch to **Locale Pack** to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
+   - Switch to **Locale Pack** (requires extracted base USA assets) to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
      a user-supplied Japan disc image (or apply an `.xdelta3` undub patch), or to install the PT-BR
      fan translation disc into `locale/pt-br/`.
    - Switch to **Mods** to enable, disable, and reorder mods installed in `mods/`.
