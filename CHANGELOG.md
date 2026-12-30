@@ -12,6 +12,7 @@ Early release; playtesting ongoing. The Vulkan shader fix for Windows AMD GPUs r
 - **SPU reverb & Master Volume fix (#56):** Scaled SPU reverb output volume proportionally with **Master Volume** so lowering Master Volume keeps the dry/wet balance intact and setting it to 0% fully mutes audio (instead of leaking full-strength wet reverb), and synced live Master Volume adjustments in **Options → Audio** with FMV and notification chime volume.
 - **Vulkan 24-bit / MSAA rendering fix (#56):** Split 1× (`MSAA = Off`) and MSAA HD shaders and removed `noperspective centroid` color interpolation with unconditional top-of-shader attribute loads, addressing missing menu boxes, diagonal quad cutouts, black speckles, and wavefront corruption seen on Windows AMD Vulkan drivers since v0.5.1.
 - **Confirmation dialog text fix:** Restored the compact-font control code in confirmation prompts (such as Load/Save dialogs), fixing stray `↓8` glyphs and oversized text overlapping the `YES`/`NO` buttons introduced in v0.7.0.
+- **Installer Locale Pack UI fix:** Fixed misaligned and right-edge-clipped **Browse...** and bottom action buttons in the setup window's **Locale Pack** tab, and noted that locale packs require an extracted base USA disc.
 
 ## [0.7.0] - 2026-12-28
 
