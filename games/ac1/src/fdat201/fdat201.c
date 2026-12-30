@@ -34209,6 +34209,16 @@ static int ac1_coop_build_ac_from_save(int save_idx, s32 slot, u32 *out_keymap) 
     return 1;
 }
 
+static const char *ac1_coop_ctrl_label(int mode) {
+    if (mode == AC1_COOP_CTRL_ANALOG) {
+        return "ANALOG";
+    }
+    if (mode == AC1_COOP_CTRL_ORIGINAL) {
+        return "ORIGINAL";
+    }
+    return "AUTO";
+}
+
 static void ac1_coop_launch(void) {
     Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
     u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
@@ -34316,10 +34326,12 @@ static void ac1_coop_launch(void) {
     D_800411F8 = (s8)mission_id;
     D_80041594 = mission_id;
     D_80039C5E = 0;
-    Host_Log("[coop] launching mission 0x%02X (%s) p1=%d p2=%d ff=%d hp=%d%% p1_analog=%d p2_analog=%d\n",
+    Host_Log("[coop] launching mission 0x%02X (%s) p1=%d p2=%d ff=%d hp=%d%% p1_ctrl=%s p2_ctrl=%s p1_analog=%d p2_analog=%d\n",
              (unsigned)mission_id, Ac1_CoopMissionTitleAt(cfg->mission_idx),
              cfg->p1_ac_mode, cfg->p2_ac_mode,
              cfg->friendly_fire, Ac1_CoopEnemyHpPct(),
+             ac1_coop_ctrl_label(cfg->p1_ctrl_mode),
+             ac1_coop_ctrl_label(cfg->p2_ctrl_mode),
              Ac1_HasAnalogTurn(0), Ac1_HasAnalogTurn(1));
     D_801A2570 = 0;
     D_801A2560 = 1;
@@ -34328,16 +34340,6 @@ static void ac1_coop_launch(void) {
 static void ac1_coop_set_desc(const char *msg) {
     func_800506EC(6);
     func_8005CB94((u8 *)msg, 8, 4, 6);
-}
-
-static const char *ac1_coop_ctrl_label(int mode) {
-    if (mode == AC1_COOP_CTRL_ANALOG) {
-        return "ANALOG";
-    }
-    if (mode == AC1_COOP_CTRL_ORIGINAL) {
-        return "ORIGINAL";
-    }
-    return "AUTO";
 }
 
 static void ac1_coop_format_val(int row, char *out, size_t out_sz) {

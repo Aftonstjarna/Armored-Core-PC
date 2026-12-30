@@ -670,6 +670,19 @@ static unsigned int stick_mask_from_axes(int sx, int sy, int stick) {
     return m;
 }
 
+unsigned int Host_InputStickToFourWayMask(int ax, int ay) {
+    int aax = abs(ax);
+    int aay = abs(ay);
+    unsigned int m = 0;
+    if (aay >= 768 && aay * 2 >= aax) {
+        m |= (ay < 0) ? AC_KEY_LS_UP : AC_KEY_LS_DOWN;
+    }
+    if (aax >= 768 && aax * 2 >= aay) {
+        m |= (ax < 0) ? AC_KEY_LS_LEFT : AC_KEY_LS_RIGHT;
+    }
+    return m;
+}
+
 static void merge_stick_sample(int *best_x, int *best_y, unsigned int *bind_mask,
                                int raw_x, int raw_y, int stick) {
     int sx, sy;

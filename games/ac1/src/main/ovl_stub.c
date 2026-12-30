@@ -365,8 +365,8 @@ static u16 s_keymap_alt_strafe[2][2];
 static u8 s_keymap_has_ls[2];
 static u8 s_keymap_has_rs[2];
 static u8 s_keymap_init[2];
-static u32 s_last_logged_keymap[12];
-static u8 s_keymap_logged;
+static u32 s_last_logged_keymap[2][12];
+static u8 s_keymap_logged[2];
 
 static u16 ac1_alt_code_to_bit(u32 code) {
     static const u16 k_alt_bits[12] = {
@@ -456,17 +456,17 @@ void Ac1_ApplyKeymap(int player, const u32 src[12], u16 dst[12]) {
     s_keymap_has_ls[player] = has_ls;
     s_keymap_has_rs[player] = has_rs;
     s_keymap_init[player] = 1;
-    if (player == 0 && Host_DiagInput() && (!s_keymap_logged || memcmp(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap)) != 0)) {
-        memcpy(s_last_logged_keymap, s_keymap_src[0], sizeof(s_last_logged_keymap));
-        s_keymap_logged = 1;
-        Host_Log("[ac1] keymap p0 has_ls=%u has_rs=%u src=%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X carrier=%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
-                 (unsigned)has_ls, (unsigned)has_rs,
-                 s_keymap_src[0][0], s_keymap_src[0][1], s_keymap_src[0][2], s_keymap_src[0][3],
-                 s_keymap_src[0][4], s_keymap_src[0][5], s_keymap_src[0][6], s_keymap_src[0][7],
-                 s_keymap_src[0][8], s_keymap_src[0][9], s_keymap_src[0][10], s_keymap_src[0][11],
-                 s_keymap_carrier[0][0], s_keymap_carrier[0][1], s_keymap_carrier[0][2], s_keymap_carrier[0][3],
-                 s_keymap_carrier[0][4], s_keymap_carrier[0][5], s_keymap_carrier[0][6], s_keymap_carrier[0][7],
-                 s_keymap_carrier[0][8], s_keymap_carrier[0][9], s_keymap_carrier[0][10], s_keymap_carrier[0][11]);
+    if (Host_DiagInput() && (!s_keymap_logged[player] || memcmp(s_last_logged_keymap[player], s_keymap_src[player], sizeof(s_last_logged_keymap[player])) != 0)) {
+        memcpy(s_last_logged_keymap[player], s_keymap_src[player], sizeof(s_last_logged_keymap[player]));
+        s_keymap_logged[player] = 1;
+        Host_Log("[ac1] keymap p%d has_ls=%u has_rs=%u src=%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X carrier=%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X,%04X\n",
+                 player, (unsigned)has_ls, (unsigned)has_rs,
+                 s_keymap_src[player][0], s_keymap_src[player][1], s_keymap_src[player][2], s_keymap_src[player][3],
+                 s_keymap_src[player][4], s_keymap_src[player][5], s_keymap_src[player][6], s_keymap_src[player][7],
+                 s_keymap_src[player][8], s_keymap_src[player][9], s_keymap_src[player][10], s_keymap_src[player][11],
+                 s_keymap_carrier[player][0], s_keymap_carrier[player][1], s_keymap_carrier[player][2], s_keymap_carrier[player][3],
+                 s_keymap_carrier[player][4], s_keymap_carrier[player][5], s_keymap_carrier[player][6], s_keymap_carrier[player][7],
+                 s_keymap_carrier[player][8], s_keymap_carrier[player][9], s_keymap_carrier[player][10], s_keymap_carrier[player][11]);
     }
 }
 
@@ -487,10 +487,14 @@ u16 Ac1_TranslatePad(int player, u16 raw_btns) {
     ls = Host_PadLeftStick(player);
     rs = Host_PadRightStick(player);
     if (!s_keymap_has_ls[player]) {
-        if (ls & AC_KEY_LS_UP)    phys |= 0x1000u;
-        if (ls & AC_KEY_LS_RIGHT) phys |= 0x2000u;
-        if (ls & AC_KEY_LS_DOWN)  phys |= 0x4000u;
-        if (ls & AC_KEY_LS_LEFT)  phys |= 0x8000u;
+        int ax = 0, ay = 0;
+        u32 dpad_ls;
+        Host_PadStickAxes(player, 0, &ax, &ay);
+        dpad_ls = Host_InputStickToFourWayMask(ax, ay);
+        if (dpad_ls & AC_KEY_LS_UP)    phys |= 0x1000u;
+        if (dpad_ls & AC_KEY_LS_RIGHT) phys |= 0x2000u;
+        if (dpad_ls & AC_KEY_LS_DOWN)  phys |= 0x4000u;
+        if (dpad_ls & AC_KEY_LS_LEFT)  phys |= 0x8000u;
     }
     out = (u16)(phys & 0x0900u);
     for (i = 0; i < 12; i++) {

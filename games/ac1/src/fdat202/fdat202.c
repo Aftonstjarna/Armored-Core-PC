@@ -18452,13 +18452,14 @@ void func_800766E0(Obj8007618C *arg0, s32 arg1, s32 arg2, s32 arg3, s32 arg4, s3
                     } else {
                         g_fdat202_walk_speed_q8 += (raw_speed_q8 - g_fdat202_walk_speed_q8) >> 1;
                     }
-                    scaled_len = (s32)(((s64)g_fdat202_walk_speed_q8 * temp * mag + (1LL << 19)) >> 20);
-                    if (scaled_len == 0) {
-                        scaled_len = 1;
+                    s32 eff_mag = (mag < 768) ? 768 : mag;
+                    scaled_len = (s32)(((s64)g_fdat202_walk_speed_q8 * temp * eff_mag + (1LL << 19)) >> 20);
+                    if (scaled_len < 2) {
+                        scaled_len = 2;
                     }
                     func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
-                    sp18.unk0 = (s16)((dir.vx * scaled_len) >> 12);
-                    sp18.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+                    sp18.unk0 = (s16)(((dir.vx * scaled_len) + 2048) >> 12);
+                    sp18.unk4 = (s16)(((dir.vz * scaled_len) + 2048) >> 12);
                     g_fdat202_walk_analog = 1;
                 } else {
                     g_fdat202_walk_analog = 0;
@@ -19907,17 +19908,18 @@ void func_80079980(Obj8007618C *arg0) {
         mag = Ac1_MoveVector(s_coop_slot, (u16)gPlayer.unk8, &fwd, &left, &is_analog);
         if (is_analog && mag > 0) {
             s32 rem = arg0->unk64.unk2;
-            s32 scaled_len = (s32)(((s64)g_fdat202_walk_speed_q8 * rem * mag + (1LL << 19)) >> 20);
+            s32 eff_mag = (mag < 768) ? 768 : mag;
+            s32 scaled_len = (s32)(((s64)g_fdat202_walk_speed_q8 * rem * eff_mag + (1LL << 19)) >> 20);
             SVECTOR dir;
             Sub8004DE88 step;
             SVECTOR sv;
-            if (scaled_len == 0) {
-                scaled_len = 1;
+            if (scaled_len < 2) {
+                scaled_len = 2;
             }
             func_80014728(arg0->unk10.unk2 + ratan2(left, fwd), (void *)&dir);
-            step.unk0 = (s16)((dir.vx * scaled_len) >> 12);
+            step.unk0 = (s16)(((dir.vx * scaled_len) + 2048) >> 12);
             step.unk2 = 0;
-            step.unk4 = (s16)((dir.vz * scaled_len) >> 12);
+            step.unk4 = (s16)(((dir.vz * scaled_len) + 2048) >> 12);
             func_80075108(arg0, &step);
             sv.vx = step.unk0;
             sv.vy = step.unk2;
