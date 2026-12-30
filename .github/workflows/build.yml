@@ -460,8 +460,8 @@ jobs:
           import ast, re, subprocess, sys
           src = open("backend/psxgpu_hw_msl.h", "r", encoding="utf-8").read()
           matches = re.findall(r'static\s+const\s+char\s+(msl_\w+)\[\]\s*=\s*((?:"(?:\\.|[^"\\])*"\s*)+);', src)
-          if len(matches) != 5:
-              sys.exit(f"expected 5 MSL shaders, found {len(matches)}")
+          if len(matches) != 7:
+              sys.exit(f"expected 7 MSL shaders, found {len(matches)}")
           for name, body in matches:
               lits = re.findall(r'"(?:\\.|[^"\\])*"', body)
               code = "".join(ast.literal_eval(s) for s in lits)

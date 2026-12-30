@@ -292,7 +292,7 @@ int PsxHw_MsaaEffective(int samples) {
 }
 
 int PsxHw_Init(void *device) {
-    SDL_GPUShader *vs, *fs;
+    SDL_GPUShader *vs_1x, *fs_1x, *vs_msaa = NULL, *fs_msaa = NULL;
     SDL_GPUVertexBufferDescription vbd;
     SDL_GPUVertexAttribute va[4];
     SDL_GPUColorTargetDescription ctd;
@@ -306,14 +306,27 @@ int PsxHw_Init(void *device) {
     memset(pipes, 0, sizeof(pipes));
     memset(zpipes_none, 0, sizeof(zpipes_none));
     memset(zpipe_rw, 0, sizeof(zpipe_rw));
-    vs = make_gpu_shader(spv_hd_vert, sizeof(spv_hd_vert), msl_hd_vert,
-                         SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1);
-    fs = make_gpu_shader(spv_hd_frag, sizeof(spv_hd_frag), msl_hd_frag,
-                         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 1);
-    if (vs == NULL || fs == NULL) {
+    vs_1x = make_gpu_shader(spv_hd_vert, sizeof(spv_hd_vert), msl_hd_vert,
+                            SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1);
+    fs_1x = make_gpu_shader(spv_hd_frag, sizeof(spv_hd_frag), msl_hd_frag,
+                            SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 1);
+    if (vs_1x == NULL || fs_1x == NULL) {
         printf("[gpu] GPU renderer: shaders failed: %s\n", SDL_GetError());
+        if (vs_1x != NULL) SDL_ReleaseGPUShader(dev, vs_1x);
+        if (fs_1x != NULL) SDL_ReleaseGPUShader(dev, fs_1x);
         dev = NULL;
         return 0;
+    }
+    vs_msaa = make_gpu_shader(spv_hd_msaa_vert, sizeof(spv_hd_msaa_vert), msl_hd_msaa_vert,
+                              SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1);
+    fs_msaa = make_gpu_shader(spv_hd_msaa_frag, sizeof(spv_hd_msaa_frag), msl_hd_msaa_frag,
+                              SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 1);
+    if (vs_msaa == NULL || fs_msaa == NULL) {
+        printf("[gpu] GPU renderer: MSAA shaders failed, MSAA disabled: %s\n", SDL_GetError());
+        if (vs_msaa != NULL) SDL_ReleaseGPUShader(dev, vs_msaa);
+        if (fs_msaa != NULL) SDL_ReleaseGPUShader(dev, fs_msaa);
+        vs_msaa = NULL;
+        fs_msaa = NULL;
     }
     SDL_zero(vbd);
     vbd.slot = 0;
@@ -335,10 +348,13 @@ int PsxHw_Init(void *device) {
     msaa_supported[0] = 1;
     for (s = 1; s < 4; s++) {
         msaa_supported[s] =
+            vs_msaa != NULL && fs_msaa != NULL &&
             SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, k_msaa_sc[s]) &&
             SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, k_msaa_sc[s]);
     }
     for (s = 0; s < 4; s++) {
+        SDL_GPUShader *vs = (s == 0) ? vs_1x : vs_msaa;
+        SDL_GPUShader *fs = (s == 0) ? fs_1x : fs_msaa;
         int slot_ok = 1;
         if (!msaa_supported[s]) {
             continue;
@@ -399,6 +415,10 @@ int PsxHw_Init(void *device) {
         if (!slot_ok) {
             if (s == 0) {
                 printf("[gpu] GPU renderer: pipeline failed: %s\n", SDL_GetError());
+                SDL_ReleaseGPUShader(dev, vs_1x);
+                SDL_ReleaseGPUShader(dev, fs_1x);
+                if (vs_msaa != NULL) SDL_ReleaseGPUShader(dev, vs_msaa);
+                if (fs_msaa != NULL) SDL_ReleaseGPUShader(dev, fs_msaa);
                 dev = NULL;
                 return 0;
             }
@@ -422,8 +442,10 @@ int PsxHw_Init(void *device) {
             max_msaa = k_msaa_val[s];
         }
     }
-    SDL_ReleaseGPUShader(device, vs);
-    SDL_ReleaseGPUShader(device, fs);
+    SDL_ReleaseGPUShader(dev, vs_1x);
+    SDL_ReleaseGPUShader(dev, fs_1x);
+    if (vs_msaa != NULL) SDL_ReleaseGPUShader(dev, vs_msaa);
+    if (fs_msaa != NULL) SDL_ReleaseGPUShader(dev, fs_msaa);
     SDL_zero(bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
     bi.size = VRAM_BYTES;
