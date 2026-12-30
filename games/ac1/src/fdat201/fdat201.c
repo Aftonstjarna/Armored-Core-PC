@@ -9982,6 +9982,7 @@ void func_8006599C(DrawEnv201 *env) {
             p++;
             x += *p++ - '0';
 #endif
+        } else if (c == '^') {
             p++;
             font = *p++ - '0';
         } else if (c == '~') {
