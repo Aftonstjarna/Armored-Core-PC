@@ -22,6 +22,9 @@ int Ac1_CoopConsumeReturn(void);
 void Ac1_CoopSetSavedSplitPads(int prev_split);
 int Ac1_CoopGetSavedSplitPads(void);
 
+void Ac1_CoopSetSavedOptsTouched(int touched);
+int Ac1_CoopGetSavedOptsTouched(void);
+
 /* Persistent session config for the Co-op Campaign setup screen. */
 Ac1CoopConfig *Ac1_CoopConfigGet(void);
 void Ac1_CoopResetConfig(void);

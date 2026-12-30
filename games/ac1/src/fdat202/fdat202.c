@@ -19590,9 +19590,17 @@ void func_80079370(void) {
         } else {
 #ifdef AC_NATIVE
             s32 pitch = Ac1_ActionAxis(s_coop_slot, 7, 6, (u16)gPlayer.unk8);
-            s32 target = (s_coop_slot == 0)
-                             ? Host_MouseAimSteerPitch(8, 0x30, gPlayer.unk222, pitch)
-                             : (pitch * 0x30) / 127;
+            s32 target;
+            if (s_coop_slot == 0) {
+                target = Host_MouseAimSteerPitch(8, 0x30, gPlayer.unk222, pitch);
+            } else {
+                target = (pitch * 0x30) / 4096;
+                if (pitch > 0 && target == 0) {
+                    target = 1;
+                } else if (pitch < 0 && target == 0) {
+                    target = -1;
+                }
+            }
             if (target > 0) {
                 if (gPlayer.unk222 < target) {
                     gPlayer.unk222 += 8;
@@ -19808,9 +19816,17 @@ void func_80079798(Obj8007618C *arg0, s32 arg1, s32 arg2) {
 #ifdef AC_NATIVE
     {
         s32 yaw = Ac1_ActionAxis(s_coop_slot, 2, 3, (u16)D_80040FA8);
-        s32 target = (s_coop_slot == 0)
-                         ? Host_MouseAimSteerYaw(arg1, arg2, arg0->unk1A, yaw)
-                         : (yaw * arg2) / 127;
+        s32 target;
+        if (s_coop_slot == 0) {
+            target = Host_MouseAimSteerYaw(arg1, arg2, arg0->unk1A, yaw);
+        } else {
+            target = (yaw * arg2) / 4096;
+            if (yaw > 0 && target == 0) {
+                target = 1;
+            } else if (yaw < 0 && target == 0) {
+                target = -1;
+            }
+        }
         cur = arg0->unk1A;
         if (cur < target) {
             s32 next = cur + arg1;
@@ -19989,7 +20005,7 @@ void func_80079CDC(Obj8007618C *arg0) {
     }
 #ifdef AC_NATIVE
     {
-        s32 str = Ac1_ActionStrength(0, 2, (u16)D_80040FA8);
+        s32 str = Ac1_ActionStrength(s_coop_slot, 2, (u16)D_80040FA8);
         s32 target = (D_800411B6 * str) / 4096;
         s32 step = arg0->unkCC.unk2;
         if (step <= 0) {
@@ -20030,7 +20046,7 @@ void func_80079DE4(Obj8007618C *a) {
     }
 #ifdef AC_NATIVE
     {
-        s32 str = Ac1_ActionStrength(0, 3, (u16)D_80040FA8);
+        s32 str = Ac1_ActionStrength(s_coop_slot, 3, (u16)D_80040FA8);
         s32 lim = ((u16 *)&D_80040FB8)[0xFF];
         s32 target = -((lim * str) / 4096);
         s32 step = -a->unkCC.unk2;

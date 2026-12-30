@@ -65,6 +65,7 @@ static const int k_coop_mission_count =
 static int g_coop_active = 0;
 static int g_coop_return_pending = 0;
 static int g_coop_saved_split_pads = 0;
+static int g_coop_saved_opts_touched = 0;
 static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100 };
 
 int Ac1_CoopIsActive(void) {
@@ -95,6 +96,14 @@ void Ac1_CoopSetSavedSplitPads(int prev_split) {
 
 int Ac1_CoopGetSavedSplitPads(void) {
     return g_coop_saved_split_pads;
+}
+
+void Ac1_CoopSetSavedOptsTouched(int touched) {
+    g_coop_saved_opts_touched = touched ? 1 : 0;
+}
+
+int Ac1_CoopGetSavedOptsTouched(void) {
+    return g_coop_saved_opts_touched;
 }
 
 Ac1CoopConfig *Ac1_CoopConfigGet(void) {

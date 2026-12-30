@@ -31378,6 +31378,7 @@ void func_8009B414(void) {
     if (Ac1_CoopConsumeReturn()) {
         Host_InputSetSplitPads(Ac1_CoopGetSavedSplitPads());
         Ac1_CoopSetActive(0);
+        s_title_opts_touched = (u8)Ac1_CoopGetSavedOptsTouched();
         if (D_80048610 == 0) {
             Ac1_CoopAdvanceMission();
         }
@@ -34272,6 +34273,7 @@ static void ac1_coop_launch(void) {
         Ac1_CoopSetSavedSplitPads(prev_split);
         Host_InputSetSplitPads(1);
     }
+    Ac1_CoopSetSavedOptsTouched(s_title_opts_touched);
     Ac1_CoopSetActive(1);
     Ac1_CoopSetReturnPending(1);
     D_80039C5D = 0xFF;
@@ -34280,10 +34282,11 @@ static void ac1_coop_launch(void) {
     D_800411F8 = (s8)mission_id;
     D_80041594 = mission_id;
     D_80039C5E = 0;
-    Host_Log("[coop] launching mission 0x%02X (%s) p1=%d p2=%d ff=%d hp=%d%%\n",
+    Host_Log("[coop] launching mission 0x%02X (%s) p1=%d p2=%d ff=%d hp=%d%% p1_analog=%d p2_analog=%d\n",
              (unsigned)mission_id, Ac1_CoopMissionTitleAt(cfg->mission_idx),
              cfg->p1_ac_mode, cfg->p2_ac_mode,
-             cfg->friendly_fire, Ac1_CoopEnemyHpPct());
+             cfg->friendly_fire, Ac1_CoopEnemyHpPct(),
+             Ac1_HasAnalogTurn(0), Ac1_HasAnalogTurn(1));
     D_801A2570 = 0;
     D_801A2560 = 1;
 }
