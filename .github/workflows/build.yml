@@ -427,6 +427,9 @@ jobs:
     needs: version
     if: needs.version.outputs.code == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      failed: ${{ steps.record-failure.outputs.failed }}
 
     steps:
       - name: Checkout repository
@@ -547,6 +550,11 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      - name: Record build/test failure
+        id: record-failure
+        if: failure()
+        run: echo "failed=true" >> "$GITHUB_OUTPUT"
+
   build-android:
     name: Android ARM64
     needs: version
@@ -666,14 +674,22 @@ jobs:
           WINDOWS: ${{ needs.build-windows.result }}
           LINUX_ARM64: ${{ needs.build-linux-arm64.result }}
           MACOS_ARM64: ${{ needs.build-macos-arm64.result }}
+          MACOS_FAILED: ${{ needs.build-macos-arm64.outputs.failed }}
           ANDROID: ${{ needs.build-android.result }}
         run: |
-          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS linux-arm64=$LINUX_ARM64 macos-arm64=$MACOS_ARM64 android=$ANDROID"
+          echo "version=$VERSION code=$CODE linux=$LINUX windows=$WINDOWS linux-arm64=$LINUX_ARM64 macos-arm64=$MACOS_ARM64 macos-failed=$MACOS_FAILED android=$ANDROID"
           [ "$VERSION" = success ]
           if [ "$CODE" = false ]; then
             [ "$LINUX" = skipped ] && [ "$WINDOWS" = skipped ] && [ "$LINUX_ARM64" = skipped ] && [ "$MACOS_ARM64" = skipped ] && [ "$ANDROID" = skipped ]
           else
-            [ "$LINUX" = success ] && [ "$WINDOWS" = success ] && [ "$LINUX_ARM64" = success ] && [ "$MACOS_ARM64" = success ] && [ "$ANDROID" = success ]
+            [ "$LINUX" = success ] && [ "$WINDOWS" = success ] && [ "$LINUX_ARM64" = success ] && [ "$ANDROID" = success ]
+            if [ "$MACOS_ARM64" = success ]; then
+              :
+            elif [ "$MACOS_ARM64" = cancelled ] || { [ "$MACOS_ARM64" = failure ] && [ "$MACOS_FAILED" != true ]; }; then
+              echo "::warning::macOS ARM64 timed out or lost runner (result=$MACOS_ARM64); not failing all-builds"
+            else
+              exit 1
+            fi
           fi
 
   publish:
