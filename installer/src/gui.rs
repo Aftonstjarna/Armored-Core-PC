@@ -128,6 +128,10 @@ struct InstallerApp {
     worker: Arc<Mutex<WorkerState>>,
     mod_mgr: ModManager,
     mod_feedback: Option<(bool, String)>,
+    #[cfg(test)]
+    last_browse_rects: Vec<egui::Rect>,
+    #[cfg(test)]
+    last_primary_rect: Option<egui::Rect>,
 }
 
 impl InstallerApp {
@@ -180,6 +184,10 @@ impl InstallerApp {
             worker: Arc::new(Mutex::new(WorkerState::default())),
             mod_mgr,
             mod_feedback: None,
+            #[cfg(test)]
+            last_browse_rects: Vec::new(),
+            #[cfg(test)]
+            last_primary_rect: None,
         };
         let scan_dir = app
             .config
@@ -482,8 +490,47 @@ fn apply_theme(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 }
 
-impl eframe::App for InstallerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+fn path_browse_row(
+    ui: &mut egui::Ui,
+    content_w: f32,
+    running: bool,
+    value: &mut String,
+    hint: Option<&str>,
+) -> (egui::Response, egui::Response) {
+    let browse_w = 88.0;
+    let row_h = 26.0;
+    let mut browse_resp = None;
+    let mut edit_resp = None;
+    ui.allocate_ui_with_layout(
+        egui::vec2(content_w, row_h),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.add_enabled_ui(!running, |ui| {
+                let br = ui.add_sized(
+                    egui::vec2(browse_w, row_h),
+                    egui::Button::new("Browse..."),
+                );
+                let edit_w = ui.available_width().max(80.0);
+                let mut te = egui::TextEdit::singleline(value).desired_width(f32::INFINITY);
+                if let Some(h) = hint {
+                    te = te.hint_text(h);
+                }
+                let er = ui.add_sized(egui::vec2(edit_w, row_h), te);
+                browse_resp = Some(br);
+                edit_resp = Some(er);
+            });
+        },
+    );
+    (edit_resp.unwrap(), browse_resp.unwrap())
+}
+
+impl InstallerApp {
+    fn render_ui(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        {
+            self.last_browse_rects.clear();
+            self.last_primary_rect = None;
+        }
         let dropped: Option<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -530,6 +577,7 @@ impl eframe::App for InstallerApp {
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
+                let content_w = ui.available_width();
                 let heading = if self.config.first_run {
                     "Armored Core — First-Time Setup"
                 } else {
@@ -789,15 +837,19 @@ impl eframe::App for InstallerApp {
                             .color(muted),
                         );
                     }
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
-                                .clicked()
-                            {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        });
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(content_w, 30.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            },
+                        );
                     });
                     return;
                 }
@@ -809,7 +861,7 @@ impl eframe::App for InstallerApp {
                         "Extract and verify a USA PlayStation disc image (.chd, .cue, or .bin)."
                     }
                     Mode::InstallUndub => {
-                        "Install Japanese dub/subtitles (Japan disc or USA disc + .xdelta patch) or a PT-BR fan translation disc."
+                        "Install Japanese dub/subtitles (Japan disc or USA disc + .xdelta patch) or a PT-BR fan translation disc. Requires an extracted base USA disc (Install Game Assets tab)."
                     }
                     Mode::ExtractChd => {
                         "Convert a PlayStation CD-ROM .chd image into .cue and .bin files."
@@ -833,37 +885,28 @@ impl eframe::App for InstallerApp {
                 };
                 ui.label(egui::RichText::new(input_label).color(text_col));
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let browse_w = 88.0;
-                    let edit_w = (ui.available_width() - browse_w - 8.0).max(120.0);
-                    let resp = ui.add_enabled(
-                        !running,
-                        egui::TextEdit::singleline(&mut self.image_path)
-                            .desired_width(edit_w)
-                            .hint_text(hint),
-                    );
-                    if resp.lost_focus() && !self.image_path.trim().is_empty() {
-                        let p = PathBuf::from(self.image_path.trim());
-                        if p.is_file() {
-                            self.set_image_path(p);
-                        }
+                let (resp, browse_resp) =
+                    path_browse_row(ui, content_w, running, &mut self.image_path, Some(hint));
+                #[cfg(test)]
+                self.last_browse_rects.push(browse_resp.rect);
+                if resp.lost_focus() && !self.image_path.trim().is_empty() {
+                    let p = PathBuf::from(self.image_path.trim());
+                    if p.is_file() {
+                        self.set_image_path(p);
                     }
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
-                        .clicked()
-                    {
-                        let dialog = match self.mode {
-                            Mode::InstallAssets | Mode::InstallUndub => rfd::FileDialog::new()
-                                .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"]),
-                            Mode::ExtractChd => rfd::FileDialog::new()
-                                .add_filter("CHD Disc Image", &["chd"]),
-                            Mode::Mods => unreachable!(),
-                        };
-                        if let Some(path) = dialog.pick_file() {
-                            self.set_image_path(path);
-                        }
+                }
+                if browse_resp.clicked() {
+                    let dialog = match self.mode {
+                        Mode::InstallAssets | Mode::InstallUndub => rfd::FileDialog::new()
+                            .add_filter("PlayStation Disc Image", &["chd", "cue", "bin", "img", "iso"]),
+                        Mode::ExtractChd => rfd::FileDialog::new()
+                            .add_filter("CHD Disc Image", &["chd"]),
+                        Mode::Mods => unreachable!(),
+                    };
+                    if let Some(path) = dialog.pick_file() {
+                        self.set_image_path(path);
                     }
-                });
+                }
 
                 if let Some(ref probe) = self.detected {
                     ui.add_space(4.0);
@@ -940,27 +983,23 @@ impl eframe::App for InstallerApp {
                     ui.add_space(12.0);
                     ui.label(egui::RichText::new("Patch file (.xdelta)").color(text_col));
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let browse_w = 88.0;
-                        let edit_w = (ui.available_width() - browse_w - 8.0).max(120.0);
-                        ui.add_enabled(
-                            !running,
-                            egui::TextEdit::singleline(&mut self.patch_path)
-                                .desired_width(edit_w)
-                                .hint_text("Optional .xdelta patch (leave blank for Japan, PT-BR, or pre-patched disc)"),
-                        );
-                        if ui
-                            .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
-                            .clicked()
+                    let (_resp, browse_resp) = path_browse_row(
+                        ui,
+                        content_w,
+                        running,
+                        &mut self.patch_path,
+                        Some("Optional .xdelta patch (leave blank for Japan, PT-BR, or pre-patched disc)"),
+                    );
+                    #[cfg(test)]
+                    self.last_browse_rects.push(browse_resp.rect);
+                    if browse_resp.clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("VCDIFF / xdelta Patch", &["xdelta", "vcdiff"])
+                            .pick_file()
                         {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("VCDIFF / xdelta Patch", &["xdelta", "vcdiff"])
-                                .pick_file()
-                            {
-                                self.patch_path = path.display().to_string();
-                            }
+                            self.patch_path = path.display().to_string();
                         }
-                    });
+                    }
                 }
 
                 ui.add_space(12.0);
@@ -968,26 +1007,19 @@ impl eframe::App for InstallerApp {
                 // Output folder row
                 ui.label(egui::RichText::new("Output folder").color(text_col));
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let browse_w = 88.0;
-                    let edit_w = (ui.available_width() - browse_w - 8.0).max(120.0);
-                    let resp = ui.add_enabled(
-                        !running,
-                        egui::TextEdit::singleline(&mut self.out_dir).desired_width(edit_w),
-                    );
-                    if resp.changed() {
+                let (resp, browse_resp) =
+                    path_browse_row(ui, content_w, running, &mut self.out_dir, None);
+                #[cfg(test)]
+                self.last_browse_rects.push(browse_resp.rect);
+                if resp.changed() {
+                    self.out_dir_edited = true;
+                }
+                if browse_resp.clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.out_dir = folder.display().to_string();
                         self.out_dir_edited = true;
                     }
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Browse...").min_size(egui::vec2(browse_w, 26.0)))
-                        .clicked()
-                    {
-                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                            self.out_dir = folder.display().to_string();
-                            self.out_dir_edited = true;
-                        }
-                    }
-                });
+                }
 
                 if self.mode == Mode::InstallAssets {
                     ui.add_space(12.0);
@@ -1142,111 +1174,131 @@ impl eframe::App for InstallerApp {
                     }
                 }
 
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
-                    ui.horizontal(|ui| {
-                        let launch_dir: Option<PathBuf> = if self.config.embedded && !running && !was_verify_only {
-                            match self.worker.lock().unwrap().result {
-                                Some(Ok(JobOutcome::Assets(ref ok))) if ok.summary.game == "ac1" => {
-                                    ok.out_dir.clone()
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(content_w, 30.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let launch_dir: Option<PathBuf> = if self.config.embedded && !running && !was_verify_only {
+                                match self.worker.lock().unwrap().result {
+                                    Some(Ok(JobOutcome::Assets(ref ok))) if ok.summary.game == "ac1" => {
+                                        ok.out_dir.clone()
+                                    }
+                                    _ => None,
                                 }
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        let has_ok = !running && matches!(self.worker.lock().unwrap().result, Some(Ok(_)));
-                        let can_run = !running && !self.image_path.trim().is_empty();
+                            } else {
+                                None
+                            };
+                            let has_ok = !running && matches!(self.worker.lock().unwrap().result, Some(Ok(_)));
+                            let can_run = !running && !self.image_path.trim().is_empty();
 
-                        if let Some(dir) = launch_dir {
-                            let launch_btn = egui::Button::new(
-                                egui::RichText::new("Launch Game").color(text_col),
-                            )
-                            .fill(accent)
-                            .stroke(egui::Stroke::new(1.0_f32, accent_hover))
-                            .min_size(egui::vec2(116.0, 30.0));
-                            if ui.add(launch_btn).clicked() {
-                                if let Ok(mut ex) = self.exit_state.lock() {
-                                    ex.mode = GuiLaunchMode::ExtractedDir;
-                                    ex.path = Some(dir);
-                                    ex.preset = self.preset;
-                                    ex.portable = self.portable;
-                                    ex.apply_options = true;
-                                }
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            if ui
-                                .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
-                                .clicked()
-                            {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            return;
-                        }
-
-                        let can_use_directly = self.config.embedded
-                            && self.mode == Mode::InstallAssets
-                            && can_run
-                            && matches!(
-                                self.detected,
-                                Some(Ok(ProbeResult::Assets(ref s))) if s.game == "ac1"
-                            );
-
-                        let primary_label = match self.mode {
-                            Mode::InstallAssets => "Extract",
-                            Mode::InstallUndub => "Install Locale Pack",
-                            Mode::ExtractChd => "Extract CUE/BIN",
-                            Mode::Mods => "Close",
-                        };
-                        let extract_btn = egui::Button::new(
-                            egui::RichText::new(primary_label).color(text_col),
-                        )
-                        .fill(if can_run { accent } else { egui::Color32::from_rgb(0x28, 0x2C, 0x33) })
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            if can_run { accent_hover } else { egui::Color32::from_rgb(0x3A, 0x3F, 0x48) },
-                        ))
-                        .min_size(egui::vec2(116.0, 30.0));
-
-                        if ui.add_enabled(can_run, extract_btn).clicked() {
-                            self.start_job(ctx, false);
-                        }
-                        if can_use_directly {
-                            if ui
-                                .add(egui::Button::new("Use Directly").min_size(egui::vec2(104.0, 30.0)))
-                                .clicked()
-                            {
-                                if let Ok(mut ex) = self.exit_state.lock() {
-                                    ex.mode = GuiLaunchMode::DirectDisc;
-                                    ex.path = Some(PathBuf::from(self.image_path.trim()));
-                                    ex.preset = self.preset;
-                                    ex.portable = self.portable;
-                                    ex.apply_options = true;
-                                }
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        }
-                        if self.mode == Mode::InstallAssets {
-                            if ui
-                                .add_enabled(
-                                    can_run,
-                                    egui::Button::new("Verify Only").min_size(egui::vec2(96.0, 30.0)),
+                            if let Some(dir) = launch_dir {
+                                let launch_btn = egui::Button::new(
+                                    egui::RichText::new("Launch Game").color(text_col),
                                 )
-                                .clicked()
-                            {
-                                self.start_job(ctx, true);
+                                .fill(accent)
+                                .stroke(egui::Stroke::new(1.0_f32, accent_hover))
+                                .min_size(egui::vec2(116.0, 30.0));
+                                let lr = ui.add(launch_btn);
+                                #[cfg(test)]
+                                {
+                                    self.last_primary_rect = Some(lr.rect);
+                                }
+                                if lr.clicked() {
+                                    if let Ok(mut ex) = self.exit_state.lock() {
+                                        ex.mode = GuiLaunchMode::ExtractedDir;
+                                        ex.path = Some(dir);
+                                        ex.preset = self.preset;
+                                        ex.portable = self.portable;
+                                        ex.apply_options = true;
+                                    }
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                                if ui
+                                    .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                                return;
                             }
-                        }
-                        if has_ok {
-                            if ui
-                                .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
-                                .clicked()
+
+                            let can_use_directly = self.config.embedded
+                                && self.mode == Mode::InstallAssets
+                                && can_run
+                                && matches!(
+                                    self.detected,
+                                    Some(Ok(ProbeResult::Assets(ref s))) if s.game == "ac1"
+                                );
+
+                            let primary_label = match self.mode {
+                                Mode::InstallAssets => "Extract",
+                                Mode::InstallUndub => "Install Locale Pack",
+                                Mode::ExtractChd => "Extract CUE/BIN",
+                                Mode::Mods => "Close",
+                            };
+                            let extract_btn = egui::Button::new(
+                                egui::RichText::new(primary_label).color(text_col),
+                            )
+                            .fill(if can_run { accent } else { egui::Color32::from_rgb(0x28, 0x2C, 0x33) })
+                            .stroke(egui::Stroke::new(
+                                1.0_f32,
+                                if can_run { accent_hover } else { egui::Color32::from_rgb(0x3A, 0x3F, 0x48) },
+                            ))
+                            .min_size(egui::vec2(116.0, 30.0));
+
+                            let pr = ui.add_enabled(can_run, extract_btn);
+                            #[cfg(test)]
                             {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                self.last_primary_rect = Some(pr.rect);
                             }
-                        }
-                    });
+                            if pr.clicked() {
+                                self.start_job(ctx, false);
+                            }
+                            if can_use_directly {
+                                if ui
+                                    .add(egui::Button::new("Use Directly").min_size(egui::vec2(104.0, 30.0)))
+                                    .clicked()
+                                {
+                                    if let Ok(mut ex) = self.exit_state.lock() {
+                                        ex.mode = GuiLaunchMode::DirectDisc;
+                                        ex.path = Some(PathBuf::from(self.image_path.trim()));
+                                        ex.preset = self.preset;
+                                        ex.portable = self.portable;
+                                        ex.apply_options = true;
+                                    }
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
+                            if self.mode == Mode::InstallAssets {
+                                if ui
+                                    .add_enabled(
+                                        can_run,
+                                        egui::Button::new("Verify Only").min_size(egui::vec2(96.0, 30.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_job(ctx, true);
+                                }
+                            }
+                            if has_ok {
+                                if ui
+                                    .add(egui::Button::new("Close").min_size(egui::vec2(76.0, 30.0)))
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            }
+                        },
+                    );
                 });
             });
+    }
+}
+
+impl eframe::App for InstallerApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.render_ui(ctx);
     }
 }
 
@@ -1308,5 +1360,108 @@ mod tests {
         assert!(!SettingsPreset::Keep.summary().is_empty());
         assert!(!SettingsPreset::Modern.summary().is_empty());
         assert!(!SettingsPreset::Original.summary().is_empty());
+    }
+
+    fn run_layout_frames(app: &mut InstallerApp, width: f32, height: f32) {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx);
+        for _ in 0..2 {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            ));
+            let _ = ctx.run(raw, |ctx| app.render_ui(ctx));
+        }
+    }
+
+    #[test]
+    fn locale_pack_buttons_align_and_stay_in_bounds() {
+        for &(w, h) in &[(580.0_f32, 495.0_f32), (480.0_f32, 440.0_f32)] {
+            let exit = Arc::new(Mutex::new(GuiExit::default()));
+            let mut app = InstallerApp::new(GuiConfig::default(), exit);
+            app.mode = Mode::InstallUndub;
+            app.image_path =
+                "/some/very/long/path/to/Armored Core (USA) (Reprint) (Track 1).cue".to_string();
+            app.patch_path =
+                "/some/very/long/path/to/patches/armored_core_jp_undub_v1_0.xdelta".to_string();
+            app.out_dir =
+                "/some/very/long/path/to/ac1port/assets/ac1/locale/jp".to_string();
+            app.out_dir_edited = true;
+
+            run_layout_frames(&mut app, w, h);
+
+            assert_eq!(
+                app.last_browse_rects.len(),
+                3,
+                "Locale Pack tab must render 3 Browse... buttons at {w}x{h}"
+            );
+            let r0 = app.last_browse_rects[0].right();
+            let r1 = app.last_browse_rects[1].right();
+            let r2 = app.last_browse_rects[2].right();
+            assert!(
+                (r0 - r1).abs() <= 1.0 && (r0 - r2).abs() <= 1.0,
+                "Browse... right edges misaligned at {w}x{h}: r0={r0}, r1={r1}, r2={r2}"
+            );
+            for (i, rect) in app.last_browse_rects.iter().enumerate() {
+                assert!(
+                    rect.right() <= w - 19.0,
+                    "Browse... #{i} clipped at {w}x{h}: right={} > {}",
+                    rect.right(),
+                    w - 19.0
+                );
+            }
+            let primary = app
+                .last_primary_rect
+                .expect("Install Locale Pack button rect missing");
+            assert!(
+                primary.right() <= w - 19.0,
+                "Primary button right clipped at {w}x{h}: right={} > {}",
+                primary.right(),
+                w - 19.0
+            );
+            assert!(
+                primary.bottom() <= h - 19.0,
+                "Primary button bottom clipped at {w}x{h}: bottom={} > {}",
+                primary.bottom(),
+                h - 19.0
+            );
+            assert!(
+                primary.top() >= app.last_browse_rects[2].bottom() + 4.0,
+                "Primary button overlaps last Browse... row at {w}x{h}: top={} < {}",
+                primary.top(),
+                app.last_browse_rects[2].bottom() + 4.0
+            );
+            assert!(
+                (primary.right() - r0).abs() <= 1.0,
+                "Primary button right edge ({}) should align with Browse... ({r0}) at {w}x{h}",
+                primary.right()
+            );
+        }
+    }
+
+    #[test]
+    fn install_assets_buttons_align_and_stay_in_bounds() {
+        let exit = Arc::new(Mutex::new(GuiExit::default()));
+        let mut app = InstallerApp::new(GuiConfig::default(), exit);
+        app.mode = Mode::InstallAssets;
+        app.image_path =
+            "/some/very/long/path/to/Armored Core (USA) (Reprint).chd".to_string();
+        app.out_dir = "/some/very/long/path/to/ac1port/assets/ac1".to_string();
+        app.out_dir_edited = true;
+
+        run_layout_frames(&mut app, 580.0, 495.0);
+
+        assert_eq!(app.last_browse_rects.len(), 2);
+        let r0 = app.last_browse_rects[0].right();
+        let r1 = app.last_browse_rects[1].right();
+        assert!(
+            (r0 - r1).abs() <= 1.0,
+            "Install Assets Browse... right edges misaligned: r0={r0}, r1={r1}"
+        );
+        assert!(r0 <= 580.0 - 19.0);
+        let primary = app.last_primary_rect.expect("Extract button rect missing");
+        assert!(primary.right() <= 580.0 - 19.0);
+        assert!(primary.bottom() <= 495.0 - 19.0);
     }
 }

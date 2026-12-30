@@ -39,7 +39,7 @@ Current version: **`v0.7.1`** (early release — playtesting ongoing).
      (if moved or deleted later, `ac1` reopens the setup window).
    - Switch to **Extract CHD to CUE/BIN** anytime to convert a `.chd` image into `.cue` and `.bin`
      files.
-   - Switch to **Locale Pack** to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
+   - Switch to **Locale Pack** (requires extracted base USA assets) to extract Japanese voices, subtitles, menus, FMVs, and dialogs from
      a user-supplied Japan disc image (or apply an `.xdelta3` undub patch), or to install the PT-BR
      fan translation disc into `locale/pt-br/`.
    - Switch to **Mods** to enable, disable, and reorder mods installed in `mods/`.
