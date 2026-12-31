@@ -98,6 +98,14 @@ static s32 s_coop_area[2];
 static DRAWENV s_coop_draw_vp[2][3];
 static int s_coop_vp_ready = 0;
 static CamPose s_coop_cam[2];
+static SVECTOR s_coop_snd_pos[2];
+static s16 s_coop_snd_yaw[2];
+static int s_coop_snd_valid[2];
+static int s_coop_has_bounds = 0;
+static u32 s_coop_area_entry_mask[16];
+static s32 s_coop_init_area_idx = -1;
+static s32 s_coop_cur_entry_area = -1;
+static s16 s_coop_p1_real_area = -1;
 
 /* Saved P1 VRAM Bank 1 (captured before FDAT_202 overwrites 0x2C0..0x33F y<0x100 and CLUT rows). */
 static int s_coop_p1_vram_saved = 0;
@@ -433,6 +441,9 @@ extern u8 Ac1_Scratchpad[0x400];
 void Ac1_RelocateMission(u8 mission_id);
 void func_8004C730(void);
 void func_8004CF7C(SVECTOR *cam);
+#ifdef AC_NATIVE
+static void fdat202_coop_set_listeners(const CamPose *c0, int a0, const CamPose *c1, int a1);
+#endif
 void func_8004F508(void);
 void func_800523DC(void);
 void func_80053848(s32 arg0, s32 *arg1);
@@ -595,6 +606,10 @@ s32 func_8004C340(void) {
     s_coop_ot_ui[1] = NULL;
     s_coop_vp_ready = 0;
     s_coop_hud_active = 0;
+    s_coop_snd_valid[0] = s_coop_snd_valid[1] = 0;
+    s_coop_has_bounds = 0;
+    s_coop_cur_entry_area = -1;
+    s_coop_p1_real_area = -1;
 #endif
     SsUtAllKeyOff(0);
     func_80057360();
@@ -695,6 +710,31 @@ s32 func_8004C340(void) {
 #endif
         func_80073104();
         func_800736AC();
+#ifdef AC_NATIVE
+        if (Ac1_CoopIsActive()) {
+            Player80039D18 *p2p = (Player80039D18 *)s_coop_p2_player;
+            Actor *p2 = COOP_P2_ACTOR();
+            u16 p2_bits = 0;
+            if ((*(u16 *)gPlayer.unk10 & 1) != 0) {
+                s_coop_has_bounds = 1;
+            }
+            if (s_coop_has_bounds && D_8019F52A != 0xFFFF && p2->rec != NULL) {
+                memcpy(p2p->unk226, gPlayer.unk226, sizeof(gPlayer.unk226));
+                p2_bits = 1;
+                if (p2->unk8.vx >= gPlayer.unk226[0].vx && gPlayer.unk226[1].vx >= p2->unk8.vx &&
+                    p2->unk8.vy >= gPlayer.unk226[0].vy && gPlayer.unk226[1].vy >= p2->unk8.vy &&
+                    p2->unk8.vz >= gPlayer.unk226[0].vz && gPlayer.unk226[1].vz >= p2->unk8.vz) {
+                    p2_bits |= 2;
+                }
+                if (p2->unk8.vx >= gPlayer.unk226[2].vx && gPlayer.unk226[3].vx >= p2->unk8.vx &&
+                    p2->unk8.vy >= gPlayer.unk226[2].vy && gPlayer.unk226[3].vy >= p2->unk8.vy &&
+                    p2->unk8.vz >= gPlayer.unk226[2].vz && gPlayer.unk226[3].vz >= p2->unk8.vz) {
+                    p2_bits |= 4;
+                }
+            }
+            *(u16 *)p2p->unk10 = (u16)((*(u16 *)p2p->unk10 & 0xFFF8u) | p2_bits);
+        }
+#endif
         func_800796F4();
         func_8008792C();
         if (*fade != 0) {
@@ -765,6 +805,7 @@ s32 func_8004C340(void) {
             }
             fdat202_draw_coop(&s_coop_cam[0], &s_coop_cam[1]);
             func_8004CF7C((SVECTOR *)(p0_dead && !p1_dead ? &s_coop_cam[1] : &s_coop_cam[0]));
+            fdat202_coop_set_listeners(&s_coop_cam[0], !p0_dead || p1_dead, &s_coop_cam[1], !p1_dead || p0_dead);
         } else {
             func_80083038(cam);
             func_80062BD8(cam);
@@ -930,6 +971,89 @@ void func_8004C958(void) {
     SsEnd();
 }
 
+#ifdef AC_NATIVE
+static void fdat202_coop_set_listeners(const CamPose *c0, int a0, const CamPose *c1, int a1) {
+    const CamPose *cams[2] = { c0, c1 };
+    int active[2] = { a0, a1 };
+    int i;
+    for (i = 0; i < 2; i++) {
+        s_coop_snd_valid[i] = active[i] && (cams[i] != NULL);
+        if (s_coop_snd_valid[i]) {
+            SVECTOR ang;
+            s_coop_snd_pos[i] = cams[i]->pos;
+            func_80014B74((SVECTOR *)&cams[i]->pos, (SVECTOR *)&cams[i]->ang, &ang);
+            s_coop_snd_yaw[i] = ang.vy;
+        }
+    }
+}
+
+static void fdat202_coop_pick_listener(s32 px, s32 py, s32 pz, SVECTOR *out_pos, s16 *out_yaw) {
+    if (Ac1_CoopIsActive() && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
+        int best = -1;
+        s64 best_d2 = 0;
+        int i;
+        for (i = 0; i < 2; i++) {
+            s64 dx, dy, dz, d2;
+            if (!s_coop_snd_valid[i]) {
+                continue;
+            }
+            dx = (s64)px - s_coop_snd_pos[i].vx;
+            dy = (s64)py - s_coop_snd_pos[i].vy;
+            dz = (s64)pz - s_coop_snd_pos[i].vz;
+            d2 = dx * dx + dy * dy + dz * dz;
+            if (best < 0 || d2 < best_d2) {
+                best = i;
+                best_d2 = d2;
+            }
+        }
+        if (best >= 0) {
+            *out_pos = s_coop_snd_pos[best];
+            *out_yaw = s_coop_snd_yaw[best];
+            return;
+        }
+    }
+    *out_pos = D_80041B90;
+    *out_yaw = D_80041B9A;
+}
+
+static void fdat202_coop_pick_box_listener(const SVECTOR *min, const SVECTOR *max, SVECTOR *out_pos, s16 *out_yaw) {
+    if (Ac1_CoopIsActive() && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
+        int best = -1;
+        s32 best_m = 0;
+        int i;
+        for (i = 0; i < 2; i++) {
+            s32 d0, d1, d2, d3, d4, d5, m = 0;
+            if (!s_coop_snd_valid[i]) {
+                continue;
+            }
+            d0 = s_coop_snd_pos[i].vx - min->vx;
+            d1 = s_coop_snd_pos[i].vy - min->vy;
+            d2 = s_coop_snd_pos[i].vz - min->vz;
+            d3 = s_coop_snd_pos[i].vx - max->vx;
+            d4 = s_coop_snd_pos[i].vy - max->vy;
+            d5 = s_coop_snd_pos[i].vz - max->vz;
+            if (d0 < 0 && -d0 > m) m = -d0;
+            if (d3 > 0 && d3 > m) m = d3;
+            if (d1 < 0 && -d1 > m) m = -d1;
+            if (d4 > 0 && d4 > m) m = d4;
+            if (d2 < 0 && -d2 > m) m = -d2;
+            if (d5 > 0 && d5 > m) m = d5;
+            if (best < 0 || m < best_m) {
+                best = i;
+                best_m = m;
+            }
+        }
+        if (best >= 0) {
+            *out_pos = s_coop_snd_pos[best];
+            *out_yaw = s_coop_snd_yaw[best];
+            return;
+        }
+    }
+    *out_pos = D_80041B90;
+    *out_yaw = D_80041B9A;
+}
+#endif
+
 /*
  * Plays a sound at a world position (FDAT_202): distance from the listener (D_80041B90, its yaw in
  * D_80041B9A) attenuates the volume, the velocity's closing speed shifts the pitch, and the bearing
@@ -944,11 +1068,21 @@ s32 func_8004C98C(s32 id, s32 prog, SVECTOR *pos, SVECTOR *vel, s32 vol, s32 ran
     s32 ang;
     s32 l;
     s32 r;
+#ifdef AC_NATIVE
+    SVECTOR lpos;
+    s16 lyaw;
 
+    fdat202_coop_pick_listener(pos->vx, pos->vy, pos->vz, &lpos, &lyaw);
+    id &= 0xFFF;
+    d->vx = (pos->vx - lpos.vx) >> 1;
+    d->vy = (pos->vy - lpos.vy) >> 1;
+    d->vz = (pos->vz - lpos.vz) >> 1;
+#else
     id &= 0xFFF;
     d->vx = (pos->vx - D_80041B90.vx) >> 1;
     d->vy = (pos->vy - D_80041B90.vy) >> 1;
     d->vz = (pos->vz - D_80041B90.vz) >> 1;
+#endif
     gte_ldlvl(d);
     gte_sqr0();
     gte_stlvnl(sq);
@@ -968,7 +1102,11 @@ s32 func_8004C98C(s32 id, s32 prog, SVECTOR *pos, SVECTOR *vel, s32 vol, s32 ran
     if (v >= 128) {
         v = 127;
     }
+#ifdef AC_NATIVE
+    ang = (0x400 - ratan2(d->vx, d->vz) - lyaw) & 0xFFF;
+#else
     ang = (0x400 - ratan2(d->vx, d->vz) - D_80041B9A) & 0xFFF;
+#endif
     if (ang >= 0x800) {
         ang = 0x1000 - ang;
     }
@@ -996,11 +1134,21 @@ s32 func_8004CC30(s32 id, u8 *prog, Sub8004DE88 *pos, s32 vol, s32 range, s32 fa
     s32 ang;
     s32 l;
     s32 r;
+#ifdef AC_NATIVE
+    SVECTOR lpos;
+    s16 lyaw;
 
+    fdat202_coop_pick_listener(pos->unk0, pos->unk2, pos->unk4, &lpos, &lyaw);
+    id &= 0xFFF;
+    d->vx = (pos->unk0 - lpos.vx) >> 1;
+    d->vy = (pos->unk2 - lpos.vy) >> 1;
+    d->vz = (pos->unk4 - lpos.vz) >> 1;
+#else
     id &= 0xFFF;
     d->vx = (pos->unk0 - D_80041B90.vx) >> 1;
     d->vy = (pos->unk2 - D_80041B90.vy) >> 1;
     d->vz = (pos->unk4 - D_80041B90.vz) >> 1;
+#endif
     gte_ldlvl(d);
     gte_sqr0();
     gte_stlvnl(sq);
@@ -1017,7 +1165,11 @@ s32 func_8004CC30(s32 id, u8 *prog, Sub8004DE88 *pos, s32 vol, s32 range, s32 fa
     if (v >= 128) {
         v = 127;
     }
+#ifdef AC_NATIVE
+    ang = (0x400 - ratan2(d->vx, d->vz) - lyaw) & 0xFFF;
+#else
     ang = (0x400 - ratan2(d->vx, d->vz) - D_80041B9A) & 0xFFF;
+#endif
     if (ang >= 0x800) {
         ang = 0x1000 - ang;
     }
@@ -1301,18 +1453,33 @@ void func_8004D610(SVECTOR *min, SVECTOR *max, s32 range, s32 id, s32 key, s32 v
     s32 r;
     s32 ang;
     s32 *tick;
+#ifdef AC_NATIVE
+    SVECTOR lpos;
+    s16 lyaw;
+
+    fdat202_coop_pick_box_listener(min, max, &lpos, &lyaw);
+#endif
 
     if (key == 0xFF) {
         key = 0;
     } else {
         key += 0x4000;
     }
+#ifdef AC_NATIVE
+    d[0] = lpos.vx - min->vx;
+    d[1] = lpos.vy - min->vy;
+    d[2] = lpos.vz - min->vz;
+    d[3] = lpos.vx - max->vx;
+    d[4] = lpos.vy - max->vy;
+    d[5] = lpos.vz - max->vz;
+#else
     d[0] = D_80041B90.vx - min->vx;
     d[1] = D_80041B90.vy - min->vy;
     d[2] = D_80041B90.vz - min->vz;
     d[3] = D_80041B90.vx - max->vx;
     d[4] = D_80041B90.vy - max->vy;
     d[5] = D_80041B90.vz - max->vz;
+#endif
     if (d[0] < 0 || d[1] < 0 || d[2] < 0 || d[3] > 0 || d[4] > 0 || d[5] > 0) {
         goto outside;
     }
@@ -1349,8 +1516,13 @@ outside:
     if (vol < 10) {
         return;
     }
+#ifdef AC_NATIVE
+    ang = (0x400 - ratan2(((min->vx + max->vx) >> 1) - lpos.vx,
+                          ((min->vz + max->vz) >> 1) - lpos.vz) - lyaw) & 0xFFF;
+#else
     ang = (0x400 - ratan2(((min->vx + max->vx) >> 1) - D_80041B90.vx,
                           ((min->vz + max->vz) >> 1) - D_80041B90.vz) - D_80041B9A) & 0xFFF;
+#endif
     if (ang >= 0x800) {
         ang = 0x1000 - ang;
     }
@@ -11050,14 +11222,6 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
         s_coop_area[0] = gRenderGlobal.area;
         func_80055DB8(((Actor *)D_801A26B8)[0].model);
 
-        /* Sync mission radar map bounds from P1 into P2 before Pass 1. */
-        {
-            Player80039D18 *p2p = (Player80039D18 *)s_coop_p2_player;
-            u16 p1_bounds = *(u16 *)gPlayer.unk10 & 1;
-            *(u16 *)p2p->unk10 = (u16)((*(u16 *)p2p->unk10 & ~1u) | p1_bounds);
-            memcpy(p2p->unk226, gPlayer.unk226, sizeof(gPlayer.unk226));
-        }
-
         /* Pass 1: P2 3D viewport -> s_coop_ot_p2[buf] */
         gRenderGlobal.nvlight = base_nvlight;
         gRenderGlobal.vlnext = base_vlnext;
@@ -16867,11 +17031,20 @@ void func_80071E14(u8 *data, u32 size) {
     }
     D_801E8B70 = (D_801E8B6C + 31) / 32;
     D_801E8B68 = (void *)(((u32)heap + 3) & ~3);
+#ifdef AC_NATIVE
+    memset(s_coop_area_entry_mask, 0, sizeof(s_coop_area_entry_mask));
+#endif
     a = (Area *)D_801D0B68;
     for (i = 0x200; i != 0; a++, i--) {
         if (a->unk6 != -1) {
             if (a->kind != 0xFF) {
+#ifdef AC_NATIVE
+                s_coop_init_area_idx = 0x200 - i;
+#endif
                 ((MapOps *)D_8019F51C)->area[a->kind](a);
+#ifdef AC_NATIVE
+                s_coop_init_area_idx = -1;
+#endif
             }
             if (a->flags & 0x200) {
                 a->unk0 = a->unk18;
@@ -16891,6 +17064,11 @@ Task *func_80072120(s32 size) {
     void * __ptr32 *pp = &D_801E8B68;
     Task *t = *pp;
 
+#ifdef AC_NATIVE
+    if (size == 2 && s_coop_init_area_idx >= 0 && s_coop_init_area_idx < 0x200) {
+        s_coop_area_entry_mask[s_coop_init_area_idx >> 5] |= 1u << (s_coop_init_area_idx & 31);
+    }
+#endif
     *pp = (u8 *)t + ((size + 0x13) & ~3);
     t->func = NULL;
     t->unk4 = NULL;
@@ -17190,6 +17368,40 @@ void func_80073104(void) {
 #endif
     i = D_801E8B6C;
     p = D_801D0B68;
+#ifdef AC_NATIVE
+    {
+        s32 idx = 0;
+        do {
+            if (p->unk2C != NULL && p->unk2C->unk0 != NULL) {
+                if (Ac1_CoopIsActive() && idx < 0x200 &&
+                    (s_coop_area_entry_mask[idx >> 5] & (1u << (idx & 31)))) {
+                    Actor *p0 = (Actor *)D_801A26B8;
+                    Actor *p1 = COOP_P2_ACTOR();
+                    int p0_alive = (p0->hp > 0 && p0->unk40 == 0xFF);
+                    int p1_alive = (p1->rec != NULL && p1->hp > 0 && p1->unk40 == 0xFF);
+                    s16 orig_area = p0->unk10.pad;
+                    s16 p2_area = p1->unk10.pad;
+                    s_coop_cur_entry_area = idx;
+                    s_coop_p1_real_area = orig_area;
+                    if (p0_alive && orig_area == idx) {
+                        p->unk2C->unk0(p);
+                    } else if (p1_alive && p2_area == idx) {
+                        p0->unk10.pad = p2_area;
+                        p->unk2C->unk0(p);
+                        p0->unk10.pad = orig_area;
+                    }
+                    s_coop_cur_entry_area = -1;
+                    s_coop_p1_real_area = -1;
+                } else {
+                    p->unk2C->unk0(p);
+                }
+            }
+            i--;
+            p++;
+            idx++;
+        } while (i != 0);
+    }
+#else
     do {
         if (p->unk2C != NULL && p->unk2C->unk0 != NULL) {
             p->unk2C->unk0(p);
@@ -17197,6 +17409,7 @@ void func_80073104(void) {
         i--;
         p++;
     } while (i != 0);
+#endif
 #ifdef AC_NATIVE
     if (Ac1_CoopIsActive()) {
         Ac1_CoopSetDoorPlayer2(NULL, NULL, 0, 0);
@@ -26980,6 +27193,27 @@ void func_8008A080(s32 arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+static int fdat202_coop_is_exit_cmd(u8 cmd, u16 b) {
+    if (cmd == 5) {
+        return 1;
+    }
+    if (cmd == 9) {
+        switch (D_8019F518) {
+        case 0x03: return b == 0x66;
+        case 0x04: return b == 0;
+        case 0x13: return b == 1;
+        case 0x14: return b == 0;
+        case 0x16: return b == 1;
+        case 0x26: return b == 9999;
+        case 0x2A: return b == 1;
+        default: break;
+        }
+    }
+    return 0;
+}
+#endif
+
 /* A mission event's command: hides or runs areas, the messages, the music and the end, by cmd. Returns 1, or what
    the mission's handler returns. */
 s32 func_8008A0B0(u8 cmd, u8 a, u16 b, u8 c, u8 d) {
@@ -26987,6 +27221,19 @@ s32 func_8008A0B0(u8 cmd, u8 a, u16 b, u8 c, u8 d) {
     s32 w;
     Area *e;
     Sub80073104 *t;
+
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive() && s_coop_cur_entry_area >= 0 && fdat202_coop_is_exit_cmd(cmd, b)) {
+        Actor *p0 = (Actor *)D_801A26B8;
+        Actor *p1 = COOP_P2_ACTOR();
+        int p0_alive = (p0->hp > 0 && p0->unk40 == 0xFF);
+        int p1_alive = (p1->rec != NULL && p1->hp > 0 && p1->unk40 == 0xFF);
+        if (p0_alive && p1_alive &&
+            (s_coop_p1_real_area != s_coop_cur_entry_area || p1->unk10.pad != s_coop_cur_entry_area)) {
+            return 0;
+        }
+    }
+#endif
 
     switch (cmd) {
     case 1:
