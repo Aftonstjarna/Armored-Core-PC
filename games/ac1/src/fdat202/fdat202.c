@@ -17177,6 +17177,17 @@ void func_80073104(void) {
     Elem800730DC *p;
     s32 i;
 
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        Actor *p1 = (Actor *)D_801A26B8;
+        Actor *p2 = COOP_P2_ACTOR();
+        if (p2->rec != NULL && p2->hp > 0 && p2->unk40 == 0xFF) {
+            Ac1_CoopSetDoorPlayer2(&p1->unk8, &p2->unk8, p2->width, p2->height);
+        } else {
+            Ac1_CoopSetDoorPlayer2(NULL, NULL, 0, 0);
+        }
+    }
+#endif
     i = D_801E8B6C;
     p = D_801D0B68;
     do {
@@ -17186,6 +17197,11 @@ void func_80073104(void) {
         i--;
         p++;
     } while (i != 0);
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        Ac1_CoopSetDoorPlayer2(NULL, NULL, 0, 0);
+    }
+#endif
 }
 
 void func_80073170(void) {
@@ -27124,6 +27140,25 @@ s32 func_8008A5CC(SVECTOR *pos, SVECTOR *rot) {
     v.vx = pos->vx + ((dir.vx * 125) >> 11);
     v.vz = pos->vz + ((dir.vz * 125) >> 11);
     v.vy = pos->vy;
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        o = (MapObj *)func_800733D8(NULL, (uptr)&v, 0xC8, 0x23F, 0);
+        if (o != NULL) {
+            t = (Sub80073104 *)o->unk14;
+            if (t != NULL && t->unk4 != NULL) {
+                s32 r = ((s32 (*)())t->unk4)(o, 0, 0, 0, 0);
+                if (r != 0) {
+                    return r;
+                }
+            }
+        }
+        d2 = dir;
+        dir.vx >>= 5;
+        dir.vz >>= 5;
+        func_80071014(&v, 0xC8, 0x23F, &dir, &hit, -1, 7);
+        return func_8008A464(0x8100, &d2);
+    }
+#endif
     a = (Actor *)func_80074620((Elem80074728 *)D_801A26B8, (uptr)&v, 0xC8, 0x23F, 0);
     if (a != NULL) {
         if (a->unk54 != NULL) {

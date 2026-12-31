@@ -74,6 +74,10 @@ static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100, AC1_COOP_CTRL_AUTO, AC1_COO
 static int g_coop_emb_valid[2] = { 0, 0 };
 static uint16_t g_coop_emb_pixels[2][0x10 * 0x40];
 static uint16_t g_coop_emb_clut[2][16];
+static const void *s_coop_door_p1_pos = NULL;
+static const void *s_coop_door_p2_pos = NULL;
+static int32_t s_coop_door_p2_rad = 0;
+static int32_t s_coop_door_p2_h = 0;
 
 int Ac1_CoopIsActive(void) {
     return g_coop_active;
@@ -81,6 +85,12 @@ int Ac1_CoopIsActive(void) {
 
 void Ac1_CoopSetActive(int active) {
     g_coop_active = active ? 1 : 0;
+    if (!g_coop_active) {
+        s_coop_door_p1_pos = NULL;
+        s_coop_door_p2_pos = NULL;
+        s_coop_door_p2_rad = 0;
+        s_coop_door_p2_h = 0;
+    }
 }
 
 int Ac1_CoopReturnPending(void) {
@@ -261,4 +271,27 @@ void Ac1_CoopLoadEmblem(int slot, uint16_t pixels[0x10 * 0x40], uint16_t clut[16
 void Ac1_CoopClearEmblems(void) {
     g_coop_emb_valid[0] = 0;
     g_coop_emb_valid[1] = 0;
+}
+
+void Ac1_CoopSetDoorPlayer2(const void *p1_pos, const void *p2_pos, int32_t p2_rad, int32_t p2_h) {
+    s_coop_door_p1_pos = p1_pos;
+    s_coop_door_p2_pos = p2_pos;
+    s_coop_door_p2_rad = p2_rad;
+    s_coop_door_p2_h = p2_h;
+}
+
+int Ac1_CoopGetDoorPlayer2(const void *o, const void **out_pos, int32_t *out_rad, int32_t *out_h) {
+    if (s_coop_door_p1_pos != NULL && o == s_coop_door_p1_pos && s_coop_door_p2_pos != NULL) {
+        if (out_pos != NULL) {
+            *out_pos = s_coop_door_p2_pos;
+        }
+        if (out_rad != NULL) {
+            *out_rad = s_coop_door_p2_rad;
+        }
+        if (out_h != NULL) {
+            *out_h = s_coop_door_p2_h;
+        }
+        return 1;
+    }
+    return 0;
 }

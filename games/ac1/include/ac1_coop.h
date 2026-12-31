@@ -66,4 +66,8 @@ int Ac1_CoopHasEmblem(int slot);
 void Ac1_CoopLoadEmblem(int slot, uint16_t pixels[0x10 * 0x40], uint16_t clut[16]);
 void Ac1_CoopClearEmblems(void);
 
+/* Active P2 actor window for mission door/lift keep-open checks during func_80073104. */
+void Ac1_CoopSetDoorPlayer2(const void *p1_pos, const void *p2_pos, int32_t p2_rad, int32_t p2_h);
+int Ac1_CoopGetDoorPlayer2(const void *o, const void **out_pos, int32_t *out_rad, int32_t *out_h);
+
 #endif /* AC1_COOP_H */

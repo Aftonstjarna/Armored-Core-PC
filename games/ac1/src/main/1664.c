@@ -407,6 +407,15 @@ neg:
     d = p->vy - h - o->vy - 1;
     goto calc;
 fail:
+#ifdef AC_NATIVE
+    if (v == NULL) {
+        const void *p2_pos;
+        int32_t p2_rad, p2_h;
+        if (Ac1_CoopGetDoorPlayer2(o, &p2_pos, &p2_rad, &p2_h)) {
+            return func_80012794(p, r, h, NULL, (SVECTOR *)p2_pos, p2_rad, p2_h);
+        }
+    }
+#endif
     return 0;
 }
 
