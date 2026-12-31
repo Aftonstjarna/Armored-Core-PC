@@ -85,6 +85,9 @@ static u16 s_prev_pad_tr;
 static int s_coop_slot = 0;
 static int s_coop_carrier_drop = 0;
 static int s_coop_suppress_hud = 0;
+static int s_coop_split_pass = 0;
+static int s_coop_in_cutscene = 0;
+static int s_coop_cam_valid = 0;
 static int s_coop_p2_model_slot = 31;
 static u8 s_coop_p2_player[0x39C];
 static u8 s_coop_p2_cam_blk[0x38];
@@ -398,8 +401,6 @@ static void fdat202_coop_init_viewports(void) {
     }
     s_coop_area[0] = 0;
     s_coop_area[1] = 0;
-    SetGeomOffset(0x4F, 0x78);
-    SetGeomScreen(0xC8);
     SetDefDrawEnv(&s_coop_draw_vp[0][0], 2, 0, 0x9E, 0xF0);
     SetDefDrawEnv(&s_coop_draw_vp[0][1], 0xA0, 0, 0x9E, 0xF0);
     SetDefDrawEnv(&s_coop_draw_vp[0][2], 0, 0, 0x140, 0xF0);
@@ -606,6 +607,9 @@ s32 func_8004C340(void) {
     s_coop_ot_ui[1] = NULL;
     s_coop_vp_ready = 0;
     s_coop_hud_active = 0;
+    s_coop_split_pass = 0;
+    s_coop_in_cutscene = 0;
+    s_coop_cam_valid = 0;
     s_coop_snd_valid[0] = s_coop_snd_valid[1] = 0;
     s_coop_has_bounds = 0;
     s_coop_cur_entry_area = -1;
@@ -798,6 +802,7 @@ s32 func_8004C340(void) {
             fdat202_coop_swap_to(1);
             func_80083038((s16 *)&s_coop_cam[1]);
             fdat202_coop_swap_to(0);
+            s_coop_cam_valid = 1;
             if (p0_dead && !p1_dead) {
                 s_coop_cam[0] = s_coop_cam[1];
             } else if (p1_dead && !p0_dead) {
@@ -988,7 +993,7 @@ static void fdat202_coop_set_listeners(const CamPose *c0, int a0, const CamPose 
 }
 
 static void fdat202_coop_pick_listener(s32 px, s32 py, s32 pz, SVECTOR *out_pos, s16 *out_yaw) {
-    if (Ac1_CoopIsActive() && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
+    if (Ac1_CoopIsActive() && !s_coop_in_cutscene && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
         int best = -1;
         s64 best_d2 = 0;
         int i;
@@ -1017,7 +1022,7 @@ static void fdat202_coop_pick_listener(s32 px, s32 py, s32 pz, SVECTOR *out_pos,
 }
 
 static void fdat202_coop_pick_box_listener(const SVECTOR *min, const SVECTOR *max, SVECTOR *out_pos, s16 *out_yaw) {
-    if (Ac1_CoopIsActive() && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
+    if (Ac1_CoopIsActive() && !s_coop_in_cutscene && (s_coop_snd_valid[0] || s_coop_snd_valid[1])) {
         int best = -1;
         s32 best_m = 0;
         int i;
@@ -2547,6 +2552,9 @@ void func_8004F508(void) {
     s_coop_slot = 0;
     s_coop_carrier_drop = 0;
     s_coop_suppress_hud = 0;
+    s_coop_split_pass = 0;
+    s_coop_in_cutscene = 0;
+    s_coop_cam_valid = 0;
     s_coop_walk_speed_q8[0] = s_coop_walk_speed_q8[1] = 0;
     s_coop_walk_analog[0] = s_coop_walk_analog[1] = 0;
 #endif
@@ -3609,7 +3617,7 @@ void func_800519F8(Marker *m) {
     }
 #ifdef AC_NATIVE
     {
-        const s32 proj = Ac1_CoopIsActive() ? 200 : 320;
+        const s32 proj = s_coop_split_pass ? 200 : 320;
         x = (out.vx * proj) / out.vz;
         y = (out.vy * proj) / out.vz;
     }
@@ -3658,7 +3666,7 @@ void func_800519F8(Marker *m) {
 #ifdef AC_NATIVE
     {
         const s32 wide_m = fdat202_wide_margin();
-        const s32 coop = Ac1_CoopIsActive();
+        const s32 coop = s_coop_split_pass;
         const s32 lim_x = coop ? (0x6B + wide_m / 2) : (0xBC + wide_m);
         const s32 lim_y = 0x86;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
@@ -3725,7 +3733,7 @@ void func_80051D04(Marker *m) {
     }
 #ifdef AC_NATIVE
     {
-        const s32 proj = Ac1_CoopIsActive() ? 200 : 320;
+        const s32 proj = s_coop_split_pass ? 200 : 320;
         x = (out.vx * proj) / out.vz;
         y = (out.vy * proj) / out.vz;
     }
@@ -3774,7 +3782,7 @@ void func_80051D04(Marker *m) {
 #ifdef AC_NATIVE
     {
         const s32 wide_m = fdat202_wide_margin();
-        const s32 coop = Ac1_CoopIsActive();
+        const s32 coop = s_coop_split_pass;
         const s32 lim_x = coop ? (0x6B + wide_m / 2) : (0xBC + wide_m);
         const s32 lim_y = 0x86;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
@@ -3836,7 +3844,7 @@ void func_80051F28(s32 *a) {
 #ifdef AC_NATIVE
     {
         const s32 wide_m = fdat202_wide_margin();
-        if (Ac1_CoopIsActive()) {
+        if (s_coop_split_pass) {
             const s32 half_m = wide_m / 2;
             x = (v.vx * 200) / v.vz;
             y = (v.vy * 200) / v.vz;
@@ -3890,7 +3898,7 @@ void func_80052048(Marker *m) {
     }
 #ifdef AC_NATIVE
     {
-        const s32 proj = Ac1_CoopIsActive() ? 160 : 320;
+        const s32 proj = s_coop_split_pass ? 160 : 320;
         x = (out.vx * proj) / out.vz;
         y = (out.vy * proj) / out.vz;
     }
@@ -3939,7 +3947,7 @@ void func_80052048(Marker *m) {
 #ifdef AC_NATIVE
     {
         const s32 wide_m = fdat202_wide_margin();
-        const s32 coop = Ac1_CoopIsActive();
+        const s32 coop = s_coop_split_pass;
         const s32 lim_x = coop ? (0x64 + wide_m / 2) : (0xB5 + wide_m);
         const s32 lim_y = 0x88;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
@@ -9129,7 +9137,7 @@ void func_8005E434(MapObj *o) {
 #ifdef AC_NATIVE
         {
             const s32 wide_m = fdat202_wide_margin();
-            if (Ac1_CoopIsActive()) {
+            if (s_coop_split_pass) {
                 const s32 half_m = wide_m / 2;
                 p.x = (out.vx * 200) / out.vz;
                 p.y = (out.vy * 200) / out.vz;
@@ -9310,7 +9318,7 @@ void func_8005EB50(s32 arg0, u8 flags, u8 *colors) {
     arg0 >>= 9;
 #ifdef AC_NATIVE
     {
-        const s32 coop = Ac1_CoopIsActive();
+        const s32 coop = s_coop_split_pass;
         const s32 wide_m = fdat202_wide_margin();
         const s32 hm = coop ? (wide_m / 2) : wide_m;
         const s32 vp_w = coop ? 0x9E : 0x140;
@@ -10520,7 +10528,7 @@ s32 func_80061F00(s32 arg0, s32 arg1) {
 #ifdef AC_NATIVE
     const s32 wide_m = fdat202_wide_margin();
 
-    if (Ac1_CoopIsActive()) {
+    if (s_coop_split_pass) {
         const s32 half_m = wide_m / 2;
         flags = 1;
         if (arg0 >= -0x4F - half_m) {
@@ -10571,7 +10579,7 @@ s32 func_80061F44(s32 far, SVECTOR *pos, s32 w, s32 h) {
     t->vz += w;
     if (t->vz > 0 && far >= t->vz) {
 #ifdef AC_NATIVE
-        k = (Ac1_CoopIsActive() ? 0xC80000 : 0x1400000) / t->vz;
+        k = (s_coop_split_pass ? 0xC80000 : 0x1400000) / t->vz;
 #else
         k = 0x1400000 / t->vz;
 #endif
@@ -10734,7 +10742,7 @@ void func_8006260C(void) {
     if (D_801AC80C == 0) {
         return;
     }
-    if (Ac1_CoopIsActive()) {
+    if (s_coop_split_pass) {
         fdat202_coop_hud_begin();
         func_80050468();
         fdat202_coop_hud_end();
@@ -11022,6 +11030,10 @@ static void fdat202_draw_pass(void) {
     VolLight *l;
     s32 n;
 
+    s_coop_split_pass = 0;
+    SetGeomOffset(0xA0, 0x78);
+    SetGeomScreen(0x140);
+
     func_80013F5C(&gRenderGlobal.cam.pos, &gRenderGlobal.cam.ang, &gRenderGlobal.mats[9], sp->unk10,
                   &gRenderGlobal.view);
     {
@@ -11192,6 +11204,7 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
     buf = db->unk0 & 1;
     e = &db->unk4[buf];
 
+    s_coop_split_pass = 1;
     SetGeomOffset(0x4F, 0x78);
     SetGeomScreen(0xC8);
 
@@ -11248,6 +11261,10 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
         fdat202_coop_swap_to(0);
     }
 
+    s_coop_split_pass = 0;
+    SetGeomOffset(0xA0, 0x78);
+    SetGeomScreen(0x140);
+
     /* Pass 2: Center seam, full-screen fade, and radio message box -> s_coop_ot_ui[buf] */
     ClearOTagR(s_coop_ot_ui[buf], 0x2000);
     gRenderGlobal.ot = s_coop_ot_ui[buf];
@@ -11293,7 +11310,7 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
 }
 
 void func_80062BD8(CamPose *cam) {
-    if (Ac1_CoopIsActive() && cam == NULL) {
+    if (Ac1_CoopIsActive() && cam == NULL && !s_coop_in_cutscene && s_coop_cam_valid) {
         fdat202_draw_coop(&s_coop_cam[0], &s_coop_cam[1]);
         return;
     }
@@ -28252,6 +28269,9 @@ void func_8008C2FC(s32 flags, ...) {
     Actor *h;
     s32 x;
     SVECTOR *pc;
+#ifdef AC_NATIVE
+    int prev_in_cutscene = 0;
+#endif
 
     *(void * __ptr32 *)gSeq.unk4 = NULL;
     if (flags & 0x100) {
@@ -28270,6 +28290,16 @@ void func_8008C2FC(s32 flags, ...) {
     }
     switch (func_8008C178(flags & 0xFF)) {
     case 0:
+#ifdef AC_NATIVE
+        prev_in_cutscene = s_coop_in_cutscene;
+        s_coop_in_cutscene = 1;
+        if (Ac1_CoopIsActive()) {
+            func_80055DB8(COOP_P2_ACTOR()->model);
+            if (s_coop_cam_valid) {
+                gRenderGlobal.cam = s_coop_cam[0];
+            }
+        }
+#endif
         {
             u16 *tm = &((Actor *)D_801A26B8)->unk148;
 
@@ -28346,12 +28376,25 @@ void func_8008C2FC(s32 flags, ...) {
             }
         }
         D_8019F524 = (D_8019F524 & ~0x400) | (oldFlags & 0x400);
+#ifdef AC_NATIVE
+        s_coop_in_cutscene = prev_in_cutscene;
+#endif
         if (!(flags & 0x200)) {
             gRenderGlobal.cam = save;
             D_801AD668 = oldArea;
             if (oldArea != 0) {
+#ifdef AC_NATIVE
+                if (Ac1_CoopIsActive() && !s_coop_in_cutscene && s_coop_cam_valid) {
+                    fdat202_draw_coop(&s_coop_cam[0], &s_coop_cam[1]);
+                    func_8004CF7C((SVECTOR *)&s_coop_cam[0]);
+                } else {
+                    func_80062BD8((SVECTOR *)&save);
+                    func_8004CF7C((SVECTOR *)&save);
+                }
+#else
                 func_80062BD8((SVECTOR *)&save);
                 func_8004CF7C((SVECTOR *)&save);
+#endif
             }
         }
         break;
