@@ -1,6 +1,7 @@
 #include "ac1_coop.h"
 
 #include <stddef.h>
+#include <string.h>
 
 typedef struct {
     uint8_t mission_id;
@@ -70,6 +71,9 @@ static int g_coop_in_lobby = 0;
 static int g_coop_lobby_page = 0;
 static int g_coop_need_vram_rebuild = 0;
 static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100, AC1_COOP_CTRL_AUTO, AC1_COOP_CTRL_AUTO };
+static int g_coop_emb_valid[2] = { 0, 0 };
+static uint16_t g_coop_emb_pixels[2][0x10 * 0x40];
+static uint16_t g_coop_emb_clut[2][16];
 
 int Ac1_CoopIsActive(void) {
     return g_coop_active;
@@ -224,4 +228,37 @@ int Ac1_CoopFindMissionIndex(uint8_t mission_id) {
 
 void Ac1_CoopAdvanceMission(void) {
     g_coop_cfg.mission_idx = Ac1_CoopWrapIndex(g_coop_cfg.mission_idx, 1, k_coop_mission_count);
+}
+
+void Ac1_CoopStoreEmblem(int slot, const uint16_t pixels[0x10 * 0x40], const uint16_t clut[16]) {
+    if (slot < 0 || slot > 1 || pixels == NULL || clut == NULL) {
+        return;
+    }
+    memcpy(g_coop_emb_pixels[slot], pixels, sizeof(g_coop_emb_pixels[slot]));
+    memcpy(g_coop_emb_clut[slot], clut, sizeof(g_coop_emb_clut[slot]));
+    g_coop_emb_valid[slot] = 1;
+}
+
+int Ac1_CoopHasEmblem(int slot) {
+    if (slot < 0 || slot > 1) {
+        return 0;
+    }
+    return g_coop_emb_valid[slot];
+}
+
+void Ac1_CoopLoadEmblem(int slot, uint16_t pixels[0x10 * 0x40], uint16_t clut[16]) {
+    if (slot < 0 || slot > 1 || !g_coop_emb_valid[slot]) {
+        return;
+    }
+    if (pixels != NULL) {
+        memcpy(pixels, g_coop_emb_pixels[slot], sizeof(g_coop_emb_pixels[slot]));
+    }
+    if (clut != NULL) {
+        memcpy(clut, g_coop_emb_clut[slot], sizeof(g_coop_emb_clut[slot]));
+    }
+}
+
+void Ac1_CoopClearEmblems(void) {
+    g_coop_emb_valid[0] = 0;
+    g_coop_emb_valid[1] = 0;
 }

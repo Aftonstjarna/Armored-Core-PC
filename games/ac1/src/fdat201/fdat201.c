@@ -122,6 +122,13 @@ static void ac1_mission_load_briefing_page(int page_idx) {
     }
 }
 
+static int s_coop_briefing_active = 0;
+static int s_coop_briefing_launch = 0;
+static u8 s_coop_briefing_bgm = 0xFF;
+static Obj8004DEB0 *s_coop_briefing_owner = NULL;
+static int s_coop_mission_table_loaded = 0;
+static int s_coop_briefing_rec_id = -1;
+
 static int32_t s_gar_la_cur = -1;
 static int32_t s_gar_la_next = -1;
 static int32_t s_gar_la_saved = -1;
@@ -23673,14 +23680,48 @@ void func_800897D0(Obj8004DEB0 *arg0) {
         }
         return;
     }
+    if (s_coop_briefing_active) {
+        u32 br_pad = D_801A2568 | (D_801A2568 >> 16);
+        u32 br_prev = D_801A256C | (D_801A256C >> 16);
+        if ((br_pad & 0x800) && !(br_prev & 0x800)) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_coop_briefing_launch = 1;
+            box->unk74 = func_8008B604;
+            func_800506EC(6);
+            func_8005015C(5)->unk1 = 1;
+            func_8005C2D0(8, 0x80, 0x130, 0x60, 5);
+            arg0->unk74 = func_8008A2F0;
+            if (((Win897D0 *)D_801F5094[0])->panel[0] != NULL) {
+                func_800506EC(8);
+                func_8005015C(7)->unk1 = 1;
+                func_8005C2D0(4, 0x16, 0x68, 0x64, 7);
+                ((Win897D0 *)D_801F5094[0])->panel[0]->unk74 = func_8008B8D0;
+            }
+            if (((Win897D0 *)D_801F5094[0])->panel[1] != NULL) {
+                func_800506EC(0xA);
+                func_8005015C(9)->unk1 = 1;
+                func_8005C2D0(0x6C, 0x16, 0x68, 0x64, 9);
+                ((Win897D0 *)D_801F5094[0])->panel[1]->unk74 = func_8008BA70;
+            }
+            if (((Win897D0 *)D_801F5094[0])->panel[2] != NULL) {
+                func_800506EC(0xC);
+                func_8005015C(0xB)->unk1 = 1;
+                func_8005C2D0(0xD4, 0x16, 0x68, 0x64, 0xB);
+                ((Win897D0 *)D_801F5094[0])->panel[2]->unk74 = func_8008BC10;
+            }
+            return;
+        }
+    }
     if (((Win897D0 *)D_801F5094[0])->unk9 == 0) {
         s32 fast;
+        u32 br_pad = s_coop_briefing_active ? (D_801A2568 | (D_801A2568 >> 16)) : D_801A2568;
+        u32 br_prev = s_coop_briefing_active ? (D_801A256C | (D_801A256C >> 16)) : D_801A256C;
 
         fast = 0;
         if (((Win897D0 *)D_801F5094[0])->unk3 != 0) {
             fast = 1;
-        } else if ((D_801A2568 & 0x40) || (D_801A256C & 0x40) || (D_801A2568 & 0x1000) || (D_801A256C & 0x1000) ||
-                   (D_801A2568 & 0x4000) || (D_801A256C & 0x4000)) {
+        } else if ((br_pad & 0x40) || (br_prev & 0x40) || (br_pad & 0x1000) || (br_prev & 0x1000) ||
+                   (br_pad & 0x4000) || (br_prev & 0x4000)) {
             fast = 1;
         }
         for (i = 0; i < 5; i++) {
@@ -23697,7 +23738,10 @@ void func_800897D0(Obj8004DEB0 *arg0) {
     if ((((Win897D0 *)D_801F5094[0])->item[4].unk5C != 0 || ((Win897D0 *)D_801F5094[0])->unk2 != 0) && (((Win897D0 *)D_801F5094[0])->unk3 == 0 || ((Win897D0 *)D_801F5094[0])->unk6 < ((Win897D0 *)D_801F5094[0])->unk7) && box->unk2 == 0) {
         box->unk2 = 1;
     }
-    if ((D_801A2568 & 0x1000) && !(D_801A256C & 0x1000)) {
+    {
+        u32 br_pad = s_coop_briefing_active ? (D_801A2568 | (D_801A2568 >> 16)) : D_801A2568;
+        u32 br_prev = s_coop_briefing_active ? (D_801A256C | (D_801A256C >> 16)) : D_801A256C;
+    if ((br_pad & 0x1000) && !(br_prev & 0x1000)) {
         if (((Win897D0 *)D_801F5094[0])->unk2 != 0) {
             if (((Win897D0 *)D_801F5094[0])->unk6 > 0) {
                 s32 v;
@@ -23737,7 +23781,7 @@ void func_800897D0(Obj8004DEB0 *arg0) {
         box->unk2 = 0;
         return;
     }
-    if ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000) && ((Win897D0 *)D_801F5094[0])->unk3 != 0) {
+    if ((br_pad & 0x4000) && !(br_prev & 0x4000) && ((Win897D0 *)D_801F5094[0])->unk3 != 0) {
         if (((Win897D0 *)D_801F5094[0])->unk2 != 0) {
             s32 v;
 
@@ -23772,7 +23816,7 @@ void func_800897D0(Obj8004DEB0 *arg0) {
         box->unk2 = 0;
         return;
     }
-    if (((D_801A2568 & 0x40) && !(D_801A256C & 0x40)) || ((D_801A2568 & 0x4000) && !(D_801A256C & 0x4000))) {
+    if (((br_pad & 0x40) && !(br_prev & 0x40)) || ((br_pad & 0x4000) && !(br_prev & 0x4000))) {
         if (((Win897D0 *)D_801F5094[0])->unk3 == 0) {
             if (((Win897D0 *)D_801F5094[0])->unk2 != 0) {
                 s32 v;
@@ -23810,6 +23854,34 @@ void func_800897D0(Obj8004DEB0 *arg0) {
             box->unk2 = 0;
             return;
         }
+        if (s_coop_briefing_active) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_coop_briefing_launch = 1;
+            box->unk74 = func_8008B604;
+            func_800506EC(6);
+            func_8005015C(5)->unk1 = 1;
+            func_8005C2D0(8, 0x80, 0x130, 0x60, 5);
+            arg0->unk74 = func_8008A2F0;
+            if (((Win897D0 *)D_801F5094[0])->panel[0] != NULL) {
+                func_800506EC(8);
+                func_8005015C(7)->unk1 = 1;
+                func_8005C2D0(4, 0x16, 0x68, 0x64, 7);
+                ((Win897D0 *)D_801F5094[0])->panel[0]->unk74 = func_8008B8D0;
+            }
+            if (((Win897D0 *)D_801F5094[0])->panel[1] != NULL) {
+                func_800506EC(0xA);
+                func_8005015C(9)->unk1 = 1;
+                func_8005C2D0(0x6C, 0x16, 0x68, 0x64, 9);
+                ((Win897D0 *)D_801F5094[0])->panel[1]->unk74 = func_8008BA70;
+            }
+            if (((Win897D0 *)D_801F5094[0])->panel[2] != NULL) {
+                func_800506EC(0xC);
+                func_8005015C(0xB)->unk1 = 1;
+                func_8005C2D0(0xD4, 0x16, 0x68, 0x64, 0xB);
+                ((Win897D0 *)D_801F5094[0])->panel[2]->unk74 = func_8008BC10;
+            }
+            return;
+        }
         box->unk74 = func_8008B604;
         arg0->unk74 = func_800507FC;
         if ((u8)func_800892AC()) {
@@ -23837,12 +23909,15 @@ void func_800897D0(Obj8004DEB0 *arg0) {
         func_800AE30C();
         return;
     }
-    if ((D_801A2568 & 0x20) && !(D_801A256C & 0x20)) {
+    if ((br_pad & 0x20) && !(br_prev & 0x20)) {
         box->unk74 = func_8008B604;
         func_800506EC(6);
         func_8005015C(5)->unk1 = 1;
         func_8005C2D0(8, 0x80, 0x130, 0x60, 5);
         arg0->unk74 = func_8008A2F0;
+        if (s_coop_briefing_active) {
+            s_coop_briefing_launch = 0;
+        } else {
 #ifdef AC_NATIVE
         if (D_801F3750_g.rec.unk1 >= 0 || s_mission_board.accepted_id >= 0) {
 #else
@@ -23852,6 +23927,7 @@ void func_800897D0(Obj8004DEB0 *arg0) {
             func_80050078(func_8008729C)->unk74 = func_800885DC;
         } else {
             func_80050078(func_8008729C)->unk74 = func_80087AEC;
+        }
         }
         if (((Win897D0 *)D_801F5094[0])->panel[0] != NULL) {
             func_800506EC(8);
@@ -23871,6 +23947,7 @@ void func_800897D0(Obj8004DEB0 *arg0) {
             func_8005C2D0(0xD4, 0x16, 0x68, 0x64, 0xB);
             ((Win897D0 *)D_801F5094[0])->panel[2]->unk74 = func_8008BC10;
         }
+    }
     }
 }
 
@@ -31384,6 +31461,9 @@ void func_8009B414(void) {
         D_80039CB0 = 0;
     }
     if (Ac1_CoopConsumeReturn()) {
+        s_coop_briefing_active = 0;
+        s_coop_briefing_owner = NULL;
+        s_coop_mission_table_loaded = 0;
         Ac1_CoopSetActive(0);
         s_title_opts_touched = (u8)Ac1_CoopGetSavedOptsTouched();
         if (D_80048610 == 0) {
@@ -34147,6 +34227,10 @@ static DrawEnv201 *s_coop_cur_env;
 
 static void ac1_coop_launch_lobby_wait(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        Ac1_CoopClearEmblems();
+        s_coop_briefing_active = 0;
+        s_coop_briefing_owner = NULL;
+        s_coop_mission_table_loaded = 0;
         Ac1_CoopSetSavedSplitPads(Host_InputGetSplitPads());
         Host_InputSetSplitPads(1);
         Ac1_CoopSetInLobby(1);
@@ -34271,6 +34355,138 @@ static void ac1_coop_lobby_switch_wait(Obj8004DEB0 *arg0) {
         func_800A9614();
         arg0->unk74 = func_800A96E8;
     }
+}
+
+static void ac1_coop_request_mission_table(void) {
+    if (!s_coop_mission_table_loaded && D_801F37C8 == 0 && func_800517C8() == 0) {
+        D_801F37C8 = 1;
+        func_800513F0(0x13, 0, func_80086E34);
+        s_coop_mission_table_loaded = 1;
+    }
+}
+
+static int ac1_coop_find_mission_rec(u8 mission_id) {
+    int i;
+    for (i = 0; i < 0x40; i++) {
+        if (D_801F3750_g.unkBC4[i] == mission_id && D_801F3750_g.text[i].page[0] >= 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void ac1_coop_copy_briefing_font(void) {
+    Rect8729C r = { 0x3C0, 0, 2, 0x18 };
+    int x;
+    func_8005D71C();
+    r.x = 0x224;
+    r.y = 0x18;
+    MoveImage((u8 *)&r, 0x3C0, 0x80);
+    r.x = 0x226;
+    for (x = 0x3C2; x <= 0x3FC; x += 2) {
+        MoveImage((u8 *)&r, (s16)x, 0x80);
+    }
+    r.x = 0x228;
+    MoveImage((u8 *)&r, 0x3FE, 0x80);
+    r.x = 0x22A;
+    MoveImage((u8 *)&r, 0x3C0, 0x98);
+    r.x = 0x22C;
+    for (x = 0x3C2; x <= 0x3FC; x += 2) {
+        MoveImage((u8 *)&r, (s16)x, 0x98);
+    }
+    r.x = 0x22E;
+    MoveImage((u8 *)&r, 0x3FE, 0x98);
+    DrawSync(0);
+}
+
+static void ac1_coop_briefing_wait(Obj8004DEB0 *arg0) {
+    if (func_80050078((void (*)())func_80088DE4) == &D_801BC4F8 &&
+        func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        if (D_801F3750_g.win != NULL) {
+            func_80051078((u32 *)D_801F3750_g.win);
+            D_801F3750_g.win = NULL;
+        }
+        func_8005D71C();
+        func_8005DD38(0x3C0, 0x80, 0xF);
+        func_8005DE08(0x3C0, 0x98, 0xF);
+        DrawSync(0);
+        s_coop_briefing_active = 0;
+        s_coop_briefing_owner = NULL;
+        if (s_coop_briefing_launch) {
+            D_80048630 = D_80048538_2[0];
+            func_800AE838();
+            Ac1_ApplyKeymap(0, (const u32 *)D_80048538_2[0].w, (u16 *)D_80041230);
+            Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
+            arg0->unk74 = func_800AA520;
+        } else {
+            func_800A9614();
+            arg0->unk74 = func_800A96E8;
+        }
+    }
+}
+
+static void ac1_coop_briefing_open_wait(Obj8004DEB0 *arg0) {
+    if (func_80050078(func_8005C2D0) != &D_801BC4F8) {
+        return;
+    }
+    if (!s_coop_mission_table_loaded) {
+        ac1_coop_request_mission_table();
+        return;
+    }
+    if (D_801F37C8 != 0) {
+        return;
+    }
+    if (s_coop_briefing_rec_id < 0) {
+        Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+        u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
+        s_coop_briefing_rec_id = ac1_coop_find_mission_rec(mission_id);
+        s_coop_briefing_bgm = (s_coop_briefing_rec_id >= 0) ? (u8)D_801F3750_g.unkC04[s_coop_briefing_rec_id] : 0xFF;
+        if (s_coop_briefing_rec_id < 0) {
+            s_coop_briefing_active = 0;
+            s_coop_briefing_owner = NULL;
+            D_80048630 = D_80048538_2[0];
+            func_800AE838();
+            Ac1_ApplyKeymap(0, (const u32 *)D_80048538_2[0].w, (u16 *)D_80041230);
+            Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
+            arg0->unk74 = func_800AA520;
+            return;
+        }
+    }
+    ac1_mission_board_reset();
+    ac1_mission_board_push(s_coop_briefing_rec_id);
+    s_mission_board.sel = 0;
+    s_mission_board.top = 0;
+    D_801F3750_g.sel = 0;
+    D_801F3750_g.win = (struct Obj80088334 *)func_80050FC4(0x6F0);
+    ac1_coop_copy_briefing_font();
+    func_80088DE4();
+    arg0->unk74 = ac1_coop_briefing_wait;
+}
+
+static void ac1_coop_close_lobby_boxes(void);
+
+static void ac1_coop_begin_briefing(Obj8004DEB0 *arg0) {
+    Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
+    u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
+    s_coop_briefing_rec_id = -1;
+    s_coop_briefing_bgm = 0xFF;
+    if (s_coop_mission_table_loaded && D_801F37C8 == 0) {
+        s_coop_briefing_rec_id = ac1_coop_find_mission_rec(mission_id);
+        s_coop_briefing_bgm = (s_coop_briefing_rec_id >= 0) ? (u8)D_801F3750_g.unkC04[s_coop_briefing_rec_id] : 0xFF;
+        if (s_coop_briefing_rec_id < 0) {
+            D_80048630 = D_80048538_2[0];
+            func_800AE838();
+            Ac1_ApplyKeymap(0, (const u32 *)D_80048538_2[0].w, (u16 *)D_80041230);
+            Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
+            arg0->unk74 = func_800AA520;
+            return;
+        }
+    }
+    s_coop_briefing_owner = arg0;
+    s_coop_briefing_active = 1;
+    s_coop_briefing_launch = 0;
+    ac1_coop_close_lobby_boxes();
+    arg0->unk74 = ac1_coop_briefing_open_wait;
 }
 
 static void ac1_coop_close_lobby_boxes(void) {
@@ -37032,11 +37248,18 @@ void func_800A9118(Obj8004DEB0 *arg0) {
             D_8017F4C0.w = 0x80;
             D_8017F4C0.h = 0x100;
             MoveImage((u8 *)&D_8017F4C0, 0x2C0, 0);
-            D_8017F4C0.x = 0x220;
-            D_8017F4C0.y = 0x180;
-            D_8017F4C0.w = 0x10;
-            D_8017F4C0.h = 0x40;
-            MoveImage((u8 *)&D_8017F4C0, 0x230, 0x180);
+            if (D_80039CAB == 0) {
+                D_8017F4C0.x = 0x220;
+                D_8017F4C0.y = 0x180;
+                D_8017F4C0.w = 0x10;
+                D_8017F4C0.h = 0x40;
+                MoveImage((u8 *)&D_8017F4C0, 0x230, 0x180);
+                D_8017F4C0.x = 0x100;
+                D_8017F4C0.y = 0x1FE;
+                D_8017F4C0.w = 0x10;
+                D_8017F4C0.h = 1;
+                MoveImage((u8 *)&D_8017F4C0, 0x100, 0x1FF);
+            }
             D_8017F4C0.x = 0;
             D_8017F4C0.y = 0x1E6;
             D_8017F4C0.w = 0x100;
@@ -37132,7 +37355,28 @@ void func_800A953C(Obj8008E70C *arg0) {
             DrawSync(0);
         }
         if (Ac1_CoopInLobby()) {
+            if (Ac1_CoopNeedVramRebuild()) {
+                RECT er;
+                u16 emb_px[0x10 * 0x40];
+                u16 emb_cl[16];
+                if (Ac1_CoopHasEmblem(0)) {
+                    Ac1_CoopLoadEmblem(0, emb_px, emb_cl);
+                    er.x = 0x230; er.y = 0x180; er.w = 0x10; er.h = 0x40;
+                    LoadImage(&er, (u32 *)emb_px);
+                    er.x = 0x100; er.y = 0x1FF; er.w = 0x10; er.h = 1;
+                    LoadImage(&er, (u32 *)emb_cl);
+                }
+                if (Ac1_CoopHasEmblem(1)) {
+                    Ac1_CoopLoadEmblem(1, emb_px, emb_cl);
+                    er.x = 0x220; er.y = 0x180; er.w = 0x10; er.h = 0x40;
+                    LoadImage(&er, (u32 *)emb_px);
+                    er.x = 0x100; er.y = 0x1FE; er.w = 0x10; er.h = 1;
+                    LoadImage(&er, (u32 *)emb_cl);
+                }
+                DrawSync(0);
+            }
             Ac1_CoopSetNeedVramRebuild(0);
+            ac1_coop_request_mission_table();
         }
 #endif
         arg0->unk8C->unk1 = D_80039CAB = 1;
@@ -37401,21 +37645,13 @@ void func_800A9AFC(ObjA9AFC *arg0) {
                     arg0->unk74 = ac1_coop_lobby_switch_wait;
                     break;
                 case 4:
-                    D_80048630 = D_80048538_2[0];
-                    func_800AE838();
-                    Ac1_ApplyKeymap(0, (const u32 *)D_80048538_2[0].w, (u16 *)D_80041230);
-                    Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
-                    arg0->unk74 = func_800AA520;
+                    ac1_coop_begin_briefing((Obj8004DEB0 *)arg0);
                     break;
                 }
             } else {
                 switch (sub->unk0) {
                 case 0:
-                    D_80048630 = D_80048538_2[0];
-                    func_800AE838();
-                    Ac1_ApplyKeymap(0, (const u32 *)D_80048538_2[0].w, (u16 *)D_80041230);
-                    Ac1_ApplyKeymap(1, (const u32 *)D_80048538_2[1].w, (u16 *)D_800415CC_a);
-                    arg0->unk74 = func_800AA520;
+                    ac1_coop_begin_briefing((Obj8004DEB0 *)arg0);
                     break;
                 case 1:
                 case 2:
@@ -37765,11 +38001,29 @@ void func_800AAB98(Obj8004DEB0 *arg0) {
         if (Ac1_CoopInLobby()) {
             Ac1CoopConfig *cfg = Ac1_CoopConfigGet();
             u8 mission_id = Ac1_CoopMissionIdAt(cfg->mission_idx);
+            {
+                RECT er;
+                u16 emb_px[0x10 * 0x40];
+                u16 emb_cl[16];
+                er.x = 0x230; er.y = 0x180; er.w = 0x10; er.h = 0x40;
+                StoreImage(&er, (u32 *)emb_px);
+                er.x = 0x100; er.y = 0x1FF; er.w = 0x10; er.h = 1;
+                StoreImage(&er, (u32 *)emb_cl);
+                DrawSync(0);
+                Ac1_CoopStoreEmblem(0, emb_px, emb_cl);
+
+                er.x = 0x220; er.y = 0x180; er.w = 0x10; er.h = 0x40;
+                StoreImage(&er, (u32 *)emb_px);
+                er.x = 0x100; er.y = 0x1FE; er.w = 0x10; er.h = 1;
+                StoreImage(&er, (u32 *)emb_cl);
+                DrawSync(0);
+                Ac1_CoopStoreEmblem(1, emb_px, emb_cl);
+            }
             Ac1_CoopSetSavedOptsTouched(s_title_opts_touched);
             Ac1_CoopSetActive(1);
             Ac1_CoopSetReturnPending(1);
             Ac1_CoopSetNeedVramRebuild(1);
-            D_80039C5D = 0xFF;
+            D_80039C5D = s_coop_briefing_bgm;
             D_80039D2A = 0;
             *(u8 *)PS1_RAM(0x4121Cu) = 0;
             D_800411F8 = (s8)mission_id;
@@ -38704,6 +38958,10 @@ void func_800AD868(Obj800AD868 *arg0) {
             func_80050078((void (*)())func_8005CC48)->unk1 = 1;
             ac1_coop_close_lobby_boxes();
             Host_InputSetSplitPads(Ac1_CoopGetSavedSplitPads());
+            Ac1_CoopClearEmblems();
+            s_coop_briefing_active = 0;
+            s_coop_briefing_owner = NULL;
+            s_coop_mission_table_loaded = 0;
             Ac1_CoopSetInLobby(0);
             Ac1_CoopSetNeedVramRebuild(0);
             D_801A2574 = 0;

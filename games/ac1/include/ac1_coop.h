@@ -60,4 +60,10 @@ const char *Ac1_CoopMissionTitleAt(int idx);
 int Ac1_CoopFindMissionIndex(uint8_t mission_id);
 void Ac1_CoopAdvanceMission(void);
 
+/* Persistent per-player emblem backups (survive FDAT_202 TIM uploads and returns). */
+void Ac1_CoopStoreEmblem(int slot, const uint16_t pixels[0x10 * 0x40], const uint16_t clut[16]);
+int Ac1_CoopHasEmblem(int slot);
+void Ac1_CoopLoadEmblem(int slot, uint16_t pixels[0x10 * 0x40], uint16_t clut[16]);
+void Ac1_CoopClearEmblems(void);
+
 #endif /* AC1_COOP_H */
