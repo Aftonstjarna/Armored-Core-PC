@@ -66,6 +66,9 @@ static int g_coop_active = 0;
 static int g_coop_return_pending = 0;
 static int g_coop_saved_split_pads = 0;
 static int g_coop_saved_opts_touched = 0;
+static int g_coop_in_lobby = 0;
+static int g_coop_lobby_page = 0;
+static int g_coop_need_vram_rebuild = 0;
 static Ac1CoopConfig g_coop_cfg = { 0, 0, 0, 0, 100, AC1_COOP_CTRL_AUTO, AC1_COOP_CTRL_AUTO };
 
 int Ac1_CoopIsActive(void) {
@@ -104,6 +107,30 @@ void Ac1_CoopSetSavedOptsTouched(int touched) {
 
 int Ac1_CoopGetSavedOptsTouched(void) {
     return g_coop_saved_opts_touched;
+}
+
+int Ac1_CoopInLobby(void) {
+    return g_coop_in_lobby;
+}
+
+void Ac1_CoopSetInLobby(int active) {
+    g_coop_in_lobby = active ? 1 : 0;
+}
+
+int Ac1_CoopLobbyPage(void) {
+    return g_coop_lobby_page;
+}
+
+void Ac1_CoopSetLobbyPage(int page) {
+    g_coop_lobby_page = page ? 1 : 0;
+}
+
+int Ac1_CoopNeedVramRebuild(void) {
+    return g_coop_need_vram_rebuild;
+}
+
+void Ac1_CoopSetNeedVramRebuild(int rebuild) {
+    g_coop_need_vram_rebuild = rebuild ? 1 : 0;
 }
 
 Ac1CoopConfig *Ac1_CoopConfigGet(void) {

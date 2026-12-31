@@ -34,6 +34,15 @@ int Ac1_CoopGetSavedSplitPads(void);
 void Ac1_CoopSetSavedOptsTouched(int touched);
 int Ac1_CoopGetSavedOptsTouched(void);
 
+int Ac1_CoopInLobby(void);
+void Ac1_CoopSetInLobby(int active);
+
+int Ac1_CoopLobbyPage(void);
+void Ac1_CoopSetLobbyPage(int page);
+
+int Ac1_CoopNeedVramRebuild(void);
+void Ac1_CoopSetNeedVramRebuild(int rebuild);
+
 /* Persistent session config for the Co-op Campaign setup screen. */
 Ac1CoopConfig *Ac1_CoopConfigGet(void);
 void Ac1_CoopResetConfig(void);
