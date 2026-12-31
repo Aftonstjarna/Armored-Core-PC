@@ -584,6 +584,14 @@ s32 func_8004C340(void) {
     DrawSync(0);
     func_80015538(D_801BCB40, 0, 0x2000);
     InitHeap2(D_801BCB40, 0x8000);
+#ifdef AC_NATIVE
+    s_coop_ot_p2[0] = NULL;
+    s_coop_ot_p2[1] = NULL;
+    s_coop_ot_ui[0] = NULL;
+    s_coop_ot_ui[1] = NULL;
+    s_coop_vp_ready = 0;
+    s_coop_hud_active = 0;
+#endif
     SsUtAllKeyOff(0);
     func_80057360();
     func_8006DA78();
