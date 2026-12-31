@@ -98,7 +98,246 @@ static DRAWENV s_coop_draw_vp[2][3];
 static int s_coop_vp_ready = 0;
 static CamPose s_coop_cam[2];
 
+/* Saved P1 VRAM Bank 1 (captured before FDAT_202 overwrites 0x2C0..0x33F y<0x100 and CLUT rows). */
+static int s_coop_p1_vram_saved = 0;
+static u16 s_coop_p1_tex0[0x40 * 0x100];
+static u16 s_coop_p1_tex1[0x40 * 0x100];
+static u16 s_coop_p1_clut[9][0x100];
+static u16 s_coop_p1_emb[0x10 * 0x40];
+static u16 s_coop_p1_emb_clut[16];
+static u32 s_coop_mission_clut_mask = 0;
+
 #define COOP_CUR_ACTOR() (Ac1_CoopIsActive() ? ((Actor *)D_801A26B8 + s_coop_slot) : (Actor *)D_801A26B8)
+
+static void fdat202_coop_save_p1_vram(void) {
+    RECT r;
+    r.x = 0x2C0; r.y = 0; r.w = 0x40; r.h = 0x100;
+    StoreImage(&r, (u32 *)s_coop_p1_tex0);
+    r.x = 0x300; r.y = 0; r.w = 0x40; r.h = 0x100;
+    StoreImage(&r, (u32 *)s_coop_p1_tex1);
+    r.x = 0; r.y = 0x1EF; r.w = 0x100; r.h = 9;
+    StoreImage(&r, (u32 *)s_coop_p1_clut);
+    r.x = 0x230; r.y = 0x180; r.w = 0x10; r.h = 0x40;
+    StoreImage(&r, (u32 *)s_coop_p1_emb);
+    r.x = 0x100; r.y = 0x1FF; r.w = 0x10; r.h = 1;
+    StoreImage(&r, (u32 *)s_coop_p1_emb_clut);
+    DrawSync(0);
+    s_coop_p1_vram_saved = 1;
+    s_coop_mission_clut_mask = 0;
+}
+
+static void fdat202_coop_mark_tim_cluts(const u32 *tim_bundle, u32 *used_mask) {
+    TIM_IMAGE tim;
+    if (tim_bundle == NULL || used_mask == NULL) {
+        return;
+    }
+    OpenTIM((u32 *)tim_bundle);
+    while (ReadTIM(&tim) != NULL) {
+        if (tim.caddr != NULL && tim.crect != NULL && tim.crect->x < 256) {
+            s32 y0 = tim.crect->y;
+            s32 y1 = y0 + tim.crect->h;
+            s32 yy;
+            if (y0 < 0x1E0) y0 = 0x1E0;
+            if (y1 > 0x200) y1 = 0x200;
+            for (yy = y0; yy < y1; yy++) {
+                *used_mask |= 1u << (yy - 0x1E0);
+            }
+        }
+    }
+}
+
+static void fdat202_coop_patch_p1_tmd(u8 *tmd, const s16 p1_clut_y[9]) {
+    TmdObj *o;
+    s32 n;
+    u32 *seen[128];
+    s32 nseen = 0;
+
+    if (tmd == NULL) {
+        return;
+    }
+    n = *(s32 *)(tmd + 8);
+    o = (TmdObj *)(tmd + 0xC);
+    while (--n != -1) {
+        u32 *p = o->prim;
+        s32 cnt = o->nprim + (o->unkE & 0x1FF);
+        s32 dup = 0;
+        s32 s;
+        for (s = 0; s < nseen; s++) {
+            if (seen[s] == p) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup || p == NULL) {
+            o++;
+            continue;
+        }
+        if (nseen < 128) {
+            seen[nseen++] = p;
+        }
+        while (--cnt != -1) {
+            u8 *pk = (u8 *)(p + 1);
+            u32 w = *p;
+            p = (u32 *)(pk + ((u8 *)p)[1] * 4);
+            switch ((s32)(w >> 24) & 0xBC) {
+            case 0x24:
+            case 0x34:
+            case 0xA4:
+            case 0xB4:
+            case 0x2C:
+            case 0x3C:
+            case 0xAC:
+            case 0xBC: {
+                u16 *clutp = (u16 *)(pk + 2);
+                u16 *tpagep = (u16 *)(pk + 6);
+                u16 clut = *clutp;
+                u16 tp = *tpagep;
+                u16 tpx = tp & 0x1F;
+                if (tpx == 0x1B) {
+                    *tpagep = (u16)((tp & ~0x1F) | 0x1A);
+                } else if (tpx == 0x1C) {
+                    *tpagep = (u16)((tp & ~0x1F) | 0x1F);
+                } else if (tpx == 0x18) {
+                    *tpagep = (u16)((tp & ~0x1F) | 0x19);
+                }
+                if (clut == 0x7F90) {
+                    *clutp = 0x7FE4;
+                } else if (clut >= 0x7980 && clut <= 0x7B80) {
+                    s32 k = (clut - 0x7980) >> 6;
+                    if (k >= 0 && k < 9 && p1_clut_y[k] >= 0) {
+                        *clutp = (u16)((p1_clut_y[k] << 6) | (clut & 0x3F));
+                    }
+                }
+                break;
+            }
+            }
+        }
+        o++;
+    }
+}
+
+static void fdat202_coop_install_p1_vram_and_patch(void) {
+    RECT r;
+    u8 *tmd;
+    u32 ref_mask = 0;
+    s16 p1_clut_y[9];
+    u32 blocked = s_coop_mission_clut_mask;
+    s32 k, y;
+    s32 last_good = -1;
+
+    if (!s_coop_p1_vram_saved || D_801A5F34[0x80] == NULL) {
+        return;
+    }
+    /* Reserve P2 Bank 0 CLUT rows (0x1E6..0x1EE) so P1 never overwrites them. */
+    for (y = 0x1E6; y <= 0x1EE; y++) {
+        blocked |= 1u << (y - 0x1E0);
+    }
+
+    r.x = 0x280; r.y = 0x100; r.w = 0x40; r.h = 0x100;
+    LoadImage(&r, (u32 *)s_coop_p1_tex0);
+    r.x = 0x3C0; r.y = 0x100; r.w = 0x40; r.h = 0x100;
+    LoadImage(&r, (u32 *)s_coop_p1_tex1);
+    r.x = 0x260; r.y = 0x180; r.w = 0x10; r.h = 0x40;
+    LoadImage(&r, (u32 *)s_coop_p1_emb);
+    r.x = 0x240; r.y = 0x1FF; r.w = 0x10; r.h = 1;
+    LoadImage(&r, (u32 *)s_coop_p1_emb_clut);
+
+    tmd = (u8 *)D_801A5F34[0x80] + D_801A5F34[0x80]->unk8;
+    {
+        TmdObj *o = (TmdObj *)(tmd + 0xC);
+        s32 n = *(s32 *)(tmd + 8);
+        u32 *seen[128];
+        s32 nseen = 0;
+        while (--n != -1) {
+            u32 *p = o->prim;
+            s32 cnt = o->nprim + (o->unkE & 0x1FF);
+            s32 dup = 0;
+            s32 s;
+            for (s = 0; s < nseen; s++) {
+                if (seen[s] == p) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup || p == NULL) {
+                o++;
+                continue;
+            }
+            if (nseen < 128) {
+                seen[nseen++] = p;
+            }
+            while (--cnt != -1) {
+                u8 *pk = (u8 *)(p + 1);
+                u32 w = *p;
+                p = (u32 *)(pk + ((u8 *)p)[1] * 4);
+                switch ((s32)(w >> 24) & 0xBC) {
+                case 0x24: case 0x34: case 0xA4: case 0xB4:
+                case 0x2C: case 0x3C: case 0xAC: case 0xBC: {
+                    u16 clut = *(u16 *)(pk + 2);
+                    if (clut >= 0x7980 && clut <= 0x7B80) {
+                        s32 ck = (clut - 0x7980) >> 6;
+                        if (ck >= 0 && ck < 9) {
+                            ref_mask |= 1u << ck;
+                        }
+                    }
+                    break;
+                }
+                }
+            }
+            o++;
+        }
+    }
+
+    for (k = 0; k < 9; k++) {
+        p1_clut_y[k] = -1;
+        if (!(ref_mask & (1u << k))) {
+            continue;
+        }
+        for (y = 0x1E0; y < 0x200; y++) {
+            u32 bit = 1u << (y - 0x1E0);
+            if (!(blocked & bit)) {
+                blocked |= bit;
+                p1_clut_y[k] = (s16)y;
+                last_good = y;
+                r.x = 0; r.y = (s16)y; r.w = 0x100; r.h = 1;
+                LoadImage(&r, (u32 *)s_coop_p1_clut[k]);
+                break;
+            }
+        }
+        if (p1_clut_y[k] < 0) {
+            p1_clut_y[k] = (s16)((last_good >= 0) ? last_good : (0x1E6 + k));
+        }
+    }
+    DrawSync(0);
+    fdat202_coop_patch_p1_tmd(tmd, p1_clut_y);
+    Host_Log("[coop] P1 independent VRAM installed (ref_mask=0x%03X blocked_after=0x%08X)\n",
+             (unsigned)ref_mask, (unsigned)blocked);
+}
+
+static s32 fdat202_coop_text_w(s32 font, const char *str) {
+    s32 w = 0;
+    const u8 *s = (const u8 *)str;
+    while (*s != 0) {
+        u8 c = *s++;
+        s32 g = -1;
+        if (c >= '0' && c <= '9') g = font + (c - '0');
+        else if (c >= 'A' && c <= 'Z') g = font + (c - 'A') + 10;
+        else if (c >= 'a' && c <= 'z') g = font + (c - 'a') + 10;
+        else if (c == '.') g = font + 36;
+        else if (c == ',') g = font + 37;
+        else if (c == ':') g = font + 38;
+        else if (c == '/') g = font + 39;
+        else if (c == '-') g = font + 40;
+        else if (c == ' ') {
+            w += D_8008ED68[font + 10].w + 1;
+            continue;
+        }
+        if (g >= 0) {
+            w += D_8008ED68[g].w + 1;
+        }
+    }
+    return w;
+}
 
 static void fdat202_coop_swap_to(int slot) {
     u8 tmp_p[0x39C];
@@ -139,13 +378,13 @@ static void fdat202_coop_init_viewports(void) {
     }
     s_coop_area[0] = 0;
     s_coop_area[1] = 0;
-    SetGeomOffset(0x4F, 0x3C);
-    SetGeomScreen(0xA0);
-    SetDefDrawEnv(&s_coop_draw_vp[0][0], 2, 0x28, 0x9E, 0x78);
-    SetDefDrawEnv(&s_coop_draw_vp[0][1], 0xA0, 0x28, 0x9E, 0x78);
+    SetGeomOffset(0x4F, 0x78);
+    SetGeomScreen(0xC8);
+    SetDefDrawEnv(&s_coop_draw_vp[0][0], 2, 0, 0x9E, 0xF0);
+    SetDefDrawEnv(&s_coop_draw_vp[0][1], 0xA0, 0, 0x9E, 0xF0);
     SetDefDrawEnv(&s_coop_draw_vp[0][2], 0, 0, 0x140, 0xF0);
-    SetDefDrawEnv(&s_coop_draw_vp[1][0], 2, 0x118, 0x9E, 0x78);
-    SetDefDrawEnv(&s_coop_draw_vp[1][1], 0xA0, 0x118, 0x9E, 0x78);
+    SetDefDrawEnv(&s_coop_draw_vp[1][0], 2, 0xF0, 0x9E, 0xF0);
+    SetDefDrawEnv(&s_coop_draw_vp[1][1], 0xA0, 0xF0, 0x9E, 0xF0);
     SetDefDrawEnv(&s_coop_draw_vp[1][2], 0, 0xF0, 0x140, 0xF0);
     {
         int b, v;
@@ -168,7 +407,7 @@ static void fdat202_coop_init_viewports(void) {
 }
 
 static void fdat202_load_ac_model(s32 slot, s32 part_bank);
-static void fdat202_draw_coop_hud_player(int slot, s32 x_ofs, int draw_bottom);
+static void fdat202_draw_coop_hud_player(int slot, s32 x0, s32 x1, int draw_radar);
 static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1);
 #endif
 
@@ -1900,7 +2139,19 @@ void func_8004F508(void) {
     D_8019F52E.vz = 0x40;
     gHeapTop = (u8 *)q;
     D_8019F518 = gPlayer.unk258;
+#ifdef AC_NATIVE
+    s_coop_p1_vram_saved = 0;
+    s_coop_mission_clut_mask = 0;
+    if (Ac1_CoopIsActive()) {
+        fdat202_coop_save_p1_vram();
+    }
+#endif
     func_800165E4(1, 0x64, q);
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        fdat202_coop_mark_tim_cluts((const u32 *)q, &s_coop_mission_clut_mask);
+    }
+#endif
     func_80011FD8(q);
 #ifdef AC_NATIVE
     {
@@ -1916,6 +2167,11 @@ void func_8004F508(void) {
     }
 #endif
     func_800165E4(1, D_8019F518, q);
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        fdat202_coop_mark_tim_cluts((const u32 *)q, &s_coop_mission_clut_mask);
+    }
+#endif
     func_80011FD8(q);
     p = (s32 *)gHeapTop;
     func_800165E4(2, 0xC8, p);
@@ -2081,6 +2337,11 @@ void func_8004F508(void) {
     s_coop_walk_analog[0] = s_coop_walk_analog[1] = 0;
 #endif
     func_8004F1A8(0);
+#ifdef AC_NATIVE
+    if (Ac1_CoopIsActive()) {
+        fdat202_coop_install_p1_vram_and_patch();
+    }
+#endif
     a = (u8 *)D_801A26B8;
     func_80078B14((Obj80078CFC *)a, a - 0x2C00);
     func_8007EAE8((Actor *)a);
@@ -3041,7 +3302,7 @@ void func_800519F8(Marker *m) {
     }
 #ifdef AC_NATIVE
     {
-        const s32 proj = Ac1_CoopIsActive() ? 160 : 320;
+        const s32 proj = Ac1_CoopIsActive() ? 200 : 320;
         x = (out.vx * proj) / out.vz;
         y = (out.vy * proj) / out.vz;
     }
@@ -3092,10 +3353,10 @@ void func_800519F8(Marker *m) {
         const s32 wide_m = fdat202_wide_margin();
         const s32 coop = Ac1_CoopIsActive();
         const s32 lim_x = coop ? (0x6B + wide_m / 2) : (0xBC + wide_m);
-        const s32 lim_y = coop ? 0x4A : 0x86;
+        const s32 lim_y = 0x86;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
         x += coop ? 0x4F : 0xA0;
-        y += coop ? 0x3C : 0x78;
+        y += 0x78;
 #else
     if (x >= -0xBC && x <= 0xBC && y >= -0x86 && y <= 0x86) {
         x += 0xA0;
@@ -3157,7 +3418,7 @@ void func_80051D04(Marker *m) {
     }
 #ifdef AC_NATIVE
     {
-        const s32 proj = Ac1_CoopIsActive() ? 160 : 320;
+        const s32 proj = Ac1_CoopIsActive() ? 200 : 320;
         x = (out.vx * proj) / out.vz;
         y = (out.vy * proj) / out.vz;
     }
@@ -3208,10 +3469,10 @@ void func_80051D04(Marker *m) {
         const s32 wide_m = fdat202_wide_margin();
         const s32 coop = Ac1_CoopIsActive();
         const s32 lim_x = coop ? (0x6B + wide_m / 2) : (0xBC + wide_m);
-        const s32 lim_y = coop ? 0x4A : 0x86;
+        const s32 lim_y = 0x86;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
         x += coop ? 0x4F : 0xA0;
-        y += coop ? 0x3C : 0x78;
+        y += 0x78;
 #else
     if (x >= -0xBC && x <= 0xBC && y >= -0x86 && y <= 0x86) {
         x += 0xA0;
@@ -3270,11 +3531,11 @@ void func_80051F28(s32 *a) {
         const s32 wide_m = fdat202_wide_margin();
         if (Ac1_CoopIsActive()) {
             const s32 half_m = wide_m / 2;
-            x = (v.vx * 160) / v.vz;
-            y = (v.vy * 160) / v.vz;
-            if ((u32)(x + 0x57 + half_m) < (u32)(0xAF + 2 * half_m) && (u32)(y + 0x44) < 0x89) {
+            x = (v.vx * 200) / v.vz;
+            y = (v.vy * 200) / v.vz;
+            if ((u32)(x + 0x57 + half_m) < (u32)(0xAF + 2 * half_m) && (u32)(y + 0x80) < 0x101) {
                 pos.x = x + 0x47;
-                pos.y = y + 0x34;
+                pos.y = y + 0x70;
                 func_80060B54(&pos, &D_8008EFFC, 0, &D_8008DA20, 0x10, 2);
             }
         } else {
@@ -3373,10 +3634,10 @@ void func_80052048(Marker *m) {
         const s32 wide_m = fdat202_wide_margin();
         const s32 coop = Ac1_CoopIsActive();
         const s32 lim_x = coop ? (0x64 + wide_m / 2) : (0xB5 + wide_m);
-        const s32 lim_y = coop ? 0x4C : 0x88;
+        const s32 lim_y = 0x88;
         if (x >= -lim_x && x <= lim_x && y >= -lim_y && y <= lim_y) {
         x += coop ? 0x4F : 0xA0;
-        y += coop ? 0x3C : 0x78;
+        y += 0x78;
 #else
     if (x >= -0xB5 && x <= 0xB5 && y >= -0x88 && y <= 0x88) {
         x += 0xA0;
@@ -8735,7 +8996,7 @@ void func_8005EB50(s32 arg0, u8 flags, u8 *colors) {
         const s32 wide_m = fdat202_wide_margin();
         const s32 hm = coop ? (wide_m / 2) : wide_m;
         const s32 vp_w = coop ? 0x9E : 0x140;
-        const s32 vp_h = coop ? 0x78 : 0xF0;
+        const s32 vp_h = 0xF0;
 
         if (out.vz < 0x400) {
             y = -0x100;
@@ -8743,9 +9004,9 @@ void func_8005EB50(s32 arg0, u8 flags, u8 *colors) {
                 y = 0x100;
             }
         } else {
-            y = (out.vy * (coop ? 160 : 320)) / out.vz;
+            y = (out.vy * (coop ? 200 : 320)) / out.vz;
         }
-        k = y + (coop ? 0x3E : 0x7A);
+        k = y + 0x7A;
         horizon = k + arg0;
         y = horizon;
         if (flags & 2) {
@@ -9947,9 +10208,9 @@ s32 func_80061F00(s32 arg0, s32 arg1) {
         if (arg0 >= -0x4F - half_m) {
             flags = (arg0 >= 0x4F + half_m) * 2;
         }
-        if (arg1 < -0x3C) {
+        if (arg1 < -0x78) {
             flags |= 4;
-        } else if (arg1 >= 0x3C) {
+        } else if (arg1 >= 0x78) {
             flags |= 8;
         }
         return flags;
@@ -9992,7 +10253,7 @@ s32 func_80061F44(s32 far, SVECTOR *pos, s32 w, s32 h) {
     t->vz += w;
     if (t->vz > 0 && far >= t->vz) {
 #ifdef AC_NATIVE
-        k = (Ac1_CoopIsActive() ? 0xA00000 : 0x1400000) / t->vz;
+        k = (Ac1_CoopIsActive() ? 0xC80000 : 0x1400000) / t->vz;
 #else
         k = 0x1400000 / t->vz;
 #endif
@@ -10587,7 +10848,7 @@ static void fdat202_coop_setup_cam(void) {
 }
 
 static void fdat202_draw_coop_radar_dot(s32 cx, s32 cy, s32 range, const Actor *self, const Actor *other,
-                                        s32 sn, s32 cs, u8 r, u8 g, u8 b) {
+                                        s32 sn, s32 cs, u8 r, u8 g, u8 b, s32 z) {
     s32 dx = self->unk8.vx - other->unk8.vx;
     s32 dz = self->unk8.vz - other->unk8.vz;
     s32 rx, ry;
@@ -10608,92 +10869,186 @@ static void fdat202_draw_coop_radar_dot(s32 cx, s32 cy, s32 range, const Actor *
     dot_col.g = g;
     dot_col.b = b;
     dot_col.cd = 0;
-    func_8005E7D8(cx + rx - 1, cy + ry - 1, cx + rx + 2, cy + ry + 2, &dot_col, 8, -1);
+    func_8005E7D8(cx + rx - 1, cy + ry - 1, cx + rx + 2, cy + ry + 2, &dot_col, z, -1);
 }
 
-static void fdat202_draw_coop_hud_player(int slot, s32 x_ofs, int draw_bottom) {
+static void fdat202_coop_draw_box(s32 x0, s32 y0, s32 x1, s32 y1, CVECTOR *bg, CVECTOR *accent, int top_rule) {
+    func_8005E7D8(x0, y0, x1, y1, bg, 12, 0);
+    if (top_rule) {
+        func_8005E7D8(x0, y0, x1, y0 + 1, accent, 10, -1);
+    } else {
+        func_8005E7D8(x0, y0, x1, y0 + 1, accent, 10, -1);
+        func_8005E7D8(x0, y1 - 1, x1, y1, accent, 10, -1);
+        func_8005E7D8(x0, y0, x0 + 1, y1, accent, 10, -1);
+        func_8005E7D8(x1 - 1, y0, x1, y1, accent, 10, -1);
+    }
+}
+
+static void fdat202_draw_coop_hud_player(int slot, s32 x0, s32 x1, int draw_radar) {
     Actor *pa = (Actor *)D_801A26B8 + slot;
     Actor *partner = (Actor *)D_801A26B8 + (slot ^ 1);
     const Player80039D18 *pl = (slot == 0) ? &gPlayer : (const Player80039D18 *)&s_coop_p2_player;
     int dead = (pa->hp == 0 || pa->unk40 != 0xFF);
-    char buf[24];
-    CVECTOR bg_col = { 16, 20, 16, 0 };
-    CVECTOR en_col = { 240, 200, 40, 0 };
-    CVECTOR en_low = { 240, 60, 40, 0 };
-    CVECTOR border_col = { 100, 140, 100, 0 };
+    char buf[32];
+    CVECTOR bg_col = { 12, 16, 14, 0 };
+    CVECTOR en_track = { 18, 22, 20, 0 };
+    CVECTOR en_col = { 235, 195, 50, 0 };
+    CVECTOR en_low = { 235, 65, 45, 0 };
+    CVECTOR accent_col;
+    CVECTOR tick_col = { 60, 80, 68, 0 };
 
-    /* Top AP bar area (y = 0..0x27) */
+    if (slot == 0) {
+        accent_col.r = 110; accent_col.g = 195; accent_col.b = 110; accent_col.cd = 0;
+    } else {
+        accent_col.r = 85; accent_col.g = 185; accent_col.b = 235; accent_col.cd = 0;
+    }
+
+    /* Top outer corner AP plate (mirrored: P1 top-left, P2 top-right). */
     {
-        s32 ap_x = (slot == 0) ? 0x0C : 0xDC;
-        s32 lbl_x = (slot == 0) ? 0x0C : 0xDC;
+        s32 ap_w = 74;
+        s32 ap_h = 32;
+        s32 ap_x = (slot == 0) ? (x0 + 4) : (x1 - ap_w - 4);
+        s32 ap_y = 4;
         s32 ap_val = (pa->hp + 3) >> 2;
         s32 low = (pa->hp * 10 <= pa->unk162) ? 1 : 0;
-        func_80051150(lbl_x, 0x03, 8, 0x38, 0, slot == 0 ? "P1" : "P2");
+        s32 en_out = (!dead && pl->unk1E < pl->unk26A) ? 1 : 0;
+        s32 alert_y = ap_y + ap_h + 2;
+
+        fdat202_coop_draw_box(ap_x, ap_y, ap_x + ap_w, ap_y + ap_h, &bg_col, &accent_col, 1);
+        func_80051150(ap_x + 4, ap_y + 3, 8, 0x38, 0, slot == 0 ? "P1 AP" : "P2 AP");
         if (dead) {
-            func_80051150(ap_x, 0x0B, 8, 0xDC, 1, "DOWN");
+            func_80051150(ap_x + 4, ap_y + 9, 8, 0xDC, 1, "DOWN");
         } else {
+            s32 tw;
             snprintf(buf, sizeof(buf), "%04d", (int)ap_val);
-            func_80051150(ap_x, 0x0B, 8, 0xDC, low, buf);
+            tw = fdat202_coop_text_w(0xDC, buf);
+            func_80051150(ap_x + ap_w - 4 - tw, ap_y + 9, 8, 0xDC, low, buf);
+        }
+        if (low && !dead) {
+            fdat202_coop_draw_box(ap_x, alert_y, ap_x + 40, alert_y + 9, &bg_col, &en_low, 1);
+            func_80051150(ap_x + 3, alert_y + 2, 8, 0x38, 1, "LOW AP");
+            alert_y += 11;
+        }
+        if (en_out) {
+            fdat202_coop_draw_box(ap_x, alert_y, ap_x + 40, alert_y + 9, &bg_col, &en_low, 1);
+            func_80051150(ap_x + 3, alert_y + 2, 8, 0x38, 1, "EN OUT");
         }
     }
 
-    /* Bottom bar: energy bar, weapon/ammo, and compact radar (y = 0xA2..0xEE) */
-    if (draw_bottom) {
-        s32 base_x = x_ofs + 0x06;
-        s32 rad_cx = x_ofs + 0x18;
-        s32 rad_cy = 0xC6;
-        s32 rad_r = 18;
-        s32 w = 0;
+    /* Upper inner/right weapon & ammo block (clear of top-center timer and P2 AP). */
+    if (pl->unk2D8 != 0 && pl->unk19 < pl->unk2D8) {
+        const PlayerRow *cur = &pl->rows[pl->unk19];
+        s32 col = (cur->unk10 == 0) ? 1 : 8;
+        char wname[16];
+        char ammo[24];
+        const char *src = (const char *)cur->unk20 + 0xA;
+        s32 nlen = 0;
+        s32 r, reserves = 0;
+        s32 wx1 = x1 - 4;
+        s32 wy0 = (slot == 0) ? 20 : 39;
+        s32 box_w = 72;
+        s32 box_h;
+
+        while (*src == ' ') src++;
+        while (*src != '\0' && nlen < 13) {
+            wname[nlen++] = *src++;
+        }
+        while (nlen > 0 && wname[nlen - 1] == ' ') nlen--;
+        wname[nlen] = '\0';
+        snprintf(ammo, sizeof(ammo), "%d/%d", (int)cur->unk10, (int)cur->unkE);
+
+        for (r = 0; r < pl->unk2D8 && reserves < 2; r++) {
+            if (r != pl->unk19) reserves++;
+        }
+        box_h = 22 + reserves * 9;
+        fdat202_coop_draw_box(wx1 - box_w, wy0, wx1, wy0 + box_h, &bg_col, &accent_col, 1);
+        {
+            s32 nw = fdat202_coop_text_w(0x38, wname);
+            s32 aw = fdat202_coop_text_w(0x80, ammo);
+            func_80051150(wx1 - 3 - nw, wy0 + 3, 8, 0x38, col, wname);
+            func_80051150(wx1 - 3 - aw, wy0 + 11, 8, 0x80, col, ammo);
+        }
+        {
+            s32 ry = wy0 + 22;
+            s32 drawn = 0;
+            for (r = 0; r < pl->unk2D8 && drawn < 2; r++) {
+                const PlayerRow *rr;
+                const char *rs;
+                char rn[10];
+                char ra[12];
+                s32 rl = 0;
+                s32 rc;
+                if (r == pl->unk19) continue;
+                rr = &pl->rows[r];
+                rc = (rr->unk10 == 0) ? 1 : 0;
+                rs = (const char *)rr->unk20 + 0xA;
+                while (*rs == ' ') rs++;
+                while (*rs != '\0' && rl < 7) rn[rl++] = *rs++;
+                while (rl > 0 && rn[rl - 1] == ' ') rl--;
+                rn[rl] = '\0';
+                snprintf(ra, sizeof(ra), "%d", (int)rr->unk10);
+                func_80051150(wx1 - box_w + 3, ry, 8, 0x38, rc, rn);
+                func_80051150(wx1 - 3 - fdat202_coop_text_w(0x38, ra), ry, 8, 0x38, rc, ra);
+                ry += 9;
+                drawn++;
+            }
+        }
+    }
+
+    /* Vertical Energy (EN) bar along left edge of each half. */
+    {
+        s32 en_x = x0 + 5;
+        s32 y_top = 0x7A;
+        s32 y_bot = 0xD8;
+        s32 bar_w = 5;
+        s32 bar_h = y_bot - y_top;
+        s32 fill_h = 0;
+
+        if (pl->unk264 > 0) {
+            fill_h = (s32)((s32)pl->unk1E * bar_h / (s32)pl->unk264);
+            if (fill_h < 0) fill_h = 0;
+            if (fill_h > bar_h) fill_h = bar_h;
+        }
+        func_80051150(en_x, y_top - 9, 8, 0x38, 0, "F");
+        func_80051150(en_x, y_bot + 2, 8, 0x38, 0, "E");
+        fdat202_coop_draw_box(en_x - 1, y_top - 1, en_x + bar_w + 1, y_bot + 1, &en_track, &accent_col, 0);
+        if (fill_h > 0) {
+            CVECTOR *ec = (pl->unk1E < pl->unk26A) ? &en_low : &en_col;
+            func_8005E7D8(en_x, y_bot - fill_h, en_x + bar_w, y_bot, ec, 8, -1);
+        }
+    }
+
+    /* Bottom-right translucent radar (suppressed only when mission radio box overlaps). */
+    if (draw_radar) {
+        s32 rad_r = 19;
+        s32 rad_cx = x1 - rad_r - 6;
+        s32 rad_cy = 0xF0 - rad_r - 6;
         s32 i;
         Actor *e;
         s32 sn = rsin(pa->unk10.vy);
         s32 cs = rcos(pa->unk10.vy);
         s32 rad_range = (pl->unk270 != 0) ? (s32)pl->unk270 * 12 : 4000;
+        s32 nx = rad_cx + ((-sn * (rad_r - 4)) >> 12);
+        s32 ny = rad_cy + ((cs * (rad_r - 4)) >> 12);
 
-        /* Compact radar box */
-        func_8005E7D8(rad_cx - rad_r, rad_cy - rad_r, rad_cx + rad_r, rad_cy + rad_r, &bg_col, 10, 2);
-        func_8005E7D8(rad_cx - rad_r, rad_cy - rad_r, rad_cx + rad_r, rad_cy - rad_r + 1, &border_col, 9, -1);
-        func_8005E7D8(rad_cx - rad_r, rad_cy + rad_r - 1, rad_cx + rad_r, rad_cy + rad_r, &border_col, 9, -1);
-        func_8005E7D8(rad_cx - rad_r, rad_cy - rad_r, rad_cx - rad_r + 1, rad_cy + rad_r, &border_col, 9, -1);
-        func_8005E7D8(rad_cx + rad_r - 1, rad_cy - rad_r, rad_cx + rad_r, rad_cy + rad_r, &border_col, 9, -1);
-        /* Self center dot */
-        fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, pa, sn, cs, 255, 255, 255);
-        /* Partner friendly dot (cyan/green) */
+        fdat202_coop_draw_box(rad_cx - rad_r, rad_cy - rad_r, rad_cx + rad_r, rad_cy + rad_r, &bg_col, &accent_col, 0);
+        /* Crosshair ticks */
+        func_8005E7D8(rad_cx - rad_r + 2, rad_cy, rad_cx + rad_r - 2, rad_cy + 1, &tick_col, 11, -1);
+        func_8005E7D8(rad_cx, rad_cy - rad_r + 2, rad_cx + 1, rad_cy + rad_r - 2, &tick_col, 11, -1);
+        /* Rotating North indicator */
+        func_80051150(nx - 2, ny - 3, 7, 0x38, 0, "N");
+        /* Self center dot (topmost) */
+        fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, pa, sn, cs, 255, 255, 255, 7);
+        /* Partner friendly dot (cyan) */
         if (partner->rec != NULL && partner->hp > 0) {
-            fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, partner, sn, cs, 64, 224, 255);
+            fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, partner, sn, cs, 64, 224, 255, 8);
         }
-        /* Enemy dots (red/orange) */
+        /* Enemy dots (red) */
         e = (Actor *)D_801A26B8 + 2;
         for (i = 2; i < 16; i++, e++) {
             if (e->rec != NULL && !(e->unk38 & 0x12) && e->hp > 0) {
-                fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, e, sn, cs, 255, 72, 48);
+                fdat202_draw_coop_radar_dot(rad_cx, rad_cy, rad_range, pa, e, sn, cs, 255, 72, 48, 9);
             }
-        }
-
-        /* Energy bar */
-        if (pl->unk264 > 0) {
-            w = (s32)((s32)pl->unk1E * 68 / (s32)pl->unk264);
-            if (w < 0) w = 0;
-            if (w > 68) w = 68;
-        }
-        func_80051150(base_x + 0x2A, 0xA6, 8, 0x38, 0, "EN");
-        func_8005E7D8(base_x + 0x3A, 0xA7, base_x + 0x3A + 68, 0xAE, &bg_col, 9, -1);
-        if (w > 0) {
-            CVECTOR *ec = (pl->unk1E < pl->unk26A) ? &en_low : &en_col;
-            func_8005E7D8(base_x + 0x3A, 0xA7, base_x + 0x3A + w, 0xAE, ec, 8, -1);
-        }
-
-        /* Current weapon and ammo */
-        if (pl->unk2D8 != 0 && pl->unk19 < pl->unk2D8) {
-            const PlayerRow *r = &pl->rows[pl->unk19];
-            s32 col = (r->unk10 == 0) ? 1 : 8;
-            const char *wname = (const char *)r->unk20 + 0xA;
-            while (*wname == ' ') {
-                wname++;
-            }
-            func_80051150(base_x + 0x2A, 0xB4, 8, 0x80, col, (char *)wname);
-            snprintf(buf, sizeof(buf), "%d/%d", (int)r->unk10, (int)r->unkE);
-            func_80051150(base_x + 0x2A, 0xC2, 8, 0x80, col, buf);
         }
     }
 }
@@ -10703,10 +11058,10 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
     Elem8005715C *e;
     s32 buf;
     s32 wide_m = fdat202_wide_margin();
-    CVECTOR bezel_bg = { 28, 32, 28, 0 };
-    CVECTOR bezel_trim = { 12, 14, 12, 0 };
+    s32 ui_m = fdat202_ui_margin();
     CVECTOR div_col = { 0, 0, 0, 0 };
-    CVECTOR top_bg = { 10, 14, 12, 0 };
+    CVECTOR pill_bg = { 12, 16, 14, 0 };
+    CVECTOR pill_rule = { 160, 175, 160, 0 };
 
     if (!s_coop_vp_ready || s_coop_ot_p2[0] == NULL || s_coop_ot_ui[0] == NULL) {
         fdat202_coop_init_viewports();
@@ -10724,8 +11079,8 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
     buf = db->unk0 & 1;
     e = &db->unk4[buf];
 
-    SetGeomOffset(0x4F, 0x3C);
-    SetGeomScreen(0xA0);
+    SetGeomOffset(0x4F, 0x78);
+    SetGeomScreen(0xC8);
 
     /* Ensure both models are visible before hiding the active cockpit. */
     func_80055DB8(((Actor *)D_801A26B8)[0].model);
@@ -10773,38 +11128,30 @@ static void fdat202_draw_coop(CamPose *cam0, CamPose *cam1) {
     func_80055DB8(((Actor *)D_801A26B8)[1].model);
     fdat202_coop_swap_to(0);
 
-    /* Pass 2: Full-screen UI, bezels, center divider, split HUD, radio, fade -> s_coop_ot_ui[buf] */
+    /* Pass 2: Full-screen translucent corner-anchored UI, center seam, radio, fade -> s_coop_ot_ui[buf] */
     ClearOTagR(s_coop_ot_ui[buf], 0x2000);
     gRenderGlobal.ot = s_coop_ot_ui[buf];
 
-    /* Top and bottom HUD bars */
-    func_8005E7D8(-wide_m, 0, 0x140 + wide_m, 0x28, &top_bg, 0x10, -1);
-    func_8005E7D8(-wide_m, 0xA0, 0x140 + wide_m, 0xF0, &top_bg, 0x10, -1);
-    /* Thin center vertical divider between P1 and P2 viewports */
-    func_8005E7D8(0x9E, 0x28, 0xA0, 0xA0, &div_col, 0x10, -1);
-    if (wide_m > 0) {
-        func_8005E7D8(-wide_m, 0x27, 0x140 + wide_m, 0x28, &bezel_trim, 0xF, -1);
-        func_8005E7D8(-wide_m, 0xA0, 0x140 + wide_m, 0xA1, &bezel_trim, 0xF, -1);
-        func_8005E7D8(-wide_m, 0, 0, 0x28, &bezel_bg, 0xF, -1);
-        func_8005E7D8(0x140, 0, 0x140 + wide_m, 0x28, &bezel_bg, 0xF, -1);
-        func_8005E7D8(-wide_m, 0xA0, 0, 0xF0, &bezel_bg, 0xF, -1);
-        func_8005E7D8(0x140, 0xA0, 0x140 + wide_m, 0xF0, &bezel_bg, 0xF, -1);
-    }
+    /* Thin 2px vertical center seam between P1 and P2 full-height viewports */
+    func_8005E7D8(0x9F, 0, 0xA1, 0xF0, &div_col, 0x10, -1);
 
     if (D_801AC80C != 0) {
-        int draw_bottom = !(D_801ED844 != NULL && D_801ED844->unk10 != 0 && D_801ED844->unk6 > 0x9E);
-        /* Centered mission timer when active */
+        int draw_radar = !(D_801ED844 != NULL && D_801ED844->unk10 != 0 && D_801ED844->unk6 > 0x9E);
+        /* Shared mission timer pill straddling the top center seam when active */
         u16 hold = ((MissionState *)&D_8019F518)->hold;
         if (((MissionState *)&D_8019F518)->time >= 0x10 && hold >= 2) {
             char tb[16];
             s32 t = ((s32)hold - 1) * 100 / 22;
             s32 m = t / 6000;
             s32 sec = (t % 6000) / 100;
+            s32 tw;
             snprintf(tb, sizeof(tb), "%02d:%02d", (int)m, (int)sec);
-            func_80051150(0x88, 0x10, 8, 0x80, 0, tb);
+            tw = fdat202_coop_text_w(0x80, tb);
+            fdat202_coop_draw_box(0xA0 - tw / 2 - 5, 3, 0xA0 + tw / 2 + 5, 16, &pill_bg, &pill_rule, 1);
+            func_80051150(0xA0 - tw / 2, 6, 8, 0x80, 0, tb);
         }
-        fdat202_draw_coop_hud_player(0, 0, draw_bottom);
-        fdat202_draw_coop_hud_player(1, 0x90, draw_bottom);
+        fdat202_draw_coop_hud_player(0, -ui_m, 0x9F, draw_radar);
+        fdat202_draw_coop_hud_player(1, 0xA1, 0x140 + ui_m, draw_radar);
     }
 
     if (*((u8 *)gRenderGlobal.visible + 0x43) != 0) {
