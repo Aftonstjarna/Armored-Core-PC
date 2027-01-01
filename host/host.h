@@ -75,6 +75,10 @@ void Host_InputBeginRebind(void);
 int Host_InputIsRebinding(void);
 int Host_InputPollRebind(int *out_code);
 void Host_InputCancelRebind(void);
+void Host_RumbleTrigger(int port, int intensity, int frames);
+void Host_RumbleTick(void);
+void Host_RumbleStop(int port);
+void Host_RumbleStopAll(void);
 
 #define HOST_TEXT_FLAG_CAPTURE_ESC  1
 #define HOST_TEXT_FLAG_ALLOW_ARROWS 2

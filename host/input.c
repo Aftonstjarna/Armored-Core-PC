@@ -70,6 +70,14 @@ static unsigned int g_pad_lstick[2];
 static unsigned int g_pad_rstick[2];
 static int g_deadzone_pct = 10;
 static int g_analog_curve = 1;
+static int g_rumble_enabled = 1;
+static int g_rumble_frames[2];
+static uint8_t g_rumble_small[2];
+static uint8_t g_rumble_large[2];
+static uint8_t g_last_rumble_small[2];
+static uint8_t g_last_rumble_large[2];
+static Uint64 g_last_rumble_ms[2];
+static SDL_JoystickID g_last_rumble_id[2];
 static int g_combat_mode;          /* 0 = menus/paused, 1 = combat + mouse aim, 2 = combat kbm binds only */
 static int g_mouse_aim_enabled;
 static int g_mouse_sens = 10;
@@ -185,6 +193,9 @@ void Host_InputSetCombatMode(int mode) {
         g_kbm_action_mask = 0;
         if (mode != 1) {
             Host_MouseAimReset();
+        }
+        if (mode == 0) {
+            Host_RumbleStopAll();
         }
     }
 }
@@ -772,11 +783,179 @@ static void close_joystick_at(int idx, int log_removal) {
     }
 }
 
+static int resolve_rumble_gamepad(int port) {
+    int i;
+    if (port < 0 || port > 1 || g_gamepad_count <= 0) {
+        return -1;
+    }
+    if (!g_split_pads) {
+        if (port != 0) {
+            return -1;
+        }
+        if (g_last_active_pad_id != 0) {
+            int idx = find_gamepad_index(g_last_active_pad_id);
+            if (idx >= 0 && g_gamepads[idx].pad) {
+                return idx;
+            }
+        }
+        return g_gamepads[0].pad ? 0 : -1;
+    }
+    if (g_split_port_id[port] != 0) {
+        int idx = find_gamepad_index(g_split_port_id[port]);
+        if (idx >= 0 && g_gamepads[idx].pad) {
+            return idx;
+        }
+    }
+    {
+        SDL_JoystickID other_id = g_split_port_id[1 - port];
+        int target = (port == 1 && g_split_port_id[0] == 0) ? 1 : 0;
+        int seen = 0;
+        for (i = 0; i < g_gamepad_count; i++) {
+            if (!g_gamepads[i].pad || (other_id != 0 && g_gamepads[i].id == other_id)) {
+                continue;
+            }
+            if (seen == target) {
+                return i;
+            }
+            seen++;
+        }
+    }
+    return -1;
+}
+
+static void flush_rumble_port(int port) {
+    int gp_idx = resolve_rumble_gamepad(port);
+    SDL_JoystickID cur_id = (gp_idx >= 0) ? g_gamepads[gp_idx].id : 0;
+    uint8_t small_m;
+    uint8_t large_m;
+    int active;
+    int changed;
+    Uint64 now;
+
+    if (g_last_rumble_id[port] != 0 && g_last_rumble_id[port] != cur_id) {
+        int old_idx = find_gamepad_index(g_last_rumble_id[port]);
+        if (old_idx >= 0 && g_gamepads[old_idx].pad) {
+            SDL_RumbleGamepad(g_gamepads[old_idx].pad, 0, 0, 0);
+        }
+    }
+    small_m = g_rumble_small[port];
+    large_m = g_rumble_large[port];
+    active = (small_m != 0 || large_m != 0);
+    changed = (g_last_rumble_small[port] != small_m ||
+               g_last_rumble_large[port] != large_m ||
+               g_last_rumble_id[port] != cur_id);
+    now = SDL_GetTicks();
+    if (!changed && (!active || (now - g_last_rumble_ms[port]) < 120u)) {
+        return;
+    }
+    g_last_rumble_small[port] = small_m;
+    g_last_rumble_large[port] = large_m;
+    g_last_rumble_id[port] = cur_id;
+    g_last_rumble_ms[port] = active ? now : 0u;
+    if (cur_id != 0 && g_gamepads[gp_idx].pad) {
+        Uint16 low = (Uint16)((unsigned)large_m * 257u);
+        Uint16 high = (Uint16)((unsigned)small_m * 257u);
+        SDL_RumbleGamepad(g_gamepads[gp_idx].pad, low, high, active ? 250u : 0u);
+    }
+}
+
+void Host_InputSetVibration(int enabled) {
+    g_rumble_enabled = enabled ? 1 : 0;
+    if (!g_rumble_enabled) {
+        Host_RumbleStopAll();
+    }
+}
+
+void Host_RumbleStop(int port) {
+    if (port != 0 && port != 1) {
+        return;
+    }
+    g_rumble_frames[port] = 0;
+    g_rumble_small[port] = 0;
+    g_rumble_large[port] = 0;
+    flush_rumble_port(port);
+}
+
+void Host_RumbleStopAll(void) {
+    Host_RumbleStop(0);
+    Host_RumbleStop(1);
+}
+
+void Host_RumbleTrigger(int port, int intensity, int frames) {
+    if (port != 0 && port != 1) {
+        return;
+    }
+    if (!g_rumble_enabled) {
+        if (g_rumble_frames[port] || g_rumble_small[port] || g_rumble_large[port]) {
+            Host_RumbleStop(port);
+        }
+        return;
+    }
+    if (intensity <= 0 || frames <= 0) {
+        Host_RumbleStop(port);
+        return;
+    }
+    if (intensity > 255) {
+        intensity = 255;
+    }
+    g_rumble_frames[port] = frames;
+    g_rumble_small[port] = (uint8_t)intensity;
+    g_rumble_large[port] = (uint8_t)intensity;
+    flush_rumble_port(port);
+}
+
+void Host_RumbleTick(void) {
+    int p;
+    for (p = 0; p < 2; p++) {
+        if (!g_rumble_enabled) {
+            if (g_rumble_frames[p] || g_rumble_small[p] || g_rumble_large[p] ||
+                g_last_rumble_small[p] || g_last_rumble_large[p]) {
+                Host_RumbleStop(p);
+            }
+            continue;
+        }
+        if (g_rumble_frames[p] > 0) {
+            g_rumble_frames[p]--;
+            if (g_rumble_frames[p] == 0) {
+                g_rumble_small[p] = 0;
+                g_rumble_large[p] = 0;
+            }
+            flush_rumble_port(p);
+        } else if (g_rumble_small[p] || g_rumble_large[p] ||
+                   g_last_rumble_small[p] || g_last_rumble_large[p]) {
+            g_rumble_small[p] = 0;
+            g_rumble_large[p] = 0;
+            flush_rumble_port(p);
+        }
+    }
+}
+
+void Host_RumbleDebugState(int port, uint8_t *out_small, uint8_t *out_large, int *out_frames) {
+    if (port != 0 && port != 1) {
+        if (out_small) *out_small = 0;
+        if (out_large) *out_large = 0;
+        if (out_frames) *out_frames = 0;
+        return;
+    }
+    if (out_small) *out_small = g_rumble_small[port];
+    if (out_large) *out_large = g_rumble_large[port];
+    if (out_frames) *out_frames = g_rumble_frames[port];
+}
+
 static void close_gamepad_at(int idx, int log_removal) {
     SDL_JoystickID id = g_gamepads[idx].id;
     int i;
     if (g_gamepads[idx].pad) {
+        SDL_RumbleGamepad(g_gamepads[idx].pad, 0, 0, 0);
         SDL_CloseGamepad(g_gamepads[idx].pad);
+    }
+    for (i = 0; i < 2; i++) {
+        if (g_last_rumble_id[i] == id) {
+            g_last_rumble_id[i] = 0;
+            g_last_rumble_small[i] = 0;
+            g_last_rumble_large[i] = 0;
+            g_last_rumble_ms[i] = 0;
+        }
     }
     for (i = idx; i + 1 < g_gamepad_count; i++) {
         g_gamepads[i] = g_gamepads[i + 1];
@@ -916,6 +1095,7 @@ static void rescan_devices(void) {
 }
 
 void Host_InputOnFocusLost(void) {
+    Host_RumbleStopAll();
     g_window_focused = 0;
     g_mouse_buttons = 0;
     g_wheel_up_ticks = 0;
@@ -969,6 +1149,13 @@ void Host_InputInit(int split_pads) {
     g_pad_lstick[1] = 0;
     g_pad_rstick[0] = 0;
     g_pad_rstick[1] = 0;
+    memset(g_rumble_frames, 0, sizeof(g_rumble_frames));
+    memset(g_rumble_small, 0, sizeof(g_rumble_small));
+    memset(g_rumble_large, 0, sizeof(g_rumble_large));
+    memset(g_last_rumble_small, 0, sizeof(g_last_rumble_small));
+    memset(g_last_rumble_large, 0, sizeof(g_last_rumble_large));
+    memset(g_last_rumble_ms, 0, sizeof(g_last_rumble_ms));
+    memset(g_last_rumble_id, 0, sizeof(g_last_rumble_id));
 
     ids = SDL_GetJoysticks(&count);
     Host_Log("[input] init: split_pads=%d initial_joysticks=%d\n", g_split_pads, count);
@@ -1039,6 +1226,7 @@ static int resolve_split_target(SDL_JoystickID id, const char *name, int is_acti
 }
 
 void Host_InputSetSplitPads(int enable) {
+    Host_RumbleStopAll();
     g_split_pads = enable ? 1 : 0;
     g_split_port_id[0] = 0;
     g_split_port_id[1] = 0;
@@ -1059,12 +1247,20 @@ int Host_InputGetSplitPads(void) {
 }
 
 void Host_InputShutdown(void) {
+    Host_RumbleStopAll();
     while (g_gamepad_count > 0) {
         close_gamepad_at(g_gamepad_count - 1, 0);
     }
     while (g_joystick_count > 0) {
         close_joystick_at(g_joystick_count - 1, 0);
     }
+    memset(g_rumble_frames, 0, sizeof(g_rumble_frames));
+    memset(g_rumble_small, 0, sizeof(g_rumble_small));
+    memset(g_rumble_large, 0, sizeof(g_rumble_large));
+    memset(g_last_rumble_small, 0, sizeof(g_last_rumble_small));
+    memset(g_last_rumble_large, 0, sizeof(g_last_rumble_large));
+    memset(g_last_rumble_ms, 0, sizeof(g_last_rumble_ms));
+    memset(g_last_rumble_id, 0, sizeof(g_last_rumble_id));
     g_last_active_pad_id = 0;
     g_split_port_id[0] = 0;
     g_split_port_id[1] = 0;

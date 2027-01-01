@@ -44,6 +44,7 @@ void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
 void PsxSpu_SetHqAudio(int on) { (void)on; }
 void Host_InputSetDeadzonePct(int pct) { (void)pct; }
 void Host_InputSetAnalogCurve(int blended) { (void)blended; }
+void Host_InputSetVibration(int enabled) { (void)enabled; }
 void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
     (void)enabled; (void)sens; (void)invert_y;
 }
@@ -628,6 +629,24 @@ int main(void) {
                   "filter_res ini roundtrip");
             check(strcmp(Host_Config()->filters_dir, "/opt/shaders") == 0,
                   "filters_dir ini roundtrip");
+
+            /* vibration defaults, presets, and settings.ini roundtrip. */
+            Host_ConfigDefaults(Host_Config());
+            check(Host_Config()->vibration == 1, "vibration default: 1");
+            Host_ConfigApplyPreset(Host_Config(), AC_PRESET_ORIGINAL);
+            check(Host_Config()->vibration == 0, "preset original sets vibration=0");
+            Host_ConfigApplyPreset(Host_Config(), AC_PRESET_MODERN);
+            check(Host_Config()->vibration == 1, "preset modern sets vibration=1");
+            Host_Config()->vibration = 0;
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->vibration == 0, "vibration ini roundtrip: 0");
+            Host_Config()->vibration = 1;
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->vibration == 1, "vibration ini roundtrip: 1");
         }
 
         remove(ini);

@@ -39475,7 +39475,7 @@ enum {
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 24
-#define AC1_OPT_GAME_COUNT 18
+#define AC1_OPT_GAME_COUNT 19
 #define AC1_OPT_KBM_COUNT 19
 
 enum {
@@ -39553,15 +39553,16 @@ enum {
     AC1_GAME_MOVEMENT = 6,
     AC1_GAME_CURVE = 7,
     AC1_GAME_DEADZONE = 8,
-    AC1_GAME_UI_LANG = 9,
-    AC1_GAME_FMV_LANG = 10,
-    AC1_GAME_SKIP_STARTUP = 11,
-    AC1_GAME_SKIP_INTRO = 12,
-    AC1_GAME_SKIP_ALL = 13,
-    AC1_GAME_CUSTOM_MOVIES = 14,
-    AC1_GAME_PORTABLE = 15,
-    AC1_GAME_DUMP_FMVS = 16,
-    AC1_GAME_DIAG_LOG = 17,
+    AC1_GAME_VIBRATION = 9,
+    AC1_GAME_UI_LANG = 10,
+    AC1_GAME_FMV_LANG = 11,
+    AC1_GAME_SKIP_STARTUP = 12,
+    AC1_GAME_SKIP_INTRO = 13,
+    AC1_GAME_SKIP_ALL = 14,
+    AC1_GAME_CUSTOM_MOVIES = 15,
+    AC1_GAME_PORTABLE = 16,
+    AC1_GAME_DUMP_FMVS = 17,
+    AC1_GAME_DIAG_LOG = 18,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -39746,7 +39747,7 @@ static const char *ac1_opt_row_label(int row) {
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
         "opt_camera", "opt_text_msg", "opt_hplus", "opt_post_hplus", "opt_autosave", "opt_cd_speed",
-        "opt_move", "opt_curve", "opt_deadzone", "opt_ui_lang", "opt_fmv_lang",
+        "opt_move", "opt_curve", "opt_deadzone", "opt_vibration", "opt_ui_lang", "opt_fmv_lang",
         "opt_skip_startup", "opt_skip_intro", "opt_skip_all", "opt_custom_movies", "opt_portable",
         "opt_dump_fmvs", "opt_diag_log",
     };
@@ -39760,6 +39761,7 @@ static const char *ac1_opt_row_label(int row) {
         "ANALOG MOVE",
         "ANALOG CURVE",
         "STICK DEADZONE",
+        "VIBRATION",
         "UI LANGUAGE",
         "FMV LANGUAGE",
         "SKIP STARTUP",
@@ -39884,7 +39886,7 @@ static const char *ac1_opt_row_desc(int row) {
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
         "opt_desc_camera", "opt_desc_text_msg", "opt_desc_hplus", "opt_desc_post_hplus", "opt_desc_autosave", "opt_desc_cd_speed",
-        "opt_desc_move", "opt_desc_curve", "opt_desc_deadzone", "opt_desc_ui_lang", "opt_desc_fmv_lang",
+        "opt_desc_move", "opt_desc_curve", "opt_desc_deadzone", "opt_desc_vibration", "opt_desc_ui_lang", "opt_desc_fmv_lang",
         "opt_desc_skip_startup", "opt_desc_skip_intro", "opt_desc_skip_all", "opt_desc_custom_movies", "opt_desc_portable",
         "opt_desc_dump_fmvs", "opt_desc_diag_log",
     };
@@ -39898,6 +39900,7 @@ static const char *ac1_opt_row_desc(int row) {
         "360 analog or original 8-way.>",
         "Analog stick response curve.>",
         "Analog stick inner deadzone.>",
+        "Controller rumble feedback.>",
         "Menu, briefing, and mail language.>",
         "FMV movie language (or match dub).>",
         "Skip splash and intro to menu.>",
@@ -40356,6 +40359,9 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_GAME_DEADZONE:
             ac1_opt_fmt_uint(out, out_sz, c->deadzone_pct, "%");
+            return;
+        case AC1_GAME_VIBRATION:
+            ac1_opt_copy_str(out, out_sz, c->vibration ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
             return;
         case AC1_GAME_CURVE:
             ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : Host_LocaleStr("val_linear", "LINEAR"));
@@ -40873,6 +40879,7 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         if (c->deadzone_pct < 0) c->deadzone_pct = 0;
         if (c->deadzone_pct > 50) c->deadzone_pct = 50;
         break;
+    case AC1_GAME_VIBRATION: c->vibration = !c->vibration; break;
     case AC1_GAME_CURVE: c->analog_curve = !c->analog_curve; break;
     case AC1_GAME_MOVEMENT: c->analog_360 = !c->analog_360; break;
     case AC1_GAME_SKIP_INTRO: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
