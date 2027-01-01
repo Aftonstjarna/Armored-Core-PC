@@ -39453,9 +39453,9 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_MENU_COUNT 7
+#define AC1_OPT_MENU_COUNT 8
 #define AC1_OPT_MENU_X 0x18
-#define AC1_OPT_MENU_Y 0x18
+#define AC1_OPT_MENU_Y 0x06
 #define AC1_OPT_MENU_W 0x88
 #define AC1_OPT_MENU_H (AC1_OPT_MENU_COUNT * 0x18)
 #define AC1_OPT_HELP_X 0x10
@@ -39470,6 +39470,7 @@ enum {
     AC1_OPT_PAGE_GAMEPLAY = 3,
     AC1_OPT_PAGE_KBM = 4,
     AC1_OPT_PAGE_MODS = 5,
+    AC1_OPT_PAGE_STICK = 6,
 };
 
 #define AC1_OPT_AUDIO_COUNT 15
@@ -39477,6 +39478,7 @@ enum {
 #define AC1_OPT_GFX_COUNT 24
 #define AC1_OPT_GAME_COUNT 19
 #define AC1_OPT_KBM_COUNT 19
+#define AC1_OPT_STICK_COUNT 28
 
 enum {
     AC1_KBM_ROW_MOUSE_AIM = 0,
@@ -39485,6 +39487,24 @@ enum {
     AC1_KBM_ROW_PRESET_WASD = 3,
     AC1_KBM_ROW_PRESET_CLASSIC = 4,
     AC1_KBM_ROW_BIND_FIRST = 5,
+};
+
+enum {
+    AC1_STICK_ROW_DEVICE = 0,
+    AC1_STICK_ROW_ENABLED = 1,
+    AC1_STICK_ROW_INVERT_Y = 2,
+    AC1_STICK_ROW_TWIST = 3,
+    AC1_STICK_ROW_THROTTLE = 4,
+    AC1_STICK_ROW_SENS = 5,
+    AC1_STICK_ROW_DEADZONE = 6,
+    AC1_STICK_ROW_TWIST_DZ = 7,
+    AC1_STICK_ROW_CURVE = 8,
+    AC1_STICK_ROW_PRESET_HOSAK = 9,
+    AC1_STICK_ROW_KB_HOSAK = 10,
+    AC1_STICK_ROW_PRESET_SOLO_AIM = 11,
+    AC1_STICK_ROW_PRESET_SOLO_MOV = 12,
+    AC1_STICK_ROW_PRESET_CLASSIC = 13,
+    AC1_STICK_ROW_BIND_FIRST = 14,
 };
 
 enum {
@@ -39662,6 +39682,7 @@ static int ac1_opt_page_count(void) {
     case AC1_OPT_PAGE_VS:       return AC1_OPT_VS_COUNT;
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
     case AC1_OPT_PAGE_KBM:      return AC1_OPT_KBM_COUNT;
+    case AC1_OPT_PAGE_STICK:    return AC1_OPT_STICK_COUNT;
     case AC1_OPT_PAGE_MODS:     return Host_ModCount() > 0 ? Host_ModCount() : 1;
     default:                    return AC1_OPT_GAME_COUNT;
     }
@@ -39793,6 +39814,36 @@ static const char *ac1_opt_row_label(int row) {
         "PAUSE",
         "CAMERA",
     };
+    static const char *const k_stick_lbl[AC1_OPT_STICK_COUNT] = {
+        "DEVICE",
+        "FLIGHT STICK",
+        "INVERT PITCH",
+        "TWIST RUDDER",
+        "THROTTLE AXIS",
+        "SENSITIVITY",
+        "DEADZONE",
+        "TWIST DEADZONE",
+        "STICK CURVE",
+        "PRESET HOSAK",
+        "KB: WASD HOSAK",
+        "PRESET SOLO AIM",
+        "PRESET SOLO MOV",
+        "PRESET CLASSIC",
+        "FORWARD",
+        "BACKWARD",
+        "TURN LEFT",
+        "TURN RIGHT",
+        "STRAFE LEFT",
+        "STRAFE RIGHT",
+        "LOOK UP",
+        "LOOK DOWN",
+        "USE / BLADE",
+        "BOOST / JUMP",
+        "CHANGE WEAPON",
+        "FIRE WEAPON",
+        "PAUSE",
+        "CAMERA",
+    };
     switch (s_opt_page_kind) {
     case AC1_OPT_PAGE_AUDIO:
         return (row >= 0 && row < AC1_OPT_AUDIO_COUNT) ? Host_LocaleStr(k_audio_key[row], k_audio_lbl[row]) : "";
@@ -39802,6 +39853,8 @@ static const char *ac1_opt_row_label(int row) {
         return (row >= 0 && row < AC1_OPT_GFX_COUNT) ? Host_LocaleStr(k_gfx_key[row], k_gfx_lbl[row]) : "";
     case AC1_OPT_PAGE_KBM:
         return (row >= 0 && row < AC1_OPT_KBM_COUNT) ? k_kbm_lbl[row] : "";
+    case AC1_OPT_PAGE_STICK:
+        return (row >= 0 && row < AC1_OPT_STICK_COUNT) ? k_stick_lbl[row] : "";
     case AC1_OPT_PAGE_MODS: {
         const AcModInfo *mi = Host_ModGet(row);
         if (!mi) {
@@ -39959,6 +40012,24 @@ static const char *ac1_opt_row_desc(int row) {
         case AC1_KBM_ROW_PRESET_WASD:    return "Apply WASD + Mouse preset (X).>";
         case AC1_KBM_ROW_PRESET_CLASSIC: return "Apply Classic keyboard preset (X).>";
         default:                         return "Press X to bind (Del=clear).>";
+        }
+    case AC1_OPT_PAGE_STICK:
+        switch (row) {
+        case AC1_STICK_ROW_DEVICE:          return "Detected stick (X to rescan).>";
+        case AC1_STICK_ROW_ENABLED:         return "Enable T.16000M / flight stick.>";
+        case AC1_STICK_ROW_INVERT_Y:        return "Invert pitch look axis.>";
+        case AC1_STICK_ROW_TWIST:           return "Enable twist rudder (Rz axis).>";
+        case AC1_STICK_ROW_THROTTLE:        return "Base throttle slider behavior.>";
+        case AC1_STICK_ROW_SENS:            return "Stick analog sensitivity (10-200%).>";
+        case AC1_STICK_ROW_DEADZONE:        return "Main X/Y radial deadzone.>";
+        case AC1_STICK_ROW_TWIST_DZ:        return "Twist rudder Rz deadzone.>";
+        case AC1_STICK_ROW_CURVE:           return "Linear or blended axis curve.>";
+        case AC1_STICK_ROW_PRESET_HOSAK:    return "Stick aims, KB moves preset (X).>";
+        case AC1_STICK_ROW_KB_HOSAK:        return "Set KB to WASD HOSAK layout (X).>";
+        case AC1_STICK_ROW_PRESET_SOLO_AIM: return "Stick aims, hat moves (X).>";
+        case AC1_STICK_ROW_PRESET_SOLO_MOV: return "Stick moves, twist turns (X).>";
+        case AC1_STICK_ROW_PRESET_CLASSIC:  return "Stick moves+turns, twist strafes.>";
+        default:                            return "Press X to bind (Del=clear).>";
         }
     case AC1_OPT_PAGE_MODS: {
         const AcModInfo *mi = Host_ModGet(row);
@@ -40322,6 +40393,58 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
                 ac1_opt_copy_str(out, out_sz, "PRESS KEY...");
             } else {
                 Host_KbmBindName(c->kbm_binds[row - AC1_KBM_ROW_BIND_FIRST], out, (size_t)out_sz);
+            }
+            return;
+        }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_STICK) {
+        switch (row) {
+        case AC1_STICK_ROW_DEVICE:
+            ac1_opt_copy_str(out, out_sz, Host_InputFlightStickName());
+            return;
+        case AC1_STICK_ROW_ENABLED:
+            ac1_opt_copy_str(out, out_sz, c->stick_enabled ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_STICK_ROW_INVERT_Y:
+            ac1_opt_copy_str(out, out_sz, c->stick_invert_y ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_STICK_ROW_TWIST:
+            ac1_opt_copy_str(out, out_sz, c->stick_twist_enabled ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        case AC1_STICK_ROW_THROTTLE:
+            if (c->stick_throttle_mode == AC_STICK_THROTTLE_MOVE) {
+                ac1_opt_copy_str(out, out_sz, "FWD/BACK");
+            } else if (c->stick_throttle_mode == AC_STICK_THROTTLE_FORWARD) {
+                ac1_opt_copy_str(out, out_sz, "FWD ONLY");
+            } else {
+                ac1_opt_copy_str(out, out_sz, Host_LocaleStr("val_off", "OFF"));
+            }
+            return;
+        case AC1_STICK_ROW_SENS:
+            ac1_opt_fmt_uint(out, out_sz, c->stick_sens * 10, "%");
+            return;
+        case AC1_STICK_ROW_DEADZONE:
+            ac1_opt_fmt_uint(out, out_sz, c->stick_deadzone_pct, "%");
+            return;
+        case AC1_STICK_ROW_TWIST_DZ:
+            ac1_opt_fmt_uint(out, out_sz, c->stick_twist_deadzone_pct, "%");
+            return;
+        case AC1_STICK_ROW_CURVE:
+            ac1_opt_copy_str(out, out_sz, c->stick_curve ? "BLENDED" : Host_LocaleStr("val_linear", "LINEAR"));
+            return;
+        case AC1_STICK_ROW_PRESET_HOSAK:
+        case AC1_STICK_ROW_KB_HOSAK:
+        case AC1_STICK_ROW_PRESET_SOLO_AIM:
+        case AC1_STICK_ROW_PRESET_SOLO_MOV:
+        case AC1_STICK_ROW_PRESET_CLASSIC:
+            ac1_opt_copy_str(out, out_sz, "APPLY");
+            return;
+        default:
+            if (row >= AC1_STICK_ROW_BIND_FIRST && row < AC1_OPT_STICK_COUNT) {
+                if (s_opt_rebinding && row == s_opt_rebind_row) {
+                    ac1_opt_copy_str(out, out_sz, "PRESS STICK...");
+                } else {
+                    Host_StickBindName(c->stick_binds[row - AC1_STICK_ROW_BIND_FIRST], out, (size_t)out_sz);
+                }
             }
             return;
         }
@@ -40828,6 +40951,95 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         }
         return 0;
     }
+    if (s_opt_page_kind == AC1_OPT_PAGE_STICK) {
+        switch (row) {
+        case AC1_STICK_ROW_DEVICE:
+            if (!is_confirm) return 0;
+            Host_InputRescanDevices();
+            return 1;
+        case AC1_STICK_ROW_ENABLED:
+            c->stick_enabled = !c->stick_enabled;
+            break;
+        case AC1_STICK_ROW_INVERT_Y:
+            c->stick_invert_y = !c->stick_invert_y;
+            break;
+        case AC1_STICK_ROW_TWIST:
+            c->stick_twist_enabled = !c->stick_twist_enabled;
+            break;
+        case AC1_STICK_ROW_THROTTLE:
+            c->stick_throttle_mode = (c->stick_throttle_mode + delta + AC_STICK_THROTTLE_COUNT) % AC_STICK_THROTTLE_COUNT;
+            break;
+        case AC1_STICK_ROW_SENS: {
+            int nv = c->stick_sens + delta;
+            if (nv < 1) nv = 1;
+            if (nv > 20) nv = 20;
+            if (nv == c->stick_sens) return 0;
+            c->stick_sens = nv;
+            break;
+        }
+        case AC1_STICK_ROW_DEADZONE:
+            c->stick_deadzone_pct += delta * 5;
+            if (c->stick_deadzone_pct < 0) c->stick_deadzone_pct = 0;
+            if (c->stick_deadzone_pct > 50) c->stick_deadzone_pct = 50;
+            break;
+        case AC1_STICK_ROW_TWIST_DZ:
+            c->stick_twist_deadzone_pct += delta * 5;
+            if (c->stick_twist_deadzone_pct < 0) c->stick_twist_deadzone_pct = 0;
+            if (c->stick_twist_deadzone_pct > 50) c->stick_twist_deadzone_pct = 50;
+            break;
+        case AC1_STICK_ROW_CURVE:
+            c->stick_curve = !c->stick_curve;
+            break;
+        case AC1_STICK_ROW_PRESET_HOSAK:
+            if (!is_confirm) return 0;
+            Host_ConfigApplyStickPreset(c, AC_STICK_PRESET_HOSAK);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied HOSAK flight stick preset.>");
+            return 2;
+        case AC1_STICK_ROW_KB_HOSAK:
+            if (!is_confirm) return 0;
+            Host_ConfigApplyKbmPreset(c, AC_KBM_PRESET_HOSAK);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied WASD HOSAK keyboard preset.>");
+            return 2;
+        case AC1_STICK_ROW_PRESET_SOLO_AIM:
+            if (!is_confirm) return 0;
+            Host_ConfigApplyStickPreset(c, AC_STICK_PRESET_SOLO_AIM);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied Solo Aim preset.>");
+            return 2;
+        case AC1_STICK_ROW_PRESET_SOLO_MOV:
+            if (!is_confirm) return 0;
+            Host_ConfigApplyStickPreset(c, AC_STICK_PRESET_SOLO_MOV);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied Solo Move preset.>");
+            return 2;
+        case AC1_STICK_ROW_PRESET_CLASSIC:
+            if (!is_confirm) return 0;
+            Host_ConfigApplyStickPreset(c, AC_STICK_PRESET_CLASSIC);
+            s_opt_dirty = 1;
+            Host_ConfigApply();
+            ac1_opt_set_desc("Applied Classic flight stick preset.>");
+            return 2;
+        default:
+            if (row >= AC1_STICK_ROW_BIND_FIRST && row < AC1_OPT_STICK_COUNT) {
+                if (!is_confirm) return 0;
+                s_opt_rebinding = 1;
+                s_opt_rebind_row = (u8)row;
+                Host_InputBeginStickRebind();
+                ac1_opt_set_desc("Move axis/press btn (Del=clear, Esc=back).>");
+                return 2;
+            }
+            return 0;
+        }
+        s_opt_dirty = 1;
+        Host_ConfigApply();
+        return 1;
+    }
     switch (row) {
     case AC1_GAME_TEXT_MSG:
         if (!ac1_opt_can_edit_text_msg()) return 0;
@@ -41025,24 +41237,47 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
         if (r != 0) {
             s_opt_rebinding = 0;
             if (r > 0) {
-                int act = (int)s_opt_rebind_row - AC1_KBM_ROW_BIND_FIRST;
-                if (r == 2) {
-                    code = AC_BIND_NONE;
-                }
-                if (act >= 0 && act < AC_KBM_ACT_COUNT) {
-                    if (code != AC_BIND_NONE) {
-                        int j;
-                        for (j = 0; j < AC_KBM_ACT_COUNT; j++) {
-                            if (j != act && c->kbm_binds[j] == code) {
-                                c->kbm_binds[j] = c->kbm_binds[act];
+                if (s_opt_page_kind == AC1_OPT_PAGE_STICK) {
+                    int act = (int)s_opt_rebind_row - AC1_STICK_ROW_BIND_FIRST;
+                    if (r == 2) {
+                        code = AC_STICK_BIND_NONE;
+                    }
+                    if (act >= 0 && act < AC_STICK_ACT_COUNT) {
+                        if (code != AC_STICK_BIND_NONE) {
+                            int j;
+                            for (j = 0; j < AC_STICK_ACT_COUNT; j++) {
+                                if (j != act && c->stick_binds[j] == code) {
+                                    c->stick_binds[j] = c->stick_binds[act];
+                                }
                             }
                         }
+                        c->stick_binds[act] = code;
+                        s_opt_dirty = 1;
+                        Host_ConfigApply();
+                        if (!*(u8 *)&D_801A2570) {
+                            Host_AchOnControlsChanged();
+                        }
                     }
-                    c->kbm_binds[act] = code;
-                    s_opt_dirty = 1;
-                    Host_ConfigApply();
-                    if (!*(u8 *)&D_801A2570) {
-                        Host_AchOnControlsChanged();
+                } else {
+                    int act = (int)s_opt_rebind_row - AC1_KBM_ROW_BIND_FIRST;
+                    if (r == 2) {
+                        code = AC_BIND_NONE;
+                    }
+                    if (act >= 0 && act < AC_KBM_ACT_COUNT) {
+                        if (code != AC_BIND_NONE) {
+                            int j;
+                            for (j = 0; j < AC_KBM_ACT_COUNT; j++) {
+                                if (j != act && c->kbm_binds[j] == code) {
+                                    c->kbm_binds[j] = c->kbm_binds[act];
+                                }
+                            }
+                        }
+                        c->kbm_binds[act] = code;
+                        s_opt_dirty = 1;
+                        Host_ConfigApply();
+                        if (!*(u8 *)&D_801A2570) {
+                            Host_AchOnControlsChanged();
+                        }
                     }
                 }
                 SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -41277,10 +41512,10 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
 }
 
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[6] = { 1, 5, 0, 2, 4, 6 };
+    static const u8 k_page_to_row[7] = { 1, 6, 0, 2, 4, 7, 5 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
         func_800AEBF4(arg0);
-        arg0->unk88 = (s_opt_page_kind < 6) ? k_page_to_row[s_opt_page_kind] : 0;
+        arg0->unk88 = (s_opt_page_kind < 7) ? k_page_to_row[s_opt_page_kind] : 0;
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -41350,13 +41585,15 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x90, 4);
+        func_8005D754(3, D_800BDDDC, 0, 0xA8, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x34, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x4C, 4);
         func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x64, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x7C, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0x94, 4);
+        func_8005D80C(2, (u8 *)"FLIGHT STICK", 0x10, 8, 0x7C, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x94, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0xAC, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -41401,9 +41638,12 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         func_8005CB94((u8 *)"Keyboard, mouse aim, and binds.>", 8, 4, 6);
         break;
     case 5:
-        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
+        func_8005CB94((u8 *)"T.16000M flight stick and HOSAK.>", 8, 4, 6);
         break;
     case 6:
+        func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
+        break;
+    case 7:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_mods", "Enable and order installed mods.>"), 8, 4, 6);
         break;
     default:
@@ -41499,10 +41739,15 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             break;
         case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_VS;
+            s_opt_page_kind = AC1_OPT_PAGE_STICK;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 6:
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_page_kind = AC1_OPT_PAGE_VS;
+            arg0->unk74 = ac1_opt_close_to_page;
+            break;
+        case 7:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_MODS;
             arg0->unk74 = ac1_opt_close_to_page;
