@@ -1067,6 +1067,82 @@ static void test_stick_to_four_way_mask(void) {
     printf("[PASS] stick_to_four_way_mask\n");
 }
 
+static void test_rumble_state_machine(void) {
+    uint8_t s0, l0, s1, l1;
+    int f0, f1;
+
+    Host_InputSetVibration(1);
+    Host_RumbleStopAll();
+    Host_InputSetCombatMode(1);
+
+    /* Basic trigger and exact fields. */
+    Host_RumbleTrigger(0, 0xA0, 5);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0xFFu && l0 == 0xA0u && f0 == 5);
+
+    /* Intensity clamp above 255. */
+    Host_RumbleTrigger(0, 400, 4);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0xFFu && l0 == 0xFFu && f0 == 4);
+
+    /* Exact 30 Hz countdown: active for ticks 1..4, zero on tick 5. */
+    Host_RumbleTrigger(0, 0x90, 5);
+    Host_RumbleTick();
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0xFFu && l0 == 0x90u && f0 == 4);
+    Host_RumbleTick();
+    Host_RumbleTick();
+    Host_RumbleTick();
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0xFFu && l0 == 0x90u && f0 == 1);
+    Host_RumbleTick();
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0u && l0 == 0u && f0 == 0);
+
+    /* Independent P1 and P2 durations/intensities. */
+    Host_RumbleTrigger(0, 0x80, 3);
+    Host_RumbleTrigger(1, 0xC0, 6);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    Host_RumbleDebugState(1, &s1, &l1, &f1);
+    CHECK(s0 == 0xFFu && l0 == 0x80u && f0 == 3);
+    CHECK(s1 == 0xFFu && l1 == 0xC0u && f1 == 6);
+
+    /* Host_RumbleStop(0) leaves port 1 running; Host_RumbleStopAll() stops both. */
+    Host_RumbleStop(0);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    Host_RumbleDebugState(1, &s1, &l1, &f1);
+    CHECK(s0 == 0u && l0 == 0u && f0 == 0);
+    CHECK(s1 == 0xFFu && l1 == 0xC0u && f1 == 6);
+    Host_RumbleStopAll();
+    Host_RumbleDebugState(1, &s1, &l1, &f1);
+    CHECK(s1 == 0u && l1 == 0u && f1 == 0);
+
+    /* Leaving combat mode stops active rumble. */
+    Host_RumbleTrigger(0, 0xB0, 5);
+    Host_InputSetCombatMode(0);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0u && l0 == 0u && f0 == 0);
+
+    /* Disabling vibration stops active rumble and suppresses new triggers. */
+    Host_InputSetCombatMode(1);
+    Host_RumbleTrigger(0, 0xD0, 5);
+    Host_InputSetVibration(0);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0u && l0 == 0u && f0 == 0);
+    Host_RumbleTrigger(0, 0xD0, 5);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0u && l0 == 0u && f0 == 0);
+
+    /* Re-enabling vibration restores triggers. */
+    Host_InputSetVibration(1);
+    Host_RumbleTrigger(0, 0x70, 2);
+    Host_RumbleDebugState(0, &s0, &l0, &f0);
+    CHECK(s0 == 0xFFu && l0 == 0x70u && f0 == 2);
+    Host_RumbleStopAll();
+    Host_InputSetCombatMode(0);
+    printf("[PASS] rumble_state_machine\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -1085,6 +1161,7 @@ int main(void) {
     test_kbm_menu_mapping();
     test_text_input_queue();
     test_touch_state_merge();
+    test_rumble_state_machine();
     printf("All input unit tests passed.\n");
     return 0;
 }

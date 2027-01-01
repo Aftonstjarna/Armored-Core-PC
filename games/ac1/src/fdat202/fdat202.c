@@ -830,6 +830,7 @@ s32 func_8004C340(void) {
         }
     }
 #ifdef AC_NATIVE
+    Host_RumbleStopAll();
     Host_InputSetCombatMode(0);
     Host_MouseAimReset();
 #endif
@@ -19343,6 +19344,17 @@ void func_800775B8(Obj8007618C *arg0, s32 arg1, s32 arg2, s32 arg3, Sub8004DE88 
                 } else {
                     arg0->unk3C = 0x60;
                 }
+#ifdef AC_NATIVE
+                {
+                    s32 r_int = arg4->unk2 / 64 + 0x40;
+                    s32 r_frm = (arg0->unk3C == 0x61) ? 8 : 4;
+                    if ((Actor *)arg0 == (Actor *)D_801A26B8) {
+                        Host_RumbleTrigger(0, r_int, r_frm);
+                    } else if (Ac1_CoopIsActive() && (Actor *)arg0 == COOP_P2_ACTOR()) {
+                        Host_RumbleTrigger(1, r_int, r_frm);
+                    }
+                }
+#endif
                 arg0->unk36 |= 0x10;
                 if (((Actor *)arg0)->unk54 != NULL) {
                     ((Actor *)arg0)->unk54(arg0, 4);
@@ -20277,6 +20289,9 @@ void func_8007959C(void) {
     Actor *p;
     s32 i;
 
+#ifdef AC_NATIVE
+    Host_RumbleTick();
+#endif
     func_8007922C();
     func_80079524();
     func_8007863C();
@@ -22067,6 +22082,16 @@ void func_8007D2F8(Actor *a, WeaponSpec *w) {
                                 recoil = (gPlayer.unk21C * t->recoil) >> 8;
                                 kicked = 1;
                                 if (recoil != 0) {
+#ifdef AC_NATIVE
+                                    {
+                                        s32 rr = (recoil << 1) + 0x80;
+                                        if (a == (Actor *)D_801A26B8) {
+                                            Host_RumbleTrigger(0, rr, 5);
+                                        } else if (Ac1_CoopIsActive() && a == COOP_P2_ACTOR()) {
+                                            Host_RumbleTrigger(1, rr, 5);
+                                        }
+                                    }
+#endif
                                     a->unkCC[0] -= (seg[1].vx * recoil) >> 6;
                                     a->unkCC[1] -= (seg[1].vy * recoil) >> 6;
                                     a->unkCC[2] -= (seg[1].vz * recoil) >> 6;
@@ -22166,6 +22191,16 @@ void func_8007DB98(Actor *a, u8 *hit, SVECTOR *dir, SVECTOR *target, s32 dmg) {
     s32 m;
     s32 k;
 
+#ifdef AC_NATIVE
+    {
+        s32 r = (dmg << 7) / 1000 + 0x80;
+        if (a == (Actor *)D_801A26B8) {
+            Host_RumbleTrigger(0, r, 5);
+        } else if (Ac1_CoopIsActive() && a == COOP_P2_ACTOR()) {
+            Host_RumbleTrigger(1, r, 5);
+        }
+    }
+#endif
     if (D_8019F524 & 0x400) {
         if (a->hp != 0) {
             a->hp += dmg;

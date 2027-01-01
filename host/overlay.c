@@ -186,6 +186,7 @@ void Host_OverlaySetViewport(int rw, int rh) {
 }
 
 void Host_OverlayOpen(void) {
+    Host_RumbleStopAll();
     g_exit_open = 1;
     g_exit_lan_mode = Host_SioIsEnabled() ? 1 : 0;
     if (is_touch_menu_active()) {

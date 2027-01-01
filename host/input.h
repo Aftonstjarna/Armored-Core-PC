@@ -1,6 +1,7 @@
 #ifndef HOST_INPUT_H
 #define HOST_INPUT_H
 
+#include <stdint.h>
 #include <SDL3/SDL.h>
 
 /* Multi-controller SDL3 input + keyboard mapping for PS1 digital pads. */
@@ -16,6 +17,8 @@ void Host_InputOnFocusGained(void);
 int Host_InputAddPress(const char *spec);
 void Host_InputSetDeadzonePct(int pct);
 void Host_InputSetAnalogCurve(int blended);
+void Host_InputSetVibration(int enabled);
+void Host_RumbleDebugState(int port, uint8_t *out_small, uint8_t *out_large, int *out_frames);
 void Host_InputSetMouseAim(int enabled, int sens, int invert_y);
 void Host_InputSetKbmBinds(const int *binds, int count);
 void Host_InputSetMouseCaptured(int captured);

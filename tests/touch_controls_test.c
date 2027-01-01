@@ -72,6 +72,8 @@ void Pgxp_Record(int a, int b, int c, int d, int e, int f) {
 void PsxSpu_SetHqAudio(int on) { (void)on; }
 void Host_InputSetDeadzonePct(int pct) { (void)pct; }
 void Host_InputSetAnalogCurve(int blended) { (void)blended; }
+void Host_InputSetVibration(int enabled) { (void)enabled; }
+void Host_RumbleStopAll(void) {}
 void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
     (void)enabled; (void)sens; (void)invert_y;
 }

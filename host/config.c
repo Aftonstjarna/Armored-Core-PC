@@ -67,6 +67,7 @@ enum {
     CFG_KEY_DEADZONE_PCT,
     CFG_KEY_ANALOG_CURVE,
     CFG_KEY_ANALOG_360,
+    CFG_KEY_VIBRATION,
     CFG_KEY_MOUSE_AIM,
     CFG_KEY_MOUSE_SENS,
     CFG_KEY_MOUSE_INVERT_Y,
@@ -560,6 +561,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->deadzone_pct = 10;
     c->analog_curve = 1;
     c->analog_360 = 1;
+    c->vibration = 1;
     c->mouse_aim = 0;
     c->mouse_sens = 10;
     c->mouse_invert_y = 0;
@@ -641,6 +643,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->cd_load_speed = AC_CD_SPEED_INSTANT;
         c->analog_curve = 1;
         c->analog_360 = 1;
+        c->vibration = 1;
         c->hq_spu_audio = 0;
         c->autosave = 1;
         c->emblem_tools = 1;
@@ -665,6 +668,7 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset) {
         c->cd_load_speed = AC_CD_SPEED_PS1;
         c->analog_curve = 0;
         c->analog_360 = 0;
+        c->vibration = 0;
         c->hq_spu_audio = 0;
         c->autosave = 0;
         c->emblem_tools = 0;
@@ -896,6 +900,9 @@ int Host_ConfigLoad(void) {
         } else if (strcmp(key, "analog_360") == 0) {
             c->analog_360 = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_ANALOG_360] = 1;
+        } else if (strcmp(key, "vibration") == 0) {
+            c->vibration = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_VIBRATION] = 1;
         } else if (strcmp(key, "mouse_aim") == 0) {
             c->mouse_aim = clamp_int(atoi(val), 0, 1);
             seen[CFG_KEY_MOUSE_AIM] = 1;
@@ -1221,6 +1228,8 @@ int Host_ConfigSave(void) {
     fprintf(fp, "analog_curve=%d\n", c->analog_curve ? 1 : 0);
     fprintf(fp, "# Analog movement mode: 0 = Original 8-way, 1 = 360-degree analog\n");
     fprintf(fp, "analog_360=%d\n", c->analog_360 ? 1 : 0);
+    fprintf(fp, "# Controller vibration / rumble (0/1)\n");
+    fprintf(fp, "vibration=%d\n", c->vibration ? 1 : 0);
     fprintf(fp, "# Decoupled mouse aim (0 = Off, 1 = On)\n");
     fprintf(fp, "mouse_aim=%d\n", c->mouse_aim ? 1 : 0);
     fprintf(fp, "# Mouse look sensitivity step (1..30 -> 10%%..300%%)\n");
@@ -1402,6 +1411,7 @@ void Host_ConfigApply(void) {
     PsxSpu_SetHqAudio(c->hq_spu_audio);
     Host_InputSetDeadzonePct(c->deadzone_pct);
     Host_InputSetAnalogCurve(c->analog_curve);
+    Host_InputSetVibration(c->vibration);
     Host_InputSetMouseAim(c->mouse_aim, c->mouse_sens, c->mouse_invert_y);
     Host_InputSetKbmBinds(c->kbm_binds, AC_KBM_ACT_COUNT);
     Host_AudioSetMasterVolume(c->master_volume);

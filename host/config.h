@@ -154,6 +154,7 @@ typedef struct {
     int deadzone_pct;  /* 0..50 (default 10) */
     int analog_curve;  /* 0 = Linear, 1 = Blended quadratic (default 1) */
     int analog_360;    /* 0 = OG 8-way, 1 = 360 analog (default 1) */
+    int vibration;     /* 0/1: DualShock-style controller rumble (default 1) */
     int mouse_aim;     /* 0/1: decoupled mouse aim (default 0) */
     int mouse_sens;    /* 1..30 -> 10%..300% (default 10) */
     int mouse_invert_y;/* 0/1: invert mouse vertical look (default 0) */

@@ -462,6 +462,9 @@ static int fdat203_sim_step(SVECTOR cam[2], s32 *t_io, s32 *ret_io, int resim) {
     func_80072488();
     func_80072A30();
     func_800781BC();
+    if (!resim) {
+        Host_RumbleTick();
+    }
     func_800865D8();
     ((void (* __ptr32 *)(void))D_8019B484)[0]();
     if (gMission.fade != 0) {
@@ -820,6 +823,9 @@ s32 func_8004BF94(void) {
             func_80072488();
             func_80072A30();
             func_800781BC();
+#ifdef AC_NATIVE
+            Host_RumbleTick();
+#endif
             func_800865D8();
             ((void (* __ptr32 *)(void))D_8019B484)[0]();
             if (gMission.fade != 0) {
@@ -981,6 +987,7 @@ s32 func_8004BF94(void) {
 #endif
         }
 #ifdef AC_NATIVE
+            Host_RumbleStopAll();
             Host_InputSetCombatMode(0);
             Host_NetEndLockstep();
         }
@@ -17545,6 +17552,11 @@ void func_80076338(Obj800732FC *arg0, s32 arg1, s32 arg2, s32 arg3, Sub8004DE88 
                 } else {
                     arg0->unk3C = 0x60;
                 }
+#ifdef AC_NATIVE
+                if (!g_fdat203_resim && (Actor *)arg0 == (Actor *)((Obj800781F0 *)D_80039D30)->unk394) {
+                    Host_RumbleTrigger(0, arg4->unk2 / 64 + 0x40, (arg0->unk3C == 0x61) ? 8 : 4);
+                }
+#endif
                 arg0->unk36 |= 0x10;
                 if (((Actor *)arg0)->unk54 != NULL) {
                     ((Actor *)arg0)->unk54(arg0, 4);
@@ -20071,6 +20083,11 @@ void func_8007BE54(Actor *a, WeaponSpec *w) {
                                 recoil = (PLAYER->unk21C * t->recoil) >> 8;
                                 kicked = 1;
                                 if (recoil != 0) {
+#ifdef AC_NATIVE
+                                    if (!g_fdat203_resim && a == (Actor *)((Obj800781F0 *)D_80039D30)->unk394) {
+                                        Host_RumbleTrigger(0, (recoil << 1) + 0x80, 5);
+                                    }
+#endif
                                     a->unkCC[0] -= (seg[1].vx * recoil) >> 6;
                                     a->unkCC[1] -= (seg[1].vy * recoil) >> 6;
                                     a->unkCC[2] -= (seg[1].vz * recoil) >> 6;
@@ -20177,6 +20194,11 @@ void func_8007C740(Actor *a, u8 *hit, SVECTOR *dir, SVECTOR *target, s32 dmg) {
     } else {
         D_80039D18 = (void *)D_80039D34;
     }
+#ifdef AC_NATIVE
+    if (!g_fdat203_resim && a == (Actor *)((Obj800781F0 *)D_80039D30)->unk394) {
+        Host_RumbleTrigger(0, (dmg << 7) / 1000 + 0x80, 5);
+    }
+#endif
     if (D_8019B48C & 0x400) {
         if (a->hp != 0) {
             a->hp += dmg;
