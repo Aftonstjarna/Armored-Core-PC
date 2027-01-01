@@ -1329,6 +1329,54 @@ static void test_flight_stick_rebind(void) {
     printf("[PASS] flight_stick_rebind\n");
 }
 
+static void test_axis_init_latch(void) {
+    int latched, init_val;
+
+    /* Normal centered stick axes do not latch. */
+    Host_InputAxisLatchInit(&latched, &init_val, 0, 0);
+    CHECK(latched == 0);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 5000, 0) == 5000);
+    Host_InputAxisLatchInit(&latched, &init_val, 1664, 0);
+    CHECK(latched == 0);
+    Host_InputAxisLatchInit(&latched, &init_val, -2000, 0);
+    CHECK(latched == 0);
+
+    /* Uncentered initial stick axis (-32768) latches to 0 under small noise, then unlatches on center. */
+    Host_InputAxisLatchInit(&latched, &init_val, -32768, 0);
+    CHECK(latched == 1 && init_val == -32768);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, -32768, 0) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, -32000, 0) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 0, 0) == 0 && latched == 0);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, -20000, 0) == -20000 && latched == 0);
+
+    /* Uncentered initial stick axis (+32767) unlatches on movement >= 8000. */
+    Host_InputAxisLatchInit(&latched, &init_val, 32767, 0);
+    CHECK(latched == 1 && init_val == 32767);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 30000, 0) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 24000, 0) == 24000 && latched == 0);
+
+    /* Normal resting triggers do not latch. */
+    Host_InputAxisLatchInit(&latched, &init_val, 0, 1);
+    CHECK(latched == 0);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 20000, 1) == 20000);
+    Host_InputAxisLatchInit(&latched, &init_val, 500, 1);
+    CHECK(latched == 0);
+
+    /* Stuck/missing trigger (16383) latches to 0, then unlatches on release (< 4000) or delta >= 8000. */
+    Host_InputAxisLatchInit(&latched, &init_val, 16383, 1);
+    CHECK(latched == 1 && init_val == 16383);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 16383, 1) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 15000, 1) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 3000, 1) == 3000 && latched == 0);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 16383, 1) == 16383 && latched == 0);
+
+    Host_InputAxisLatchInit(&latched, &init_val, 32767, 1);
+    CHECK(latched == 1 && init_val == 32767);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 28000, 1) == 0 && latched == 1);
+    CHECK(Host_InputAxisLatchFilter(&latched, init_val, 24000, 1) == 24000 && latched == 0);
+    printf("[PASS] axis_init_latch\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -1350,6 +1398,7 @@ int main(void) {
     test_rumble_state_machine();
     test_flight_stick_rescale_and_eval();
     test_flight_stick_rebind();
+    test_axis_init_latch();
     printf("All input unit tests passed.\n");
     return 0;
 }

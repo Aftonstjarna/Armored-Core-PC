@@ -35,6 +35,8 @@ void Host_InputSetFlightStickConfig(int enabled, int deadzone_pct, int twist_dea
                                     int throttle_mode, int sens);
 void Host_InputSetStickBinds(const int *binds, int count);
 int Host_InputRescaleAxis1D(int raw, int deadzone_pct, int analog_curve);
+void Host_InputAxisLatchInit(int *latched, int *init_val, int raw_val, int is_trigger);
+int Host_InputAxisLatchFilter(int *latched, int init_val, int raw_val, int is_trigger);
 void Host_InputEvalFlightStick(const int *axes, int naxes, uint32_t btn_mask, Uint8 hat0,
                                const HostStickEvalConfig *cfg, const int *binds,
                                unsigned int *out_action_mask, int *out_strength,

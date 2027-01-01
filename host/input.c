@@ -48,6 +48,8 @@
 typedef struct {
     SDL_Gamepad *pad;
     SDL_JoystickID id;
+    int axis_latched[6];
+    int axis_init[6];
 } GamepadSlot;
 
 typedef struct {
@@ -55,6 +57,8 @@ typedef struct {
     SDL_JoystickID id;
     int is_flight_stick;
     int is_t16000m;
+    int axis_latched[6];
+    int axis_init[6];
 } JoystickSlot;
 
 static GamepadSlot g_gamepads[AC_MAX_CONTROLLERS];
@@ -1417,6 +1421,105 @@ static void close_gamepad_by_id(SDL_JoystickID id, int log_removal) {
     }
 }
 
+void Host_InputAxisLatchInit(int *latched, int *init_val, int raw_val, int is_trigger) {
+    if (!latched || !init_val) {
+        return;
+    }
+    if (is_trigger) {
+        if (raw_val > AC_TRIGGER_ON) {
+            *latched = 1;
+            *init_val = raw_val;
+        } else {
+            *latched = 0;
+            *init_val = 0;
+        }
+    } else {
+        if (abs(raw_val) > 16000) {
+            *latched = 1;
+            *init_val = raw_val;
+        } else {
+            *latched = 0;
+            *init_val = 0;
+        }
+    }
+}
+
+int Host_InputAxisLatchFilter(int *latched, int init_val, int raw_val, int is_trigger) {
+    if (!latched || !(*latched)) {
+        return raw_val;
+    }
+    if (is_trigger) {
+        if (raw_val < (AC_TRIGGER_ON / 2) || abs(raw_val - init_val) >= 8000) {
+            *latched = 0;
+            return raw_val;
+        }
+        return 0;
+    }
+    if (abs(raw_val) <= 8000 || abs(raw_val - init_val) >= 8000) {
+        *latched = 0;
+        return raw_val;
+    }
+    return 0;
+}
+
+static void init_gamepad_axis_latches(GamepadSlot *slot) {
+    static const SDL_GamepadAxis k_axes[6] = {
+        SDL_GAMEPAD_AXIS_LEFTX,
+        SDL_GAMEPAD_AXIS_LEFTY,
+        SDL_GAMEPAD_AXIS_RIGHTX,
+        SDL_GAMEPAD_AXIS_RIGHTY,
+        SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+        SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+    };
+    unsigned int mask = 0;
+    int a;
+    if (!slot || !slot->pad) {
+        return;
+    }
+    for (a = 0; a < 6; a++) {
+        int raw = SDL_GetGamepadAxis(slot->pad, k_axes[a]);
+        int is_trig = (a >= 4) ? 1 : 0;
+        Host_InputAxisLatchInit(&slot->axis_latched[a], &slot->axis_init[a], raw, is_trig);
+        if (slot->axis_latched[a]) {
+            mask |= (1u << a);
+        }
+    }
+    if (mask != 0) {
+        Host_Log("[input] gamepad id=%u (\"%s\") suppressing uncentered initial axes (mask=0x%X)\n",
+                 (unsigned)slot->id,
+                 SDL_GetGamepadName(slot->pad) ? SDL_GetGamepadName(slot->pad) : "Unknown",
+                 mask);
+    }
+}
+
+static void init_joystick_axis_latches(JoystickSlot *slot) {
+    unsigned int mask = 0;
+    int naxes, a;
+    if (!slot || !slot->joy) {
+        return;
+    }
+    memset(slot->axis_latched, 0, sizeof(slot->axis_latched));
+    memset(slot->axis_init, 0, sizeof(slot->axis_init));
+    naxes = SDL_GetNumJoystickAxes(slot->joy);
+    if (naxes > 6) {
+        naxes = 6;
+    }
+    for (a = 0; a < naxes; a++) {
+        int raw = SDL_GetJoystickAxis(slot->joy, a);
+        int is_trig = (a >= 4) ? 1 : 0;
+        Host_InputAxisLatchInit(&slot->axis_latched[a], &slot->axis_init[a], raw, is_trig);
+        if (slot->axis_latched[a]) {
+            mask |= (1u << a);
+        }
+    }
+    if (mask != 0) {
+        Host_Log("[input] joystick id=%u (\"%s\") suppressing uncentered initial axes (mask=0x%X)\n",
+                 (unsigned)slot->id,
+                 SDL_GetJoystickName(slot->joy) ? SDL_GetJoystickName(slot->joy) : "Unknown",
+                 mask);
+    }
+}
+
 static void open_device_by_id(SDL_JoystickID id) {
     char guid_str[40];
     SDL_GUID guid;
@@ -1446,6 +1549,7 @@ static void open_device_by_id(SDL_JoystickID id) {
         close_joystick_by_id(id, 0);
         g_gamepads[g_gamepad_count].pad = pad;
         g_gamepads[g_gamepad_count].id = id;
+        init_gamepad_axis_latches(&g_gamepads[g_gamepad_count]);
         g_gamepad_count++;
         joy = SDL_GetGamepadJoystick(pad);
         if (Host_DiagInput()) {
@@ -1504,6 +1608,12 @@ static void open_device_by_id(SDL_JoystickID id) {
         g_joysticks[g_joystick_count].id = id;
         g_joysticks[g_joystick_count].is_flight_stick = is_flight_stick;
         g_joysticks[g_joystick_count].is_t16000m = is_t16000m;
+        if (is_flight_stick) {
+            memset(g_joysticks[g_joystick_count].axis_latched, 0, sizeof(g_joysticks[g_joystick_count].axis_latched));
+            memset(g_joysticks[g_joystick_count].axis_init, 0, sizeof(g_joysticks[g_joystick_count].axis_init));
+        } else {
+            init_joystick_axis_latches(&g_joysticks[g_joystick_count]);
+        }
         g_joystick_count++;
         Host_Log("[input] joystick added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d flight_stick=%d t16000m=%d is_gamepad=0 axes=%d btns=%d hats=%d\n",
                  (unsigned)id, g_joystick_count,
@@ -1535,6 +1645,8 @@ static void rescan_devices(void) {
             close_joystick_at(i, 1);
         }
     }
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
     ids = SDL_GetJoysticks(&count);
     if (ids) {
         for (i = 0; i < count; i++) {
@@ -1615,6 +1727,8 @@ void Host_InputInit(int split_pads) {
     memset(g_last_rumble_ms, 0, sizeof(g_last_rumble_ms));
     memset(g_last_rumble_id, 0, sizeof(g_last_rumble_id));
 
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
     ids = SDL_GetJoysticks(&count);
     Host_Log("[input] init: split_pads=%d initial_joysticks=%d\n", g_split_pads, count);
     if (ids) {
@@ -2079,6 +2193,8 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                  (unsigned)id, is_gp, steam_h, name);
         if (gp_idx < 0 && is_gp) {
             open_device_by_id(id);
+        } else if (gp_idx >= 0 && ev->type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            init_gamepad_axis_latches(&g_gamepads[gp_idx]);
         }
         break;
     }
@@ -2280,9 +2396,8 @@ static void poll_keyboard_rstick(int *out_x, int *out_y, unsigned int *out_bind)
     *out_bind |= bind;
 }
 
-static unsigned short poll_gamepad(SDL_Gamepad *pad) {
+static unsigned short poll_gamepad(SDL_Gamepad *pad, int lt, int rt) {
     unsigned short btns = 0;
-    Sint16 lt, rt;
 
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH))          btns |= PS1_BTN_CROSS;
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST))           btns |= PS1_BTN_CIRCLE;
@@ -2299,15 +2414,13 @@ static unsigned short poll_gamepad(SDL_Gamepad *pad) {
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN))      btns |= PS1_BTN_DOWN;
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))      btns |= PS1_BTN_LEFT;
 
-    lt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-    rt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     if (lt > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
     if (rt > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
 
     return btns;
 }
 
-static unsigned short poll_joystick(SDL_Joystick *joy) {
+static unsigned short poll_joystick(SDL_Joystick *joy, int lt, int rt) {
     static const unsigned short btn_map[12] = {
         PS1_BTN_CROSS, PS1_BTN_CIRCLE, PS1_BTN_SQUARE, PS1_BTN_TRIANGLE,
         PS1_BTN_L1, PS1_BTN_R1, PS1_BTN_L2, PS1_BTN_R2,
@@ -2332,10 +2445,8 @@ static unsigned short poll_joystick(SDL_Joystick *joy) {
             btns |= btn_map[i];
         }
     }
-    if (SDL_GetNumJoystickAxes(joy) >= 6) {
-        if (SDL_GetJoystickAxis(joy, 4) > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
-        if (SDL_GetJoystickAxis(joy, 5) > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
-    }
+    if (lt > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
+    if (rt > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
     return btns;
 }
 
@@ -2479,13 +2590,19 @@ void Host_InputPoll(int no_window) {
                     if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
                         continue;
                     }
-                    lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-                    ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-                    rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
-                    ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
-                    lt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-                    rt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-                    gp_btns = poll_gamepad(pad);
+                    lx = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[0], g_gamepads[i].axis_init[0],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), 0);
+                    ly = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[1], g_gamepads[i].axis_init[1],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY), 0);
+                    rx = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[2], g_gamepads[i].axis_init[2],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX), 0);
+                    ry = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[3], g_gamepads[i].axis_init[3],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY), 0);
+                    lt = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[4], g_gamepads[i].axis_init[4],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 1);
+                    rt = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[5], g_gamepads[i].axis_init[5],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 1);
+                    gp_btns = poll_gamepad(pad, lt, rt);
                     is_active = pad_input_is_active(gp_btns, lx, ly, rx, ry);
                     target = resolve_split_target(id, SDL_GetGamepadName(pad), is_active,
                                                   gp_btns, lx, ly, rx, ry,
@@ -2607,16 +2724,24 @@ void Host_InputPoll(int no_window) {
                         continue;
                     }
                     {
-                        int lx = (naxes >= 2) ? SDL_GetJoystickAxis(joy, 0) : 0;
-                        int ly = (naxes >= 2) ? SDL_GetJoystickAxis(joy, 1) : 0;
-                        int rx = (naxes >= 4) ? SDL_GetJoystickAxis(joy, 2) : 0;
-                        int ry = (naxes >= 4) ? SDL_GetJoystickAxis(joy, 3) : 0;
+                        int lx = (naxes >= 2) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[0], g_joysticks[i].axis_init[0],
+                                                                          SDL_GetJoystickAxis(joy, 0), 0) : 0;
+                        int ly = (naxes >= 2) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[1], g_joysticks[i].axis_init[1],
+                                                                          SDL_GetJoystickAxis(joy, 1), 0) : 0;
+                        int rx = (naxes >= 4) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[2], g_joysticks[i].axis_init[2],
+                                                                          SDL_GetJoystickAxis(joy, 2), 0) : 0;
+                        int ry = (naxes >= 4) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[3], g_joysticks[i].axis_init[3],
+                                                                          SDL_GetJoystickAxis(joy, 3), 0) : 0;
+                        int lt = (naxes >= 6) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[4], g_joysticks[i].axis_init[4],
+                                                                          SDL_GetJoystickAxis(joy, 4), 1) : 0;
+                        int rt = (naxes >= 6) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[5], g_joysticks[i].axis_init[5],
+                                                                          SDL_GetJoystickAxis(joy, 5), 1) : 0;
                         unsigned short joy_btns;
                         int is_active, target;
                         if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
                             continue;
                         }
-                        joy_btns = poll_joystick(joy);
+                        joy_btns = poll_joystick(joy, lt, rt);
                         is_active = pad_input_is_active(joy_btns, lx, ly, rx, ry);
                         target = resolve_split_target(id, SDL_GetJoystickName(joy), is_active,
                                                       joy_btns, lx, ly, rx, ry,
