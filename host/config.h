@@ -90,7 +90,39 @@ enum {
 
 enum {
     AC_KBM_PRESET_CLASSIC    = 0,
-    AC_KBM_PRESET_WASD_MOUSE = 1
+    AC_KBM_PRESET_WASD_MOUSE = 1,
+    AC_KBM_PRESET_HOSAK      = 2
+};
+
+#define AC_STICK_ACT_COUNT 14
+
+enum {
+    AC_STICK_BIND_NONE      = 0,
+    AC_STICK_BIND_BTN_BASE  = 2000, /* 2000..2031 -> joystick buttons 0..31 */
+    AC_STICK_BIND_AXIS_BASE = 2100, /* 2100..2115 -> joystick axes 0..7 neg/pos */
+    AC_STICK_BIND_HAT_UP    = 2200,
+    AC_STICK_BIND_HAT_DOWN  = 2201,
+    AC_STICK_BIND_HAT_LEFT  = 2202,
+    AC_STICK_BIND_HAT_RIGHT = 2203
+};
+
+#define AC_STICK_BTN(i)      (AC_STICK_BIND_BTN_BASE + (i))
+#define AC_STICK_AXIS_NEG(a) (AC_STICK_BIND_AXIS_BASE + (a) * 2)
+#define AC_STICK_AXIS_POS(a) (AC_STICK_BIND_AXIS_BASE + (a) * 2 + 1)
+
+enum {
+    AC_STICK_PRESET_HOSAK    = 0,
+    AC_STICK_PRESET_SOLO_AIM = 1,
+    AC_STICK_PRESET_SOLO_MOV = 2,
+    AC_STICK_PRESET_CLASSIC  = 3,
+    AC_STICK_PRESET_COUNT    = 4
+};
+
+enum {
+    AC_STICK_THROTTLE_OFF     = 0,
+    AC_STICK_THROTTLE_MOVE    = 1,
+    AC_STICK_THROTTLE_FORWARD = 2,
+    AC_STICK_THROTTLE_COUNT   = 3
 };
 
 enum {
@@ -160,6 +192,17 @@ typedef struct {
     int mouse_invert_y;/* 0/1: invert mouse vertical look (default 0) */
     int kbm_binds[AC_KBM_ACT_COUNT]; /* SDL_Scancode (1..511), AC_BIND_MOUSE_*, AC_BIND_WHEEL_*, or 0 */
 
+    /* Flight Stick (T.16000M / SDL flight sticks) */
+    int stick_enabled;              /* 0/1: enable flight stick input (default 1) */
+    int stick_deadzone_pct;         /* 0..50: main X/Y radial deadzone percent (default 12) */
+    int stick_twist_deadzone_pct;   /* 0..50: twist Rz axis deadzone percent (default 15) */
+    int stick_curve;                /* 0 = Linear, 1 = Blended quadratic (default 1) */
+    int stick_invert_y;             /* 0/1: invert look pitch on flight stick (default 0) */
+    int stick_twist_enabled;        /* 0/1: enable twist rudder axis 2 (default 1) */
+    int stick_throttle_mode;        /* AC_STICK_THROTTLE_* (default 0 = Off) */
+    int stick_sens;                 /* 1..20 -> 10%..200% (default 10) */
+    int stick_binds[AC_STICK_ACT_COUNT]; /* AC_STICK_BIND_* or 0 */
+
     /* Audio & Music */
     int master_volume;       /* 0..100 (default 100) */
     int hq_spu_audio;        /* 0 = Retail PS1 Gaussian, 1 = HQ Cubic (default 0) */
@@ -226,6 +269,9 @@ void Host_ConfigApplyPreset(AcConfig *c, int preset);
 void Host_ConfigApplyKbmPreset(AcConfig *c, int preset);
 void Host_KbmBindName(int code, char *out, size_t out_sz);
 int Host_KbmParseBind(const char *s);
+void Host_ConfigApplyStickPreset(AcConfig *c, int preset);
+void Host_StickBindName(int code, char *out, size_t out_sz);
+int Host_StickParseBind(const char *s);
 void Host_ConfigSetUiLocale(AcConfig *c, const char *code);
 void Host_ConfigSetFmvLocale(AcConfig *c, const char *code);
 const char *Host_ConfigResolveFmvLocale(const AcConfig *c);
