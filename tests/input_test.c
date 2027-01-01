@@ -1048,6 +1048,25 @@ static void test_touch_state_merge(void) {
     printf("[PASS] touch_state_merge\n");
 }
 
+static void test_stick_to_four_way_mask(void) {
+    /* Pure horizontal turn with small vertical drift -> ONLY left/right. */
+    CHECK(Host_InputStickToFourWayMask(-4096, -1) == AC_KEY_LS_LEFT);
+    CHECK(Host_InputStickToFourWayMask(4096, -500) == AC_KEY_LS_RIGHT);
+    CHECK(Host_InputStickToFourWayMask(-4096, 1000) == AC_KEY_LS_LEFT);
+
+    /* Pure vertical walk with small horizontal drift -> ONLY up/down. */
+    CHECK(Host_InputStickToFourWayMask(300, -4096) == AC_KEY_LS_UP);
+    CHECK(Host_InputStickToFourWayMask(-1000, 4096) == AC_KEY_LS_DOWN);
+
+    /* Diagonal walk+turn -> BOTH axes. */
+    CHECK(Host_InputStickToFourWayMask(-2896, -2896) == (AC_KEY_LS_LEFT | AC_KEY_LS_UP));
+    CHECK(Host_InputStickToFourWayMask(2896, 2896) == (AC_KEY_LS_RIGHT | AC_KEY_LS_DOWN));
+
+    /* Sub-threshold tilts -> 0. */
+    CHECK(Host_InputStickToFourWayMask(500, -500) == 0u);
+    printf("[PASS] stick_to_four_way_mask\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -1058,6 +1077,7 @@ int main(void) {
     test_rescale_360_sweep(100, 1);
     test_radial_monotonicity();
     test_move_octants();
+    test_stick_to_four_way_mask();
     test_mouse_aim_clamps_and_sens();
     test_mouse_aim_convergence();
     test_mouse_aim_controller_no_drift();

@@ -506,6 +506,7 @@ if(AC_PIE)
         add_library(ac1 SHARED
             games/ac1/src/main/ac1_mods.c
             games/ac1/src/main/ac1_missions.c
+            games/ac1/src/main/ac1_coop.c
             games/ac1/src/main/ovl_stub.c
             ${AC1_PIE_SRC_LIST}
             ${AC1_VS_CROSS_COPIES}
@@ -516,6 +517,7 @@ if(AC_PIE)
         add_executable(ac1
             games/ac1/src/main/ac1_mods.c
             games/ac1/src/main/ac1_missions.c
+            games/ac1/src/main/ac1_coop.c
             games/ac1/src/main/ovl_stub.c
             ${AC1_PIE_SRC_LIST}
             ${AC1_VS_CROSS_COPIES}
@@ -530,6 +532,7 @@ add_executable(ac1
     games/ac1/src/main/1664.c
     games/ac1/src/main/ac1_mods.c
     games/ac1/src/main/ac1_missions.c
+    games/ac1/src/main/ac1_coop.c
     games/ac1/src/main/ovl_stub.c
     games/ac1/src/fdat201/fdat201.c
     games/ac1/src/fdat201/fdat201_relocs.c

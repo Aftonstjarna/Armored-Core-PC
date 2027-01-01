@@ -67,6 +67,7 @@ unsigned int Host_PadStickBindMask(int port, int stick);
 void Host_PadStickAxes(int port, int stick, int *out_x, int *out_y);
 void Host_InputRescaleStick2D(int raw_x, int raw_y, int deadzone_pct, int analog_curve,
                               int *out_x, int *out_y);
+unsigned int Host_InputStickToFourWayMask(int ax, int ay);
 void Host_InputResetLogBudget(void);
 void Host_InputSetCombatMode(int mode);
 unsigned int Host_InputKbmActionMask(void);

@@ -683,16 +683,28 @@ void func_801C698C(s32 arg0) {
     }
 }
 
+#ifdef AC_NATIVE
+static MsnGame s_fdat096_player_backup;
+#endif
+
 /* Restores the game state (D_80040FA0[0]) from its saved copy, with D_80039C5D 0xFF and D_80039D00 0. */
 void func_801C69E4(void) {
+#ifdef AC_NATIVE
+    D_80040FA0[0] = s_fdat096_player_backup;
+#else
     D_80040FA0[0] = D_80040FA0[1];
+#endif
     D_80039C5D = 0xFF;
     D_80039D00 = 0;
 }
 
 /* Saves the game state (D_80040FA0[0]) into its second copy. */
 void func_801C6A58(void) {
+#ifdef AC_NATIVE
+    s_fdat096_player_backup = D_80040FA0[0];
+#else
     D_80040FA0[1] = D_80040FA0[0];
+#endif
 }
 
 void func_801C6AB4(Obj801C52C0 *arg0) {
