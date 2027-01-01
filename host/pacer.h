@@ -20,6 +20,10 @@ typedef struct {
     int sub_count;
     int max_subs;
     int clock_valid;
+    int has_present;
+    int vsync_fallback;
+    int vsync_fast_streak;
+    int vsync_unblocked_streak;
     uint64_t tick_t0_ns;
     uint64_t tick_end_ns;
     uint64_t step_ns;
