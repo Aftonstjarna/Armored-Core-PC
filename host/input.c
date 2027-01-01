@@ -899,7 +899,7 @@ void Host_RumbleTrigger(int port, int intensity, int frames) {
         intensity = 255;
     }
     g_rumble_frames[port] = frames;
-    g_rumble_small[port] = 0xFFu;
+    g_rumble_small[port] = (uint8_t)intensity;
     g_rumble_large[port] = (uint8_t)intensity;
     flush_rumble_port(port);
 }

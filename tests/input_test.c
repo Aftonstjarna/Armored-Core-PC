@@ -1078,7 +1078,7 @@ static void test_rumble_state_machine(void) {
     /* Basic trigger and exact fields. */
     Host_RumbleTrigger(0, 0xA0, 5);
     Host_RumbleDebugState(0, &s0, &l0, &f0);
-    CHECK(s0 == 0xFFu && l0 == 0xA0u && f0 == 5);
+    CHECK(s0 == 0xA0u && l0 == 0xA0u && f0 == 5);
 
     /* Intensity clamp above 255. */
     Host_RumbleTrigger(0, 400, 4);
@@ -1089,12 +1089,12 @@ static void test_rumble_state_machine(void) {
     Host_RumbleTrigger(0, 0x90, 5);
     Host_RumbleTick();
     Host_RumbleDebugState(0, &s0, &l0, &f0);
-    CHECK(s0 == 0xFFu && l0 == 0x90u && f0 == 4);
+    CHECK(s0 == 0x90u && l0 == 0x90u && f0 == 4);
     Host_RumbleTick();
     Host_RumbleTick();
     Host_RumbleTick();
     Host_RumbleDebugState(0, &s0, &l0, &f0);
-    CHECK(s0 == 0xFFu && l0 == 0x90u && f0 == 1);
+    CHECK(s0 == 0x90u && l0 == 0x90u && f0 == 1);
     Host_RumbleTick();
     Host_RumbleDebugState(0, &s0, &l0, &f0);
     CHECK(s0 == 0u && l0 == 0u && f0 == 0);
@@ -1104,15 +1104,15 @@ static void test_rumble_state_machine(void) {
     Host_RumbleTrigger(1, 0xC0, 6);
     Host_RumbleDebugState(0, &s0, &l0, &f0);
     Host_RumbleDebugState(1, &s1, &l1, &f1);
-    CHECK(s0 == 0xFFu && l0 == 0x80u && f0 == 3);
-    CHECK(s1 == 0xFFu && l1 == 0xC0u && f1 == 6);
+    CHECK(s0 == 0x80u && l0 == 0x80u && f0 == 3);
+    CHECK(s1 == 0xC0u && l1 == 0xC0u && f1 == 6);
 
     /* Host_RumbleStop(0) leaves port 1 running; Host_RumbleStopAll() stops both. */
     Host_RumbleStop(0);
     Host_RumbleDebugState(0, &s0, &l0, &f0);
     Host_RumbleDebugState(1, &s1, &l1, &f1);
     CHECK(s0 == 0u && l0 == 0u && f0 == 0);
-    CHECK(s1 == 0xFFu && l1 == 0xC0u && f1 == 6);
+    CHECK(s1 == 0xC0u && l1 == 0xC0u && f1 == 6);
     Host_RumbleStopAll();
     Host_RumbleDebugState(1, &s1, &l1, &f1);
     CHECK(s1 == 0u && l1 == 0u && f1 == 0);
@@ -1137,7 +1137,7 @@ static void test_rumble_state_machine(void) {
     Host_InputSetVibration(1);
     Host_RumbleTrigger(0, 0x70, 2);
     Host_RumbleDebugState(0, &s0, &l0, &f0);
-    CHECK(s0 == 0xFFu && l0 == 0x70u && f0 == 2);
+    CHECK(s0 == 0x70u && l0 == 0x70u && f0 == 2);
     Host_RumbleStopAll();
     Host_InputSetCombatMode(0);
     printf("[PASS] rumble_state_machine\n");
