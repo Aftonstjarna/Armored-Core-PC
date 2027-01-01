@@ -768,7 +768,7 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->stick_deadzone_pct = 12;
     c->stick_twist_deadzone_pct = 15;
     c->stick_curve = 1;
-    c->stick_invert_y = 0;
+    c->stick_invert_y = 1;
     c->stick_twist_enabled = 1;
     c->stick_throttle_mode = AC_STICK_THROTTLE_OFF;
     c->stick_sens = 10;

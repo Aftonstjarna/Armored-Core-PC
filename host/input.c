@@ -100,7 +100,7 @@ static int g_stick_enabled = 1;
 static int g_stick_dz_pct = 12;
 static int g_stick_twist_dz_pct = 15;
 static int g_stick_curve = 1;
-static int g_stick_invert_y;
+static int g_stick_invert_y = 1;
 static int g_stick_twist_enabled = 1;
 static int g_stick_throttle_mode = AC_STICK_THROTTLE_OFF;
 static int g_stick_sens = 10;
@@ -347,7 +347,7 @@ void Host_InputEvalFlightStick(const int *axes, int naxes, uint32_t btn_mask, Ui
         def_cfg.deadzone_pct = 12;
         def_cfg.twist_deadzone_pct = 15;
         def_cfg.curve = 1;
-        def_cfg.invert_y = 0;
+        def_cfg.invert_y = 1;
         def_cfg.twist_enabled = 1;
         def_cfg.throttle_mode = AC_STICK_THROTTLE_OFF;
         def_cfg.sens = 10;

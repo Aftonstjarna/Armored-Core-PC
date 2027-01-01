@@ -197,7 +197,7 @@ typedef struct {
     int stick_deadzone_pct;         /* 0..50: main X/Y radial deadzone percent (default 12) */
     int stick_twist_deadzone_pct;   /* 0..50: twist Rz axis deadzone percent (default 15) */
     int stick_curve;                /* 0 = Linear, 1 = Blended quadratic (default 1) */
-    int stick_invert_y;             /* 0/1: invert look pitch on flight stick (default 0) */
+    int stick_invert_y;             /* 0/1: invert look pitch on flight stick (default 1) */
     int stick_twist_enabled;        /* 0/1: enable twist rudder axis 2 (default 1) */
     int stick_throttle_mode;        /* AC_STICK_THROTTLE_* (default 0 = Off) */
     int stick_sens;                 /* 1..20 -> 10%..200% (default 10) */

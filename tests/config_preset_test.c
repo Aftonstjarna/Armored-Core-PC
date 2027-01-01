@@ -693,6 +693,7 @@ int main(void) {
                 check(sc.stick_enabled == 1, "stick default enabled");
                 check(sc.stick_deadzone_pct == 12, "stick default dz 12");
                 check(sc.stick_twist_deadzone_pct == 15, "stick default twist dz 15");
+                check(sc.stick_invert_y == 1, "stick default invert_y 1");
                 check(sc.stick_throttle_mode == AC_STICK_THROTTLE_OFF, "stick default throttle off");
                 check(sc.stick_binds[AC_KBM_FORWARD] == AC_STICK_BIND_NONE, "HOSAK fwd none");
                 check(sc.stick_binds[AC_KBM_TURN_L] == AC_STICK_AXIS_NEG(0), "HOSAK turn L X-");
@@ -726,7 +727,7 @@ int main(void) {
             Host_Config()->stick_deadzone_pct = 20;
             Host_Config()->stick_twist_deadzone_pct = 25;
             Host_Config()->stick_curve = 0;
-            Host_Config()->stick_invert_y = 1;
+            Host_Config()->stick_invert_y = 0;
             Host_Config()->stick_twist_enabled = 0;
             Host_Config()->stick_throttle_mode = AC_STICK_THROTTLE_FORWARD;
             Host_Config()->stick_sens = 15;
@@ -740,7 +741,7 @@ int main(void) {
             check(Host_Config()->stick_deadzone_pct == 20, "stick ini roundtrip: dz");
             check(Host_Config()->stick_twist_deadzone_pct == 25, "stick ini roundtrip: twist dz");
             check(Host_Config()->stick_curve == 0, "stick ini roundtrip: curve");
-            check(Host_Config()->stick_invert_y == 1, "stick ini roundtrip: invert_y");
+            check(Host_Config()->stick_invert_y == 0, "stick ini roundtrip: invert_y");
             check(Host_Config()->stick_twist_enabled == 0, "stick ini roundtrip: twist_enabled");
             check(Host_Config()->stick_throttle_mode == AC_STICK_THROTTLE_FORWARD, "stick ini roundtrip: throttle");
             check(Host_Config()->stick_sens == 15, "stick ini roundtrip: sens");
