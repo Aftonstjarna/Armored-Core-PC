@@ -78,6 +78,13 @@ void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
     (void)enabled; (void)sens; (void)invert_y;
 }
 void Host_InputSetKbmBinds(const int *binds, int count) { (void)binds; (void)count; }
+void Host_InputSetFlightStickConfig(int enabled, int deadzone_pct, int twist_deadzone_pct,
+                                    int curve, int invert_y, int twist_enabled,
+                                    int throttle_mode, int sens) {
+    (void)enabled; (void)deadzone_pct; (void)twist_deadzone_pct; (void)curve;
+    (void)invert_y; (void)twist_enabled; (void)throttle_mode; (void)sens;
+}
+void Host_InputSetStickBinds(const int *binds, int count) { (void)binds; (void)count; }
 void Host_InputSetTouchState(unsigned short buttons, int lx, int ly, int rx, int ry) {
     (void)buttons; (void)lx; (void)ly; (void)rx; (void)ry;
 }

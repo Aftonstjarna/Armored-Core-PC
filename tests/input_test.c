@@ -1143,6 +1143,192 @@ static void test_rumble_state_machine(void) {
     printf("[PASS] rumble_state_machine\n");
 }
 
+static void test_flight_stick_rescale_and_eval(void) {
+    HostStickEvalConfig cfg;
+    int binds[AC_STICK_ACT_COUNT];
+    int axes[4];
+    int str[AC_STICK_ACT_COUNT];
+    unsigned int mask = 0, ana = 0;
+
+    /* 1D rescale: deadzone, linear vs blended curve, symmetry, clamps. */
+    CHECK(Host_InputRescaleAxis1D(0, 12, 0) == 0);
+    CHECK(Host_InputRescaleAxis1D(3800, 12, 0) == 0);
+    CHECK(Host_InputRescaleAxis1D(-3800, 12, 1) == 0);
+    CHECK(Host_InputRescaleAxis1D(32767, 12, 0) == 4096);
+    CHECK(Host_InputRescaleAxis1D(-32768, 12, 0) == -4096);
+    CHECK(Host_InputRescaleAxis1D(17000, 12, 0) == -Host_InputRescaleAxis1D(-17000, 12, 0));
+    CHECK(Host_InputRescaleAxis1D(17000, 12, 1) < Host_InputRescaleAxis1D(17000, 12, 0));
+
+    /* Idle T.16000M with throttle resting at +32767 must be inactive and emit zero actions. */
+    memset(binds, 0, sizeof(binds));
+    binds[AC_KBM_TURN_L]   = AC_STICK_AXIS_NEG(0);
+    binds[AC_KBM_TURN_R]   = AC_STICK_AXIS_POS(0);
+    binds[AC_KBM_LOOK_UP]  = AC_STICK_AXIS_NEG(1);
+    binds[AC_KBM_LOOK_DN]  = AC_STICK_AXIS_POS(1);
+    binds[AC_KBM_STRAFE_L] = AC_STICK_AXIS_NEG(2);
+    binds[AC_KBM_STRAFE_R] = AC_STICK_AXIS_POS(2);
+    binds[AC_KBM_ACTION]   = AC_STICK_BTN(1);
+    binds[AC_KBM_BOOST]    = AC_STICK_BTN(2);
+    binds[AC_KBM_CHANGE]   = AC_STICK_BTN(3);
+    binds[AC_KBM_FIRE]     = AC_STICK_BTN(0);
+    binds[AC_KBM_PAUSE]    = AC_STICK_BTN(6);
+    binds[AC_KBM_CAMERA]   = AC_STICK_BTN(4);
+
+    cfg.deadzone_pct = 12;
+    cfg.twist_deadzone_pct = 15;
+    cfg.curve = 0;
+    cfg.invert_y = 0;
+    cfg.twist_enabled = 1;
+    cfg.throttle_mode = AC_STICK_THROTTLE_OFF;
+    cfg.sens = 10;
+
+    axes[0] = -99; axes[1] = -95; axes[2] = 128; axes[3] = 32767;
+    CHECK(Host_InputFlightStickIsActive(axes, 4, 0, 0, 1) == 0);
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK(mask == 0 && ana == 0);
+
+    /* HOSAK default: X->Turn, Y->Look, Rz->Strafe, Trigger/Top buttons. */
+    axes[0] = 20000; axes[1] = -20000; axes[2] = -20000; axes[3] = 32767;
+    CHECK(Host_InputFlightStickIsActive(axes, 4, 0, 0, 1) == 1);
+    Host_InputEvalFlightStick(axes, 4, (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3), 0,
+                              &cfg, binds, &mask, str, &ana);
+    CHECK(mask & (1u << AC_KBM_TURN_R));
+    CHECK(mask & (1u << AC_KBM_LOOK_UP));
+    CHECK(mask & (1u << AC_KBM_STRAFE_L));
+    CHECK(mask & (1u << AC_KBM_FIRE));
+    CHECK(mask & (1u << AC_KBM_ACTION));
+    CHECK(mask & (1u << AC_KBM_BOOST));
+    CHECK(mask & (1u << AC_KBM_CHANGE));
+    CHECK(str[AC_KBM_TURN_R] > 0 && str[AC_KBM_TURN_R] < 4096);
+    CHECK(str[AC_KBM_LOOK_UP] > 0 && str[AC_KBM_LOOK_UP] < 4096);
+    CHECK(str[AC_KBM_STRAFE_L] > 0 && str[AC_KBM_STRAFE_L] < 4096);
+    CHECK(str[AC_KBM_FIRE] == 4096);
+    CHECK((ana & (1u << AC_KBM_TURN_R)) != 0);
+    CHECK((ana & (1u << AC_KBM_FIRE)) == 0);
+
+    /* invert_y flips LOOK_UP/LOOK_DN but NOT FORWARD/BACK when Y is bound to movement. */
+    cfg.invert_y = 1;
+    axes[0] = 0; axes[1] = -20000; axes[2] = 0; axes[3] = 0;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_LOOK_DN)) != 0);
+    CHECK((mask & (1u << AC_KBM_LOOK_UP)) == 0);
+    binds[AC_KBM_FORWARD] = AC_STICK_AXIS_NEG(1);
+    binds[AC_KBM_BACK]    = AC_STICK_AXIS_POS(1);
+    binds[AC_KBM_LOOK_UP] = AC_STICK_BIND_NONE;
+    binds[AC_KBM_LOOK_DN] = AC_STICK_BIND_NONE;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_FORWARD)) != 0);
+    CHECK((mask & (1u << AC_KBM_BACK)) == 0);
+    cfg.invert_y = 0;
+
+    /* twist_enabled=0 suppresses Rz and twist active check. */
+    axes[0] = 0; axes[1] = 0; axes[2] = 25000; axes[3] = 32767;
+    CHECK(Host_InputFlightStickIsActive(axes, 4, 0, 0, 0) == 0);
+    cfg.twist_enabled = 0;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_STRAFE_R)) == 0);
+    cfg.twist_enabled = 1;
+
+    /* Throttle modes: MOVE (centered) and FORWARD (unipolar). */
+    binds[AC_KBM_FORWARD] = AC_STICK_BIND_NONE;
+    binds[AC_KBM_BACK]    = AC_STICK_BIND_NONE;
+    cfg.throttle_mode = AC_STICK_THROTTLE_MOVE;
+    axes[3] = -32768;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_FORWARD)) != 0 && str[AC_KBM_FORWARD] == 4096);
+    axes[3] = 32767;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_BACK)) != 0 && str[AC_KBM_BACK] == 4096);
+    cfg.throttle_mode = AC_STICK_THROTTLE_FORWARD;
+    axes[3] = 32767;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_FORWARD)) == 0 && (mask & (1u << AC_KBM_BACK)) == 0);
+    axes[3] = -32768;
+    Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_FORWARD)) != 0 && str[AC_KBM_FORWARD] == 4096);
+    cfg.throttle_mode = AC_STICK_THROTTLE_OFF;
+
+    /* Freebind custom hat + button + sensitivity scaling. */
+    binds[AC_KBM_FORWARD] = AC_STICK_BIND_HAT_UP;
+    binds[AC_KBM_FIRE]    = AC_STICK_BTN(12);
+    axes[0] = 17000; axes[1] = 0; axes[2] = 0; axes[3] = 0;
+    cfg.sens = 10;
+    Host_InputEvalFlightStick(axes, 4, (1u << 12), SDL_HAT_UP, &cfg, binds, &mask, str, &ana);
+    CHECK((mask & (1u << AC_KBM_FORWARD)) != 0 && str[AC_KBM_FORWARD] == 4096);
+    CHECK((mask & (1u << AC_KBM_FIRE)) != 0 && str[AC_KBM_FIRE] == 4096);
+    {
+        int s10 = str[AC_KBM_TURN_R];
+        cfg.sens = 20;
+        Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+        CHECK(str[AC_KBM_TURN_R] > s10 && str[AC_KBM_TURN_R] <= 4096);
+        cfg.sens = 5;
+        Host_InputEvalFlightStick(axes, 4, 0, 0, &cfg, binds, &mask, str, &ana);
+        CHECK(str[AC_KBM_TURN_R] > 0 && str[AC_KBM_TURN_R] < s10);
+    }
+    printf("[PASS] flight_stick_rescale_and_eval\n");
+}
+
+static void test_flight_stick_rebind(void) {
+    SDL_Event ev;
+    int code = 0;
+
+    /* Button capture. */
+    Host_InputBeginStickRebind();
+    CHECK(Host_InputIsRebinding() == 1);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_UP;
+    ev.key.scancode = SDL_SCANCODE_RETURN;
+    Host_InputHandleEvent(&ev);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_JOYSTICK_BUTTON_DOWN;
+    ev.jbutton.button = 3;
+    Host_InputHandleEvent(&ev);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_STICK_BTN(3));
+    CHECK(Host_InputIsRebinding() == 0);
+
+    /* Cardinal hat capture (diagonal ignored). */
+    Host_InputBeginStickRebind();
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_JOYSTICK_HAT_MOTION;
+    ev.jhat.value = SDL_HAT_RIGHTUP;
+    Host_InputHandleEvent(&ev);
+    CHECK(Host_InputPollRebind(&code) == 0);
+    ev.jhat.value = SDL_HAT_LEFT;
+    Host_InputHandleEvent(&ev);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_STICK_BIND_HAT_LEFT);
+
+    /* Centered axis capture. */
+    Host_InputBeginStickRebind();
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_UP;
+    Host_InputHandleEvent(&ev);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_JOYSTICK_AXIS_MOTION;
+    ev.jaxis.axis = 0;
+    ev.jaxis.value = 5000;
+    Host_InputHandleEvent(&ev);
+    CHECK(Host_InputPollRebind(&code) == 0);
+    ev.jaxis.value = -25000;
+    Host_InputHandleEvent(&ev);
+    CHECK(Host_InputPollRebind(&code) == 1 && code == AC_STICK_AXIS_NEG(0));
+
+    /* Delete clears, Escape cancels. */
+    Host_InputBeginStickRebind();
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_UP;
+    Host_InputHandleEvent(&ev);
+    feed_key_down(SDL_SCANCODE_DELETE);
+    CHECK(Host_InputPollRebind(&code) == 2);
+
+    Host_InputBeginStickRebind();
+    memset(&ev, 0, sizeof(ev));
+    ev.type = SDL_EVENT_KEY_UP;
+    Host_InputHandleEvent(&ev);
+    feed_key_down(SDL_SCANCODE_ESCAPE);
+    CHECK(Host_InputPollRebind(&code) == -1);
+    printf("[PASS] flight_stick_rebind\n");
+}
+
 int main(void) {
     test_deadzone();
     test_rescale_360_sweep(15, 0);
@@ -1162,6 +1348,8 @@ int main(void) {
     test_text_input_queue();
     test_touch_state_merge();
     test_rumble_state_machine();
+    test_flight_stick_rescale_and_eval();
+    test_flight_stick_rebind();
     printf("All input unit tests passed.\n");
     return 0;
 }

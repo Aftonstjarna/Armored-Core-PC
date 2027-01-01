@@ -49,6 +49,13 @@ void Host_InputSetMouseAim(int enabled, int sens, int invert_y) {
     (void)enabled; (void)sens; (void)invert_y;
 }
 void Host_InputSetKbmBinds(const int *binds, int count) { (void)binds; (void)count; }
+void Host_InputSetFlightStickConfig(int enabled, int deadzone_pct, int twist_deadzone_pct,
+                                    int curve, int invert_y, int twist_enabled,
+                                    int throttle_mode, int sens) {
+    (void)enabled; (void)deadzone_pct; (void)twist_deadzone_pct; (void)curve;
+    (void)invert_y; (void)twist_enabled; (void)throttle_mode; (void)sens;
+}
+void Host_InputSetStickBinds(const int *binds, int count) { (void)binds; (void)count; }
 void Host_AudioSetMasterVolume(int vol) { (void)vol; }
 const char *Host_LocaleDir(const char *code) { (void)code; return ""; }
 int Host_LocaleSetUi(const char *code) { (void)code; return 1; }
@@ -647,6 +654,99 @@ int main(void) {
             Host_ConfigDefaults(Host_Config());
             Host_ConfigLoad();
             check(Host_Config()->vibration == 1, "vibration ini roundtrip: 1");
+
+            /* Flight stick bind name <-> parse roundtrips and aliases. */
+            {
+                char name[32];
+                static const int k_codes[] = {
+                    AC_STICK_BIND_NONE,
+                    AC_STICK_BTN(0), AC_STICK_BTN(1), AC_STICK_BTN(2), AC_STICK_BTN(3),
+                    AC_STICK_BTN(4), AC_STICK_BTN(15), AC_STICK_BTN(31),
+                    AC_STICK_AXIS_NEG(0), AC_STICK_AXIS_POS(0),
+                    AC_STICK_AXIS_NEG(1), AC_STICK_AXIS_POS(1),
+                    AC_STICK_AXIS_NEG(2), AC_STICK_AXIS_POS(2),
+                    AC_STICK_AXIS_NEG(3), AC_STICK_AXIS_POS(3),
+                    AC_STICK_AXIS_NEG(7), AC_STICK_AXIS_POS(7),
+                    AC_STICK_BIND_HAT_UP, AC_STICK_BIND_HAT_DOWN,
+                    AC_STICK_BIND_HAT_LEFT, AC_STICK_BIND_HAT_RIGHT,
+                };
+                size_t ci;
+                for (ci = 0; ci < sizeof(k_codes) / sizeof(k_codes[0]); ci++) {
+                    Host_StickBindName(k_codes[ci], name, sizeof(name));
+                    check(Host_StickParseBind(name) == k_codes[ci], "stick bind roundtrip");
+                }
+                check(Host_StickParseBind("trigger") == AC_STICK_BTN(0), "stick alias trigger");
+                check(Host_StickParseBind("b1") == AC_STICK_BTN(0), "stick alias b1");
+                check(Host_StickParseBind("btn16") == AC_STICK_BTN(15), "stick alias btn16");
+                check(Host_StickParseBind("twist-") == AC_STICK_AXIS_NEG(2), "stick alias twist-");
+                check(Host_StickParseBind("twist+") == AC_STICK_AXIS_POS(2), "stick alias twist+");
+                check(Host_StickParseBind("throttle-") == AC_STICK_AXIS_NEG(3), "stick alias throttle-");
+                check(Host_StickParseBind("hat_down") == AC_STICK_BIND_HAT_DOWN, "stick alias hat_down");
+                check(Host_StickParseBind("hatleft") == AC_STICK_BIND_HAT_LEFT, "stick alias hatleft");
+                check(Host_StickParseBind("ax2+") == AC_STICK_AXIS_POS(2), "stick alias ax2+");
+            }
+
+            /* Flight stick presets and AC_KBM_PRESET_HOSAK. */
+            {
+                AcConfig sc;
+                Host_ConfigDefaults(&sc);
+                check(sc.stick_enabled == 1, "stick default enabled");
+                check(sc.stick_deadzone_pct == 12, "stick default dz 12");
+                check(sc.stick_twist_deadzone_pct == 15, "stick default twist dz 15");
+                check(sc.stick_throttle_mode == AC_STICK_THROTTLE_OFF, "stick default throttle off");
+                check(sc.stick_binds[AC_KBM_FORWARD] == AC_STICK_BIND_NONE, "HOSAK fwd none");
+                check(sc.stick_binds[AC_KBM_TURN_L] == AC_STICK_AXIS_NEG(0), "HOSAK turn L X-");
+                check(sc.stick_binds[AC_KBM_LOOK_UP] == AC_STICK_AXIS_NEG(1), "HOSAK look up Y-");
+                check(sc.stick_binds[AC_KBM_STRAFE_L] == AC_STICK_AXIS_NEG(2), "HOSAK strafe L RZ-");
+                check(sc.stick_binds[AC_KBM_FIRE] == AC_STICK_BTN(0), "HOSAK fire TRIG");
+
+                Host_ConfigApplyStickPreset(&sc, AC_STICK_PRESET_SOLO_AIM);
+                check(sc.stick_binds[AC_KBM_FORWARD] == AC_STICK_BIND_HAT_UP, "SOLO_AIM fwd hat up");
+                check(sc.stick_binds[AC_KBM_STRAFE_L] == AC_STICK_BIND_HAT_LEFT, "SOLO_AIM strafe L hat lt");
+
+                Host_ConfigApplyStickPreset(&sc, AC_STICK_PRESET_SOLO_MOV);
+                check(sc.stick_binds[AC_KBM_FORWARD] == AC_STICK_AXIS_NEG(1), "SOLO_MOV fwd Y-");
+                check(sc.stick_binds[AC_KBM_TURN_L] == AC_STICK_AXIS_NEG(2), "SOLO_MOV turn L RZ-");
+
+                Host_ConfigApplyStickPreset(&sc, AC_STICK_PRESET_CLASSIC);
+                check(sc.stick_binds[AC_KBM_TURN_R] == AC_STICK_AXIS_POS(0), "CLASSIC turn R X+");
+                check(sc.stick_binds[AC_KBM_STRAFE_R] == AC_STICK_AXIS_POS(2), "CLASSIC strafe R RZ+");
+
+                Host_ConfigApplyKbmPreset(&sc, AC_KBM_PRESET_HOSAK);
+                check(sc.mouse_aim == 0, "KBM HOSAK disables mouse_aim");
+                check(sc.kbm_binds[AC_KBM_FORWARD] == SDL_SCANCODE_W, "KBM HOSAK fwd W");
+                check(sc.kbm_binds[AC_KBM_STRAFE_L] == SDL_SCANCODE_A, "KBM HOSAK strafe L A");
+                check(sc.kbm_binds[AC_KBM_BOOST] == SDL_SCANCODE_SPACE, "KBM HOSAK boost SPACE");
+                check(sc.kbm_binds[AC_KBM_ACTION] == SDL_SCANCODE_Q, "KBM HOSAK action Q");
+            }
+
+            /* [FlightStick] INI save/load roundtrip. */
+            Host_ConfigDefaults(Host_Config());
+            Host_Config()->stick_enabled = 0;
+            Host_Config()->stick_deadzone_pct = 20;
+            Host_Config()->stick_twist_deadzone_pct = 25;
+            Host_Config()->stick_curve = 0;
+            Host_Config()->stick_invert_y = 1;
+            Host_Config()->stick_twist_enabled = 0;
+            Host_Config()->stick_throttle_mode = AC_STICK_THROTTLE_FORWARD;
+            Host_Config()->stick_sens = 15;
+            Host_Config()->stick_binds[AC_KBM_FIRE] = AC_STICK_BTN(5);
+            Host_Config()->stick_binds[AC_KBM_FORWARD] = AC_STICK_BIND_HAT_UP;
+            Host_Config()->stick_binds[AC_KBM_TURN_L] = AC_STICK_AXIS_NEG(2);
+            Host_ConfigSave();
+            Host_ConfigDefaults(Host_Config());
+            Host_ConfigLoad();
+            check(Host_Config()->stick_enabled == 0, "stick ini roundtrip: enabled");
+            check(Host_Config()->stick_deadzone_pct == 20, "stick ini roundtrip: dz");
+            check(Host_Config()->stick_twist_deadzone_pct == 25, "stick ini roundtrip: twist dz");
+            check(Host_Config()->stick_curve == 0, "stick ini roundtrip: curve");
+            check(Host_Config()->stick_invert_y == 1, "stick ini roundtrip: invert_y");
+            check(Host_Config()->stick_twist_enabled == 0, "stick ini roundtrip: twist_enabled");
+            check(Host_Config()->stick_throttle_mode == AC_STICK_THROTTLE_FORWARD, "stick ini roundtrip: throttle");
+            check(Host_Config()->stick_sens == 15, "stick ini roundtrip: sens");
+            check(Host_Config()->stick_binds[AC_KBM_FIRE] == AC_STICK_BTN(5), "stick ini roundtrip: fire");
+            check(Host_Config()->stick_binds[AC_KBM_FORWARD] == AC_STICK_BIND_HAT_UP, "stick ini roundtrip: fwd");
+            check(Host_Config()->stick_binds[AC_KBM_TURN_L] == AC_STICK_AXIS_NEG(2), "stick ini roundtrip: turn_l");
         }
 
         remove(ini);
