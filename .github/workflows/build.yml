@@ -157,23 +157,21 @@ jobs:
           VER: ${{ needs.version.outputs.version }}
         run: |
           PKG="ac1-v${VER}-linux-x86_64"
-          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz"
           mkdir -p "build/release/${PKG}"
           cp build/linux64/ac1 "build/release/${PKG}/ac1"
           llvm-strip-22 --strip-unneeded "build/release/${PKG}/ac1"
           chmod +x "build/release/${PKG}/ac1"
           cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
-          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
-          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          ls -lh "build/release/${PKG}.tar.gz"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PKG_NAME }}
-          path: |
-            build/release/${{ env.PKG_NAME }}.tar.gz
-            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          path: build/release/${{ env.PKG_NAME }}.tar.gz
           retention-days: 14
           if-no-files-found: error
 
@@ -293,22 +291,20 @@ jobs:
           VER: ${{ needs.version.outputs.version }}
         run: |
           PKG="ac1-v${VER}-windows-x86_64"
-          rm -rf "build/release/${PKG}" "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.zip"
           mkdir -p "build/release/${PKG}"
           cp build/win64/ac1.exe "build/release/${PKG}/ac1.exe"
           llvm-strip --strip-unneeded "build/release/${PKG}/ac1.exe"
           cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
-          (cd build/release && zip -r "${PKG}.zip" "${PKG}" && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
+          (cd build/release && zip -r "${PKG}.zip" "${PKG}")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
-          ls -lh "build/release/${PKG}.zip" "build/release/${PKG}.zip.sha256"
+          ls -lh "build/release/${PKG}.zip"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PKG_NAME }}
-          path: |
-            build/release/${{ env.PKG_NAME }}.zip
-            build/release/${{ env.PKG_NAME }}.zip.sha256
+          path: build/release/${{ env.PKG_NAME }}.zip
           retention-days: 14
           if-no-files-found: error
 
@@ -402,23 +398,21 @@ jobs:
           VER: ${{ needs.version.outputs.version }}
         run: |
           PKG="ac1-v${VER}-linux-arm64"
-          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz"
           mkdir -p "build/release/${PKG}"
           cp build/linux-arm64/ac1 "build/release/${PKG}/ac1"
           llvm-strip-22 --strip-unneeded "build/release/${PKG}/ac1"
           chmod +x "build/release/${PKG}/ac1"
           cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
-          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
-          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          ls -lh "build/release/${PKG}.tar.gz"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PKG_NAME }}
-          path: |
-            build/release/${{ env.PKG_NAME }}.tar.gz
-            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          path: build/release/${{ env.PKG_NAME }}.tar.gz
           retention-days: 14
           if-no-files-found: error
 
@@ -530,23 +524,21 @@ jobs:
           VER: ${{ needs.version.outputs.version }}
         run: |
           PKG="ac1-v${VER}-macos-arm64"
-          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          rm -rf "build/release/${PKG}" "build/release/${PKG}.tar.gz"
           mkdir -p "build/release/${PKG}"
           cp build/macos-arm64/ac1 "build/release/${PKG}/ac1"
           strip -x "build/release/${PKG}/ac1"
           chmod +x "build/release/${PKG}/ac1"
           cp README.md CHANGELOG.md LICENSE recomplauncher.json "build/release/${PKG}/"
-          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}" && shasum -a 256 "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256")
+          (cd build/release && tar -czf "${PKG}.tar.gz" "${PKG}")
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
-          ls -lh "build/release/${PKG}.tar.gz" "build/release/${PKG}.tar.gz.sha256"
+          ls -lh "build/release/${PKG}.tar.gz"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PKG_NAME }}
-          path: |
-            build/release/${{ env.PKG_NAME }}.tar.gz
-            build/release/${{ env.PKG_NAME }}.tar.gz.sha256
+          path: build/release/${{ env.PKG_NAME }}.tar.gz
           retention-days: 14
           if-no-files-found: error
 
@@ -645,19 +637,16 @@ jobs:
           fi
           cp "$SRC_APK" "build/release/${APK_NAME}"
           unzip -l "build/release/${APK_NAME}" | grep -q "lib/arm64-v8a/libmain.so"
-          (cd build/release && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           PKG_NAME="${APK_NAME%.apk}"
           echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
           echo "PKG_NAME=${PKG_NAME}" >> "$GITHUB_ENV"
-          ls -lh "build/release/${APK_NAME}" "build/release/${APK_NAME}.sha256"
+          ls -lh "build/release/${APK_NAME}"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PKG_NAME }}
-          path: |
-            build/release/${{ env.APK_NAME }}
-            build/release/${{ env.APK_NAME }}.sha256
+          path: build/release/${{ env.APK_NAME }}
           retention-days: 14
           if-no-files-found: error
 
@@ -712,13 +701,26 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          shopt -s nullglob
+          LC_ALL=C
+          assets=(dist/*)
+          [ "${#assets[@]}" -gt 0 ]
+          (
+            cd dist
+            {
+              printf '# SHA-256 checksums for Armored Core PC %s (optional verification; not a game download)\n' "$TAG"
+              printf '# Verify with: sha256sum -c --ignore-missing SHA256SUMS.txt\n'
+              LC_ALL=C sha256sum -- *
+            } > ../SHA256SUMS.txt
+          )
+          cat SHA256SUMS.txt
           awk -v ver="$VERSION" '
             index($0, "## [" ver "]") == 1 { found=1; next }
             found && index($0, "## [") == 1 { exit }
             found { print }
           ' CHANGELOG.md > release_notes.md
           if grep -q '[^[:space:]]' release_notes.md; then
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file release_notes.md
+            gh release create "$TAG" "${assets[@]}" "SHA256SUMS.txt#SHA256SUMS.txt (optional checksums for verifying downloads)" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file release_notes.md
           else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+            gh release create "$TAG" "${assets[@]}" "SHA256SUMS.txt#SHA256SUMS.txt (optional checksums for verifying downloads)" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
