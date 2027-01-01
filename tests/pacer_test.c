@@ -247,6 +247,257 @@ static void test_mailbox_guard(void) {
     }
 }
 
+static void test_nonblocking_variable_render(int fps_mode, float display_hz) {
+    static const uint64_t work_60_30[] = {
+        1000000ULL, 4500000ULL, 6500000ULL, 9500000ULL, 11000000ULL
+    };
+    static const uint64_t work_120[] = {
+        1000000ULL, 3000000ULL, 4500000ULL, 5500000ULL, 6000000ULL
+    };
+    const uint64_t *work = (fps_mode == AC_FPS_120) ? work_120 : work_60_30;
+    const size_t work_n = 5;
+    const uint64_t present_cost_ns = 200000ULL; /* 0.2 ms non-blocking present */
+    const uint64_t tick_sim_ns = 2000000ULL;    /* 2.0 ms tick simulation work */
+    const uint64_t sim_ns = 10ULL * 1000000000ULL;
+    AcPacer p;
+    uint64_t now = 0;
+    uint64_t prev_present_ns = 0;
+    int has_present = 0;
+    uint64_t min_ft_ns = ~0ULL;
+    uint64_t max_ft_ns = 0;
+    int ticks = 0;
+    int presents = 0;
+    uint64_t vblanks = 0;
+    int has_prev = 0;
+    double prev_world = 0.0;
+    double min_delta = 1e9;
+    double max_delta = 0.0;
+    int bad_deltas = 0;
+    double target_fps = fps_target(fps_mode);
+    double expected_fps = target_fps;
+
+    if (display_hz > 1.0f && (double)display_hz < target_fps &&
+        target_fps <= (double)display_hz * 1.02) {
+        expected_fps = (double)display_hz;
+    }
+
+    AcPacer_Init(&p);
+    while (now < sim_ns) {
+        int num = 0, den = 1;
+        now += tick_sim_ns;
+        AcPacer_SubframeBegin(&p, fps_mode, 0, 1, display_hz, now);
+        while (AcPacer_SubframeNext(&p, now, &num, &den)) {
+            uint64_t pre;
+            uint64_t present_ns;
+            uint64_t post;
+            int vbs = 0;
+            double world = (double)ticks + (double)num / (double)den;
+
+            now += work[(size_t)presents % work_n];
+            pre = AcPacer_SubframePreSleepNs(&p, now);
+            now += pre;
+            now += present_cost_ns;
+            present_ns = now;
+            post = AcPacer_SubframeAfterPresent(&p, present_ns, &vbs);
+            if (post > 0) {
+                now += post;
+                AcPacer_SubframeRecordPresent(&p, now);
+                vbs = AcPacer_DrainVBlanks(&p, now);
+            }
+            vblanks += (uint64_t)vbs;
+            presents++;
+
+            if (has_present && presents > 5) {
+                uint64_t ft = present_ns - prev_present_ns;
+                if (ft < min_ft_ns) min_ft_ns = ft;
+                if (ft > max_ft_ns) max_ft_ns = ft;
+            }
+            prev_present_ns = present_ns;
+            has_present = 1;
+
+            if (has_prev && presents > 5) {
+                double d = world - prev_world;
+                if (d < min_delta) min_delta = d;
+                if (d > max_delta) max_delta = d;
+                if (d <= 0.0) bad_deltas++;
+            }
+            prev_world = world;
+            has_prev = 1;
+        }
+        vblanks += (uint64_t)AcPacer_SubframeFinish(&p, now);
+        ticks++;
+    }
+
+    {
+        double sec = (double)now / 1e9;
+        double tick_hz = (double)ticks / sec;
+        double vb_hz = (double)vblanks / sec;
+        double fps = (double)presents / sec;
+        double exp_ft_ms = 1000.0 / expected_fps;
+        double min_ft_ms = (double)min_ft_ns / 1e6;
+        double max_ft_ms = (double)max_ft_ns / 1e6;
+        double spread = max_delta - min_delta;
+        double tol = 3.0 / 1024.0;
+        char msg[192];
+
+        printf("[%-8s nonblock @%6.2fHz] ticks=%.3fHz vb=%.3fHz fps=%.2f (exp %.2f) ft=[%.2f..%.2fms] spread=%.5f\n",
+               fps_name(fps_mode), (double)display_hz, tick_hz, vb_hz, fps, expected_fps,
+               min_ft_ms, max_ft_ms, spread);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz tick_hz %.3f near 22.003", fps_name(fps_mode), display_hz, tick_hz);
+        check(fabs(tick_hz - 22.0027) <= 0.05, msg);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz vb_hz %.3f near 59.940", fps_name(fps_mode), display_hz, vb_hz);
+        check(fabs(vb_hz - 59.94) <= 0.25, msg);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz fps %.2f locked near %.2f", fps_name(fps_mode), display_hz, fps, expected_fps);
+        check(fabs(fps - expected_fps) <= 0.5, msg);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz frametime [%.2f..%.2fms] within +/-0.5ms of %.2fms",
+                 fps_name(fps_mode), display_hz, min_ft_ms, max_ft_ms, exp_ft_ms);
+        check(fabs(min_ft_ms - exp_ft_ms) <= 0.5 && fabs(max_ft_ms - exp_ft_ms) <= 0.5, msg);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz no non-positive world-time deltas", fps_name(fps_mode), display_hz);
+        check(bad_deltas == 0, msg);
+
+        snprintf(msg, sizeof(msg), "%s nonblock @%.2fHz spread %.5f <= %.5f", fps_name(fps_mode), display_hz, spread, tol);
+        check(spread <= tol, msg);
+    }
+}
+
+static void test_mismatched_higher_hz_vsync(float reported_hz, float actual_hz) {
+    AcPacer p;
+    uint64_t now = 0;
+    uint64_t actual_period_ns = (uint64_t)(1000000000.0 / (double)actual_hz + 0.5);
+    uint64_t next_vblank_ns = actual_period_ns;
+    const uint64_t sim_ns = 10ULL * 1000000000ULL;
+    const uint64_t render_cost_ns = 1500000ULL;
+    int ticks = 0;
+    int presents = 0;
+    int has_prev = 0;
+    double prev_world = 0.0;
+    int bad_deltas = 0;
+
+    AcPacer_Init(&p);
+    while (now < sim_ns) {
+        int num = 0, den = 1;
+        AcPacer_SubframeBegin(&p, AC_FPS_60, 0, 1, reported_hz, now);
+        while (AcPacer_SubframeNext(&p, now, &num, &den)) {
+            uint64_t pre = AcPacer_SubframePreSleepNs(&p, now);
+            uint64_t post;
+            int vbs = 0;
+            double world = (double)ticks + (double)num / (double)den;
+
+            now += pre + render_cost_ns;
+            while (next_vblank_ns <= now) {
+                next_vblank_ns += actual_period_ns;
+            }
+            now = next_vblank_ns;
+            next_vblank_ns += actual_period_ns;
+
+            post = AcPacer_SubframeAfterPresent(&p, now, &vbs);
+            if (post > 0) {
+                now += post;
+                AcPacer_SubframeRecordPresent(&p, now);
+                (void)AcPacer_DrainVBlanks(&p, now);
+            }
+            presents++;
+
+            if (has_prev && presents > 5) {
+                if (world <= prev_world) {
+                    bad_deltas++;
+                }
+            }
+            prev_world = world;
+            has_prev = 1;
+        }
+        (void)AcPacer_SubframeFinish(&p, now);
+        ticks++;
+    }
+
+    {
+        double sec = (double)now / 1e9;
+        double tick_hz = (double)ticks / sec;
+        double fps = (double)presents / sec;
+        char msg[160];
+
+        printf("[60       mismatch rep=%.2fHz act=%.2fHz] ticks=%.3fHz fps=%.2f fallback=%d\n",
+               (double)reported_hz, (double)actual_hz, tick_hz, fps, p.vsync_fallback);
+
+        snprintf(msg, sizeof(msg), "mismatch rep=%.2f act=%.2f fps %.2f capped near 60", reported_hz, actual_hz, fps);
+        check(fabs(fps - (double)reported_hz) <= 1.0, msg);
+
+        snprintf(msg, sizeof(msg), "mismatch rep=%.2f act=%.2f tick_hz %.3f near 22.003", reported_hz, actual_hz, tick_hz);
+        check(fabs(tick_hz - 22.0027) <= 0.05, msg);
+
+        snprintf(msg, sizeof(msg), "mismatch rep=%.2f act=%.2f no non-positive world-time deltas", reported_hz, actual_hz);
+        check(bad_deltas == 0, msg);
+    }
+}
+
+static void test_blocking_vsync_partial_initial_phase(void) {
+    AcPacer p;
+    uint64_t now = 0;
+    const float display_hz = 59.94006f;
+    uint64_t disp_period_ns = (uint64_t)(1000000000.0 / (double)display_hz + 0.5);
+    uint64_t next_vblank_ns = 6000000ULL; /* mid-phase on frame 0 */
+    const uint64_t sim_ns = 10ULL * 1000000000ULL;
+    const uint64_t render_cost_ns = 1500000ULL;
+    int presents = 0;
+    int ticks = 0;
+    int has_prev = 0;
+    double prev_world = 0.0;
+    double min_delta = 1e9;
+    double max_delta = 0.0;
+    int bad_deltas = 0;
+
+    AcPacer_Init(&p);
+    while (now < sim_ns) {
+        int num = 0, den = 1;
+        AcPacer_SubframeBegin(&p, AC_FPS_60, 0, 1, display_hz, now);
+        while (AcPacer_SubframeNext(&p, now, &num, &den)) {
+            uint64_t pre = AcPacer_SubframePreSleepNs(&p, now);
+            uint64_t post;
+            int vbs = 0;
+            double world = (double)ticks + (double)num / (double)den;
+
+            now += pre + render_cost_ns;
+            while (next_vblank_ns <= now) {
+                next_vblank_ns += disp_period_ns;
+            }
+            now = next_vblank_ns;
+            next_vblank_ns += disp_period_ns;
+
+            post = AcPacer_SubframeAfterPresent(&p, now, &vbs);
+            check(post == 0, "blocking vsync with partial initial phase should not post-sleep");
+            presents++;
+
+            if (has_prev && presents > 10) {
+                double d = world - prev_world;
+                if (d < min_delta) min_delta = d;
+                if (d > max_delta) max_delta = d;
+                if (d <= 0.0) bad_deltas++;
+            }
+            prev_world = world;
+            has_prev = 1;
+        }
+        (void)AcPacer_SubframeFinish(&p, now);
+        ticks++;
+    }
+
+    {
+        double sec = (double)now / 1e9;
+        double fps = (double)presents / sec;
+        double spread = max_delta - min_delta;
+        printf("[60       partial phase @59.94Hz] fps=%.2f fallback=%d spread=%.5f\n",
+               fps, p.vsync_fallback, spread);
+        check(p.vsync_fallback == 0, "partial initial phase must not trigger false vsync fallback");
+        check(fabs(fps - (double)display_hz) <= 1.0, "partial initial phase stays near 59.94 FPS");
+        check(bad_deltas == 0, "partial initial phase has no non-positive world-time deltas");
+        check(spread <= 3.0 / 1024.0, "partial initial phase spread <= 3/1024");
+    }
+}
+
 static void test_ps1_slowdown(void) {
     AcPacer p;
     uint64_t now = 0;
@@ -299,6 +550,13 @@ int main(void) {
 
     test_stall_recovery();
     test_mailbox_guard();
+    test_nonblocking_variable_render(AC_FPS_60, 59.96f);
+    test_nonblocking_variable_render(AC_FPS_60, 120.0f);
+    test_nonblocking_variable_render(AC_FPS_30, 60.0f);
+    test_nonblocking_variable_render(AC_FPS_120, 60.0f);
+    test_mismatched_higher_hz_vsync(59.96f, 120.0f);
+    test_mismatched_higher_hz_vsync(59.96f, 144.0f);
+    test_blocking_vsync_partial_initial_phase();
     test_ps1_slowdown();
 
     if (g_fails == 0) {

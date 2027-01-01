@@ -269,9 +269,11 @@ static void init_exe_dir(const char *argv0) {
 }
 
 static AcPacer g_pacer;
+static int g_vblank_vsync_unblocked;
 
 void Host_ResetVBlankClock(void) {
     AcPacer_Invalidate(&g_pacer);
+    g_vblank_vsync_unblocked = 0;
     g_clock_t0 = SDL_GetTicksNS() - g_vblank_count * AC_VBLANK_PERIOD_NS;
 }
 
@@ -541,6 +543,7 @@ void Host_ApplyWindowConfig(void) {
     if (g_renderer) {
         SDL_SetRenderVSync(g_renderer, c->vsync ? 1 : 0);
     }
+    g_vblank_vsync_unblocked = 0;
 }
 
 int Host_ResolveAutoScale(void) {
@@ -1882,7 +1885,8 @@ void Host_VBlank(void) {
     if (!g_fast) {
         float disp_hz = host_display_hz();
         use_vsync_60 = (host_window_can_present() && Host_Config()->vsync != 0 &&
-                        disp_hz >= 58.5f && disp_hz <= 61.5f);
+                        disp_hz >= 58.5f && disp_hz <= 61.5f &&
+                        g_vblank_vsync_unblocked < 2);
         if (!use_vsync_60) {
             Uint64 target = g_clock_t0 + (g_vblank_count + 1ULL) * AC_VBLANK_PERIOD_NS;
             Uint64 now = SDL_GetTicksNS();
@@ -1907,15 +1911,31 @@ void Host_VBlank(void) {
         Host_AudioTopUp();
         now = SDL_GetTicksNS();
         if (now + 500000ULL < target) {
-            Uint64 wait = target - now;
-            if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
-                Host_ResetVBlankClock();
-                wait = AC_VBLANK_PERIOD_NS;
+            if (now + 2000000ULL < target) {
+                g_vblank_vsync_unblocked++;
+                if (g_vblank_vsync_unblocked >= 2) {
+                    g_clock_t0 = now - g_vblank_count * AC_VBLANK_PERIOD_NS;
+                } else {
+                    Uint64 wait = target - now;
+                    if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                        Host_ResetVBlankClock();
+                        wait = AC_VBLANK_PERIOD_NS;
+                    }
+                    host_sleep_ns(wait);
+                }
+            } else {
+                Uint64 wait = target - now;
+                g_vblank_vsync_unblocked = 0;
+                if (wait > 2ULL * AC_VBLANK_PERIOD_NS) {
+                    Host_ResetVBlankClock();
+                    wait = AC_VBLANK_PERIOD_NS;
+                }
+                host_sleep_ns(wait);
             }
-            host_sleep_ns(wait);
         } else if (now > target + 2ULL * AC_VBLANK_PERIOD_NS) {
             Host_ResetVBlankClock();
         } else if (now >= target) {
+            g_vblank_vsync_unblocked = 0;
             g_clock_t0 = now - g_vblank_count * AC_VBLANK_PERIOD_NS;
         }
     } else {

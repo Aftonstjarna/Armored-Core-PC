@@ -19,6 +19,15 @@ static uint64_t target_step_ns(int fps_mode, int fast_mode) {
     }
 }
 
+static uint64_t effective_slot_step_ns(const AcPacer *p) {
+    if (p->vsync_fallback && p->vsync_on && p->step_ns > 0 &&
+        p->disp_period_ns > p->step_ns &&
+        p->disp_period_ns <= p->step_ns + p->step_ns / 50ULL) {
+        return p->disp_period_ns;
+    }
+    return p->step_ns;
+}
+
 void AcPacer_Init(AcPacer *p) {
     if (p) {
         memset(p, 0, sizeof(*p));
@@ -30,6 +39,10 @@ void AcPacer_Invalidate(AcPacer *p) {
         p->active = 0;
         p->clock_valid = 0;
         p->combat_tick_ns = 0;
+        p->has_present = 0;
+        p->vsync_fallback = 0;
+        p->vsync_fast_streak = 0;
+        p->vsync_unblocked_streak = 0;
     }
 }
 
@@ -138,7 +151,8 @@ void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on
     double disp_hz;
     uint64_t step_ns;
     uint64_t disp_period_ns;
-    int vsync_paced;
+    int want_vsync_paced;
+    int disp_changed;
     int mode_changed;
 
     if (!p) {
@@ -147,17 +161,30 @@ void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on
     disp_hz = (display_hz > 1.0f) ? (double)display_hz : 60.0;
     disp_period_ns = (uint64_t)(1000000000.0 / disp_hz + 0.5);
     step_ns = target_step_ns(fps_mode, fast_mode);
-    vsync_paced = (!fast_mode && vsync_on &&
-                   (fps_mode == AC_FPS_UNLOCKED ||
-                    (step_ns > 0 && (1000000000.0 / (double)step_ns) >= disp_hz - 0.5))) ? 1 : 0;
+    want_vsync_paced = (!fast_mode && vsync_on &&
+                        (fps_mode == AC_FPS_UNLOCKED ||
+                         (step_ns > 0 && (1000000000.0 / (double)step_ns) >= disp_hz - 0.5))) ? 1 : 0;
+    disp_changed = (p->disp_period_ns > 0 &&
+                    (disp_period_ns > p->disp_period_ns + p->disp_period_ns / 50ULL ||
+                     disp_period_ns + p->disp_period_ns / 50ULL < p->disp_period_ns));
     mode_changed = (p->fps_mode != fps_mode || p->step_ns != step_ns ||
-                    p->vsync_paced != vsync_paced || p->fast_mode != (fast_mode ? 1 : 0) ||
-                    p->vsync_on != (vsync_on ? 1 : 0));
+                    p->fast_mode != (fast_mode ? 1 : 0) ||
+                    p->vsync_on != (vsync_on ? 1 : 0) ||
+                    disp_changed);
+
+    if (mode_changed || !want_vsync_paced) {
+        p->vsync_fallback = 0;
+        p->vsync_fast_streak = 0;
+    }
+    if (mode_changed) {
+        p->has_present = 0;
+        p->vsync_unblocked_streak = 0;
+    }
 
     p->active = 1;
     p->fast_mode = fast_mode ? 1 : 0;
     p->vsync_on = vsync_on ? 1 : 0;
-    p->vsync_paced = vsync_paced;
+    p->vsync_paced = (want_vsync_paced && !p->vsync_fallback) ? 1 : 0;
     p->fps_mode = fps_mode;
     p->sub_count = 0;
     p->step_ns = step_ns;
@@ -171,6 +198,10 @@ void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on
         p->last_present_ns = now_ns;
         p->est_period_ns = disp_period_ns;
         p->slot_ns = (step_ns > 0) ? (now_ns + step_ns) : now_ns;
+        p->has_present = 0;
+        p->vsync_fallback = 0;
+        p->vsync_fast_streak = 0;
+        p->vsync_unblocked_streak = 0;
         p->clock_valid = 1;
     } else {
         uint64_t period = AC_COMBAT_TICK_NS + (uint64_t)((!p->fast_mode && p->nudge_ns > 0) ? p->nudge_ns : 0);
@@ -187,7 +218,8 @@ void AcPacer_SubframeBegin(AcPacer *p, int fps_mode, int fast_mode, int vsync_on
         }
     }
 
-    p->max_subs = (fps_mode == AC_FPS_UNLOCKED && !vsync_paced) ? 64 : 16;
+    p->vsync_paced = (want_vsync_paced && !p->vsync_fallback) ? 1 : 0;
+    p->max_subs = (fps_mode == AC_FPS_UNLOCKED && !p->vsync_paced) ? 64 : 16;
 }
 
 int AcPacer_SubframeNext(AcPacer *p, uint64_t now_ns, int *out_num, int *out_den) {
@@ -254,7 +286,7 @@ uint64_t AcPacer_SubframePreSleepNs(const AcPacer *p, uint64_t now_ns) {
         return 0;
     }
     target = p->slot_ns;
-    if (p->vsync_on) {
+    if (p->vsync_on && !p->vsync_fallback && p->vsync_unblocked_streak < 2) {
         uint64_t lead = p->disp_period_ns / 4ULL;
         target = (p->slot_ns > lead) ? (p->slot_ns - lead) : p->slot_ns;
     }
@@ -277,10 +309,35 @@ uint64_t AcPacer_SubframeAfterPresent(AcPacer *p, uint64_t after_ns, int *out_vb
     }
     if (p->vsync_paced) {
         uint64_t dt = (after_ns > p->last_present_ns) ? (after_ns - p->last_present_ns) : 0;
+        if (p->step_ns > 0) {
+            if (!p->has_present) {
+                p->has_present = 1;
+                if (dt < p->disp_period_ns / 4ULL) {
+                    p->vsync_fast_streak = 1;
+                    return p->step_ns - dt;
+                }
+            } else {
+                uint64_t min_paced_ns = (p->step_ns * 7ULL) / 8ULL;
+                if (dt < min_paced_ns) {
+                    p->vsync_fast_streak++;
+                    if (p->vsync_fast_streak >= 2) {
+                        p->vsync_fallback = 1;
+                        p->vsync_paced = 0;
+                        p->vsync_unblocked_streak = 0;
+                        p->slot_ns = after_ns + effective_slot_step_ns(p);
+                        p->last_present_ns = after_ns;
+                        if (out_vblanks) {
+                            *out_vblanks = AcPacer_DrainVBlanks(p, after_ns);
+                        }
+                        return 0;
+                    }
+                    return p->step_ns - dt;
+                }
+            }
+        }
+        p->vsync_fast_streak = 0;
         if (dt >= (p->disp_period_ns * 3ULL) / 4ULL && dt <= (p->disp_period_ns * 5ULL) / 4ULL) {
             p->est_period_ns = (p->est_period_ns * 15ULL + dt + 8ULL) / 16ULL;
-        } else if (dt < p->disp_period_ns / 4ULL && p->step_ns > 0) {
-            return p->step_ns - dt;
         }
         p->last_present_ns = after_ns;
         if (out_vblanks) {
@@ -289,18 +346,25 @@ uint64_t AcPacer_SubframeAfterPresent(AcPacer *p, uint64_t after_ns, int *out_vb
         return 0;
     }
     if (p->step_ns > 0) {
-        if (p->vsync_on && p->disp_period_ns > 0) {
-            double r = (double)p->step_ns / (double)p->disp_period_ns;
-            double near = floor(r + 0.5);
-            if (fabs(r - near) < 0.02) {
-                int64_t diff = (int64_t)after_ns - (int64_t)p->slot_ns;
-                int64_t half = (int64_t)(p->disp_period_ns / 2ULL);
-                if (diff > -half && diff < half) {
-                    p->slot_ns = (uint64_t)((int64_t)p->slot_ns + diff / 4);
+        uint64_t slot_step = effective_slot_step_ns(p);
+        if (p->vsync_on && !p->vsync_fallback && p->disp_period_ns > 0) {
+            uint64_t lead = p->disp_period_ns / 4ULL;
+            int64_t diff = (int64_t)after_ns - (int64_t)p->slot_ns;
+            if (p->vsync_unblocked_streak < 2 && diff < -(int64_t)(lead / 2ULL)) {
+                p->vsync_unblocked_streak++;
+            } else if (p->vsync_unblocked_streak < 2) {
+                double r = (double)p->step_ns / (double)p->disp_period_ns;
+                double near = floor(r + 0.5);
+                p->vsync_unblocked_streak = 0;
+                if (fabs(r - near) < 0.02) {
+                    int64_t half = (int64_t)(p->disp_period_ns / 2ULL);
+                    if (diff > -half && diff < half) {
+                        p->slot_ns = (uint64_t)((int64_t)p->slot_ns + diff / 4);
+                    }
                 }
             }
         }
-        p->slot_ns += p->step_ns;
+        p->slot_ns += slot_step;
         p->last_present_ns = after_ns;
         if (out_vblanks) {
             *out_vblanks = AcPacer_DrainVBlanks(p, after_ns);
