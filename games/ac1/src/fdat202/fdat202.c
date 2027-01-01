@@ -2728,7 +2728,8 @@ s32 func_8004FA44(s32 x0, s32 z0, s32 x1, s32 z1, s32 r2, s32 *ox0, s32 *oz0, s3
 /* func_800501DC with the given extra arguments on every live third projectile, except those fired by
    the player. */
 void func_8004FD9C(s32 a, s32 b) {
-    s32 m = (s32)COOP_CUR_ACTOR() & 0x7FFFFFFF;
+    Actor *cur = COOP_CUR_ACTOR();
+    s32 m = (s32)cur & 0x7FFFFFFF;
     EffHead *e = (EffHead *)D_801AEB3C;
     s32 i = 0x100;
 
