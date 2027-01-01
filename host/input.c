@@ -21,8 +21,11 @@
 #define AC_ANALOG_DEADZONE     5242
 #define AC_AXIAL_DEADZONE      3600
 #define AC_ANALOG_OUTER        30500
-#define AC_MENU_STICK_DEADZONE 16384
-#define AC_TRIGGER_ON          8192
+#define AC_MENU_STICK_DEADZONE    16384
+#define AC_TRIGGER_ON             8192
+#define AC_STICK_MAX_AXES         8
+#define AC_STICK_VID_THRUSTMASTER 0x044Fu
+#define AC_STICK_PID_T16000M      0xB10Au
 
 /* PS1 digital pad button bit order (active high here; psyq/libapi.c inverts to active low). */
 #define PS1_BTN_SELECT   (1u << 0)
@@ -45,11 +48,17 @@
 typedef struct {
     SDL_Gamepad *pad;
     SDL_JoystickID id;
+    int axis_latched[6];
+    int axis_init[6];
 } GamepadSlot;
 
 typedef struct {
     SDL_Joystick *joy;
     SDL_JoystickID id;
+    int is_flight_stick;
+    int is_t16000m;
+    int axis_latched[6];
+    int axis_init[6];
 } JoystickSlot;
 
 static GamepadSlot g_gamepads[AC_MAX_CONTROLLERS];
@@ -91,11 +100,29 @@ static float g_mouse_dy;
 static int g_kbm_binds[AC_KBM_ACT_COUNT];
 static int g_kbm_binds_init;
 static unsigned int g_kbm_action_mask;
+static int g_stick_enabled = 1;
+static int g_stick_dz_pct = 12;
+static int g_stick_twist_dz_pct = 15;
+static int g_stick_curve = 1;
+static int g_stick_invert_y = 1;
+static int g_stick_twist_enabled = 1;
+static int g_stick_throttle_mode = AC_STICK_THROTTLE_OFF;
+static int g_stick_sens = 10;
+static int g_stick_binds[AC_STICK_ACT_COUNT];
+static int g_stick_binds_init;
+static unsigned int g_stick_action_mask;
+static int g_stick_action_strength[AC_STICK_ACT_COUNT];
+static unsigned int g_stick_action_analog_mask;
 static int g_rebinding;
+static int g_rebind_mode;          /* 0 = none, 1 = kbm, 2 = flight stick */
 static int g_rebind_ready;
 static int g_rebind_result;        /* 0 = waiting, 1 = captured, 2 = cleared, -1 = cancelled */
 static int g_rebind_code;
 static int g_rebind_suppress_ticks;
+static SDL_JoystickID g_stick_rebind_ids[AC_MAX_CONTROLLERS];
+static int g_stick_rebind_base[AC_MAX_CONTROLLERS][AC_STICK_MAX_AXES];
+static int g_stick_rebind_count;
+static char g_stick_name_buf[32];
 #define HOST_TEXT_QUEUE_CAP 128
 #define HOST_TEXT_TTL_TICKS 12
 static HostTextEvent g_text_queue[HOST_TEXT_QUEUE_CAP];
@@ -185,12 +212,411 @@ void Host_InputSetKbmBinds(const int *binds, int count) {
     g_kbm_binds_init = 1;
 }
 
+static void clear_stick_actions(void) {
+    g_stick_action_mask = 0;
+    memset(g_stick_action_strength, 0, sizeof(g_stick_action_strength));
+    g_stick_action_analog_mask = 0;
+}
+
+static void snapshot_stick_rebind_baselines(void) {
+    int i, a;
+    g_stick_rebind_count = 0;
+    for (i = 0; i < g_joystick_count && g_stick_rebind_count < AC_MAX_CONTROLLERS; i++) {
+        SDL_Joystick *joy = g_joysticks[i].joy;
+        int naxes;
+        if (!joy || !g_joysticks[i].is_flight_stick) {
+            continue;
+        }
+        naxes = SDL_GetNumJoystickAxes(joy);
+        if (naxes > AC_STICK_MAX_AXES) naxes = AC_STICK_MAX_AXES;
+        g_stick_rebind_ids[g_stick_rebind_count] = g_joysticks[i].id;
+        memset(g_stick_rebind_base[g_stick_rebind_count], 0, sizeof(g_stick_rebind_base[0]));
+        for (a = 0; a < naxes; a++) {
+            g_stick_rebind_base[g_stick_rebind_count][a] = SDL_GetJoystickAxis(joy, a);
+        }
+        g_stick_rebind_count++;
+    }
+}
+
+static int find_stick_rebind_slot(SDL_JoystickID id) {
+    int i;
+    for (i = 0; i < g_stick_rebind_count; i++) {
+        if (g_stick_rebind_ids[i] == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int apply_stick_sens(int str, int sens) {
+    int v;
+    if (str <= 0) {
+        return 0;
+    }
+    if (sens < 1) sens = 1;
+    if (sens > 20) sens = 20;
+    v = (int)(((long long)str * (long long)sens) / 10LL);
+    if (v < 1) v = 1;
+    if (v > 4096) v = 4096;
+    return v;
+}
+
+int Host_InputRescaleAxis1D(int raw, int deadzone_pct, int analog_curve) {
+    int dz;
+    int mag;
+    double norm;
+    int scaled;
+
+    if (deadzone_pct < 0) deadzone_pct = 0;
+    if (deadzone_pct > 50) deadzone_pct = 50;
+    dz = (deadzone_pct * 32767) / 100;
+    if (dz < 0) dz = 0;
+    if (dz > AC_ANALOG_OUTER - 1000) dz = AC_ANALOG_OUTER - 1000;
+
+    mag = (raw < 0) ? -raw : raw;
+    if (mag <= dz) {
+        return 0;
+    }
+    norm = (double)(mag - dz) / (double)(AC_ANALOG_OUTER - dz);
+    if (norm > 1.0) {
+        norm = 1.0;
+    }
+    if (analog_curve) {
+        norm = norm * (1.0 + norm) * 0.5;
+    }
+    scaled = (int)lround(norm * 4096.0);
+    if (scaled > 4096) scaled = 4096;
+    if (scaled < 0) scaled = 0;
+    return (raw < 0) ? -scaled : scaled;
+}
+
+void Host_InputSetFlightStickConfig(int enabled, int deadzone_pct, int twist_deadzone_pct,
+                                    int curve, int invert_y, int twist_enabled,
+                                    int throttle_mode, int sens) {
+    if (deadzone_pct < 0) deadzone_pct = 0;
+    if (deadzone_pct > 50) deadzone_pct = 50;
+    if (twist_deadzone_pct < 0) twist_deadzone_pct = 0;
+    if (twist_deadzone_pct > 50) twist_deadzone_pct = 50;
+    if (throttle_mode < 0 || throttle_mode >= AC_STICK_THROTTLE_COUNT) {
+        throttle_mode = AC_STICK_THROTTLE_OFF;
+    }
+    if (sens < 1) sens = 1;
+    if (sens > 20) sens = 20;
+    g_stick_enabled = enabled ? 1 : 0;
+    g_stick_dz_pct = deadzone_pct;
+    g_stick_twist_dz_pct = twist_deadzone_pct;
+    g_stick_curve = curve ? 1 : 0;
+    g_stick_invert_y = invert_y ? 1 : 0;
+    g_stick_twist_enabled = twist_enabled ? 1 : 0;
+    g_stick_throttle_mode = throttle_mode;
+    g_stick_sens = sens;
+    if (!g_stick_enabled) {
+        clear_stick_actions();
+    }
+}
+
+void Host_InputSetStickBinds(const int *binds, int count) {
+    int i;
+    if (!binds || count <= 0) {
+        return;
+    }
+    if (count > AC_STICK_ACT_COUNT) {
+        count = AC_STICK_ACT_COUNT;
+    }
+    for (i = 0; i < count; i++) {
+        g_stick_binds[i] = binds[i];
+    }
+    for (i = count; i < AC_STICK_ACT_COUNT; i++) {
+        g_stick_binds[i] = AC_STICK_BIND_NONE;
+    }
+    g_stick_binds_init = 1;
+}
+
+void Host_InputEvalFlightStick(const int *axes, int naxes, uint32_t btn_mask, Uint8 hat0,
+                               const HostStickEvalConfig *cfg, const int *binds,
+                               unsigned int *out_action_mask, int *out_strength,
+                               unsigned int *out_analog_mask) {
+    int scaled[AC_STICK_MAX_AXES];
+    int a, act;
+    HostStickEvalConfig def_cfg;
+
+    if (!out_action_mask || !out_strength || !out_analog_mask) {
+        return;
+    }
+    *out_action_mask = 0;
+    *out_analog_mask = 0;
+    memset(out_strength, 0, sizeof(int) * AC_STICK_ACT_COUNT);
+
+    if (!cfg) {
+        def_cfg.deadzone_pct = 12;
+        def_cfg.twist_deadzone_pct = 15;
+        def_cfg.curve = 1;
+        def_cfg.invert_y = 1;
+        def_cfg.twist_enabled = 1;
+        def_cfg.throttle_mode = AC_STICK_THROTTLE_OFF;
+        def_cfg.sens = 10;
+        cfg = &def_cfg;
+    }
+    memset(scaled, 0, sizeof(scaled));
+    if (axes && naxes > 0) {
+        if (naxes >= 2) {
+            Host_InputRescaleStick2D(axes[0], axes[1], cfg->deadzone_pct, cfg->curve,
+                                     &scaled[0], &scaled[1]);
+        } else {
+            scaled[0] = Host_InputRescaleAxis1D(axes[0], cfg->deadzone_pct, cfg->curve);
+        }
+        if (naxes >= 3 && cfg->twist_enabled) {
+            scaled[2] = Host_InputRescaleAxis1D(axes[2], cfg->twist_deadzone_pct, cfg->curve);
+        }
+        for (a = 3; a < naxes && a < AC_STICK_MAX_AXES; a++) {
+            scaled[a] = Host_InputRescaleAxis1D(axes[a], cfg->deadzone_pct, cfg->curve);
+        }
+    }
+
+    if (binds) {
+        for (act = 0; act < AC_STICK_ACT_COUNT; act++) {
+            int code = binds[act];
+            if (code == AC_STICK_BIND_NONE) {
+                continue;
+            }
+            if (code >= AC_STICK_BIND_BTN_BASE && code < AC_STICK_BIND_BTN_BASE + 32) {
+                int btn = code - AC_STICK_BIND_BTN_BASE;
+                if (btn_mask & (1u << btn)) {
+                    *out_action_mask |= (1u << act);
+                    out_strength[act] = 4096;
+                    *out_analog_mask &= ~(1u << act);
+                }
+            } else if (code == AC_STICK_BIND_HAT_UP) {
+                if (hat0 & SDL_HAT_UP) {
+                    *out_action_mask |= (1u << act);
+                    out_strength[act] = 4096;
+                    *out_analog_mask &= ~(1u << act);
+                }
+            } else if (code == AC_STICK_BIND_HAT_DOWN) {
+                if (hat0 & SDL_HAT_DOWN) {
+                    *out_action_mask |= (1u << act);
+                    out_strength[act] = 4096;
+                    *out_analog_mask &= ~(1u << act);
+                }
+            } else if (code == AC_STICK_BIND_HAT_LEFT) {
+                if (hat0 & SDL_HAT_LEFT) {
+                    *out_action_mask |= (1u << act);
+                    out_strength[act] = 4096;
+                    *out_analog_mask &= ~(1u << act);
+                }
+            } else if (code == AC_STICK_BIND_HAT_RIGHT) {
+                if (hat0 & SDL_HAT_RIGHT) {
+                    *out_action_mask |= (1u << act);
+                    out_strength[act] = 4096;
+                    *out_analog_mask &= ~(1u << act);
+                }
+            } else if (code >= AC_STICK_BIND_AXIS_BASE && code < AC_STICK_BIND_AXIS_BASE + 16) {
+                int idx = code - AC_STICK_BIND_AXIS_BASE;
+                int axis = idx / 2;
+                int want_pos = idx % 2;
+                if (axes && axis < naxes && axis < AC_STICK_MAX_AXES) {
+                    int v, raw_str, s;
+                    if (cfg->invert_y && (act == AC_KBM_LOOK_UP || act == AC_KBM_LOOK_DN)) {
+                        want_pos = !want_pos;
+                    }
+                    v = scaled[axis];
+                    raw_str = want_pos ? (v > 0 ? v : 0) : (v < 0 ? -v : 0);
+                    if (raw_str > 0) {
+                        s = apply_stick_sens(raw_str, cfg->sens);
+                        if (s > out_strength[act]) {
+                            out_strength[act] = s;
+                        }
+                        *out_action_mask |= (1u << act);
+                        *out_analog_mask |= (1u << act);
+                    }
+                }
+            }
+        }
+    }
+
+    if (axes && naxes >= 4) {
+        if (cfg->throttle_mode == AC_STICK_THROTTLE_MOVE) {
+            int tv = scaled[3];
+            if (tv < 0) {
+                int s = apply_stick_sens(-tv, cfg->sens);
+                if (s > out_strength[AC_KBM_FORWARD]) {
+                    out_strength[AC_KBM_FORWARD] = s;
+                }
+                *out_action_mask |= (1u << AC_KBM_FORWARD);
+                *out_analog_mask |= (1u << AC_KBM_FORWARD);
+            } else if (tv > 0) {
+                int s = apply_stick_sens(tv, cfg->sens);
+                if (s > out_strength[AC_KBM_BACK]) {
+                    out_strength[AC_KBM_BACK] = s;
+                }
+                *out_action_mask |= (1u << AC_KBM_BACK);
+                *out_analog_mask |= (1u << AC_KBM_BACK);
+            }
+        } else if (cfg->throttle_mode == AC_STICK_THROTTLE_FORWARD) {
+            int clamped = axes[3];
+            int raw_f, fwd;
+            if (clamped < -32767) clamped = -32767;
+            if (clamped > 32767) clamped = 32767;
+            raw_f = (32767 - clamped) / 2;
+            fwd = Host_InputRescaleAxis1D(raw_f, cfg->deadzone_pct, cfg->curve);
+            if (fwd > 0) {
+                int s = apply_stick_sens(fwd, cfg->sens);
+                if (s > out_strength[AC_KBM_FORWARD]) {
+                    out_strength[AC_KBM_FORWARD] = s;
+                }
+                *out_action_mask |= (1u << AC_KBM_FORWARD);
+                *out_analog_mask |= (1u << AC_KBM_FORWARD);
+            }
+        }
+    }
+}
+
+int Host_InputFlightStickIsActive(const int *axes, int naxes, uint32_t btn_mask,
+                                  Uint8 hat0, int twist_enabled) {
+    if (btn_mask != 0 || hat0 != 0) {
+        return 1;
+    }
+    if (axes) {
+        if (naxes >= 1 && abs(axes[0]) > 8000) return 1;
+        if (naxes >= 2 && abs(axes[1]) > 8000) return 1;
+        if (twist_enabled && naxes >= 3 && abs(axes[2]) > 8000) return 1;
+    }
+    return 0;
+}
+
+static unsigned short poll_flight_stick_menu(const int *axes, int naxes, uint32_t btn_mask, Uint8 hat0) {
+    unsigned short btns = 0;
+    if (hat0 & SDL_HAT_UP)    btns |= PS1_BTN_UP;
+    if (hat0 & SDL_HAT_RIGHT) btns |= PS1_BTN_RIGHT;
+    if (hat0 & SDL_HAT_DOWN)  btns |= PS1_BTN_DOWN;
+    if (hat0 & SDL_HAT_LEFT)  btns |= PS1_BTN_LEFT;
+    if (axes && naxes >= 2) {
+        if (axes[1] < -AC_MENU_STICK_DEADZONE) btns |= PS1_BTN_UP;
+        if (axes[1] >  AC_MENU_STICK_DEADZONE) btns |= PS1_BTN_DOWN;
+        if (axes[0] < -AC_MENU_STICK_DEADZONE) btns |= PS1_BTN_LEFT;
+        if (axes[0] >  AC_MENU_STICK_DEADZONE) btns |= PS1_BTN_RIGHT;
+    }
+    if (btn_mask & (1u << 0)) btns |= PS1_BTN_CROSS;
+    if (btn_mask & (1u << 1)) btns |= PS1_BTN_CIRCLE;
+    if (btn_mask & (1u << 2)) btns |= PS1_BTN_L1;
+    if (btn_mask & (1u << 3)) btns |= PS1_BTN_R1;
+    if (btn_mask & (1u << 4)) btns |= PS1_BTN_SQUARE;
+    if (btn_mask & (1u << 5)) btns |= PS1_BTN_TRIANGLE;
+    if (btn_mask & (1u << 6)) btns |= PS1_BTN_START;
+    if (btn_mask & (1u << 7)) btns |= PS1_BTN_SELECT;
+    return btns;
+}
+
+static int find_joystick_index(SDL_JoystickID id);
+
+static int stick_rebind_try_capture_axis(SDL_JoystickID id, int axis, int val) {
+    int slot, base = 0, is_t16000m = 0, is_uncentered = 0;
+    int jidx;
+
+    if (axis < 0 || axis >= AC_STICK_MAX_AXES) {
+        return 0;
+    }
+    slot = find_stick_rebind_slot(id);
+    if (slot >= 0) {
+        base = g_stick_rebind_base[slot][axis];
+    }
+    jidx = find_joystick_index(id);
+    if (jidx >= 0) {
+        is_t16000m = g_joysticks[jidx].is_t16000m;
+    }
+    if ((is_t16000m && axis == 3) || abs(base) > 16000) {
+        is_uncentered = 1;
+    }
+    if (is_uncentered) {
+        if (abs(val - base) >= 16000) {
+            return (val < base) ? AC_STICK_AXIS_NEG(axis) : AC_STICK_AXIS_POS(axis);
+        }
+        return AC_STICK_BIND_NONE;
+    }
+    if (abs(val) >= 18000 && abs(val - base) >= 10000) {
+        return (val < 0) ? AC_STICK_AXIS_NEG(axis) : AC_STICK_AXIS_POS(axis);
+    }
+    return AC_STICK_BIND_NONE;
+}
+
+unsigned int Host_InputStickActionMask(void) {
+    return g_stick_action_mask;
+}
+
+int Host_InputStickActionStrength(int act) {
+    if (act < 0 || act >= AC_STICK_ACT_COUNT) {
+        return 0;
+    }
+    return g_stick_action_strength[act];
+}
+
+int Host_InputStickActionIsAnalog(int act) {
+    if (act < 0 || act >= AC_STICK_ACT_COUNT) {
+        return 0;
+    }
+    return (g_stick_action_analog_mask & (1u << act)) ? 1 : 0;
+}
+
+int Host_InputStickHasAnalogTurn(void) {
+    int i, tl, tr, has_stick = 0;
+    if (!g_stick_enabled || !g_stick_binds_init) {
+        return 0;
+    }
+    for (i = 0; i < g_joystick_count; i++) {
+        if (g_joysticks[i].is_flight_stick) {
+            has_stick = 1;
+            break;
+        }
+    }
+    if (!has_stick) {
+        return 0;
+    }
+    tl = g_stick_binds[AC_KBM_TURN_L];
+    tr = g_stick_binds[AC_KBM_TURN_R];
+    if (tl >= AC_STICK_BIND_AXIS_BASE && tl < AC_STICK_BIND_AXIS_BASE + 16) return 1;
+    if (tr >= AC_STICK_BIND_AXIS_BASE && tr < AC_STICK_BIND_AXIS_BASE + 16) return 1;
+    return 0;
+}
+
+int Host_InputFlightStickCount(void) {
+    int i, n = 0;
+    for (i = 0; i < g_joystick_count; i++) {
+        if (g_joysticks[i].is_flight_stick) {
+            n++;
+        }
+    }
+    return n;
+}
+
+const char *Host_InputFlightStickName(void) {
+    int i;
+    for (i = 0; i < g_joystick_count; i++) {
+        if (g_joysticks[i].is_flight_stick) {
+            if (g_joysticks[i].is_t16000m) {
+                return "T.16000M";
+            }
+            const char *name = g_joysticks[i].joy ? SDL_GetJoystickName(g_joysticks[i].joy) : NULL;
+            if (!name || !name[0]) {
+                return "FLIGHT STICK";
+            }
+            if (strlen(name) > 14) {
+                snprintf(g_stick_name_buf, sizeof(g_stick_name_buf), "%.11s...", name);
+            } else {
+                snprintf(g_stick_name_buf, sizeof(g_stick_name_buf), "%s", name);
+            }
+            return g_stick_name_buf;
+        }
+    }
+    return "NONE";
+}
+
 void Host_InputSetCombatMode(int mode) {
     if (mode != g_combat_mode) {
         g_combat_mode = mode;
         g_mouse_dx = 0.0f;
         g_mouse_dy = 0.0f;
         g_kbm_action_mask = 0;
+        clear_stick_actions();
         if (mode != 1) {
             Host_MouseAimReset();
         }
@@ -219,10 +645,22 @@ unsigned int Host_InputKbmActionMask(void) {
 
 void Host_InputBeginRebind(void) {
     g_rebinding = 1;
+    g_rebind_mode = 1;
     g_rebind_ready = 0;
     g_rebind_result = 0;
     g_rebind_code = AC_BIND_NONE;
     g_rebind_suppress_ticks = 0;
+    g_stick_rebind_count = 0;
+}
+
+void Host_InputBeginStickRebind(void) {
+    g_rebinding = 1;
+    g_rebind_mode = 2;
+    g_rebind_ready = 0;
+    g_rebind_result = 0;
+    g_rebind_code = AC_STICK_BIND_NONE;
+    g_rebind_suppress_ticks = 0;
+    snapshot_stick_rebind_baselines();
 }
 
 int Host_InputIsRebinding(void) {
@@ -243,9 +681,12 @@ int Host_InputPollRebind(int *out_code) {
 
 void Host_InputCancelRebind(void) {
     g_rebinding = 0;
+    g_rebind_mode = 0;
     g_rebind_ready = 0;
     g_rebind_result = 0;
     g_rebind_code = AC_BIND_NONE;
+    g_rebind_suppress_ticks = 0;
+    g_stick_rebind_count = 0;
 }
 
 static void text_queue_clear(void) {
@@ -980,6 +1421,105 @@ static void close_gamepad_by_id(SDL_JoystickID id, int log_removal) {
     }
 }
 
+void Host_InputAxisLatchInit(int *latched, int *init_val, int raw_val, int is_trigger) {
+    if (!latched || !init_val) {
+        return;
+    }
+    if (is_trigger) {
+        if (raw_val > AC_TRIGGER_ON) {
+            *latched = 1;
+            *init_val = raw_val;
+        } else {
+            *latched = 0;
+            *init_val = 0;
+        }
+    } else {
+        if (abs(raw_val) > 16000) {
+            *latched = 1;
+            *init_val = raw_val;
+        } else {
+            *latched = 0;
+            *init_val = 0;
+        }
+    }
+}
+
+int Host_InputAxisLatchFilter(int *latched, int init_val, int raw_val, int is_trigger) {
+    if (!latched || !(*latched)) {
+        return raw_val;
+    }
+    if (is_trigger) {
+        if (raw_val < (AC_TRIGGER_ON / 2) || abs(raw_val - init_val) >= 8000) {
+            *latched = 0;
+            return raw_val;
+        }
+        return 0;
+    }
+    if (abs(raw_val) <= 8000 || abs(raw_val - init_val) >= 8000) {
+        *latched = 0;
+        return raw_val;
+    }
+    return 0;
+}
+
+static void init_gamepad_axis_latches(GamepadSlot *slot) {
+    static const SDL_GamepadAxis k_axes[6] = {
+        SDL_GAMEPAD_AXIS_LEFTX,
+        SDL_GAMEPAD_AXIS_LEFTY,
+        SDL_GAMEPAD_AXIS_RIGHTX,
+        SDL_GAMEPAD_AXIS_RIGHTY,
+        SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+        SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+    };
+    unsigned int mask = 0;
+    int a;
+    if (!slot || !slot->pad) {
+        return;
+    }
+    for (a = 0; a < 6; a++) {
+        int raw = SDL_GetGamepadAxis(slot->pad, k_axes[a]);
+        int is_trig = (a >= 4) ? 1 : 0;
+        Host_InputAxisLatchInit(&slot->axis_latched[a], &slot->axis_init[a], raw, is_trig);
+        if (slot->axis_latched[a]) {
+            mask |= (1u << a);
+        }
+    }
+    if (mask != 0) {
+        Host_Log("[input] gamepad id=%u (\"%s\") suppressing uncentered initial axes (mask=0x%X)\n",
+                 (unsigned)slot->id,
+                 SDL_GetGamepadName(slot->pad) ? SDL_GetGamepadName(slot->pad) : "Unknown",
+                 mask);
+    }
+}
+
+static void init_joystick_axis_latches(JoystickSlot *slot) {
+    unsigned int mask = 0;
+    int naxes, a;
+    if (!slot || !slot->joy) {
+        return;
+    }
+    memset(slot->axis_latched, 0, sizeof(slot->axis_latched));
+    memset(slot->axis_init, 0, sizeof(slot->axis_init));
+    naxes = SDL_GetNumJoystickAxes(slot->joy);
+    if (naxes > 6) {
+        naxes = 6;
+    }
+    for (a = 0; a < naxes; a++) {
+        int raw = SDL_GetJoystickAxis(slot->joy, a);
+        int is_trig = (a >= 4) ? 1 : 0;
+        Host_InputAxisLatchInit(&slot->axis_latched[a], &slot->axis_init[a], raw, is_trig);
+        if (slot->axis_latched[a]) {
+            mask |= (1u << a);
+        }
+    }
+    if (mask != 0) {
+        Host_Log("[input] joystick id=%u (\"%s\") suppressing uncentered initial axes (mask=0x%X)\n",
+                 (unsigned)slot->id,
+                 SDL_GetJoystickName(slot->joy) ? SDL_GetJoystickName(slot->joy) : "Unknown",
+                 mask);
+    }
+}
+
 static void open_device_by_id(SDL_JoystickID id) {
     char guid_str[40];
     SDL_GUID guid;
@@ -1009,6 +1549,7 @@ static void open_device_by_id(SDL_JoystickID id) {
         close_joystick_by_id(id, 0);
         g_gamepads[g_gamepad_count].pad = pad;
         g_gamepads[g_gamepad_count].id = id;
+        init_gamepad_axis_latches(&g_gamepads[g_gamepad_count]);
         g_gamepad_count++;
         joy = SDL_GetGamepadJoystick(pad);
         if (Host_DiagInput()) {
@@ -1043,6 +1584,9 @@ static void open_device_by_id(SDL_JoystickID id) {
         }
     } else {
         SDL_Joystick *joy;
+        Uint16 vid, pid;
+        SDL_JoystickType jtype;
+        int is_t16000m, is_flight_stick;
         if (find_gamepad_index(id) >= 0 || find_joystick_index(id) >= 0) {
             return;
         }
@@ -1055,15 +1599,31 @@ static void open_device_by_id(SDL_JoystickID id) {
                      (unsigned)id, guid_str, SDL_GetError());
             return;
         }
+        vid = SDL_GetJoystickVendor(joy);
+        pid = SDL_GetJoystickProduct(joy);
+        jtype = SDL_GetJoystickType(joy);
+        is_t16000m = (vid == AC_STICK_VID_THRUSTMASTER && pid == AC_STICK_PID_T16000M) ? 1 : 0;
+        is_flight_stick = (is_t16000m || jtype == SDL_JOYSTICK_TYPE_FLIGHT_STICK) ? 1 : 0;
         g_joysticks[g_joystick_count].joy = joy;
         g_joysticks[g_joystick_count].id = id;
+        g_joysticks[g_joystick_count].is_flight_stick = is_flight_stick;
+        g_joysticks[g_joystick_count].is_t16000m = is_t16000m;
+        if (is_flight_stick) {
+            memset(g_joysticks[g_joystick_count].axis_latched, 0, sizeof(g_joysticks[g_joystick_count].axis_latched));
+            memset(g_joysticks[g_joystick_count].axis_init, 0, sizeof(g_joysticks[g_joystick_count].axis_init));
+        } else {
+            init_joystick_axis_latches(&g_joysticks[g_joystick_count]);
+        }
         g_joystick_count++;
-        Host_Log("[input] joystick added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s is_gamepad=0 axes=%d btns=%d hats=%d\n",
+        Host_Log("[input] joystick added (id=%u, total=%d): name=\"%s\" vid=0x%04X pid=0x%04X guid=%s type=%d flight_stick=%d t16000m=%d is_gamepad=0 axes=%d btns=%d hats=%d\n",
                  (unsigned)id, g_joystick_count,
                  SDL_GetJoystickName(joy) ? SDL_GetJoystickName(joy) : "Unknown",
-                 (unsigned)SDL_GetJoystickVendor(joy),
-                 (unsigned)SDL_GetJoystickProduct(joy),
+                 (unsigned)vid,
+                 (unsigned)pid,
                  guid_str,
+                 (int)jtype,
+                 is_flight_stick,
+                 is_t16000m,
                  SDL_GetNumJoystickAxes(joy),
                  SDL_GetNumJoystickButtons(joy),
                  SDL_GetNumJoystickHats(joy));
@@ -1085,6 +1645,8 @@ static void rescan_devices(void) {
             close_joystick_at(i, 1);
         }
     }
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
     ids = SDL_GetJoysticks(&count);
     if (ids) {
         for (i = 0; i < count; i++) {
@@ -1092,6 +1654,12 @@ static void rescan_devices(void) {
         }
         SDL_free(ids);
     }
+}
+
+void Host_InputRescanDevices(void) {
+    SDL_UpdateGamepads();
+    SDL_UpdateJoysticks();
+    rescan_devices();
 }
 
 void Host_InputOnFocusLost(void) {
@@ -1103,6 +1671,7 @@ void Host_InputOnFocusLost(void) {
     g_mouse_dx = 0.0f;
     g_mouse_dy = 0.0f;
     g_kbm_action_mask = 0;
+    clear_stick_actions();
     g_touch_buttons = 0;
     g_touch_lx = 0;
     g_touch_ly = 0;
@@ -1138,6 +1707,7 @@ void Host_InputInit(int split_pads) {
     g_window_focused = 1;
     g_last_rescan_vb = 0;
     Host_InputResetLogBudget();
+    clear_stick_actions();
     g_pad_raw_buttons[0] = 0;
     g_pad_raw_buttons[1] = 0;
     g_pad_buttons[0] = 0;
@@ -1157,6 +1727,8 @@ void Host_InputInit(int split_pads) {
     memset(g_last_rumble_ms, 0, sizeof(g_last_rumble_ms));
     memset(g_last_rumble_id, 0, sizeof(g_last_rumble_id));
 
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
     ids = SDL_GetJoysticks(&count);
     Host_Log("[input] init: split_pads=%d initial_joysticks=%d\n", g_split_pads, count);
     if (ids) {
@@ -1284,10 +1856,13 @@ void Host_InputShutdown(void) {
     g_mouse_dx = 0.0f;
     g_mouse_dy = 0.0f;
     g_kbm_action_mask = 0;
+    clear_stick_actions();
     g_rebinding = 0;
+    g_rebind_mode = 0;
     g_rebind_ready = 0;
     g_rebind_result = 0;
     g_rebind_suppress_ticks = 0;
+    g_stick_rebind_count = 0;
     Host_MouseAimReset();
 }
 
@@ -1306,7 +1881,124 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
     if (!ev) {
         return;
     }
-    if (g_rebinding) {
+    if (g_rebinding && g_rebind_mode == 2) {
+        if (ev->type == SDL_EVENT_KEY_UP || ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+            ev->type == SDL_EVENT_JOYSTICK_BUTTON_UP) {
+            if (!g_rebind_ready) {
+                g_rebind_ready = 1;
+                snapshot_stick_rebind_baselines();
+            }
+            return;
+        }
+        if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+            SDL_Scancode sc = ev->key.scancode;
+            int is_confirm_key = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
+                                  sc == SDL_SCANCODE_SPACE || sc == SDL_SCANCODE_Z);
+            if (!g_rebind_ready && is_confirm_key) {
+                g_rebind_ready = 1;
+                snapshot_stick_rebind_baselines();
+                return;
+            }
+            if (sc == SDL_SCANCODE_ESCAPE) {
+                g_rebind_result = -1;
+                g_rebind_code = AC_STICK_BIND_NONE;
+            } else if (sc == SDL_SCANCODE_DELETE || sc == SDL_SCANCODE_BACKSPACE) {
+                g_rebind_result = 2;
+                g_rebind_code = AC_STICK_BIND_NONE;
+            } else {
+                return;
+            }
+            g_rebinding = 0;
+            g_rebind_mode = 0;
+            g_rebind_ready = 0;
+            g_rebind_suppress_ticks = 6;
+            return;
+        }
+        if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            if (ev->gbutton.button == SDL_GAMEPAD_BUTTON_EAST ||
+                ev->gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
+                g_rebind_result = -1;
+                g_rebind_code = AC_STICK_BIND_NONE;
+            } else if (ev->gbutton.button == SDL_GAMEPAD_BUTTON_WEST) {
+                g_rebind_result = 2;
+                g_rebind_code = AC_STICK_BIND_NONE;
+            } else if (!g_rebind_ready && ev->gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) {
+                g_rebind_ready = 1;
+                snapshot_stick_rebind_baselines();
+                return;
+            } else {
+                return;
+            }
+            g_rebinding = 0;
+            g_rebind_mode = 0;
+            g_rebind_ready = 0;
+            g_rebind_suppress_ticks = 6;
+            return;
+        }
+        if (ev->type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) {
+            int btn = (int)ev->jbutton.button;
+            int jidx = find_joystick_index(ev->jbutton.which);
+            if (jidx >= 0 && !g_joysticks[jidx].is_flight_stick) {
+                return;
+            }
+            if (!g_rebind_ready && btn == 0) {
+                g_rebind_ready = 1;
+                snapshot_stick_rebind_baselines();
+                return;
+            }
+            if (btn >= 0 && btn < 32) {
+                g_rebind_result = 1;
+                g_rebind_code = AC_STICK_BTN(btn);
+                g_rebinding = 0;
+                g_rebind_mode = 0;
+                g_rebind_ready = 0;
+                g_rebind_suppress_ticks = 6;
+            }
+            return;
+        }
+        if (ev->type == SDL_EVENT_JOYSTICK_HAT_MOTION) {
+            Uint8 hat = ev->jhat.value;
+            int code = AC_STICK_BIND_NONE;
+            int jidx = find_joystick_index(ev->jhat.which);
+            if (jidx >= 0 && !g_joysticks[jidx].is_flight_stick) {
+                return;
+            }
+            if (hat == SDL_HAT_UP)         code = AC_STICK_BIND_HAT_UP;
+            else if (hat == SDL_HAT_DOWN)  code = AC_STICK_BIND_HAT_DOWN;
+            else if (hat == SDL_HAT_LEFT)  code = AC_STICK_BIND_HAT_LEFT;
+            else if (hat == SDL_HAT_RIGHT) code = AC_STICK_BIND_HAT_RIGHT;
+            if (code != AC_STICK_BIND_NONE) {
+                g_rebind_result = 1;
+                g_rebind_code = code;
+                g_rebinding = 0;
+                g_rebind_mode = 0;
+                g_rebind_ready = 0;
+                g_rebind_suppress_ticks = 6;
+            }
+            return;
+        }
+        if (ev->type == SDL_EVENT_JOYSTICK_AXIS_MOTION) {
+            int jidx = find_joystick_index(ev->jaxis.which);
+            int code;
+            if (!g_rebind_ready) {
+                return;
+            }
+            if (jidx >= 0 && !g_joysticks[jidx].is_flight_stick) {
+                return;
+            }
+            code = stick_rebind_try_capture_axis(ev->jaxis.which, (int)ev->jaxis.axis, (int)ev->jaxis.value);
+            if (code != AC_STICK_BIND_NONE) {
+                g_rebind_result = 1;
+                g_rebind_code = code;
+                g_rebinding = 0;
+                g_rebind_mode = 0;
+                g_rebind_ready = 0;
+                g_rebind_suppress_ticks = 6;
+            }
+            return;
+        }
+    }
+    if (g_rebinding && g_rebind_mode == 1) {
         if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
             SDL_Scancode sc = ev->key.scancode;
             int is_confirm_key = (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
@@ -1333,6 +2025,7 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 return;
             }
             g_rebinding = 0;
+            g_rebind_mode = 0;
             g_rebind_ready = 0;
             g_rebind_suppress_ticks = 6;
             return;
@@ -1348,6 +2041,7 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 g_rebind_result = 1;
                 g_rebind_code = code;
                 g_rebinding = 0;
+                g_rebind_mode = 0;
                 g_rebind_ready = 0;
                 g_rebind_suppress_ticks = 6;
                 return;
@@ -1372,6 +2066,7 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 return;
             }
             g_rebinding = 0;
+            g_rebind_mode = 0;
             g_rebind_ready = 0;
             g_rebind_suppress_ticks = 6;
             return;
@@ -1386,6 +2081,7 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                 g_rebind_result = -1;
                 g_rebind_code = AC_BIND_NONE;
                 g_rebinding = 0;
+                g_rebind_mode = 0;
                 g_rebind_ready = 0;
                 g_rebind_suppress_ticks = 6;
                 return;
@@ -1497,6 +2193,8 @@ void Host_InputHandleEvent(const SDL_Event *ev) {
                  (unsigned)id, is_gp, steam_h, name);
         if (gp_idx < 0 && is_gp) {
             open_device_by_id(id);
+        } else if (gp_idx >= 0 && ev->type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            init_gamepad_axis_latches(&g_gamepads[gp_idx]);
         }
         break;
     }
@@ -1698,9 +2396,8 @@ static void poll_keyboard_rstick(int *out_x, int *out_y, unsigned int *out_bind)
     *out_bind |= bind;
 }
 
-static unsigned short poll_gamepad(SDL_Gamepad *pad) {
+static unsigned short poll_gamepad(SDL_Gamepad *pad, int lt, int rt) {
     unsigned short btns = 0;
-    Sint16 lt, rt;
 
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH))          btns |= PS1_BTN_CROSS;
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST))           btns |= PS1_BTN_CIRCLE;
@@ -1717,15 +2414,13 @@ static unsigned short poll_gamepad(SDL_Gamepad *pad) {
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN))      btns |= PS1_BTN_DOWN;
     if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))      btns |= PS1_BTN_LEFT;
 
-    lt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-    rt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     if (lt > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
     if (rt > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
 
     return btns;
 }
 
-static unsigned short poll_joystick(SDL_Joystick *joy) {
+static unsigned short poll_joystick(SDL_Joystick *joy, int lt, int rt) {
     static const unsigned short btn_map[12] = {
         PS1_BTN_CROSS, PS1_BTN_CIRCLE, PS1_BTN_SQUARE, PS1_BTN_TRIANGLE,
         PS1_BTN_L1, PS1_BTN_R1, PS1_BTN_L2, PS1_BTN_R2,
@@ -1750,10 +2445,8 @@ static unsigned short poll_joystick(SDL_Joystick *joy) {
             btns |= btn_map[i];
         }
     }
-    if (SDL_GetNumJoystickAxes(joy) >= 6) {
-        if (SDL_GetJoystickAxis(joy, 4) > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
-        if (SDL_GetJoystickAxis(joy, 5) > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
-    }
+    if (lt > AC_TRIGGER_ON) btns |= PS1_BTN_L2;
+    if (rt > AC_TRIGGER_ON) btns |= PS1_BTN_R2;
     return btns;
 }
 
@@ -1780,21 +2473,67 @@ void Host_InputPoll(int no_window) {
 
     if (no_window) {
         g_kbm_action_mask = 0;
+        clear_stick_actions();
         raw[0] = poll_scripted(vb);
         poll_scripted_stick(vb, 0, &sx[0][0], &sy[0][0], &bind[0][0]);
         poll_scripted_stick(vb, 1, &sx[0][1], &sy[0][1], &bind[0][1]);
     } else {
+        clear_stick_actions();
         if (g_rebinding && !g_rebind_ready) {
             const bool *keys = SDL_GetKeyboardState(NULL);
             int confirm_held = (!keys) ? 0 :
                 (keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_KP_ENTER] ||
                  keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_Z]);
-            if (g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] != AC_BIND_NONE) {
+            if (g_rebind_mode == 1 && g_kbm_binds_init && g_kbm_binds[AC_KBM_BOOST] != AC_BIND_NONE) {
                 confirm_held = confirm_held || is_kbm_bind_active(keys, g_kbm_binds[AC_KBM_BOOST],
                                                                   g_mouse_buttons, 0, 0);
             }
+            if (g_rebind_mode == 2) {
+                int gi;
+                for (gi = 0; gi < g_gamepad_count; gi++) {
+                    if (g_gamepads[gi].pad &&
+                        SDL_GetGamepadButton(g_gamepads[gi].pad, SDL_GAMEPAD_BUTTON_SOUTH)) {
+                        confirm_held = 1;
+                    }
+                }
+                for (gi = 0; gi < g_joystick_count; gi++) {
+                    if (g_joysticks[gi].joy && g_joysticks[gi].is_flight_stick &&
+                        SDL_GetNumJoystickButtons(g_joysticks[gi].joy) > 0 &&
+                        SDL_GetJoystickButton(g_joysticks[gi].joy, 0)) {
+                        confirm_held = 1;
+                    }
+                }
+            }
             if (!confirm_held) {
                 g_rebind_ready = 1;
+                if (g_rebind_mode == 2) {
+                    snapshot_stick_rebind_baselines();
+                }
+            }
+        }
+        if (g_rebinding && g_rebind_mode == 2 && g_rebind_ready) {
+            int ji, ax;
+            for (ji = 0; ji < g_joystick_count && g_rebinding; ji++) {
+                SDL_Joystick *joy = g_joysticks[ji].joy;
+                int naxes;
+                if (!joy || !g_joysticks[ji].is_flight_stick) {
+                    continue;
+                }
+                naxes = SDL_GetNumJoystickAxes(joy);
+                if (naxes > AC_STICK_MAX_AXES) naxes = AC_STICK_MAX_AXES;
+                for (ax = 0; ax < naxes; ax++) {
+                    int val = SDL_GetJoystickAxis(joy, ax);
+                    int code = stick_rebind_try_capture_axis(g_joysticks[ji].id, ax, val);
+                    if (code != AC_STICK_BIND_NONE) {
+                        g_rebind_result = 1;
+                        g_rebind_code = code;
+                        g_rebinding = 0;
+                        g_rebind_mode = 0;
+                        g_rebind_ready = 0;
+                        g_rebind_suppress_ticks = 6;
+                        break;
+                    }
+                }
             }
         }
         if (g_rebind_suppress_ticks > 0) {
@@ -1851,13 +2590,19 @@ void Host_InputPoll(int no_window) {
                     if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
                         continue;
                     }
-                    lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-                    ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-                    rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
-                    ry = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
-                    lt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-                    rt = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-                    gp_btns = poll_gamepad(pad);
+                    lx = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[0], g_gamepads[i].axis_init[0],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), 0);
+                    ly = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[1], g_gamepads[i].axis_init[1],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY), 0);
+                    rx = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[2], g_gamepads[i].axis_init[2],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX), 0);
+                    ry = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[3], g_gamepads[i].axis_init[3],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY), 0);
+                    lt = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[4], g_gamepads[i].axis_init[4],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 1);
+                    rt = Host_InputAxisLatchFilter(&g_gamepads[i].axis_latched[5], g_gamepads[i].axis_init[5],
+                                                   SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 1);
+                    gp_btns = poll_gamepad(pad, lt, rt);
                     is_active = pad_input_is_active(gp_btns, lx, ly, rx, ry);
                     target = resolve_split_target(id, SDL_GetGamepadName(pad), is_active,
                                                   gp_btns, lx, ly, rx, ry,
@@ -1895,39 +2640,132 @@ void Host_InputPoll(int no_window) {
                     SDL_JoystickID id = g_joysticks[i].id;
                     int assigned = (id == g_split_port_id[0] || id == g_split_port_id[1]);
                     int naxes = SDL_GetNumJoystickAxes(joy);
-                    int lx = (naxes >= 2) ? SDL_GetJoystickAxis(joy, 0) : 0;
-                    int ly = (naxes >= 2) ? SDL_GetJoystickAxis(joy, 1) : 0;
-                    int rx = (naxes >= 4) ? SDL_GetJoystickAxis(joy, 2) : 0;
-                    int ry = (naxes >= 4) ? SDL_GetJoystickAxis(joy, 3) : 0;
-                    unsigned short joy_btns;
-                    int is_active, target;
-                    if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
+                    if (g_joysticks[i].is_flight_stick) {
+                        int axes[AC_STICK_MAX_AXES];
+                        int nbtns, bi, a;
+                        uint32_t btn_mask = 0;
+                        Uint8 hat0 = (SDL_GetNumJoystickHats(joy) > 0) ? SDL_GetJoystickHat(joy, 0) : 0;
+                        int is_active, target;
+                        unsigned short fs_menu_btns = 0;
+
+                        if (!g_stick_enabled) {
+                            continue;
+                        }
+                        if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
+                            continue;
+                        }
+                        if (naxes > AC_STICK_MAX_AXES) naxes = AC_STICK_MAX_AXES;
+                        memset(axes, 0, sizeof(axes));
+                        for (a = 0; a < naxes; a++) {
+                            axes[a] = SDL_GetJoystickAxis(joy, a);
+                        }
+                        nbtns = SDL_GetNumJoystickButtons(joy);
+                        if (nbtns > 32) nbtns = 32;
+                        for (bi = 0; bi < nbtns; bi++) {
+                            if (SDL_GetJoystickButton(joy, bi)) {
+                                btn_mask |= (1u << bi);
+                            }
+                        }
+                        is_active = Host_InputFlightStickIsActive(axes, naxes, btn_mask, hat0,
+                                                                  g_stick_twist_enabled);
+                        if (g_combat_mode == 0 && g_rebind_mode == 0 && g_rebind_suppress_ticks == 0) {
+                            fs_menu_btns = poll_flight_stick_menu(axes, naxes, btn_mask, hat0);
+                        }
+                        target = resolve_split_target(id, SDL_GetJoystickName(joy), is_active,
+                                                      fs_menu_btns,
+                                                      naxes >= 1 ? axes[0] : 0,
+                                                      naxes >= 2 ? axes[1] : 0,
+                                                      0, 0,
+                                                      p0_btns, p0_lx, p0_ly, p0_rx, p0_ry,
+                                                      p0_sampled, vb);
+                        if (target == 0 && !p0_sampled) {
+                            p0_btns = fs_menu_btns;
+                            p0_lx = naxes >= 1 ? axes[0] : 0;
+                            p0_ly = naxes >= 2 ? axes[1] : 0;
+                            p0_rx = 0;
+                            p0_ry = 0;
+                            p0_sampled = 1;
+                        }
+                        if (target >= 0) {
+                            if (g_combat_mode != 0 && g_window_focused &&
+                                g_rebind_mode == 0 && g_rebind_suppress_ticks == 0 &&
+                                g_stick_binds_init) {
+                                HostStickEvalConfig cfg;
+                                unsigned int act_mask = 0;
+                                unsigned int ana_mask = 0;
+                                int act_str[AC_STICK_ACT_COUNT];
+                                int act;
+                                cfg.deadzone_pct = g_stick_dz_pct;
+                                cfg.twist_deadzone_pct = g_stick_twist_dz_pct;
+                                cfg.curve = g_stick_curve;
+                                cfg.invert_y = g_stick_invert_y;
+                                cfg.twist_enabled = g_stick_twist_enabled;
+                                cfg.throttle_mode = g_stick_throttle_mode;
+                                cfg.sens = g_stick_sens;
+                                Host_InputEvalFlightStick(axes, naxes, btn_mask, hat0, &cfg,
+                                                          g_stick_binds, &act_mask, act_str,
+                                                          &ana_mask);
+                                if (target == 0) {
+                                    g_stick_action_mask |= act_mask;
+                                    g_stick_action_analog_mask |= ana_mask;
+                                    for (act = 0; act < AC_STICK_ACT_COUNT; act++) {
+                                        if (act_str[act] > g_stick_action_strength[act]) {
+                                            g_stick_action_strength[act] = act_str[act];
+                                        }
+                                    }
+                                }
+                            } else if (g_combat_mode == 0 && fs_menu_btns != 0) {
+                                if (target == 0) {
+                                    pad_btns |= fs_menu_btns;
+                                }
+                                raw[target] |= fs_menu_btns;
+                            }
+                        }
                         continue;
                     }
-                    joy_btns = poll_joystick(joy);
-                    is_active = pad_input_is_active(joy_btns, lx, ly, rx, ry);
-                    target = resolve_split_target(id, SDL_GetJoystickName(joy), is_active,
-                                                  joy_btns, lx, ly, rx, ry,
-                                                  p0_btns, p0_lx, p0_ly, p0_rx, p0_ry,
-                                                  p0_sampled, vb);
-                    if (target == 0 && !p0_sampled) {
-                        p0_btns = joy_btns;
-                        p0_lx = lx;
-                        p0_ly = ly;
-                        p0_rx = rx;
-                        p0_ry = ry;
-                        p0_sampled = 1;
-                    }
-                    if (target >= 0) {
-                        if (target == 0) {
-                            pad_btns |= joy_btns;
+                    {
+                        int lx = (naxes >= 2) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[0], g_joysticks[i].axis_init[0],
+                                                                          SDL_GetJoystickAxis(joy, 0), 0) : 0;
+                        int ly = (naxes >= 2) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[1], g_joysticks[i].axis_init[1],
+                                                                          SDL_GetJoystickAxis(joy, 1), 0) : 0;
+                        int rx = (naxes >= 4) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[2], g_joysticks[i].axis_init[2],
+                                                                          SDL_GetJoystickAxis(joy, 2), 0) : 0;
+                        int ry = (naxes >= 4) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[3], g_joysticks[i].axis_init[3],
+                                                                          SDL_GetJoystickAxis(joy, 3), 0) : 0;
+                        int lt = (naxes >= 6) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[4], g_joysticks[i].axis_init[4],
+                                                                          SDL_GetJoystickAxis(joy, 4), 1) : 0;
+                        int rt = (naxes >= 6) ? Host_InputAxisLatchFilter(&g_joysticks[i].axis_latched[5], g_joysticks[i].axis_init[5],
+                                                                          SDL_GetJoystickAxis(joy, 5), 1) : 0;
+                        unsigned short joy_btns;
+                        int is_active, target;
+                        if (g_split_pads && ((pass == 0 && !assigned) || (pass == 1 && assigned))) {
+                            continue;
                         }
-                        raw[target] |= joy_btns;
-                        if (naxes >= 2) {
-                            merge_stick_sample(&sx[target][0], &sy[target][0], &bind[target][0], lx, ly, 0);
+                        joy_btns = poll_joystick(joy, lt, rt);
+                        is_active = pad_input_is_active(joy_btns, lx, ly, rx, ry);
+                        target = resolve_split_target(id, SDL_GetJoystickName(joy), is_active,
+                                                      joy_btns, lx, ly, rx, ry,
+                                                      p0_btns, p0_lx, p0_ly, p0_rx, p0_ry,
+                                                      p0_sampled, vb);
+                        if (target == 0 && !p0_sampled) {
+                            p0_btns = joy_btns;
+                            p0_lx = lx;
+                            p0_ly = ly;
+                            p0_rx = rx;
+                            p0_ry = ry;
+                            p0_sampled = 1;
                         }
-                        if (naxes >= 4) {
-                            merge_stick_sample(&sx[target][1], &sy[target][1], &bind[target][1], rx, ry, 1);
+                        if (target >= 0) {
+                            if (target == 0) {
+                                pad_btns |= joy_btns;
+                            }
+                            raw[target] |= joy_btns;
+                            if (naxes >= 2) {
+                                merge_stick_sample(&sx[target][0], &sy[target][0], &bind[target][0], lx, ly, 0);
+                            }
+                            if (naxes >= 4) {
+                                merge_stick_sample(&sx[target][1], &sy[target][1], &bind[target][1], rx, ry, 1);
+                            }
                         }
                     }
                 }

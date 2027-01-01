@@ -514,16 +514,16 @@ u16 Ac1_TranslatePad(int player, u16 raw_btns) {
         out |= s_keymap_carrier[player][5];
     }
     if (player == 0) {
-        u32 kbm = Host_InputKbmActionMask();
+        u32 extra = Host_InputKbmActionMask() | Host_InputStickActionMask();
         for (i = 0; i < 12; i++) {
-            if (kbm & (1u << i)) {
+            if (extra & (1u << i)) {
                 out |= s_keymap_carrier[0][i];
             }
         }
-        if (kbm & (1u << AC_KBM_PAUSE)) {
+        if (extra & (1u << AC_KBM_PAUSE)) {
             out |= 0x0100u;
         }
-        if (kbm & (1u << AC_KBM_CAMERA)) {
+        if (extra & (1u << AC_KBM_CAMERA)) {
             out |= 0x0800u;
         }
     }
@@ -543,6 +543,47 @@ s32 Ac1_ActionStrength(int player, int slot, u16 active_btns) {
     }
     if (player == 0 && (Host_InputKbmActionMask() & (1u << slot))) {
         return 4096;
+    }
+    if (player == 0 && (Host_InputStickActionMask() & (1u << slot))) {
+        s32 stick_str = Host_InputStickActionStrength(slot);
+        s32 pad_str = 0;
+        u16 phys = ac1_phys_buttons(0);
+        if (slot == 4 && s_keymap_alt_strafe[0][0] && (phys & s_keymap_alt_strafe[0][0])) {
+            pad_str = 4096;
+        } else if (slot == 5 && s_keymap_alt_strafe[0][1] && (phys & s_keymap_alt_strafe[0][1])) {
+            pad_str = 4096;
+        } else {
+            bind = s_keymap_src[0][slot];
+            if (bind & AC_KEY_LS_MASK) {
+                Host_PadStickAxes(0, 0, &ax, &ay);
+                if (bind == AC_KEY_LS_UP)         val = -ay;
+                else if (bind == AC_KEY_LS_DOWN)  val = ay;
+                else if (bind == AC_KEY_LS_LEFT)  val = -ax;
+                else if (bind == AC_KEY_LS_RIGHT) val = ax;
+                pad_str = (val > 0) ? val : 0;
+            } else if (bind & AC_KEY_RS_MASK) {
+                Host_PadStickAxes(0, 1, &ax, &ay);
+                if (bind == AC_KEY_RS_UP)         val = -ay;
+                else if (bind == AC_KEY_RS_DOWN)  val = ay;
+                else if (bind == AC_KEY_RS_LEFT)  val = -ax;
+                else if (bind == AC_KEY_RS_RIGHT) val = ax;
+                pad_str = (val > 0) ? val : 0;
+            } else if (!s_keymap_has_ls[0] && (bind & 0xF000u)) {
+                if (phys & (u16)bind) {
+                    pad_str = 4096;
+                } else {
+                    Host_PadStickAxes(0, 0, &ax, &ay);
+                    if (bind == 0x1000u)      val = -ay;
+                    else if (bind == 0x4000u) val = ay;
+                    else if (bind == 0x8000u) val = -ax;
+                    else if (bind == 0x2000u) val = ax;
+                    pad_str = (val > 0) ? val : 0;
+                }
+            } else if ((bind & 0xFFFFu) && (phys & (u16)bind)) {
+                pad_str = 4096;
+            }
+        }
+        return (stick_str > pad_str) ? stick_str : pad_str;
     }
     if (slot == 4 && s_keymap_alt_strafe[player][0] &&
         (ac1_phys_buttons(player) & s_keymap_alt_strafe[player][0])) {
@@ -615,6 +656,11 @@ s32 Ac1_MoveVector(int player, u16 active_btns, s32 *out_fwd, s32 *out_left, int
             if (s == 5 && s_keymap_alt_strafe[player][1] && (phys & s_keymap_alt_strafe[player][1])) {
                 continue;
             }
+            if (player == 0 && Host_InputStickActionIsAnalog(s) &&
+                !(Host_InputKbmActionMask() & (1u << s))) {
+                is_analog = 1;
+                break;
+            }
             if (bind & AC_KEY_ANALOG_MASK) {
                 is_analog = 1;
                 break;
@@ -641,7 +687,7 @@ int Ac1_HasAnalogTurn(int player) {
     if ((player != 0 && player != 1) || !s_keymap_init[player]) {
         return 0;
     }
-    if (player == 0 && Host_MouseAimIsActive()) {
+    if (player == 0 && (Host_MouseAimIsActive() || Host_InputStickHasAnalogTurn())) {
         return 1;
     }
     for (s = 2; s <= 3; s++) {

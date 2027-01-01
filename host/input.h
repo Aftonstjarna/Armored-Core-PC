@@ -21,6 +21,28 @@ void Host_InputSetVibration(int enabled);
 void Host_RumbleDebugState(int port, uint8_t *out_small, uint8_t *out_large, int *out_frames);
 void Host_InputSetMouseAim(int enabled, int sens, int invert_y);
 void Host_InputSetKbmBinds(const int *binds, int count);
+typedef struct {
+    int deadzone_pct;
+    int twist_deadzone_pct;
+    int curve;
+    int invert_y;
+    int twist_enabled;
+    int throttle_mode;
+    int sens;
+} HostStickEvalConfig;
+void Host_InputSetFlightStickConfig(int enabled, int deadzone_pct, int twist_deadzone_pct,
+                                    int curve, int invert_y, int twist_enabled,
+                                    int throttle_mode, int sens);
+void Host_InputSetStickBinds(const int *binds, int count);
+int Host_InputRescaleAxis1D(int raw, int deadzone_pct, int analog_curve);
+void Host_InputAxisLatchInit(int *latched, int *init_val, int raw_val, int is_trigger);
+int Host_InputAxisLatchFilter(int *latched, int init_val, int raw_val, int is_trigger);
+void Host_InputEvalFlightStick(const int *axes, int naxes, uint32_t btn_mask, Uint8 hat0,
+                               const HostStickEvalConfig *cfg, const int *binds,
+                               unsigned int *out_action_mask, int *out_strength,
+                               unsigned int *out_analog_mask);
+int Host_InputFlightStickIsActive(const int *axes, int naxes, uint32_t btn_mask,
+                                  Uint8 hat0, int twist_enabled);
 void Host_InputSetMouseCaptured(int captured);
 int Host_InputShouldCaptureMouse(void);
 unsigned short Host_InputMapKbmMenu(const int *binds, int mouse_aim, const bool *keys,

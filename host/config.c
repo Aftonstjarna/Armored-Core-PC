@@ -85,6 +85,28 @@ enum {
     CFG_KEY_KB_FIRE,
     CFG_KEY_KB_PAUSE,
     CFG_KEY_KB_CAMERA,
+    CFG_KEY_STICK_ENABLED,
+    CFG_KEY_STICK_DEADZONE_PCT,
+    CFG_KEY_STICK_TWIST_DEADZONE_PCT,
+    CFG_KEY_STICK_CURVE,
+    CFG_KEY_STICK_INVERT_Y,
+    CFG_KEY_STICK_TWIST_ENABLED,
+    CFG_KEY_STICK_THROTTLE_MODE,
+    CFG_KEY_STICK_SENS,
+    CFG_KEY_STICK_FORWARD,
+    CFG_KEY_STICK_BACK,
+    CFG_KEY_STICK_TURN_L,
+    CFG_KEY_STICK_TURN_R,
+    CFG_KEY_STICK_STRAFE_L,
+    CFG_KEY_STICK_STRAFE_R,
+    CFG_KEY_STICK_LOOK_UP,
+    CFG_KEY_STICK_LOOK_DN,
+    CFG_KEY_STICK_ACTION,
+    CFG_KEY_STICK_BOOST,
+    CFG_KEY_STICK_CHANGE,
+    CFG_KEY_STICK_FIRE,
+    CFG_KEY_STICK_PAUSE,
+    CFG_KEY_STICK_CAMERA,
     CFG_KEY_MASTER_VOLUME,
     CFG_KEY_HQ_SPU_AUDIO,
     CFG_KEY_VOICE_LANG,
@@ -481,6 +503,165 @@ int Host_KbmParseBind(const char *s) {
     return AC_BIND_NONE;
 }
 
+static const char *const k_stick_ini_keys[AC_STICK_ACT_COUNT] = {
+    "stick_forward",
+    "stick_back",
+    "stick_turn_left",
+    "stick_turn_right",
+    "stick_strafe_left",
+    "stick_strafe_right",
+    "stick_look_up",
+    "stick_look_down",
+    "stick_action",
+    "stick_boost",
+    "stick_change_weapon",
+    "stick_fire",
+    "stick_pause",
+    "stick_camera",
+};
+
+void Host_StickBindName(int code, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) {
+        return;
+    }
+    if (code == AC_STICK_BIND_NONE) {
+        snprintf(out, out_sz, "NONE");
+        return;
+    }
+    if (code >= AC_STICK_BIND_BTN_BASE && code < AC_STICK_BIND_BTN_BASE + 32) {
+        int btn = code - AC_STICK_BIND_BTN_BASE;
+        switch (btn) {
+        case 0: snprintf(out, out_sz, "TRIG"); return;
+        case 1: snprintf(out, out_sz, "TOP C"); return;
+        case 2: snprintf(out, out_sz, "TOP L"); return;
+        case 3: snprintf(out, out_sz, "TOP R"); return;
+        default: snprintf(out, out_sz, "BTN %d", btn + 1); return;
+        }
+    }
+    if (code >= AC_STICK_BIND_AXIS_BASE && code < AC_STICK_BIND_AXIS_BASE + 16) {
+        int idx = code - AC_STICK_BIND_AXIS_BASE;
+        int axis = idx / 2;
+        char sign = (idx % 2 == 0) ? '-' : '+';
+        switch (axis) {
+        case 0: snprintf(out, out_sz, "X%c", sign); return;
+        case 1: snprintf(out, out_sz, "Y%c", sign); return;
+        case 2: snprintf(out, out_sz, "RZ%c", sign); return;
+        case 3: snprintf(out, out_sz, "THR%c", sign); return;
+        default: snprintf(out, out_sz, "AX%d%c", axis, sign); return;
+        }
+    }
+    switch (code) {
+    case AC_STICK_BIND_HAT_UP:    snprintf(out, out_sz, "HAT UP"); return;
+    case AC_STICK_BIND_HAT_DOWN:  snprintf(out, out_sz, "HAT DN"); return;
+    case AC_STICK_BIND_HAT_LEFT:  snprintf(out, out_sz, "HAT LT"); return;
+    case AC_STICK_BIND_HAT_RIGHT: snprintf(out, out_sz, "HAT RT"); return;
+    default:                      snprintf(out, out_sz, "NONE"); return;
+    }
+}
+
+int Host_StickParseBind(const char *s) {
+    int n = 0;
+    size_t len;
+    if (!s || !s[0] || SDL_strcasecmp(s, "none") == 0) {
+        return AC_STICK_BIND_NONE;
+    }
+    if (SDL_strcasecmp(s, "trig") == 0 || SDL_strcasecmp(s, "trigger") == 0) return AC_STICK_BTN(0);
+    if (SDL_strcasecmp(s, "top c") == 0 || SDL_strcasecmp(s, "topc") == 0 || SDL_strcasecmp(s, "top_c") == 0) return AC_STICK_BTN(1);
+    if (SDL_strcasecmp(s, "top l") == 0 || SDL_strcasecmp(s, "topl") == 0 || SDL_strcasecmp(s, "top_l") == 0) return AC_STICK_BTN(2);
+    if (SDL_strcasecmp(s, "top r") == 0 || SDL_strcasecmp(s, "topr") == 0 || SDL_strcasecmp(s, "top_r") == 0) return AC_STICK_BTN(3);
+
+    if (SDL_strcasecmp(s, "hat up") == 0 || SDL_strcasecmp(s, "hat_up") == 0 || SDL_strcasecmp(s, "hatup") == 0) return AC_STICK_BIND_HAT_UP;
+    if (SDL_strcasecmp(s, "hat dn") == 0 || SDL_strcasecmp(s, "hat down") == 0 || SDL_strcasecmp(s, "hat_down") == 0 ||
+        SDL_strcasecmp(s, "hat_dn") == 0 || SDL_strcasecmp(s, "hatdown") == 0 || SDL_strcasecmp(s, "hatdn") == 0) return AC_STICK_BIND_HAT_DOWN;
+    if (SDL_strcasecmp(s, "hat lt") == 0 || SDL_strcasecmp(s, "hat left") == 0 || SDL_strcasecmp(s, "hat_left") == 0 ||
+        SDL_strcasecmp(s, "hat_lt") == 0 || SDL_strcasecmp(s, "hatleft") == 0 || SDL_strcasecmp(s, "hatlt") == 0) return AC_STICK_BIND_HAT_LEFT;
+    if (SDL_strcasecmp(s, "hat rt") == 0 || SDL_strcasecmp(s, "hat right") == 0 || SDL_strcasecmp(s, "hat_right") == 0 ||
+        SDL_strcasecmp(s, "hat_rt") == 0 || SDL_strcasecmp(s, "hatright") == 0 || SDL_strcasecmp(s, "hatrt") == 0) return AC_STICK_BIND_HAT_RIGHT;
+
+    if (SDL_strcasecmp(s, "x-") == 0) return AC_STICK_AXIS_NEG(0);
+    if (SDL_strcasecmp(s, "x+") == 0) return AC_STICK_AXIS_POS(0);
+    if (SDL_strcasecmp(s, "y-") == 0) return AC_STICK_AXIS_NEG(1);
+    if (SDL_strcasecmp(s, "y+") == 0) return AC_STICK_AXIS_POS(1);
+    if (SDL_strcasecmp(s, "rz-") == 0 || SDL_strcasecmp(s, "twist-") == 0) return AC_STICK_AXIS_NEG(2);
+    if (SDL_strcasecmp(s, "rz+") == 0 || SDL_strcasecmp(s, "twist+") == 0) return AC_STICK_AXIS_POS(2);
+    if (SDL_strcasecmp(s, "thr-") == 0 || SDL_strcasecmp(s, "throttle-") == 0) return AC_STICK_AXIS_NEG(3);
+    if (SDL_strcasecmp(s, "thr+") == 0 || SDL_strcasecmp(s, "throttle+") == 0) return AC_STICK_AXIS_POS(3);
+
+    len = strlen(s);
+    if (len == 4 && (s[0] == 'a' || s[0] == 'A') && (s[1] == 'x' || s[1] == 'X') &&
+        s[2] >= '0' && s[2] <= '7' && (s[3] == '-' || s[3] == '+')) {
+        int axis = s[2] - '0';
+        return (s[3] == '-') ? AC_STICK_AXIS_NEG(axis) : AC_STICK_AXIS_POS(axis);
+    }
+    if (SDL_strncasecmp(s, "btn", 3) == 0) {
+        const char *p = s + 3;
+        while (*p == ' ' || *p == '_') p++;
+        n = atoi(p);
+        if (n >= 1 && n <= 32) return AC_STICK_BTN(n - 1);
+    }
+    if ((s[0] == 'b' || s[0] == 'B') && s[1] >= '0' && s[1] <= '9') {
+        n = atoi(s + 1);
+        if (n >= 1 && n <= 32) return AC_STICK_BTN(n - 1);
+    }
+    return AC_STICK_BIND_NONE;
+}
+
+void Host_ConfigApplyStickPreset(AcConfig *c, int preset) {
+    if (!c) {
+        return;
+    }
+    c->stick_binds[AC_KBM_ACTION] = AC_STICK_BTN(1); /* Top Center */
+    c->stick_binds[AC_KBM_BOOST]  = AC_STICK_BTN(2); /* Top Left */
+    c->stick_binds[AC_KBM_CHANGE] = AC_STICK_BTN(3); /* Top Right */
+    c->stick_binds[AC_KBM_FIRE]   = AC_STICK_BTN(0); /* Trigger */
+    c->stick_binds[AC_KBM_PAUSE]  = AC_STICK_BTN(6); /* Base 7 */
+    c->stick_binds[AC_KBM_CAMERA] = AC_STICK_BTN(4); /* Base 5 */
+
+    switch (preset) {
+    case AC_STICK_PRESET_SOLO_AIM:
+        c->stick_binds[AC_KBM_FORWARD]  = AC_STICK_BIND_HAT_UP;
+        c->stick_binds[AC_KBM_BACK]     = AC_STICK_BIND_HAT_DOWN;
+        c->stick_binds[AC_KBM_TURN_L]   = AC_STICK_AXIS_NEG(0);
+        c->stick_binds[AC_KBM_TURN_R]   = AC_STICK_AXIS_POS(0);
+        c->stick_binds[AC_KBM_STRAFE_L] = AC_STICK_BIND_HAT_LEFT;
+        c->stick_binds[AC_KBM_STRAFE_R] = AC_STICK_BIND_HAT_RIGHT;
+        c->stick_binds[AC_KBM_LOOK_UP]  = AC_STICK_AXIS_NEG(1);
+        c->stick_binds[AC_KBM_LOOK_DN]  = AC_STICK_AXIS_POS(1);
+        break;
+    case AC_STICK_PRESET_SOLO_MOV:
+        c->stick_binds[AC_KBM_FORWARD]  = AC_STICK_AXIS_NEG(1);
+        c->stick_binds[AC_KBM_BACK]     = AC_STICK_AXIS_POS(1);
+        c->stick_binds[AC_KBM_TURN_L]   = AC_STICK_AXIS_NEG(2);
+        c->stick_binds[AC_KBM_TURN_R]   = AC_STICK_AXIS_POS(2);
+        c->stick_binds[AC_KBM_STRAFE_L] = AC_STICK_AXIS_NEG(0);
+        c->stick_binds[AC_KBM_STRAFE_R] = AC_STICK_AXIS_POS(0);
+        c->stick_binds[AC_KBM_LOOK_UP]  = AC_STICK_BIND_HAT_UP;
+        c->stick_binds[AC_KBM_LOOK_DN]  = AC_STICK_BIND_HAT_DOWN;
+        break;
+    case AC_STICK_PRESET_CLASSIC:
+        c->stick_binds[AC_KBM_FORWARD]  = AC_STICK_AXIS_NEG(1);
+        c->stick_binds[AC_KBM_BACK]     = AC_STICK_AXIS_POS(1);
+        c->stick_binds[AC_KBM_TURN_L]   = AC_STICK_AXIS_NEG(0);
+        c->stick_binds[AC_KBM_TURN_R]   = AC_STICK_AXIS_POS(0);
+        c->stick_binds[AC_KBM_STRAFE_L] = AC_STICK_AXIS_NEG(2);
+        c->stick_binds[AC_KBM_STRAFE_R] = AC_STICK_AXIS_POS(2);
+        c->stick_binds[AC_KBM_LOOK_UP]  = AC_STICK_BIND_HAT_UP;
+        c->stick_binds[AC_KBM_LOOK_DN]  = AC_STICK_BIND_HAT_DOWN;
+        break;
+    case AC_STICK_PRESET_HOSAK:
+    default:
+        c->stick_binds[AC_KBM_FORWARD]  = AC_STICK_BIND_NONE;
+        c->stick_binds[AC_KBM_BACK]     = AC_STICK_BIND_NONE;
+        c->stick_binds[AC_KBM_TURN_L]   = AC_STICK_AXIS_NEG(0);
+        c->stick_binds[AC_KBM_TURN_R]   = AC_STICK_AXIS_POS(0);
+        c->stick_binds[AC_KBM_STRAFE_L] = AC_STICK_AXIS_NEG(2);
+        c->stick_binds[AC_KBM_STRAFE_R] = AC_STICK_AXIS_POS(2);
+        c->stick_binds[AC_KBM_LOOK_UP]  = AC_STICK_AXIS_NEG(1);
+        c->stick_binds[AC_KBM_LOOK_DN]  = AC_STICK_AXIS_POS(1);
+        break;
+    }
+}
+
 void Host_ConfigApplyKbmPreset(AcConfig *c, int preset) {
     if (!c) {
         return;
@@ -499,6 +680,22 @@ void Host_ConfigApplyKbmPreset(AcConfig *c, int preset) {
         c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_SPACE;
         c->kbm_binds[AC_KBM_CHANGE]   = SDL_SCANCODE_E;
         c->kbm_binds[AC_KBM_FIRE]     = AC_BIND_MOUSE_LEFT;
+        c->kbm_binds[AC_KBM_PAUSE]    = SDL_SCANCODE_RETURN;
+        c->kbm_binds[AC_KBM_CAMERA]   = SDL_SCANCODE_TAB;
+    } else if (preset == AC_KBM_PRESET_HOSAK) {
+        c->mouse_aim = 0;
+        c->kbm_binds[AC_KBM_FORWARD]  = SDL_SCANCODE_W;
+        c->kbm_binds[AC_KBM_BACK]     = SDL_SCANCODE_S;
+        c->kbm_binds[AC_KBM_TURN_L]   = SDL_SCANCODE_J;
+        c->kbm_binds[AC_KBM_TURN_R]   = SDL_SCANCODE_L;
+        c->kbm_binds[AC_KBM_STRAFE_L] = SDL_SCANCODE_A;
+        c->kbm_binds[AC_KBM_STRAFE_R] = SDL_SCANCODE_D;
+        c->kbm_binds[AC_KBM_LOOK_UP]  = SDL_SCANCODE_I;
+        c->kbm_binds[AC_KBM_LOOK_DN]  = SDL_SCANCODE_K;
+        c->kbm_binds[AC_KBM_ACTION]   = SDL_SCANCODE_Q;
+        c->kbm_binds[AC_KBM_BOOST]    = SDL_SCANCODE_SPACE;
+        c->kbm_binds[AC_KBM_CHANGE]   = SDL_SCANCODE_E;
+        c->kbm_binds[AC_KBM_FIRE]     = SDL_SCANCODE_F;
         c->kbm_binds[AC_KBM_PAUSE]    = SDL_SCANCODE_RETURN;
         c->kbm_binds[AC_KBM_CAMERA]   = SDL_SCANCODE_TAB;
     } else {
@@ -566,6 +763,16 @@ void Host_ConfigDefaults(AcConfig *c) {
     c->mouse_sens = 10;
     c->mouse_invert_y = 0;
     Host_ConfigApplyKbmPreset(c, AC_KBM_PRESET_CLASSIC);
+
+    c->stick_enabled = 1;
+    c->stick_deadzone_pct = 12;
+    c->stick_twist_deadzone_pct = 15;
+    c->stick_curve = 1;
+    c->stick_invert_y = 1;
+    c->stick_twist_enabled = 1;
+    c->stick_throttle_mode = AC_STICK_THROTTLE_OFF;
+    c->stick_sens = 10;
+    Host_ConfigApplyStickPreset(c, AC_STICK_PRESET_HOSAK);
 
     c->master_volume = 100;
     c->hq_spu_audio = 0;
@@ -921,6 +1128,47 @@ int Host_ConfigLoad(void) {
                     break;
                 }
             }
+        } else if (strcmp(key, "stick_enabled") == 0) {
+            c->stick_enabled = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_STICK_ENABLED] = 1;
+        } else if (strcmp(key, "stick_deadzone_pct") == 0) {
+            c->stick_deadzone_pct = clamp_int(atoi(val), 0, 50);
+            seen[CFG_KEY_STICK_DEADZONE_PCT] = 1;
+        } else if (strcmp(key, "stick_twist_deadzone_pct") == 0) {
+            c->stick_twist_deadzone_pct = clamp_int(atoi(val), 0, 50);
+            seen[CFG_KEY_STICK_TWIST_DEADZONE_PCT] = 1;
+        } else if (strcmp(key, "stick_curve") == 0) {
+            c->stick_curve = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_STICK_CURVE] = 1;
+        } else if (strcmp(key, "stick_invert_y") == 0) {
+            c->stick_invert_y = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_STICK_INVERT_Y] = 1;
+        } else if (strcmp(key, "stick_twist_enabled") == 0) {
+            c->stick_twist_enabled = clamp_int(atoi(val), 0, 1);
+            seen[CFG_KEY_STICK_TWIST_ENABLED] = 1;
+        } else if (strcmp(key, "stick_throttle_mode") == 0) {
+            if (SDL_strcasecmp(val, "off") == 0) {
+                c->stick_throttle_mode = AC_STICK_THROTTLE_OFF;
+            } else if (SDL_strcasecmp(val, "move") == 0 || SDL_strcasecmp(val, "fwd/back") == 0) {
+                c->stick_throttle_mode = AC_STICK_THROTTLE_MOVE;
+            } else if (SDL_strcasecmp(val, "forward") == 0 || SDL_strcasecmp(val, "fwd") == 0) {
+                c->stick_throttle_mode = AC_STICK_THROTTLE_FORWARD;
+            } else {
+                c->stick_throttle_mode = clamp_int(atoi(val), 0, AC_STICK_THROTTLE_COUNT - 1);
+            }
+            seen[CFG_KEY_STICK_THROTTLE_MODE] = 1;
+        } else if (strcmp(key, "stick_sens") == 0) {
+            c->stick_sens = clamp_int(atoi(val), 1, 20);
+            seen[CFG_KEY_STICK_SENS] = 1;
+        } else if (strncmp(key, "stick_", 6) == 0) {
+            int si;
+            for (si = 0; si < AC_STICK_ACT_COUNT; si++) {
+                if (strcmp(key, k_stick_ini_keys[si]) == 0) {
+                    c->stick_binds[si] = Host_StickParseBind(val);
+                    seen[CFG_KEY_STICK_FORWARD + si] = 1;
+                    break;
+                }
+            }
         } else if (strcmp(key, "master_volume") == 0) {
             c->master_volume = clamp_int(atoi(val), 0, 100);
             seen[CFG_KEY_MASTER_VOLUME] = 1;
@@ -1246,6 +1494,33 @@ int Host_ConfigSave(void) {
         }
     }
 
+    fprintf(fp, "\n[FlightStick]\n");
+    fprintf(fp, "# Enable flight stick support for T.16000M / SDL flight sticks (0/1)\n");
+    fprintf(fp, "stick_enabled=%d\n", c->stick_enabled ? 1 : 0);
+    fprintf(fp, "# Main stick X/Y radial deadzone percent (0..50)\n");
+    fprintf(fp, "stick_deadzone_pct=%d\n", clamp_int(c->stick_deadzone_pct, 0, 50));
+    fprintf(fp, "# Twist rudder Rz deadzone percent (0..50)\n");
+    fprintf(fp, "stick_twist_deadzone_pct=%d\n", clamp_int(c->stick_twist_deadzone_pct, 0, 50));
+    fprintf(fp, "# Flight stick response curve: 0 = Linear, 1 = Blended quadratic\n");
+    fprintf(fp, "stick_curve=%d\n", c->stick_curve ? 1 : 0);
+    fprintf(fp, "# Invert pitch look on flight stick (0/1)\n");
+    fprintf(fp, "stick_invert_y=%d\n", c->stick_invert_y ? 1 : 0);
+    fprintf(fp, "# Enable twist rudder axis (0/1)\n");
+    fprintf(fp, "stick_twist_enabled=%d\n", c->stick_twist_enabled ? 1 : 0);
+    fprintf(fp, "# Throttle slider mode: 0 = Off, 1 = Fwd/Back (centered), 2 = Forward only\n");
+    fprintf(fp, "stick_throttle_mode=%d\n", clamp_int(c->stick_throttle_mode, 0, AC_STICK_THROTTLE_COUNT - 1));
+    fprintf(fp, "# Flight stick analog sensitivity step (1..20 -> 10%%..200%%)\n");
+    fprintf(fp, "stick_sens=%d\n", clamp_int(c->stick_sens, 1, 20));
+    fprintf(fp, "# Remappable flight stick combat binds\n");
+    {
+        int si;
+        char sname[32];
+        for (si = 0; si < AC_STICK_ACT_COUNT; si++) {
+            Host_StickBindName(c->stick_binds[si], sname, sizeof(sname));
+            fprintf(fp, "%s=%s\n", k_stick_ini_keys[si], sname);
+        }
+    }
+
     fprintf(fp, "\n[Audio]\n");
     fprintf(fp, "# Master volume (0..100)\n");
     fprintf(fp, "master_volume=%d\n", clamp_int(c->master_volume, 0, 100));
@@ -1414,6 +1689,11 @@ void Host_ConfigApply(void) {
     Host_InputSetVibration(c->vibration);
     Host_InputSetMouseAim(c->mouse_aim, c->mouse_sens, c->mouse_invert_y);
     Host_InputSetKbmBinds(c->kbm_binds, AC_KBM_ACT_COUNT);
+    Host_InputSetFlightStickConfig(c->stick_enabled, c->stick_deadzone_pct,
+                                   c->stick_twist_deadzone_pct, c->stick_curve,
+                                   c->stick_invert_y, c->stick_twist_enabled,
+                                   c->stick_throttle_mode, c->stick_sens);
+    Host_InputSetStickBinds(c->stick_binds, AC_STICK_ACT_COUNT);
     Host_AudioSetMasterVolume(c->master_volume);
     {
         const char *vloc = c->voice_locale[0] ? c->voice_locale : (c->voice_lang ? "jp" : "en");
