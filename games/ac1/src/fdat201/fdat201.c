@@ -39453,9 +39453,9 @@ void func_800AEB0C(Obj80056FC4 *arg0) {
 
 #ifdef AC_NATIVE
 #define AC1_OPT_VIS_ROWS 8
-#define AC1_OPT_MENU_COUNT 8
+#define AC1_OPT_MENU_COUNT 6
 #define AC1_OPT_MENU_X 0x18
-#define AC1_OPT_MENU_Y 0x06
+#define AC1_OPT_MENU_Y 0x28
 #define AC1_OPT_MENU_W 0x88
 #define AC1_OPT_MENU_H (AC1_OPT_MENU_COUNT * 0x18)
 #define AC1_OPT_HELP_X 0x10
@@ -39471,14 +39471,26 @@ enum {
     AC1_OPT_PAGE_KBM = 4,
     AC1_OPT_PAGE_MODS = 5,
     AC1_OPT_PAGE_STICK = 6,
+    AC1_OPT_PAGE_CONTROLS = 7,
 };
 
 #define AC1_OPT_AUDIO_COUNT 15
 #define AC1_OPT_VS_COUNT 8
 #define AC1_OPT_GFX_COUNT 24
-#define AC1_OPT_GAME_COUNT 19
+#define AC1_OPT_GAME_COUNT 15
 #define AC1_OPT_KBM_COUNT 19
 #define AC1_OPT_STICK_COUNT 28
+#define AC1_OPT_CTRL_COUNT 7
+
+enum {
+    AC1_CTRL_ROW_KEYCFG = 0,
+    AC1_CTRL_ROW_KBM = 1,
+    AC1_CTRL_ROW_STICK = 2,
+    AC1_CTRL_ROW_MOVEMENT = 3,
+    AC1_CTRL_ROW_CURVE = 4,
+    AC1_CTRL_ROW_DEADZONE = 5,
+    AC1_CTRL_ROW_VIBRATION = 6,
+};
 
 enum {
     AC1_KBM_ROW_MOUSE_AIM = 0,
@@ -39570,19 +39582,15 @@ enum {
     AC1_GAME_POST_HPLUS = 3,
     AC1_GAME_AUTOSAVE = 4,
     AC1_GAME_CD_SPEED = 5,
-    AC1_GAME_MOVEMENT = 6,
-    AC1_GAME_CURVE = 7,
-    AC1_GAME_DEADZONE = 8,
-    AC1_GAME_VIBRATION = 9,
-    AC1_GAME_UI_LANG = 10,
-    AC1_GAME_FMV_LANG = 11,
-    AC1_GAME_SKIP_STARTUP = 12,
-    AC1_GAME_SKIP_INTRO = 13,
-    AC1_GAME_SKIP_ALL = 14,
-    AC1_GAME_CUSTOM_MOVIES = 15,
-    AC1_GAME_PORTABLE = 16,
-    AC1_GAME_DUMP_FMVS = 17,
-    AC1_GAME_DIAG_LOG = 18,
+    AC1_GAME_UI_LANG = 6,
+    AC1_GAME_FMV_LANG = 7,
+    AC1_GAME_SKIP_STARTUP = 8,
+    AC1_GAME_SKIP_INTRO = 9,
+    AC1_GAME_SKIP_ALL = 10,
+    AC1_GAME_CUSTOM_MOVIES = 11,
+    AC1_GAME_PORTABLE = 12,
+    AC1_GAME_DUMP_FMVS = 13,
+    AC1_GAME_DIAG_LOG = 14,
 };
 
 static u8 s_opt_page_kind;   /* AC1_OPT_PAGE_* */
@@ -39592,6 +39600,10 @@ static u8 s_opt_dirty;
 static u8 s_opt_mods_dirty;
 static u8 s_opt_rebinding;
 static u8 s_opt_rebind_row;
+static u8 s_opt_sub_target;         /* 0 = none, 1 = keycfg, 2 = kbm, 3 = stick */
+static u8 s_opt_return_to_controls;
+static u8 s_opt_ctrl_sel;
+static u8 s_opt_restore_sel;
 static u8 s_dump_fmv_raw;
 static int s_prev_music_active = -1;
 #ifndef AC_PIE
@@ -39683,6 +39695,7 @@ static int ac1_opt_page_count(void) {
     case AC1_OPT_PAGE_GRAPHICS: return AC1_OPT_GFX_COUNT;
     case AC1_OPT_PAGE_KBM:      return AC1_OPT_KBM_COUNT;
     case AC1_OPT_PAGE_STICK:    return AC1_OPT_STICK_COUNT;
+    case AC1_OPT_PAGE_CONTROLS: return AC1_OPT_CTRL_COUNT;
     case AC1_OPT_PAGE_MODS:     return Host_ModCount() > 0 ? Host_ModCount() : 1;
     default:                    return AC1_OPT_GAME_COUNT;
     }
@@ -39768,9 +39781,8 @@ static const char *ac1_opt_row_label(int row) {
     };
     static const char *const k_game_key[AC1_OPT_GAME_COUNT] = {
         "opt_camera", "opt_text_msg", "opt_hplus", "opt_post_hplus", "opt_autosave", "opt_cd_speed",
-        "opt_move", "opt_curve", "opt_deadzone", "opt_vibration", "opt_ui_lang", "opt_fmv_lang",
-        "opt_skip_startup", "opt_skip_intro", "opt_skip_all", "opt_custom_movies", "opt_portable",
-        "opt_dump_fmvs", "opt_diag_log",
+        "opt_ui_lang", "opt_fmv_lang", "opt_skip_startup", "opt_skip_intro", "opt_skip_all",
+        "opt_custom_movies", "opt_portable", "opt_dump_fmvs", "opt_diag_log",
     };
     static const char *const k_game_lbl[AC1_OPT_GAME_COUNT] = {
         "CHASE CAMERA",
@@ -39779,10 +39791,6 @@ static const char *ac1_opt_row_label(int row) {
         "POST-GAME H+",
         "AUTOSAVE",
         "CD LOAD SPEED",
-        "ANALOG MOVE",
-        "ANALOG CURVE",
-        "STICK DEADZONE",
-        "VIBRATION",
         "UI LANGUAGE",
         "FMV LANGUAGE",
         "SKIP STARTUP",
@@ -39855,6 +39863,17 @@ static const char *ac1_opt_row_label(int row) {
         return (row >= 0 && row < AC1_OPT_KBM_COUNT) ? k_kbm_lbl[row] : "";
     case AC1_OPT_PAGE_STICK:
         return (row >= 0 && row < AC1_OPT_STICK_COUNT) ? k_stick_lbl[row] : "";
+    case AC1_OPT_PAGE_CONTROLS:
+        switch (row) {
+        case AC1_CTRL_ROW_KEYCFG:    return "GAMEPAD BINDS";
+        case AC1_CTRL_ROW_KBM:       return "KB & MOUSE";
+        case AC1_CTRL_ROW_STICK:     return "FLIGHT STICK";
+        case AC1_CTRL_ROW_MOVEMENT:  return Host_LocaleStr("opt_move", "ANALOG MOVE");
+        case AC1_CTRL_ROW_CURVE:     return Host_LocaleStr("opt_curve", "ANALOG CURVE");
+        case AC1_CTRL_ROW_DEADZONE:  return Host_LocaleStr("opt_deadzone", "STICK DEADZONE");
+        case AC1_CTRL_ROW_VIBRATION: return Host_LocaleStr("opt_vibration", "VIBRATION");
+        default:                     return "";
+        }
     case AC1_OPT_PAGE_MODS: {
         const AcModInfo *mi = Host_ModGet(row);
         if (!mi) {
@@ -39939,9 +39958,8 @@ static const char *ac1_opt_row_desc(int row) {
     };
     static const char *const k_game_dkey[AC1_OPT_GAME_COUNT] = {
         "opt_desc_camera", "opt_desc_text_msg", "opt_desc_hplus", "opt_desc_post_hplus", "opt_desc_autosave", "opt_desc_cd_speed",
-        "opt_desc_move", "opt_desc_curve", "opt_desc_deadzone", "opt_desc_vibration", "opt_desc_ui_lang", "opt_desc_fmv_lang",
-        "opt_desc_skip_startup", "opt_desc_skip_intro", "opt_desc_skip_all", "opt_desc_custom_movies", "opt_desc_portable",
-        "opt_desc_dump_fmvs", "opt_desc_diag_log",
+        "opt_desc_ui_lang", "opt_desc_fmv_lang", "opt_desc_skip_startup", "opt_desc_skip_intro", "opt_desc_skip_all",
+        "opt_desc_custom_movies", "opt_desc_portable", "opt_desc_dump_fmvs", "opt_desc_diag_log",
     };
     static const char *const k_game_desc[AC1_OPT_GAME_COUNT] = {
         "Camera follow distance.>",
@@ -39950,10 +39968,6 @@ static const char *ac1_opt_row_desc(int row) {
         "Allow H+ debt reset after ending.>",
         "Autosave slot on hub return.>",
         "CD load speed (Nest animation).>",
-        "360 analog or original 8-way.>",
-        "Analog stick response curve.>",
-        "Analog stick inner deadzone.>",
-        "Controller rumble feedback.>",
         "Menu, briefing, and mail language.>",
         "FMV movie language (or match dub).>",
         "Skip splash and intro to menu.>",
@@ -40030,6 +40044,17 @@ static const char *ac1_opt_row_desc(int row) {
         case AC1_STICK_ROW_PRESET_SOLO_MOV: return "Stick moves, twist turns (X).>";
         case AC1_STICK_ROW_PRESET_CLASSIC:  return "Stick moves+turns, twist strafes.>";
         default:                            return "Press X to bind (Del=clear).>";
+        }
+    case AC1_OPT_PAGE_CONTROLS:
+        switch (row) {
+        case AC1_CTRL_ROW_KEYCFG:    return "Configure gamepad buttons/sticks.>";
+        case AC1_CTRL_ROW_KBM:       return "Keyboard, mouse aim, and binds.>";
+        case AC1_CTRL_ROW_STICK:     return "T.16000M flight stick and HOSAK.>";
+        case AC1_CTRL_ROW_MOVEMENT:  return Host_LocaleStr("opt_desc_move", "360 analog or original 8-way.>");
+        case AC1_CTRL_ROW_CURVE:     return Host_LocaleStr("opt_desc_curve", "Analog stick response curve.>");
+        case AC1_CTRL_ROW_DEADZONE:  return Host_LocaleStr("opt_desc_deadzone", "Analog stick inner deadzone.>");
+        case AC1_CTRL_ROW_VIBRATION: return Host_LocaleStr("opt_desc_vibration", "Controller rumble feedback.>");
+        default:                     return ">";
         }
     case AC1_OPT_PAGE_MODS: {
         const AcModInfo *mi = Host_ModGet(row);
@@ -40448,6 +40473,31 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             }
             return;
         }
+    } else if (s_opt_page_kind == AC1_OPT_PAGE_CONTROLS) {
+        switch (row) {
+        case AC1_CTRL_ROW_KEYCFG:
+        case AC1_CTRL_ROW_KBM:
+        case AC1_CTRL_ROW_STICK:
+            ac1_opt_copy_str(out, out_sz, "OPEN");
+            return;
+        case AC1_CTRL_ROW_MOVEMENT:
+            ac1_opt_copy_str(out, out_sz, c->analog_360
+                ? Host_LocaleStr("val_analog360", "360 DEG")
+                : Host_LocaleStr("val_8way", "OG 8-WAY"));
+            return;
+        case AC1_CTRL_ROW_CURVE:
+            ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : Host_LocaleStr("val_linear", "LINEAR"));
+            return;
+        case AC1_CTRL_ROW_DEADZONE:
+            ac1_opt_fmt_uint(out, out_sz, c->deadzone_pct, "%");
+            return;
+        case AC1_CTRL_ROW_VIBRATION:
+            ac1_opt_copy_str(out, out_sz, c->vibration ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
+            return;
+        default:
+            out[0] = '\0';
+            return;
+        }
     } else {
         switch (row) {
         case AC1_GAME_TEXT_MSG:
@@ -40479,20 +40529,6 @@ static void ac1_opt_row_value(int row, char *out, int out_sz) {
             return;
         case AC1_GAME_CAMERA:
             ac1_opt_fmt_uint(out, out_sz, k_cam_pct[c->camera_step % 5], "%");
-            return;
-        case AC1_GAME_DEADZONE:
-            ac1_opt_fmt_uint(out, out_sz, c->deadzone_pct, "%");
-            return;
-        case AC1_GAME_VIBRATION:
-            ac1_opt_copy_str(out, out_sz, c->vibration ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
-            return;
-        case AC1_GAME_CURVE:
-            ac1_opt_copy_str(out, out_sz, c->analog_curve ? "BLENDED" : Host_LocaleStr("val_linear", "LINEAR"));
-            return;
-        case AC1_GAME_MOVEMENT:
-            ac1_opt_copy_str(out, out_sz, c->analog_360
-                ? Host_LocaleStr("val_analog360", "360 DEG")
-                : Host_LocaleStr("val_8way", "OG 8-WAY"));
             return;
         case AC1_GAME_SKIP_INTRO:
             ac1_opt_copy_str(out, out_sz, c->skip_startup_fmvs ? Host_LocaleStr("val_on", "ON") : Host_LocaleStr("val_off", "OFF"));
@@ -41040,6 +41076,29 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
         Host_ConfigApply();
         return 1;
     }
+    if (s_opt_page_kind == AC1_OPT_PAGE_CONTROLS) {
+        switch (row) {
+        case AC1_CTRL_ROW_MOVEMENT:
+            c->analog_360 = !c->analog_360;
+            break;
+        case AC1_CTRL_ROW_CURVE:
+            c->analog_curve = !c->analog_curve;
+            break;
+        case AC1_CTRL_ROW_DEADZONE:
+            c->deadzone_pct += delta * 5;
+            if (c->deadzone_pct < 0) c->deadzone_pct = 0;
+            if (c->deadzone_pct > 50) c->deadzone_pct = 50;
+            break;
+        case AC1_CTRL_ROW_VIBRATION:
+            c->vibration = !c->vibration;
+            break;
+        default:
+            return 0;
+        }
+        s_opt_dirty = 1;
+        Host_ConfigApply();
+        return 1;
+    }
     switch (row) {
     case AC1_GAME_TEXT_MSG:
         if (!ac1_opt_can_edit_text_msg()) return 0;
@@ -41086,14 +41145,6 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
             c->fmv_locale, AC_LOC_HAS_FMV, delta, "auto"));
         break;
     case AC1_GAME_CAMERA: c->camera_step = (c->camera_step + delta + 5) % 5; break;
-    case AC1_GAME_DEADZONE:
-        c->deadzone_pct += delta * 5;
-        if (c->deadzone_pct < 0) c->deadzone_pct = 0;
-        if (c->deadzone_pct > 50) c->deadzone_pct = 50;
-        break;
-    case AC1_GAME_VIBRATION: c->vibration = !c->vibration; break;
-    case AC1_GAME_CURVE: c->analog_curve = !c->analog_curve; break;
-    case AC1_GAME_MOVEMENT: c->analog_360 = !c->analog_360; break;
     case AC1_GAME_SKIP_INTRO: c->skip_startup_fmvs = !c->skip_startup_fmvs; break;
     case AC1_GAME_SKIP_STARTUP: c->skip_startup_all = !c->skip_startup_all; break;
     case AC1_GAME_SKIP_ALL: c->skip_fmvs = !c->skip_fmvs; break;
@@ -41163,6 +41214,9 @@ static int ac1_opt_row_adjust(int row, int delta, int is_confirm) {
 
 static void ac1_opt_close_to_page(Obj8004DEB0 *arg0) {
     s_opt_parent = arg0;
+    s_opt_sub_target = 0;
+    s_opt_return_to_controls = 0;
+    s_opt_restore_sel = 0;
     func_800506EC(4);
     func_800506EC(6);
     func_8005015C(3)->unk1 = 1;
@@ -41174,9 +41228,11 @@ static void ac1_opt_close_to_page(Obj8004DEB0 *arg0) {
 
 static void ac1_opt_page_open(Obj8004DEB0 *arg0) {
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        int total = ac1_opt_page_count();
         s16 box_y, box_h;
-        s_opt_sel = 0;
-        s_opt_scroll = 0;
+        s_opt_sel = (s_opt_restore_sel < total) ? s_opt_restore_sel : 0;
+        s_opt_scroll = (s_opt_sel >= AC1_OPT_VIS_ROWS) ? (u8)(s_opt_sel - (AC1_OPT_VIS_ROWS - 1)) : 0;
+        s_opt_restore_sel = 0;
         s_opt_dirty = 0;
         s_opt_mods_dirty = 0;
         s_opt_rebinding = 0;
@@ -41376,6 +41432,13 @@ static void ac1_opt_page_input(Obj8004DEB0 *arg0) {
     } else if (D_801A2550_pad.press & 0x40) {
         int res;
         D_801A2550 |= 0x40;
+        if (s_opt_page_kind == AC1_OPT_PAGE_CONTROLS && s_opt_sel <= AC1_CTRL_ROW_STICK) {
+            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
+            s_opt_ctrl_sel = s_opt_sel;
+            s_opt_sub_target = (u8)(s_opt_sel + 1);
+            arg0->unk74 = ac1_opt_page_close;
+            return;
+        }
         res = ac1_opt_row_adjust(s_opt_sel, 1, 1);
         if (res != 0) {
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
@@ -41511,11 +41574,45 @@ static void ac1_opt_page_close(Obj8004DEB0 *arg0) {
     arg0->unk74 = ac1_opt_page_return;
 }
 
+static void ac1_opt_return_from_keycfg(Obj8004DEB0 *arg0) {
+    s_opt_page_kind = AC1_OPT_PAGE_CONTROLS;
+    s_opt_restore_sel = s_opt_ctrl_sel;
+    s_opt_return_to_controls = 0;
+    s_opt_sub_target = 0;
+    arg0->unk74 = ac1_opt_page_open;
+}
+
 static void ac1_opt_page_return(Obj8004DEB0 *arg0) {
-    static const u8 k_page_to_row[7] = { 1, 6, 0, 2, 4, 7, 5 };
+    static const u8 k_page_to_row[8] = { 1, 4, 0, 2, 3, 5, 3, 3 };
     if (func_80050078(func_8005C2D0) == &D_801BC4F8) {
+        if (s_opt_sub_target != 0) {
+            u8 target = s_opt_sub_target;
+            s_opt_sub_target = 0;
+            if (target == 1) {
+                arg0->unk74 = func_800507FC;
+                func_800B04BC(arg0, ac1_opt_return_from_keycfg);
+            } else if (target == 2) {
+                s_opt_return_to_controls = 1;
+                s_opt_page_kind = AC1_OPT_PAGE_KBM;
+                s_opt_restore_sel = 0;
+                arg0->unk74 = ac1_opt_page_open;
+            } else {
+                s_opt_return_to_controls = 1;
+                s_opt_page_kind = AC1_OPT_PAGE_STICK;
+                s_opt_restore_sel = 0;
+                arg0->unk74 = ac1_opt_page_open;
+            }
+            return;
+        }
+        if (s_opt_return_to_controls) {
+            s_opt_return_to_controls = 0;
+            s_opt_page_kind = AC1_OPT_PAGE_CONTROLS;
+            s_opt_restore_sel = s_opt_ctrl_sel;
+            arg0->unk74 = ac1_opt_page_open;
+            return;
+        }
         func_800AEBF4(arg0);
-        arg0->unk88 = (s_opt_page_kind < 7) ? k_page_to_row[s_opt_page_kind] : 0;
+        arg0->unk88 = (s_opt_page_kind < 8) ? k_page_to_row[s_opt_page_kind] : 0;
         arg0->unk74 = func_800AEC84;
     }
 }
@@ -41584,16 +41681,12 @@ void func_800AEC84(Obj8004DEB0 *arg0) {
         func_8005D754(3, D_800BDDDC, 0, 0x48, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x60, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x78, 4);
-        func_8005D754(3, D_800BDDDC, 0, 0x90, 4);
-        func_8005D754(3, D_800BDDDC, 0, 0xA8, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_gfx", "GRAPHICS"), 0x10, 8, 4, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_audio", "AUDIO"), 0x10, 8, 0x1C, 4);
         func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_game", "GAMEPLAY"), 0x10, 8, 0x34, 4);
         func_8005D80C(2, D_8004D87C, 0x10, 8, 0x4C, 4);
-        func_8005D80C(2, (u8 *)"KB & MOUSE", 0x10, 8, 0x64, 4);
-        func_8005D80C(2, (u8 *)"FLIGHT STICK", 0x10, 8, 0x7C, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x94, 4);
-        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0xAC, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_vs", "VS SETTINGS"), 0x10, 8, 0x64, 4);
+        func_8005D80C(2, (u8 *)Host_LocaleStr("opt_cat_mods", "MODS"), 0x10, 8, 0x7C, 4);
 #else
         func_8005D754(3, D_800BDDDC, 0, 0, 4);
         func_8005D754(3, D_800BDDDC, 0, 0x18, 4);
@@ -41632,18 +41725,12 @@ void func_800AEEDC(Obj8004DEB0 *arg0) {
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_game", "Gameplay, messages, and FMVs.>"), 8, 4, 6);
         break;
     case 3:
-        func_8005CB94(D_800BDEA8[4], 8, 4, 6);
+        func_8005CB94((u8 *)"Gamepad, keyboard, and stick.>", 8, 4, 6);
         break;
     case 4:
-        func_8005CB94((u8 *)"Keyboard, mouse aim, and binds.>", 8, 4, 6);
-        break;
-    case 5:
-        func_8005CB94((u8 *)"T.16000M flight stick and HOSAK.>", 8, 4, 6);
-        break;
-    case 6:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_vs", "Change VS stage and time limit.>"), 8, 4, 6);
         break;
-    case 7:
+    case 5:
         func_8005CB94((u8 *)Host_LocaleStr("opt_cat_desc_mods", "Enable and order installed mods.>"), 8, 4, 6);
         break;
     default:
@@ -41730,24 +41817,15 @@ void func_800AEF2C(Obj8004DEB0 *arg0) {
             break;
         case 3:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            arg0->unk74 = func_800AF374;
+            s_opt_page_kind = AC1_OPT_PAGE_CONTROLS;
+            arg0->unk74 = ac1_opt_close_to_page;
             break;
         case 4:
-            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_KBM;
-            arg0->unk74 = ac1_opt_close_to_page;
-            break;
-        case 5:
-            SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
-            s_opt_page_kind = AC1_OPT_PAGE_STICK;
-            arg0->unk74 = ac1_opt_close_to_page;
-            break;
-        case 6:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_VS;
             arg0->unk74 = ac1_opt_close_to_page;
             break;
-        case 7:
+        case 5:
             SsUtKeyOn(D_801A2318, 0, 2, 0x3C, 0, 0x7F, 0x7F);
             s_opt_page_kind = AC1_OPT_PAGE_MODS;
             arg0->unk74 = ac1_opt_close_to_page;
